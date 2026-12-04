@@ -620,7 +620,7 @@ export component MessageItem inherits Rectangle {
 
                     // Calculate height based on content
                     height: bubble-content.preferred-height;
-                    width: (root.photo-message ? root.photo-width : bubble-content.preferred-width) + (root.is-ai && !root.photo-message ? 4px : 0);
+                    width: (bubble-content.width) + (root.is-ai && !root.photo-message ? 4px : 0);
 
                     Rectangle {
                         y: 0;
@@ -761,7 +761,8 @@ export component MessageItem inherits Rectangle {
                             // phx conversion follows window scale; round each surface axis up.
                             && Math.ceil(self.width / 1phx) * Math.ceil(self.height / 1phx) <= 524288;
                         y: 0;
-                        width: root.photo-message ? root.photo-width : self.preferred-width;
+                        width: min(root.bubble-max-width - (root.is-ai && !root.photo-message ? 4px : 0px),
+                            max(self.min-width, root.photo-message ? root.photo-width : self.preferred-width));
                         height: self.preferred-height;
                         padding: root.photo-message ? Spacing.none : Spacing.sm + Spacing.xxs;
                         padding-left: root.photo-message ? Spacing.none : root.is-ai ? Spacing.sm + Spacing.sm : Spacing.sm + Spacing.xxs;
@@ -855,7 +856,7 @@ export component MessageItem inherits Rectangle {
                                 reply-to-thumbnail-width: root.reply-to-thumbnail-width;
                                 reply-to-waveform: root.reply-to-waveform;
                                 content-max-width: max(0px, root.photo-message
-                                    ? root.photo-width - 2 * parent.inset
+                                    ? root.bubble-max-width - 2 * parent.inset
                                     : root.bubble-max-width - bubble-content.padding-left
                                         - bubble-content.padding-right - (root.is-ai ? 4px : 0px));
                                 quote-clicked(a0) => { root.quote-clicked(a0); }

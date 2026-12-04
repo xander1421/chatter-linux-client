@@ -36,7 +36,8 @@ export component MessageQuote inherits Rectangle {
 
     background: transparent;
     clip: true;
-    min-width: 0px;
+    // Keep a short reply body or footer from capping the quote’s width.
+    min-width: root.composer-preview ? 0px : self.preferred-width;
     preferred-width: min(quote-row.preferred-width, root.content-max-width);
     preferred-height: quote-row.preferred-height;
     horizontal-stretch: 1;
@@ -162,10 +163,7 @@ export component MessageQuote inherits Rectangle {
             // the quote is never just a bare sender name.
             if root.reply-to-category != "audio": Text {
                 wrap: no-wrap;
-                // Explicit line breaks still count as lines in a no-wrap Text.
-                max-height: root.composer-preview
-                    ? ceil((self.font-metrics.ascent + abs(self.font-metrics.descent)) / 1px) * 1px
-                    : self.preferred-height;
+                max-lines: 1;
                 text: root.reply-to-preview != ""
                     ? root.reply-to-preview
                     : (root.reply-to-category != "" ? @tr("📎 Attachment") : @tr("message preview" => "Message"));
