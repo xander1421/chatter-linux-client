@@ -190,6 +190,7 @@ fn test_content_proto_key_exchange_round_trip() {
         ephemeral_reply_to: None,
         timestamp: 1704067200000,
         padding: vec![],
+        kt_head: None,
     };
 
     // Encode

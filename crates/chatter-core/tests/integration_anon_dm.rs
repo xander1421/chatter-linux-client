@@ -259,6 +259,7 @@ async fn test_anon_dm_request_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     // Serialize
@@ -313,6 +314,7 @@ async fn test_anon_dm_accept_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     // Serialize
@@ -353,6 +355,7 @@ async fn test_anon_dm_message_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -367,6 +370,7 @@ async fn test_anon_dm_message_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     // Serialize
@@ -652,6 +656,7 @@ async fn test_anon_dm_message_with_attachment() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -666,6 +671,7 @@ async fn test_anon_dm_message_with_attachment() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -715,6 +721,7 @@ async fn test_anon_dm_message_with_reaction() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -729,6 +736,7 @@ async fn test_anon_dm_message_with_reaction() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -888,6 +896,7 @@ async fn test_anon_dm_message_with_typing() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -902,6 +911,7 @@ async fn test_anon_dm_message_with_typing() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -954,6 +964,7 @@ async fn test_anon_dm_message_with_read_receipt() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -968,6 +979,7 @@ async fn test_anon_dm_message_with_read_receipt() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -1026,6 +1038,7 @@ async fn test_anon_dm_message_with_delete() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let dm_msg = ProtoAnonDmMessage {
@@ -1040,6 +1053,7 @@ async fn test_anon_dm_message_with_delete() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();

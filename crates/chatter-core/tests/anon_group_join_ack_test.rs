@@ -74,6 +74,7 @@ fn test_anon_group_join_ack_content_serialization() {
         ephemeral_reply_to: None,
         timestamp,
         padding: vec![],
+        kt_head: None,
     };
 
     // Serialize and deserialize to verify round-trip
