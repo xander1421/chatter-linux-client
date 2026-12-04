@@ -84,22 +84,18 @@ export component MessageAttachments inherits VerticalLayout {
             width: self.in-album ? self.tile.width : 0px;
             height: self.in-album ? self.tile.height : 0px;
             background: transparent;
-            border-width: 1px;
+            border-width: root.is-own || attachment.is-video ? 1px : 0px;
             border-color: Colors.border;
             clip: true;
 
-            // Placeholder under the thumbnail; the thumbnail fades in over it as
-            // the loader decodes it, instead of snapping in (the "pop").
-            if !attachment.has-thumbnail: Image {
+            if !attachment.has-thumbnail && (root.is-own || attachment.is-video): Image {
                 width: 32px; height: 32px;
                 x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
                 source: attachment.is-video ? Icons.play : Icons.image;
                 colorize: Colors.text-muted;
             }
-            Image {
+            if attachment.has-thumbnail: Image {
                 width: 100%; height: 100%; source: attachment.thumbnail; image-fit: cover;
-                opacity: attachment.has-thumbnail ? 1.0 : 0.0;
-                animate opacity { duration: 240ms; easing: ease-in-out; }
             }
             if attachment.is-video: Image {
                 width: 28px; height: 28px;
@@ -108,7 +104,7 @@ export component MessageAttachments inherits VerticalLayout {
             }
             if attachment.upload-state == "queued" || attachment.upload-state == "uploading"
                     || attachment.upload-state == "failed" || attachment.upload-state == "cancelled"
-                    || attachment.is-downloading || attachment.is-download-failed: Rectangle {
+                    || (attachment.is-downloading && (root.is-own || attachment.is-video)) || attachment.is-download-failed: Rectangle {
                 width: 100%; height: 100%; background: Colors.overlay;
                 Text {
                     width: 100%; height: 100%;
@@ -122,7 +118,7 @@ export component MessageAttachments inherits VerticalLayout {
                     horizontal-alignment: center; vertical-alignment: center;
                 }
             }
-            if root.album-count > 10 && attachment.album-index == 9: Rectangle {
+            if root.album-count > 10 && attachment.album-index == 9 && attachment.has-thumbnail: Rectangle {
                 width: 100%; height: 100%; background: Colors.overlay;
                 Text {
                     width: 100%; height: 100%; text: "+" + (root.album-count - 10);
@@ -178,7 +174,7 @@ export component MessageAttachments inherits VerticalLayout {
             }
         }
 
-        if root.overlay-stamp: Rectangle {
+        if root.overlay-stamp && (root.is-own || root.attachments[0].has-thumbnail || root.attachments[0].is-download-failed): Rectangle {
             width: album-stamp-content.preferred-width + Spacing.sm * 2;
             height: album-stamp-content.preferred-height + Spacing.xs * 2;
             x: parent.width - self.width - Spacing.sm;
@@ -223,21 +219,18 @@ export component MessageAttachments inherits VerticalLayout {
             // not grow and pull the opening anchor away from the end.
             width: root.edge-to-edge ? root.media-width : min(card-max-width, attachment.width > 0 && attachment.height > 0 ? max(100px, calc-w) : 180px);
             height: attachment.width > 0 && attachment.height > 0 ? max(60px, calc-h) : 140px;
-            background: Colors.bubble-inset;
+            background: root.is-own || attachment.has-thumbnail ? Colors.bubble-inset : transparent;
             border-radius: root.edge-to-edge ? 0px : Spacing.radius-sm;
             clip: true;
 
-            Image {
+            if attachment.has-thumbnail: Image {
                 width: 100%;
                 height: 100%;
                 source: attachment.thumbnail;
-                image-fit: root.edge-to-edge ? cover : contain;
-                // Fade in as the loader decodes it, instead of snapping in.
-                opacity: attachment.has-thumbnail ? 1.0 : 0.0;
-                animate opacity { duration: 240ms; easing: ease-in-out; }
+                image-fit: root.edge-to-edge && attachment.width > 0 && attachment.height > 0 ? cover : contain;
             }
 
-            if !attachment.has-thumbnail: Rectangle {
+            if root.is-own && !attachment.has-thumbnail: Rectangle {
                 width: 100%;
                 height: 100%;
                 background: Colors.surface-hover;
@@ -266,7 +259,7 @@ export component MessageAttachments inherits VerticalLayout {
             // Progress overlay
             if attachment.upload-state == "queued" || attachment.upload-state == "uploading"
                     || attachment.upload-state == "failed" || attachment.upload-state == "cancelled"
-                    || attachment.is-downloading: Rectangle {
+                    || (root.is-own && attachment.is-downloading): Rectangle {
                 width: 100%;
                 height: 100%;
                 background: Colors.overlay;
@@ -325,7 +318,7 @@ export component MessageAttachments inherits VerticalLayout {
                 }
             }
 
-            img-touch := HoldArea {
+            HoldArea {
                 enabled-for-touch: root.mobile;
                 mouse-cursor: pointer;
                 // Without these TalkBack had no way to open a photo.
@@ -371,7 +364,7 @@ export component MessageAttachments inherits VerticalLayout {
                 }
             }
 
-            if root.overlay-stamp: media-stamp := Rectangle {
+            if root.overlay-stamp && (root.is-own || attachment.has-thumbnail || attachment.is-download-failed): media-stamp := Rectangle {
                 width: stamp-content.preferred-width + Spacing.sm * 2;
                 height: stamp-content.preferred-height + Spacing.xs * 2;
                 x: parent.width - self.width - Spacing.sm;

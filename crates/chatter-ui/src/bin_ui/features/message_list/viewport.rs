@@ -378,7 +378,9 @@ pub(crate) fn refresh_visible_media(
                                 c"Chatter viewport media attachment index",
                                 attachment_index as i64,
                             );
-                            if let Some((width, height)) = dimensions {
+                            if let Some((width, height)) =
+                                dimensions.filter(|_| !attachment.is_image)
+                            {
                                 attachment.width = width as i32;
                                 attachment.height = height as i32;
                             }

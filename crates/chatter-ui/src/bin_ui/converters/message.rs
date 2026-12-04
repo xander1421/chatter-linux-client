@@ -329,7 +329,7 @@ pub fn hydrate_message_media(row: &mut MessageItemData, prepared: &MessageDispla
             {
                 attachment.thumbnail = slint::Image::from_rgba8(pixels.clone());
                 attachment.has_thumbnail = true;
-                if attachment.width <= 0 || attachment.height <= 0 {
+                if !attachment.is_image && (attachment.width <= 0 || attachment.height <= 0) {
                     attachment.width = pixels.width() as i32;
                     attachment.height = pixels.height() as i32;
                 }
