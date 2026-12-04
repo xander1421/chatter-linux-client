@@ -557,4 +557,7 @@ fn background_app() {
 #[cfg(not(target_os = "android"))]
 fn background_app() {}
 
+// Explicit path: tests/ui_calls_menu.rs includes this file with #[path], and a
+// #[path]-loaded file resolves child modules like a mod.rs (next to it).
+#[path = "back/mouse_history.rs"]
 mod mouse_history;

@@ -281,7 +281,7 @@ export component MessageItem inherits Rectangle {
     // A fired hold suppresses the release-tap until the next press.
     property <int> hold-tier: 0;
     // Touch swipe starts only after horizontal travel wins over scrolling.
-    property <bool> swipe-tracking: false;
+    out property <bool> swipe-tracking: false;
     property <length> swipe-start-x: 0px;
     property <length> swipe-start-y: 0px;
     property <bool> swipe-active: false;

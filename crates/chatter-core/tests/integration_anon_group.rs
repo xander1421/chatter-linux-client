@@ -286,6 +286,7 @@ async fn test_anon_group_content_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32], // Random padding
+        kt_head: None,
     };
 
     // Serialize
@@ -311,6 +312,7 @@ async fn test_anon_group_content_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![],
+        kt_head: None,
     };
 
     let group_msg = AnonGroupMessage {
@@ -325,6 +327,7 @@ async fn test_anon_group_content_serialization() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded_msg = wrapper.encode_to_vec();
@@ -375,6 +378,7 @@ async fn test_anon_group_join_ack_content() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -423,6 +427,7 @@ async fn test_anon_group_kick_content() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -461,6 +466,7 @@ async fn test_anon_group_leave_content() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
@@ -528,6 +534,7 @@ async fn test_anon_group_member_list_content() {
         ephemeral_reply_to: None,
         timestamp: 0,
         padding: vec![0u8; 32],
+        kt_head: None,
     };
 
     let encoded = content.encode_to_vec();
