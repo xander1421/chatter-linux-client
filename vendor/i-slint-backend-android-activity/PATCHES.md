@@ -72,6 +72,12 @@ Based on the exact public 1.18.1 crate, upgraded by three-way merging the
   integers unchanged. Keeping cached state in UTF-8 avoids Cyrillic/emoji
   caret drift and mismatched self echoes without changing IME refresh timing.
   Host regression: `python3 tests/check_game_text_offsets.py` (rustc only).
+- `androidwindowadapter.rs` (game-activity): Enable republishes the last IME
+  rect Android reported. Moving focus between two fields is Disable (which
+  clears the rect, see 7e23a28e2) then Enable before the keyboard hid, so the
+  inset never changed and no callback restored it: the sign-up form laid out
+  under a visible keyboard on S9 (2026-12-04). A real hide still reports an
+  empty inset, which replaces the restored rect. Device-verified only on S9.
 - `androidwindowadapter.rs` (game-activity): a live field's Disable detaches
   its IME client and deferred updates without publishing an empty full-text
   replacement. A SAF picker / pause is focus loss, not draft deletion; a queued

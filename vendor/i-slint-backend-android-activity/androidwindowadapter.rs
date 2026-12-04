@@ -59,6 +59,11 @@ pub struct AndroidWindowAdapter {
     /// They are shown when taping, but hidden whenever keys are pressed
     pub(crate) show_cursor_handles: Cell<bool>,
 
+    /// The last window geometry and IME edges Android reported, before the
+    /// focus-loss override in `update_window_insets`. See
+    /// `restore_reported_keyboard`.
+    reported_keyboard: Cell<(PhysicalPosition, PhysicalSize, PhysicalEdges)>,
+
     long_press: RefCell<Option<LongPressDetection>>,
     /// A completed text-selection gesture must not re-enable the IME on release.
     long_press_selection: Cell<bool>,
@@ -293,6 +298,7 @@ impl i_slint_core::window::WindowAdapterInternal for AndroidWindowAdapter {
 
         let (props, show) = match request {
             InputMethodRequest::Enable(props) => {
+                self.restore_reported_keyboard();
                 // NO composition reset here. Slint 1.17 fires Enable
                 // repeatedly (§112c), and set_text_input_state calls
                 // restartInput, so resetting on Enable — even conditionally on
@@ -706,6 +712,7 @@ impl AndroidWindowAdapter {
             fullscreen: Cell::new(false),
             offset: Default::default(),
             show_cursor_handles: Cell::new(false),
+            reported_keyboard: Cell::new(Default::default()),
             long_press: RefCell::default(),
             long_press_selection: Cell::new(false),
             last_pressed_state: Cell::new(ButtonState(0)),
@@ -1692,6 +1699,35 @@ impl AndroidWindowAdapter {
         *self.requested_graphics_api.borrow_mut() = requested_graphics_api;
     }
 
+    /// Moving focus from one field to another arrives as Disable then Enable.
+    /// Disable clears the keyboard rect (stale hit bounds after focus loss) and
+    /// asks Android to hide; Enable asks to show again before anything hid, so
+    /// the IME inset never changes and Android sends no new insets. The page
+    /// then lays out as if no keyboard were open while one covers it. Republish
+    /// the last keyboard Android reported: a keyboard that really hides still
+    /// reports an empty inset, which replaces this.
+    fn restore_reported_keyboard(&self) {
+        let (origin, size, keyboard) = self.reported_keyboard.get();
+        let (position, extent) = crate::inset_dispatch::keyboard_rect(
+            [origin.x as f32, origin.y as f32],
+            [size.width as f32, size.height as f32],
+            [
+                keyboard.top as f32,
+                keyboard.bottom as f32,
+                keyboard.left as f32,
+                keyboard.right as f32,
+            ],
+            self.window.scale_factor(),
+        );
+        if extent[0] > 0.0 && extent[1] > 0.0 {
+            self.window.set_virtual_keyboard(
+                LogicalPosition::new(position[0], position[1]),
+                LogicalSize::new(extent[0], extent[1]),
+                i_slint_core::InternalToken,
+            );
+        }
+    }
+
     pub(super) fn update_window_insets(
         &self,
         authoritative_geometry: bool,
@@ -1708,6 +1744,7 @@ impl AndroidWindowAdapter {
         // for our input geometry; a later layout callback may still be stale.
         let text_focus = WindowInner::from_pub(&self.window).text_input_focused();
         let reported_keyboard = keyboard;
+        self.reported_keyboard.set((window_origin, window_size, reported_keyboard));
         let keyboard = if !authoritative_geometry && !text_focus {
             PhysicalEdges::default()
         } else {
