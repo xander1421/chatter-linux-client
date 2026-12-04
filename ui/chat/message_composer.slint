@@ -181,8 +181,8 @@ export component MessageComposer inherits GlassSurface {
     property <bool> can-send: text != "" || text-input.preedit-text != "" || pending-attachments.length > 0;
     // Keep one native input alive across the inline/raised transition. Preedit
     // participates without being committed; attachments also raise the controls.
-    // A reply raises them too; its preview gets a separate row below them.
-    property <bool> raised-actions: text != "" || text-input.preedit-text != "" || root.has-attachments || root.is-replying;
+    // The edit and reply previews sit below the raised controls.
+    property <bool> raised-actions: text != "" || text-input.preedit-text != "" || root.has-attachments || root.is-replying || root.is-editing;
     // Retain velocity across target changes as controls move between rows.
     // One tick is a tenth of the shared quick duration, including speed scale.
     // A draft can already be present when this component is created. Start at
@@ -247,15 +247,19 @@ export component MessageComposer inherits GlassSurface {
     private property <length> preview-top-inset: root.mobile ? 0px : root.row-padding;
     private property <length> preview-top: (root.mobile
         ? root.action-shell-height + Spacing.xs : root.raised-action-row-height) + root.preview-top-inset;
-    // Raised controls, attachment strip, then reply preview each own a row;
-    // the reply stays directly above the input even with files attached.
-    property <length> reply-row-height: is-replying
-        ? root.mobile ? max(action-shell-height, 48px * Appearance.text-grow) : reply-preview.preferred-height
-        : 0px;
+    private property <length> context-row-height: root.is-editing
+        ? max(Spacing.touch-target-min, Typography.sm + 2 * Spacing.sm)
+        : root.is-replying
+            ? (root.mobile ? max(action-shell-height, 48px * Appearance.text-grow) : reply-preview.preferred-height)
+            : 0px;
+    private property <length> context-row-y: root.preview-top
+        + (root.has-attachments ? root.attachment-band-height + root.preview-gap : 0px);
+    private property <length> context-visible-height: min(root.context-row-height,
+        max(0px, root.raised-toolbar-height + root.preview-top-inset - root.context-row-y - root.preview-gap));
     private property <length> raised-action-row-height: lift-layout * (action-shell-height + Spacing.xs);
     property <length> raised-toolbar-height: raised-action-row-height + lift-layout
         * ((has-attachments ? attachment-band-height + preview-gap : 0px)
-            + (is-replying ? reply-row-height + preview-gap : 0px));
+            + (context-row-height > 0px ? context-row-height + preview-gap : 0px));
     // The part of the composer's height that is only the lifted action row.
     // The row rises into the clearance the message list already keeps below
     // its last row, so the host takes it back out of the list's geometry:
@@ -267,7 +271,7 @@ export component MessageComposer inherits GlassSurface {
     // rooms without voice recording, Send claims its width as lift advances.
     property <length> inline-terminal-width: !root.is-editing && MeshGlobal.active-id == ""
         ? Spacing.touch-target-min + Spacing.xs : 0px;
-    property <length> trailing-actions-width: (show-attachment-action ? Spacing.touch-target-min + Spacing.xs : 0px)
+    property <length> trailing-actions-width: (show-attachment-action && !has-attachments ? Spacing.touch-target-min + Spacing.xs : 0px)
         + inline-terminal-width;
 
     // What actually gets sent. `TextInput.text` EXCLUDES the preedit -- the text
@@ -334,8 +338,7 @@ export component MessageComposer inherits GlassSurface {
     property <length> input-line-height: line-measure.preferred-height;
     property <length> max-input-height: root.mobile
         ? max(min-input-height, min(input-line-height * 6 + padding-vertical,
-            available-pane-height * 0.4 - edit-bar-height
-                - format-bar-height - raised-toolbar-height - row-padding * 2))
+            available-pane-height * 0.4 - format-bar-height - raised-toolbar-height - row-padding * 2))
         // Desktop: 400px, but never more than half the pane — in an 800x600
         // window a long draft grew over two thirds of it and hid the chat.
         : max(min-input-height, min(400px, available-pane-height * 0.5));
@@ -366,10 +369,6 @@ export component MessageComposer inherits GlassSurface {
         min-input-height,
         min(max-input-height, text-input.preferred-height + padding-vertical)
     );
-
-    // Bar heights. Each bar is drawn at exactly this height, and the bars
-    // hold text, so they grow with the text size.
-    property <length> edit-bar-height: is-editing ? Spacing.touch-target-min * Appearance.text-grow : 0px;
 
     // Callbacks
     // Only clear the native draft/composition once core accepts ownership.
@@ -447,7 +446,7 @@ export component MessageComposer inherits GlassSurface {
 
     // Layout - dynamic height based on content (includes Bento Box when expanded)
     property <length> recording-height: max(80px, Spacing.touch-target-min + row-padding * 2);
-    height: root.collapsed && !root.keep-height ? 0px : root.recording-here ? recording-height : content-height + raised-toolbar-height + edit-bar-height + format-bar-height + row-padding * 2;
+    height: root.collapsed && !root.keep-height ? 0px : root.recording-here ? recording-height : content-height + raised-toolbar-height + format-bar-height + row-padding * 2;
     // Action/input positions change immediately with text/preedit on every
     // platform. Settle the shell with them so the focused native field remains
     // inside its bounds between consecutive key events.
@@ -457,13 +456,10 @@ export component MessageComposer inherits GlassSurface {
 
     // Accessories retain their own material when the raised main row is transparent.
     accessory-surface := GlassSurface {
-        // Slint centers fixed-size children by default. Anchor the accessory
-        // material to its indicators, or an edit paints a full-width empty bar
-        // behind the raised action row instead of behind the edit indicator.
         y: 0px;
         visible: root.raised-actions && !root.recording-here && self.height > 0px;
         width: root.width;
-        height: root.edit-bar-height + root.format-bar-height;
+        height: root.format-bar-height;
         material-level: root.material-level;
         material-tint: Materials.chat-chrome;
         darkening: Materials.chat-darkening;
@@ -475,13 +471,6 @@ export component MessageComposer inherits GlassSurface {
         // 100% width for proper text wrapping in children
         width: 100%;
         opacity: min(1, max(0, 1 - root.recording-reveal));
-
-        // Edit mode indicator bar
-        if root.is-editing: ComposerEditBar {
-            width: 100%;
-            height: root.edit-bar-height;
-            cancel-edit => { root.reset-composition(); root.cancel-edit(); }
-        }
 
         // Formatting toolbar (toggled)
         if root.show-formatting: ComposerFormatToolbar {
@@ -500,7 +489,7 @@ export component MessageComposer inherits GlassSurface {
                     - root.row-padding - (root.content-height - Spacing.touch-target-min) / 2);
             property <length> lower-action-y: root.row-padding + root.raised-toolbar-height + root.content-height - Spacing.touch-target-min;
 
-            // One glass island under the attachment tray, reply preview, and input.
+            // One glass island under the attachment tray, context row, and input.
             GlassSurface {
                 x: 0px;
                 y: root.raised-action-row-height;
@@ -523,17 +512,23 @@ export component MessageComposer inherits GlassSurface {
                     root.restore-input();
                 }
             }
-            // Reply preview directly above the field, beneath the raised
-            // action controls. Its own row remains reserved during the lift.
+            // Edit and reply context share the same space immediately above the field.
+            if root.is-editing && root.context-visible-height > 0px: ComposerEditBar {
+                compact: !root.mobile;
+                row-padding: root.row-padding;
+                x: root.row-padding;
+                y: root.context-row-y;
+                width: max(0px, parent.width - root.row-padding * 2);
+                height: root.context-visible-height;
+                cancel-edit => { root.reset-composition(); root.cancel-edit(); }
+            }
             reply-preview := ComposerReplyPreview {
-                visible: root.is-replying;
+                visible: root.is-replying && !root.is-editing;
                 compact: !root.mobile;
                 x: root.row-padding;
-                y: root.preview-top
-                    + (root.has-attachments ? root.attachment-band-height + root.preview-gap : 0px);
+                y: root.context-row-y;
                 width: max(0px, parent.width - root.row-padding * 2);
-                height: min(root.reply-row-height,
-                    max(0px, root.raised-toolbar-height + root.preview-top-inset - self.y - root.preview-gap));
+                height: root.context-visible-height;
                 row-padding: root.row-padding;
                 reply-reveal: root.reply-reveal;
                 reply-has-thumbnail: root.reply-has-thumbnail;
@@ -556,7 +551,7 @@ export component MessageComposer inherits GlassSurface {
                     max(0px, root.raised-toolbar-height + root.preview-top-inset - self.y - root.preview-gap));
                 attachment-chip-height: root.attachment-chip-height;
                 strip-reveal: root.strip-reveal;
-                disabled: root.disabled;
+                disabled: root.disabled || !root.show-attachment-action;
                 pending-attachments: root.pending-attachments;
                 remove-attachment(id) => {
                     if root.picker-open { root.dismiss-picker(); }
@@ -756,7 +751,7 @@ export component MessageComposer inherits GlassSurface {
             // mesh DM: a bitchat file packet is cleartext, every mesh DM is
             // Noise-sealed, and core refuses a directed file for exactly that
             // reason. Hidden while editing: an edit changes text only.
-            if root.show-attachment-action: HeaderButton {
+            if root.show-attachment-action && !root.has-attachments: HeaderButton {
                 x: parent.width - root.row-padding * (1 - root.lift-layout) - Spacing.touch-target-min
                     - (1 - root.lift-layout) * root.inline-terminal-width;
                 y: parent.action-y;

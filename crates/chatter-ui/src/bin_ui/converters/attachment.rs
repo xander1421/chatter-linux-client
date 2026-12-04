@@ -175,7 +175,7 @@ impl AttachmentDisplayData {
         self.to_slint_with_media(true)
     }
 
-    /// A placeholder with the final image aspect ratio for the first paint.
+    /// Reserve the image layout from metadata before decoded pixels are available.
     pub fn to_slint_with_media(&self, media_ready: bool) -> MessageAttachmentData {
         // Priority 0: Use pre-decoded pixels (fastest - no decoding on UI thread)
         // Priority 1: Try to load thumbnail from sender-provided bytes (instant preview)
@@ -185,9 +185,14 @@ impl AttachmentDisplayData {
         } else if let Some(pixels) = &self.thumbnail_pixels {
             // Pre-decoded and shared: wrapping it is a reference count, no copy.
             let (w, h) = (pixels.width(), pixels.height());
-            (true, Image::from_rgba8(pixels.clone()), w as i32, h as i32)
+            let (width, height) = if self.is_image {
+                (self.width, self.height)
+            } else {
+                (w as i32, h as i32)
+            };
+            (true, Image::from_rgba8(pixels.clone()), width, height)
         } else {
-            // Missing/failed or intentionally deferred decodes keep placeholders.
+            // Missing, failed or deferred decodes keep the layout dimensions.
             // Every bitmap must be prepared before event-loop publication.
             (false, Image::default(), self.width, self.height)
         };

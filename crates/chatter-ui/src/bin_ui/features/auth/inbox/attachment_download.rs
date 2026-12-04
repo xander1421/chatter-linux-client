@@ -300,7 +300,9 @@ pub fn update_attachment_thumbnail(
                         if att.id.as_str() == attachment_id {
                             let mut updated_att = att.clone();
                             let size = image.size();
-                            if updated_att.width <= 0 || updated_att.height <= 0 {
+                            if !updated_att.is_image
+                                && (updated_att.width <= 0 || updated_att.height <= 0)
+                            {
                                 updated_att.width = size.width as i32;
                                 updated_att.height = size.height as i32;
                             }

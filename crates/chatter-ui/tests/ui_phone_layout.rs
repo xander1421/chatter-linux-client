@@ -576,7 +576,6 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
             );
             assert!((reply.1 - strip.1 - strip.3 - 8.0).abs() < 0.5);
             assert!(reply.3 > 20.0 && reply.3 < 48.0);
-            assert!((rect(&one(&w, "Remove attachment")).0 - strip.0).abs() < 0.5);
             pane.set_composer_is_replying(false);
         }
         w.global::<chatter_ui::ChatPane>()
@@ -605,8 +604,7 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
         );
         assert_action_geometry(&w, true);
         assert_attachment_strip_geometry(&w);
-        let strip = attachment_strip(&w);
-        let (cx, _, cw, _) = rect(&strip);
+        let (cx, _, cw, _) = rect(&attachment_scroll(&w));
         let remove = testing::ElementHandle::find_by_accessible_label(&w, "Remove attachment")
             .find(|e| {
                 let (x, _, width, height) = rect(e);
@@ -1085,7 +1083,7 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     w.global::<chatter_ui::ChatPane>()
         .set_composer_is_editing(true);
     pump_size(&w, PHONE_W, 460.0);
-    assert_composer_caps(&w, false, 48.0);
+    assert_composer_caps(&w, false, 52.0);
     assert_action_geometry(&w, true);
     assert_native_caret_visible(&w);
     assert!(composer_native_item(&w) == item);
@@ -1264,10 +1262,6 @@ fn attachment_and_keyboard_handover_boundaries(w: &MainWindow) {
             field.absolute_position().y + 20.0,
         );
         input.set_selection_offsets(&adapter, &item, 6, 2); // reversed UTF-8 selection
-        if action == "Add attachment" {
-            scroll_attachment_strip(w, -10000.0);
-            pump_size(w, PHONE_W, PHONE_H);
-        }
         let before = callbacks.get();
         click_element(w, action);
         assert_eq!(callbacks.get(), before + 1);
@@ -2012,7 +2006,9 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
     };
     let (ex, ey, ew, eh) = rect(&one(w, emoji_label));
     let mesh = w.global::<chatter_ui::MeshGlobal>();
-    let attachment_visible = !w.global::<chatter_ui::ChatPane>().get_composer_is_editing()
+    let chat = w.global::<chatter_ui::ChatPane>();
+    let attachment_visible = !chat.get_composer_is_editing()
+        && chat.get_pending_attachments().row_count() == 0
         && (mesh.get_active_id().is_empty() || mesh.get_active_kind() != "dm");
     let send_visible = raised
         || w.global::<chatter_ui::ChatPane>()
@@ -2061,10 +2057,20 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
         } else {
             0.0
         };
-        if pane.get_composer_is_replying() {
-            let reply = testing::ElementHandle::find_by_element_id(w, "MessageComposer::reply-preview")
-                .find(|e| e.size().height > 0.0)
-                .expect("visible composer reply preview");
+        if pane.get_composer_is_editing() {
+            let edit = testing::ElementHandle::find_by_element_type_name(w, "ComposerEditBar")
+                .find(|e| {
+                    e.type_name().is_some_and(|n| n == "ComposerEditBar") && e.size().height > 0.0
+                })
+                .expect("visible composer edit indicator");
+            let (_, y, _, height) = rect(&edit);
+            assert!((fy - y - height - gap - if mobile { inset } else { 0.0 }).abs() < 0.5);
+            rows += height + gap;
+        } else if pane.get_composer_is_replying() {
+            let reply =
+                testing::ElementHandle::find_by_element_id(w, "MessageComposer::reply-preview")
+                    .find(|e| e.size().height > 0.0)
+                    .expect("visible composer reply preview");
             let (_, y, _, height) = rect(&reply);
             assert!((fy - y - height - gap - if mobile { inset } else { 0.0 }).abs() < 0.5);
             rows += height + gap;
@@ -2080,15 +2086,12 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
         // liquid silhouette (4fd3d8ea): measure the controls themselves. The
         // lifted row sits one inset under the top (message_composer.slint
         // action-y).
-        // Below the edit and formatting bars when shown (idle-composer order).
-        let bars: f32 = ["ComposerEditBar", "ComposerFormatToolbar"]
-            .iter()
-            .flat_map(|t| {
-                testing::ElementHandle::find_by_element_type_name(w, t)
-                    .filter(move |e| e.type_name().is_some_and(|n| n == *t))
-            })
-            .map(|e| e.size().height)
-            .sum();
+        // The formatting toolbar is above the raised actions.
+        let bars: f32 =
+            testing::ElementHandle::find_by_element_type_name(w, "ComposerFormatToolbar")
+                .filter(|e| e.type_name().is_some_and(|n| n == "ComposerFormatToolbar"))
+                .map(|e| e.size().height)
+                .sum();
         assert!(
             (ey - sy - bars - 4.0).abs() < 0.5,
             "lifted row top {} under {bars}px of bars",
@@ -2218,12 +2221,12 @@ fn assert_attachment_strip_geometry(w: &MainWindow) {
         "attachment band height {height}"
     );
     assert!(width > 0.0 && y + height < fy);
-    let scroll = testing::ElementHandle::find_by_element_id(w, "ComposerAttachmentStrip::attachment-scroll")
-        .find(|e| e.size().width > 0.0 && e.size().height > 0.0)
-        .expect("visible attachment scroll");
-    let (cx, cy, cw, ch) = rect(&scroll);
-    assert!((cx - x).abs() < 0.5 && (cy - y).abs() < 0.5);
-    assert!((cw - width).abs() < 0.5 && (ch - height).abs() < 0.5);
+    let (cx, cy, cw, ch) = rect(&attachment_scroll(w));
+    let (ax, ay, aw, ah) = rect(&one(w, "Add attachment"));
+    assert!(cx >= x && ax + aw <= x + width);
+    assert!((ax - cx - cw).abs() < 0.5 && (cy - ay).abs() < 0.5);
+    assert!((ch - ah).abs() < 0.5 && aw >= 48.0 && ah >= 48.0);
+    assert!((cy - y - (height - ch) / 2.0).abs() < 0.5);
     for remove in testing::ElementHandle::find_by_accessible_label(w, "Remove attachment") {
         let (_, ry, rw, rh) = rect(&remove);
         assert!(rw >= 48.0 && rh >= 48.0);
@@ -2231,9 +2234,14 @@ fn assert_attachment_strip_geometry(w: &MainWindow) {
     }
 }
 
+fn attachment_scroll(w: &MainWindow) -> testing::ElementHandle {
+    testing::ElementHandle::find_by_element_id(w, "ComposerAttachmentStrip::attachment-scroll")
+        .find(|e| e.size().width > 0.0 && e.size().height > 0.0)
+        .expect("visible attachment scroll")
+}
+
 fn scroll_attachment_strip(w: &MainWindow, delta_x: f32) {
-    let strip = attachment_strip(w);
-    let (x, y, width, height) = rect(&strip);
+    let (x, y, width, height) = rect(&attachment_scroll(w));
     w.window()
         .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
             position: slint::LogicalPosition::new(x + width / 2.0, y + height / 2.0),

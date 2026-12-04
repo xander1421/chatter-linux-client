@@ -468,11 +468,6 @@ fn set_attachment_thumbnail(window: &MainWindow, attachment_id: &str, image: Ima
             if att.id.as_str() != attachment_id {
                 continue;
             }
-            if att.width <= 0 || att.height <= 0 {
-                let size = image.size();
-                att.width = size.width as i32;
-                att.height = size.height as i32;
-            }
             att.thumbnail = image.clone();
             att.is_downloading = false;
             att.progress = 1.0;

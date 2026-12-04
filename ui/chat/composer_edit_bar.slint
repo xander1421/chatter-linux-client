@@ -1,77 +1,48 @@
-import { KeyFocus } from "../components/key_focus.slint";
+import { HeaderButton } from "../components/header_button.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 
-// Edit mode indicator bar
 export component ComposerEditBar inherits Rectangle {
+    in property <bool> compact;
+    in property <length> row-padding;
     callback cancel-edit();
-    background: Colors.primary.transparentize(0.9);
-    // The tint is a separate layer above the rounded accessory shell.
-    // Match its corners so it cannot paint a square backing outside it.
-    border-radius: Spacing.radius-chrome;
+    clip: true;
 
     HorizontalLayout {
-        padding-left: Spacing.md;
-        padding-right: Spacing.md;
+        padding-left: root.row-padding;
+        padding-right: root.compact ? Spacing.none : root.row-padding;
         spacing: Spacing.sm;
-        alignment: space-between;
 
-        HorizontalLayout {
-            spacing: Spacing.sm;
-            alignment: start;
+        VerticalLayout {
+            alignment: center;
 
             Image {
                 source: Icons.edit;
-                width: 16px;
-                height: 16px;
-                y: (parent.height - self.height) / 2;
-                colorize: Colors.primary;
-            }
-
-            Text {
-                text: @tr("Editing message");
-                color: Colors.primary;
-                font-size: Typography.sm;
-                font-weight: 500;
-                vertical-alignment: center;
+                width: Spacing.button-icon;
+                height: Spacing.button-icon;
+                colorize: Colors.text-secondary;
             }
         }
 
-        // Cancel button — a 48dp box, glyph centred in it
-        Rectangle {
-            width: Spacing.touch-target-min;
-            height: Spacing.touch-target-min;
-            background: cancel-touch.has-hover ? Colors.error.transparentize(0.8) : transparent;
-            border-radius: Spacing.radius-sm;
-            accessible-role: button;
-            accessible-label: @tr("Cancel edit");
-            accessible-action-default => { root.cancel-edit(); }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.cancel-edit(); } }
+        Text {
+            text: @tr("Editing message");
+            color: Colors.text-secondary;
+            font-size: Typography.sm;
+            font-weight: Typography.semibold;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
 
-            Image {
-                source: Icons.x;
-                width: 18px;
-                height: 18px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                colorize: Colors.text-secondary;
-            }
-
-            cancel-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    // Drop the IME composition too. The Rust handler
-                    // clears `composer_text`, but that only clears the
-                    // COMMITTED text -- anything the keyboard was still
-                    // composing survives and is re-rendered, so
-                    // cancelling an edit left that text in the box with
-                    // Send active, ready to post as a NEW message
-                    // (OPEN-ITEMS §112g).
-                    root.cancel-edit();
-                }
-            }
+        HeaderButton {
+            width: root.compact ? 28px : Spacing.touch-target-min;
+            glyph: root.compact ? 16px : Spacing.header-glyph;
+            icon: Icons.x;
+            label: @tr("Cancel edit");
+            plain: true;
+            clicked => { root.cancel-edit(); }
         }
     }
 }

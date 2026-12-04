@@ -33,6 +33,12 @@ component ParticipantTile inherits Rectangle {
     // bar: with full 44px device carets the bar holds seven targets, all a
     // 320px phone fits (owner 2026-11-13).
     in property <bool> show-camera-swap: false;
+    in property <bool> camera-controls-below-preview: false;
+    out property <length> preview-controls-height: root.camera-controls-below-preview
+        ? Spacing.touch-target-min : 0px;
+    private property <length> preview-height: max(0px, root.height - root.preview-controls-height);
+    private property <bool> has-video-frame: root.show-video && root.participant.is-video-enabled
+        && root.video-frame.width > 0 && root.video-frame.height > 0;
     in property <length> top-clearance: 0px;
     in property <bool> camera-swap-enabled: true;
     callback clicked();
@@ -42,12 +48,12 @@ component ParticipantTile inherits Rectangle {
     private property <string> video-id: participant.user-id;
     private property <bool> screen-frame: participant.is-screen-sharing;
     function report-size() {
-        if root.video-id != "" && root.width > 0px && root.height > 0px {
-            root.video-size(root.video-id, root.width, root.height, root.screen-frame);
+        if root.video-id != "" && root.width > 0px && root.preview-height > 0px {
+            root.video-size(root.video-id, root.width, root.preview-height, root.screen-frame);
         }
     }
     changed width => { root.report-size(); }
-    changed height => { root.report-size(); }
+    changed preview-height => { root.report-size(); }
     changed video-layout-revision => { root.report-size(); }
     changed video-id => { root.report-size(); }
     changed screen-frame => { root.report-size(); }
@@ -64,7 +70,7 @@ component ParticipantTile inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    background: show-video && participant.is-video-enabled ? Colors.background : Colors.surface-card;
+    background: root.has-video-frame ? Colors.background : Colors.surface-card;
     border-radius: Spacing.radius-panel;
     // Retain spatial continuity when the stage or picture-in-picture resizes.
     animate x { duration: Materials.motion-standard; easing: Materials.spring; }
@@ -79,20 +85,22 @@ component ParticipantTile inherits Rectangle {
     animate border-width { duration: Materials.motion-quick; easing: Materials.settle; }
 
     // Preserve the entire camera or shared-screen frame at every tile size.
-    if show-video && participant.is-video-enabled: Image {
+    if root.has-video-frame: Image {
         source: video-frame;
+        y: 0px;
         width: 100%;
-        height: 100%;
-        image-fit: contain;
+        height: root.preview-height;
+        image-fit: root.camera-controls-below-preview ? cover : contain;
     }
 
-    if !show-video || !participant.is-video-enabled: Rectangle {
+    if !root.has-video-frame: Rectangle {
+        y: 0px;
         width: 100%;
-        height: 100%;
+        height: root.preview-height;
         background: Colors.surface-hover;
 
         // Avatar scales with the tile instead of a fixed thumbnail.
-        property <length> avatar-size: clamp(min(root.width, root.height) * 36%, 24px, 144px);
+        property <length> avatar-size: clamp(min(root.width, root.preview-height) * 36%, 24px, 144px);
 
         VerticalLayout {
             alignment: center;
@@ -108,7 +116,7 @@ component ParticipantTile inherits Rectangle {
                 }
             }
 
-            Text {
+            if !root.camera-controls-below-preview: Text {
                 text: is-local ? @tr("You") : participant.display-name;
                 font-size: Typography.sm;
                 color: Colors.text-primary;
@@ -121,7 +129,7 @@ component ParticipantTile inherits Rectangle {
     // Mute indicator
     if participant.is-muted: Rectangle {
         x: Spacing.xs;
-        y: parent.height - 24px - root.bottom-clearance;
+        y: root.preview-height - 24px - root.bottom-clearance;
         width: 20px;
         height: 20px;
         border-radius: Spacing.radius-full;
@@ -163,7 +171,7 @@ component ParticipantTile inherits Rectangle {
 
     // Name label (bottom-center, clear of the control buttons) — only over
     // live video; the avatar branch already shows the name under the avatar.
-    if show-video && participant.is-video-enabled: Rectangle {
+    if root.has-video-frame && !root.camera-controls-below-preview: Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - Spacing.xs - root.bottom-clearance;
         width: name-text.preferred-width + Spacing.md;
@@ -180,12 +188,31 @@ component ParticipantTile inherits Rectangle {
         }
     }
 
-    // Top-left: the screen-share mark owns the top-right corner.
+    // A short self-view has no room for two overlays. Give its name and
+    // camera action a shared rail outside the video frame.
+    if root.camera-controls-below-preview: Rectangle {
+        y: root.preview-height;
+        width: parent.width;
+        height: root.preview-controls-height;
+        background: Colors.surface-card;
+
+        Text {
+            x: Spacing.sm;
+            width: max(0px, parent.width - Spacing.touch-target-min - Spacing.sm);
+            height: parent.height;
+            text: @tr("You");
+            font-size: Typography.xs;
+            color: Colors.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
     if root.show-camera-swap: IconAction {
-        x: Spacing.xs;
-        y: root.top-clearance + Spacing.xs;
-        width: 44px;
-        height: 44px;
+        x: root.camera-controls-below-preview ? parent.width - self.width : Spacing.xs;
+        y: root.camera-controls-below-preview ? root.preview-height : root.top-clearance + Spacing.xs;
+        size: Spacing.touch-target-min;
+        visual-size: Spacing.button-height;
         enabled: root.camera-swap-enabled;
         icon: Icons.rotate-ccw;
         label: @tr("Switch camera");
@@ -209,6 +236,7 @@ export component ActiveCallView inherits Rectangle {
     in property <image> local-video-frame;
     in property <[image]> remote-video-frames;
     private property <CallParticipantData> empty-participant;
+    private property <image> empty-frame;
     pure callback select-tile-indices([CallParticipantData], string) -> [int];
     property <string> pinned-id: "";
     property <bool> roster-open: false;
@@ -317,8 +345,13 @@ export component ActiveCallView inherits Rectangle {
                 property <int> columns: root.tile-indices.length >= 5 ? 3 : 2;
                 property <length> grid-width: (parent.width - 2 * root.chrome-gutter - (columns - 1) * Spacing.sm) / columns;
                 property <length> grid-height: (parent.height - 2 * root.chrome-gutter - Spacing.sm) / 2;
-                property <length> pip-height: pip-width * 0.62;
+                property <float> pip-aspect: self.is-local && self.video-frame.width > 0 && self.video-frame.height > 0
+                    ? self.video-frame.width / self.video-frame.height : 16 / 9;
                 property <length> pip-width: clamp(parent.width * 0.24, 88px, 180px);
+                property <length> pip-preview-height: min(pip-width / pip-aspect,
+                    max(1px, parent.height - root.overlay-bottom - root.call-header-height
+                        - self.preview-controls-height - 2 * Spacing.sm));
+                property <length> pip-height: pip-preview-height + self.preview-controls-height;
                 property <bool> full-stage: root.maximized-index >= 0 || root.tile-indices.length <= 1
                     || (root.tile-indices.length == 2 && idx == 0);
                 property <bool> pip: root.maximized-index < 0 && root.tile-indices.length == 2 && idx == 1;
@@ -335,20 +368,23 @@ export component ActiveCallView inherits Rectangle {
                     || (root.maximized-index >= 0 && root.maximized-index != idx) ? 0 : 1;
                 animate opacity { duration: Materials.motion-standard; easing: Materials.settle; }
                 visible: idx < root.tile-indices.length || self.opacity > 0;
-                interactive: source-index >= 0 && source-index < call-data.participants.length
+                interactive: root.call-data.call-id != "" && source-index >= 0 && source-index < call-data.participants.length
                     && self.opacity > 0.95
                     && (root.maximized-index < 0 || root.maximized-index == idx);
                 participant: root.tile-indices.length > idx
                     ? call-data.participants[source-index] : root.empty-participant;
-                video-frame: source-index >= 0 && source-index == call-data.participants.length - 1 ? local-video-frame
-                    : source-index >= 0 && remote-video-frames.length > source-index ? remote-video-frames[source-index] : local-video-frame;
+                video-frame: self.is-local ? root.local-video-frame
+                    : source-index >= 0 && root.remote-video-frames.length > source-index
+                        ? root.remote-video-frames[source-index] : root.empty-frame;
                 bottom-clearance: full-stage ? root.overlay-bottom : 0px;
                 top-clearance: full-stage ? root.call-header-height + root.chrome-gutter : 0px;
                 border-radius: full-stage && root.stage-inset == 0px ? 0px : Spacing.radius-panel;
-                is-local: source-index == call-data.participants.length - 1;
+                // The pre-join destination tile has no call ID or local feed.
+                is-local: root.call-data.call-id != "" && source-index == call-data.participants.length - 1;
                 // Mobile + camera on: offer the front/back lens swap.
                 show-camera-swap: self.is-local && root.is-mobile-platform && root.is-video-enabled
                     && self.opacity > 0.95;
+                camera-controls-below-preview: pip && self.is-local && root.is-mobile-platform && root.is-video-enabled;
                 camera-swap-enabled: root.call-data.is-connected;
                 swap-camera => { root.swap-camera(); }
                 video-layout-revision: root.video-layout-revision;
