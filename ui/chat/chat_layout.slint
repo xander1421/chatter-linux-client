@@ -460,6 +460,17 @@ export component ChatLayout inherits Rectangle {
         }
     }
 
+    // The glass can sample the list under its card, but the gap above the
+    // card belongs to the page. Cover just that gap without shifting the list.
+    if root.mobile && !root.hide-header: Rectangle {
+        z: 1;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: top-chrome.padding-top;
+        background: Colors.background;
+    }
+
     // Floating chrome is positioned explicitly: a sized element without x/y
     // is centred in its parent, which put the header mid-screen.
     top-chrome := VerticalLayout {
