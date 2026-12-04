@@ -155,6 +155,9 @@ export global ModalHostState {
     callback new-chat-query-changed(string);
     in-out property <string> friends-requests-sub-tab: "received";
     in property <[FriendRequestData]> friends-received-requests: [];
+    pure callback count-pending-contact-requests(int, int, int) -> int;
+    out property <int> pending-contact-requests: root.count-pending-contact-requests(
+        root.friends-received-requests.length, root.friends-group-invites.length, root.friends-channel-invites.length);
     in property <[FriendRequestData]> friends-sent-requests: [];
     in property <[FriendRequestData]> friends-private-requests: [];
     in property <[FriendRequestData]> friends-group-invites: [];

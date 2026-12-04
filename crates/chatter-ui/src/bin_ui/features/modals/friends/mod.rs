@@ -25,6 +25,10 @@ use crate::MainWindow;
 
 /// Wire friends modal callbacks.
 pub fn wire_friends_modal(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
+    window
+        .global::<crate::ModalHostState>()
+        .on_count_pending_contact_requests(ChatterClient::pending_contact_request_count);
+
     let weak = window.as_weak();
     window.global::<crate::ModalHostState>().on_new_chat_query_changed(move |query| {
         if let Some(w) = weak.upgrade() {

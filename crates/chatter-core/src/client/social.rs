@@ -114,6 +114,18 @@ impl ChatterClient {
         Ok(())
     }
 
+    /// Count actionable received requests for the Contacts badges.
+    /// Inputs are the visible friend requests and the pending invite snapshots.
+    pub fn pending_contact_request_count(
+        received_friends: i32,
+        group_invites: i32,
+        channel_invites: i32,
+    ) -> i32 {
+        received_friends
+            .saturating_add(group_invites)
+            .saturating_add(channel_invites)
+    }
+
     /// Re-poll friend requests from the server and emit `FriendRequestsUpdated`
     /// so sidebar / profile modals refresh uniformly. Shared path for
     /// send/respond/remove callers so there's one "source of truth" shape.
