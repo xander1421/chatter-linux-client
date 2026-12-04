@@ -89,21 +89,19 @@ pub fn wire_start_call(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 /// The explicit connection flag keeps this placeholder in "Calling…".
 /// `render_calling_placeholder` overwrites all of it a moment later with the real
 /// call.
-fn show_dialling(weak: &slint::Weak<MainWindow>, call_type: CallType, ui_ctx: &Arc<ChatterClient>) {
+fn show_dialling(weak: &slint::Weak<MainWindow>, call_type: CallType) {
     let Some(w) = weak.upgrade() else { return };
     let is_video = matches!(call_type, CallType::Video);
-    let display_name = ui_ctx
-        .my_display_name()
-        .unwrap_or_else(|| chatter_i18n::tr("Anonymous"));
-    let initials = initials_from_name(&display_name);
+    let pane = w.global::<crate::ChatPane>();
+    let title = pane.get_channel_name();
 
-    let local_participant = CallParticipantData {
+    let destination = CallParticipantData {
         user_id: "".into(),
-        display_name: display_name.into(),
-        initials: initials.into(),
-        avatar_source: w.global::<crate::SidebarPane>().get_user_avatar_source(),
+        display_name: title.clone(),
+        initials: initials_from_name(title.as_str()).into(),
+        avatar_source: pane.get_channel_avatar_source(),
         is_muted: false,
-        is_video_enabled: is_video,
+        is_video_enabled: false,
         is_screen_sharing: false,
         is_speaking: false,
         is_audio_muted_locally: false,
@@ -114,9 +112,7 @@ fn show_dialling(weak: &slint::Weak<MainWindow>, call_type: CallType, ui_ctx: &A
         .set_active_call_data(ActiveCallData {
             call_id: "".into(),
             channel_id: "".into(),
-            // Where the call is going. The conversation header already says this, and
-            // it is the only fact about the call we actually know yet.
-            title: w.global::<crate::ChatPane>().get_channel_name(),
+            title,
             is_video_call: is_video,
             is_encrypted: true,
             // Nothing has been verified yet and nothing may claim otherwise. No
@@ -126,7 +122,7 @@ fn show_dialling(weak: &slint::Weak<MainWindow>, call_type: CallType, ui_ctx: &A
             participant_count: 1,
             duration_seconds: 0,
             is_connected: false,
-            participants: ModelRc::new(VecModel::from(vec![local_participant])),
+            participants: ModelRc::new(VecModel::from(vec![destination])),
             verification_key_version: "".into(),
             verification_emoji_1: "".into(),
             verification_emoji_2: "".into(),
@@ -197,7 +193,7 @@ fn spawn_confirmed_start(
         slot.1 = Some(attempt.clone());
         slot.0
     });
-    show_dialling(&weak, call_type, &ui_ctx);
+    show_dialling(&weak, call_type);
     slint::spawn_local(async move {
         // Mic (+ camera for video) is asked for here, on demand, and the call
         // waits for the answer: firing the prompt and carrying on placed the

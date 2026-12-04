@@ -335,7 +335,7 @@ export component ActiveCallView inherits Rectangle {
                     || (root.maximized-index >= 0 && root.maximized-index != idx) ? 0 : 1;
                 animate opacity { duration: Materials.motion-standard; easing: Materials.settle; }
                 visible: idx < root.tile-indices.length || self.opacity > 0;
-                interactive: source-index >= 0 && source-index < call-data.participants.length
+                interactive: root.call-data.call-id != "" && source-index >= 0 && source-index < call-data.participants.length
                     && self.opacity > 0.95
                     && (root.maximized-index < 0 || root.maximized-index == idx);
                 participant: root.tile-indices.length > idx
@@ -345,7 +345,8 @@ export component ActiveCallView inherits Rectangle {
                 bottom-clearance: full-stage ? root.overlay-bottom : 0px;
                 top-clearance: full-stage ? root.call-header-height + root.chrome-gutter : 0px;
                 border-radius: full-stage && root.stage-inset == 0px ? 0px : Spacing.radius-panel;
-                is-local: source-index == call-data.participants.length - 1;
+                // The pre-join destination tile has no call ID or local feed.
+                is-local: root.call-data.call-id != "" && source-index == call-data.participants.length - 1;
                 // Mobile + camera on: offer the front/back lens swap.
                 show-camera-swap: self.is-local && root.is-mobile-platform && root.is-video-enabled
                     && self.opacity > 0.95;
