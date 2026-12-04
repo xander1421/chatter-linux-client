@@ -1,253 +1,137 @@
 import { KeyFocus } from "../components/key_focus.slint";
 import { Materials } from "../theme/materials.slint";
 import { Colors } from "../theme/colors.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 
-export component RequestTabs inherits Flickable {
+component RequestTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback activate();
+
+    width: max(Spacing.touch-target-min, caption.preferred-width + 2 * Spacing.sm);
+    border-radius: Spacing.radius-control;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.activate(); }
+
+    Rectangle {
+        width: parent.width;
+        height: min(parent.height, caption.preferred-height + 2 * Spacing.xs);
+        border-radius: parent.border-radius;
+        background: root.selected ? Colors.tint-strong : touch.has-hover ? Materials.hover : transparent;
+    }
+
+    caption := Text {
+        text: root.label;
+        font-size: Typography.xs;
+        font-weight: Typography.semibold;
+        color: root.selected ? Colors.text-primary : Colors.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    KeyFocus { border-radius: root.border-radius; activate => { root.activate(); } }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
+}
+
+export component RequestTabs inherits Rectangle {
     in-out property <string> requests-sub-tab;
     in property <int> received-requests-count;
     in property <int> sent-requests-count;
     in property <int> private-requests-count;
     in property <int> group-invites-count;
     in property <int> channel-invites-count;
+    private property <length> tab-height: max(Spacing.touch-target-min,
+        Typography.xs + 2 * Spacing.sm);
+    private property <bool> scrollable: request-tabs.width > scroll.width;
     z: 1;
-    height: max(Spacing.touch-target-min, 36px * Appearance.text-grow);
-    // Tab widths and starts, shared by the tabs and the scroll snap below.
-    property <length> recv-w: 104px * Appearance.text-grow;
-    property <length> sent-w: 88px * Appearance.text-grow;
-    property <length> priv-w: 96px * Appearance.text-grow;
-    property <length> grp-w: 96px * Appearance.text-grow;
-    property <length> chan-w: 112px * Appearance.text-grow;
-    property <length> sent-x: root.recv-w + Spacing.xs;
-    property <length> priv-x: root.sent-x + root.sent-w + Spacing.xs;
-    property <length> grp-x: root.priv-x + root.priv-w + Spacing.xs;
-    property <length> chan-x: root.grp-x + root.grp-w + Spacing.xs;
-    // Room to scroll the last tab's snap position to the left edge.
-    viewport-width: max(request-tabs.preferred-width, root.snap(root.chan-x + root.chan-w) + root.width);
-    viewport-height: self.height;
-    // A partial trailing tab hints that this row scrolls horizontally.
+    height: root.tab-height + (root.scrollable ? Spacing.sm : 0px);
+    min-width: 0px;
+    horizontal-stretch: 1;
 
-    // Least scroll that shows a tab ending at `end` whole while the row
-    // starts on a tab boundary: a scroll between two starts cut the first
-    // visible label ("ent (0)").
-    pure function snap(end: length) -> length {
-        let need = end - root.width;
-        return need <= 0px ? 0px
-            : need <= root.sent-x ? root.sent-x
-            : need <= root.priv-x ? root.priv-x
-            : need <= root.grp-x ? root.grp-x : root.chan-x;
+    function reveal(start: length, end: length) {
+        let offset = -scroll.viewport-x;
+        let next = start < offset ? start : max(offset, end - scroll.width);
+        scroll.viewport-x = -clamp(next, 0px, max(0px, scroll.viewport-width - scroll.width));
     }
 
-    // Keep the selected tab on screen: on a phone "Channels" sits past the
-    // right edge, so opening an invite left the visible tabs all unselected.
-    // Re-run on a width change: at init the row may not be laid out yet.
     function reveal-active() {
-        self.viewport-x = -(root.requests-sub-tab == "sent" ? root.snap(root.sent-x + root.sent-w)
-            : root.requests-sub-tab == "private" ? root.snap(root.priv-x + root.priv-w)
-            : root.requests-sub-tab == "groups" ? root.snap(root.grp-x + root.grp-w)
-            : root.requests-sub-tab == "channels" ? root.snap(root.chan-x + root.chan-w) : 0px);
+        if root.requests-sub-tab == "sent" { root.reveal(sent.x, sent.x + sent.width); }
+        else if root.requests-sub-tab == "private" { root.reveal(private-tab.x, private-tab.x + private-tab.width); }
+        else if root.requests-sub-tab == "groups" { root.reveal(groups.x, groups.x + groups.width); }
+        else if root.requests-sub-tab == "channels" { root.reveal(channels.x, channels.x + channels.width); }
+        else { root.reveal(received.x, received.x + received.width); }
     }
-    init => { self.reveal-active(); }
-    changed requests-sub-tab => { self.reveal-active(); }
-    changed width => { self.reveal-active(); }
+    init => { root.reveal-active(); }
+    changed requests-sub-tab => { root.reveal-active(); }
+    changed width => { root.reveal-active(); }
 
-    request-tabs := HorizontalLayout {
-        alignment: start;
-        spacing: Spacing.xs;
+    scroll := Flickable {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: root.tab-height;
+        viewport-width: max(self.width, request-tabs.width);
+        viewport-height: self.height;
+        interactive: root.scrollable;
+        changed viewport-width => { root.reveal-active(); }
 
-        recv-tab := Rectangle {
+        request-tabs := HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: self.preferred-width;
+            height: scroll.height;
+            alignment: start;
+            spacing: Spacing.xs;
 
-            accessible-role: tab;
-
-            accessible-label: @tr("Received ({})", root.received-requests-count);
-
-            accessible-item-selected: root.requests-sub-tab == "received";
-
-            accessible-action-default => { root.requests-sub-tab = "received"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.requests-sub-tab = "received"; } }
-            width: root.recv-w;
-            border-radius: Spacing.radius-control;
-            background: root.requests-sub-tab == "received" ? Colors.tint-strong : recv-tab-touch.has-hover ? Materials.hover : transparent;
-
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
-                    vertical-stretch: 1;
-
-                    Text {
-                        text: @tr("Received ({})", root.received-requests-count);
-                        color: root.requests-sub-tab == "received" ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.xs;
-                        font-weight: root.requests-sub-tab == "received" ? Typography.semibold : Typography.normal;
-                    }
-                }
-
+            received := RequestTab {
+                label: @tr("Received ({})", root.received-requests-count);
+                selected: root.requests-sub-tab == "received";
+                activate => { root.requests-sub-tab = "received"; }
             }
-
-            recv-tab-touch := TouchArea {
-                width: 100%;
-                height: 100%;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.requests-sub-tab = "received";
-                }
+            sent := RequestTab {
+                label: @tr("Sent ({})", root.sent-requests-count);
+                selected: root.requests-sub-tab == "sent";
+                activate => { root.requests-sub-tab = "sent"; }
             }
-        }
-
-        sent-tab := Rectangle {
-
-            accessible-role: tab;
-
-            accessible-label: @tr("Sent ({})", root.sent-requests-count);
-
-            accessible-item-selected: root.requests-sub-tab == "sent";
-
-            accessible-action-default => { root.requests-sub-tab = "sent"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.requests-sub-tab = "sent"; } }
-            width: root.sent-w;
-            border-radius: Spacing.radius-control;
-            background: root.requests-sub-tab == "sent" ? Colors.tint-strong : sent-tab-touch.has-hover ? Materials.hover : transparent;
-
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
-                    vertical-stretch: 1;
-
-                    Text {
-                        text: @tr("Sent ({})", root.sent-requests-count);
-                        color: root.requests-sub-tab == "sent" ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.xs;
-                        font-weight: root.requests-sub-tab == "sent" ? Typography.semibold : Typography.normal;
-                    }
-                }
-
+            private-tab := RequestTab {
+                label: @tr("Private ({})", root.private-requests-count);
+                selected: root.requests-sub-tab == "private";
+                activate => { root.requests-sub-tab = "private"; }
             }
-
-            sent-tab-touch := TouchArea {
-                width: 100%;
-                height: 100%;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.requests-sub-tab = "sent";
-                }
+            groups := RequestTab {
+                label: @tr("Groups ({})", root.group-invites-count);
+                selected: root.requests-sub-tab == "groups";
+                activate => { root.requests-sub-tab = "groups"; }
+            }
+            channels := RequestTab {
+                label: @tr("Channels ({})", root.channel-invites-count);
+                selected: root.requests-sub-tab == "channels";
+                activate => { root.requests-sub-tab = "channels"; }
             }
         }
+    }
 
-        priv-tab := Rectangle {
+    // Keep the scroll affordance visible whenever some tabs are off screen.
+    if root.scrollable: Rectangle {
+        x: 0px;
+        y: root.tab-height + Spacing.xs;
+        width: parent.width;
+        height: 2 * Spacing.stroke;
+        border-radius: Spacing.radius-full;
+        background: Colors.border;
 
-            accessible-role: tab;
-
-            accessible-label: @tr("Private ({})", root.private-requests-count);
-
-            accessible-item-selected: root.requests-sub-tab == "private";
-
-            accessible-action-default => { root.requests-sub-tab = "private"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.requests-sub-tab = "private"; } }
-            width: root.priv-w;
-            border-radius: Spacing.radius-control;
-            background: root.requests-sub-tab == "private" ? Colors.tint-strong : priv-tab-touch.has-hover ? Materials.hover : transparent;
-
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
-                    vertical-stretch: 1;
-
-                    Text {
-                        text: @tr("Private ({})", root.private-requests-count);
-                        color: root.requests-sub-tab == "private" ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.xs;
-                        font-weight: root.requests-sub-tab == "private" ? Typography.semibold : Typography.normal;
-                    }
-                }
-
-            }
-
-            priv-tab-touch := TouchArea {
-                width: 100%;
-                height: 100%;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.requests-sub-tab = "private";
-                }
-            }
-        }
-
-        grp-tab := Rectangle {
-
-            accessible-role: tab;
-
-            accessible-label: @tr("Groups ({})", root.group-invites-count);
-
-            accessible-item-selected: root.requests-sub-tab == "groups";
-
-            accessible-action-default => { root.requests-sub-tab = "groups"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.requests-sub-tab = "groups"; } }
-            width: root.grp-w;
-            background: groups-tab-touch.has-hover ? Materials.hover : transparent;
-
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
-                    vertical-stretch: 1;
-
-                    Text {
-                        text: @tr("Groups ({})", root.group-invites-count);
-                        color: root.requests-sub-tab == "groups" ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.xs;
-                        font-weight: root.requests-sub-tab == "groups" ? Typography.semibold : Typography.normal;
-                    }
-                }
-
-            }
-
-            groups-tab-touch := TouchArea {
-                width: 100%;
-                height: 100%;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.requests-sub-tab = "groups";
-                }
-            }
-        }
-
-        chan-tab := Rectangle {
-
-            accessible-role: tab;
-
-            accessible-label: @tr("Channels ({})", root.channel-invites-count);
-
-            accessible-item-selected: root.requests-sub-tab == "channels";
-
-            accessible-action-default => { root.requests-sub-tab = "channels"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.requests-sub-tab = "channels"; } }
-            width: root.chan-w;
-            background: channels-tab-touch.has-hover ? Materials.hover : transparent;
-
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
-                    vertical-stretch: 1;
-
-                    Text {
-                        text: @tr("Channels ({})", root.channel-invites-count);
-                        color: root.requests-sub-tab == "channels" ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.xs;
-                        font-weight: root.requests-sub-tab == "channels" ? Typography.semibold : Typography.normal;
-                    }
-                }
-
-            }
-
-            channels-tab-touch := TouchArea {
-                width: 100%;
-                height: 100%;
-                mouse-cursor: pointer;
-                clicked => {
-                    root.requests-sub-tab = "channels";
-                }
-            }
+        Rectangle {
+            x: -scroll.viewport-x * parent.width / max(1px, scroll.viewport-width);
+            width: scroll.width * parent.width / max(1px, scroll.viewport-width);
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Colors.text-muted;
         }
     }
 }
