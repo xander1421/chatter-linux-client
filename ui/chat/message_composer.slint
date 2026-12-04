@@ -271,7 +271,7 @@ export component MessageComposer inherits GlassSurface {
     // rooms without voice recording, Send claims its width as lift advances.
     property <length> inline-terminal-width: !root.is-editing && MeshGlobal.active-id == ""
         ? Spacing.touch-target-min + Spacing.xs : 0px;
-    property <length> trailing-actions-width: (show-attachment-action ? Spacing.touch-target-min + Spacing.xs : 0px)
+    property <length> trailing-actions-width: (show-attachment-action && !has-attachments ? Spacing.touch-target-min + Spacing.xs : 0px)
         + inline-terminal-width;
 
     // What actually gets sent. `TextInput.text` EXCLUDES the preedit -- the text
@@ -551,7 +551,7 @@ export component MessageComposer inherits GlassSurface {
                     max(0px, root.raised-toolbar-height + root.preview-top-inset - self.y - root.preview-gap));
                 attachment-chip-height: root.attachment-chip-height;
                 strip-reveal: root.strip-reveal;
-                disabled: root.disabled;
+                disabled: root.disabled || !root.show-attachment-action;
                 pending-attachments: root.pending-attachments;
                 remove-attachment(id) => {
                     if root.picker-open { root.dismiss-picker(); }
@@ -751,7 +751,7 @@ export component MessageComposer inherits GlassSurface {
             // mesh DM: a bitchat file packet is cleartext, every mesh DM is
             // Noise-sealed, and core refuses a directed file for exactly that
             // reason. Hidden while editing: an edit changes text only.
-            if root.show-attachment-action: HeaderButton {
+            if root.show-attachment-action && !root.has-attachments: HeaderButton {
                 x: parent.width - root.row-padding * (1 - root.lift-layout) - Spacing.touch-target-min
                     - (1 - root.lift-layout) * root.inline-terminal-width;
                 y: parent.action-y;
