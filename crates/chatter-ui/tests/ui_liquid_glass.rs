@@ -18,7 +18,7 @@ slint::slint! {
         callback theme(string);
         callback glass(bool);
         theme(value) => { Appearance.theme = value; }
-        glass(value) => { Appearance.glass-effects = value; }
+        glass(value) => { Appearance.prefer-glass-effects = value; }
 
         for row[i] in ["Ada Lovelace", "Group: Design", "Luca", "Weekend plans",
                        "Channels", "Morgan", "Photos", "River", "Release notes",

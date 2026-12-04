@@ -515,6 +515,7 @@ mod visible_preview_tests {
             encryption_iv: Some(encrypted.digest.to_vec()),
             created_at: chrono::Utc::now(),
             secret_chat: false,
+            private_channel: None,
         };
         client
             .attachments()
