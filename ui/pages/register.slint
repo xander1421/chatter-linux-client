@@ -1,15 +1,12 @@
 import { KeyFocus } from "../components/key_focus.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
+import { AuthActions, AuthColumn, AuthCopy, AuthField, AuthScroll, AuthTitle } from "../components/auth_layout.slint";
 import { HeaderButton } from "../components/header_button.slint";
 import { Materials } from "../theme/materials.slint";
-// Register page component with multi-step onboarding flow
-
 import { Colors } from "../theme/colors.slint";
 import { Icons } from "../theme/icons.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Button } from "../components/button.slint";
-import { Input } from "../components/input.slint";
 import { Avatar } from "../components/avatar.slint";
 import { OfflineMeshNotice } from "../components/offline_mesh_notice.slint";
 import { DismissButton } from "../components/dismiss_button.slint";
@@ -24,7 +21,7 @@ export component RegisterPage inherits Rectangle {
     in-out property <string> pin: "";
     in-out property <string> confirm-pin: "";
     in-out property <string> server-url;
-    
+
     in property <bool> loading: false;
     in property <string> error: "";
     in property <image> avatar-source;
@@ -35,34 +32,14 @@ export component RegisterPage inherits Rectangle {
     in-out property <color> avatar-color: Colors.avatar-teal;
     // Touch density for the Shield header control.
     in property <bool> touch: false;
-    
-    // Task 1: Username availability
-    
-    // Internal navigation state (Task 2)
-    // Steps: 1: Profile, 2: Password, 3: PIN, 4: Server/Review
-    property <int> current-step: 1;
-    property <int> total-steps: 4;
-    changed current-step => { root.clear-error(); flick.viewport-y = 0px; }
 
-    property <bool> submitted: false;
-    property <float> arrival: 0;
-    animate arrival { duration: Materials.motion-standard; easing: Materials.glide; }
-    init => { root.arrival = 1; }
-    property <length> error-nudge: 0px;
-    changed error => {
-        if root.error != "" {
-            root.error-nudge = -8px;
-            error-settle.start(); error-settle.restart();
-        }
-    }
-    error-settle := Timer {
-        interval: 16ms;
-        running: false;
-        triggered => { self.running = false; root.error-nudge = 0px; }
-    }
+    private property <int> current-step: 1;
+    private property <int> total-steps: 4;
+    changed current-step => { root.clear-error(); form.scroll-to-start(); }
+
     property <bool> passwords-match: password == confirm-password;
     property <bool> pins-match: pin == confirm-pin;
-    
+
     // Password strength — computed in chatter-core, set from Rust
     in property <int> password-strength: 0;
 
@@ -70,7 +47,7 @@ export component RegisterPage inherits Rectangle {
     in property <int> pin-strength: 0;
     property <string> pin-error: root.pin == "" ? "" : root.pin-validation(root.pin);
     property <int> visible-pin-strength: root.pin-error != "" ? 1 : root.pin-strength;
-    
+
 
     callback register(string, string, string, string, string);
     pure callback username-validation(string) -> string;
@@ -85,544 +62,405 @@ export component RegisterPage inherits Rectangle {
     callback go-to-login();
     callback continue-without-account();
 
-    // Live server reachability and the mesh escape hatch. Step 4 of this wizard
-    // is where a serverless install used to strand: "Create Account" is the only
-    // control on it, and with no server it can never succeed. See
-    // `components/offline_mesh_notice.slint`.
-    // Settled-unreachable, computed by chatter-core
-    // (`ConnectionState::is_unreachable`) rather than string-matched here.
     in property <bool> server-unreachable: false;
     in property <bool> account-free-surfaces: false;
 
+    private property <bool> can-advance: !root.loading && (
+        root.current-step == 1 ? root.display-name != "" && root.username != "" && root.username-error == "" :
+        root.current-step == 2 ? root.password != "" && root.passwords-match && root.password-strength >= 2 :
+        root.current-step == 3 ? root.pin != "" && root.pins-match && root.pin-error == "" :
+        root.server-url != ""
+    );
+
+    function advance() {
+        if !root.can-advance { return; }
+        if root.current-step < root.total-steps {
+            root.current-step += 1;
+        } else {
+            root.register(root.username, root.password, root.display-name, root.pin, root.server-url);
+        }
+    }
+
     background: Colors.background;
 
-    VerticalLayout {
-        padding: Spacing.panel-gutter;
-        spacing: Spacing.panel-gutter;
+    AuthColumn {
+        available-width: root.width;
+        available-height: root.height;
+        wide-height: Spacing.auth-wizard-height;
 
-        GlassSurface {
-            height: 56px;
-            border-radius: Spacing.radius-panel;
-            border-width: 1px;
-            border-color: Colors.border;
-            
+        VerticalLayout {
+            padding-left: Spacing.lg;
+            padding-right: Spacing.lg;
+            spacing: Spacing.xs;
+
             HorizontalLayout {
-                padding-left: Spacing.md;
-                padding-right: Spacing.md;
-                spacing: Spacing.md;
-                
-                // Back button (shown after step 1)
-                if current-step > 1: DismissButton {
+                min-height: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
+                spacing: Spacing.sm;
+
+                if root.current-step > 1: DismissButton {
                     back: true;
-                    clicked => { current-step -= 1; }
+                    touch: root.touch;
+                    enabled: !root.loading;
+                    clicked => { root.current-step -= 1; }
                 }
-                
-                if current-step == 1: Rectangle { width: Spacing.header-action-box-touch; } // Spacer
-                
-                Text {
+
+                AuthCopy {
                     text: @tr("Create account");
                     color: Colors.text-primary;
-                    font-size: Typography.sm;
                     font-weight: Typography.semibold;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                
+
                 Text {
-                    text: @tr("Step {0} of {1}", current-step, total-steps);
-                    color: Colors.text-muted;
+                    text: @tr("Step {0} of {1}", root.current-step, root.total-steps);
+                    color: Colors.text-secondary;
                     font-size: Typography.xs;
                     vertical-alignment: center;
                 }
             }
-            
-            // Progress bar
-            Rectangle {
-                x: Spacing.sm;
-                y: parent.height - Spacing.xs;
-                height: 2px;
-                width: parent.width - 2 * self.x;
-                background: Colors.border;
-                
-                Rectangle {
-                    x: 0;
-                    height: 100%;
-                    width: parent.width * (current-step / total-steps);
-                    background: Colors.text-secondary;
-                    animate width { duration: Materials.motion-standard; easing: Materials.glide; }
+
+            HorizontalLayout {
+                accessible-role: none;
+                spacing: Spacing.xs;
+                height: Spacing.xxs;
+
+                for index in root.total-steps: Rectangle {
+                    border-radius: Spacing.radius-full;
+                    background: index < root.current-step ? Colors.text-secondary : Colors.border;
                 }
             }
         }
 
-        flick := Flickable {
-            width: 100%;
-            vertical-stretch: 1;
-            // The outer app shrinks for the IME. Keep the card at its preferred
-            // height so the lower fields and Continue become scrollable.
-            viewport-height: content.preferred-height;
-            interactive: content.preferred-height > self.height;
+        form := AuthScroll {
+            AuthTitle {
+                text: root.current-step == 1 ? @tr("Set up your profile")
+                    : root.current-step == 2 ? @tr("Secure your account")
+                    : root.current-step == 3 ? @tr("Create recovery PIN")
+                    : @tr("Connect to your server");
+            }
 
-            content := VerticalLayout {
-                padding: Spacing.sm;
-                spacing: Spacing.none;
-                cross-axis-alignment: center;
+            if root.error != "": AuthCopy {
+                text: root.error;
+                color: Colors.error;
+            }
 
-                Rectangle {
-                    width: min(480px, flick.width - 2 * Spacing.sm);
-                    background: Colors.surface-card;
-                    border-radius: Spacing.radius-panel;
-                    transform-origin: { x: self.width / 2, y: 0px };
-                    transform-scale-x: 96% + root.arrival * 4%;
-                    transform-scale-y: 94% + root.arrival * 6%;
-                    opacity: 0.5 + root.arrival * 0.5;
+            if root.server-unreachable: OfflineMeshNotice {
+                account-free-surfaces: root.account-free-surfaces;
+                continue-without-account => { root.continue-without-account(); }
+            }
 
-                    VerticalLayout {
-                        spacing: Spacing.lg;
-                        padding: Spacing.sm;
+            if root.current-step == 1: VerticalLayout {
+                spacing: Spacing.md;
 
-                        // On every step, so Shield is chosen before anything
-                        // is sent — not discovered on the last page.
-                        ShieldOnboardingToggle {
-                            busy: root.loading;
-                            touch: root.touch;
-                        }
+                AuthCopy { text: @tr("Your username helps people find you on Chatter."); }
 
-                        // Both of these used to live inside step 4, which meant a
-                        // registration that failed while the user was on any other
-                        // step reported nothing at all — and dev-mode
-                        // auto-register submits from step 1. The condition is not
-                        // step-specific, so neither is where it is said.
-                        if error != "": Rectangle {
-                            min-height: error-copy.preferred-height + Spacing.sm * 2;
-                            background: Colors.error.with-alpha(0.1);
-                            border-radius: Spacing.radius-control;
-                            error-copy := Text {
-                                x: Spacing.sm + root.error-nudge;
-                                y: Spacing.sm;
-                                width: parent.width - Spacing.sm * 2;
-                                text: root.error;
-                                color: Colors.error;
-                                font-size: Typography.sm;
-                                wrap: word-wrap;
-                                animate x { duration: Materials.motion-quick; easing: Materials.spring; }
-                            }
-                        }
+                // The preview follows the selected default or an overriding photo.
+                VerticalLayout {
+                    alignment: start;
+                    spacing: Spacing.sm;
 
-                        if root.server-unreachable: OfflineMeshNotice {
-                            account-free-surfaces: root.account-free-surfaces;
-                            continue-without-account => { root.continue-without-account(); }
-                        }
+                    // Cycle photo presets or upload from the live preview.
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: Spacing.sm;
 
-                        // --- STEP 1: PROFILE ---
-                        if current-step == 1: VerticalLayout {
-                            spacing: Spacing.md;
-                            
-                            Text {
-                                text: @tr("Set up your profile");
-                                color: Colors.text-primary;
-                                font-size: Typography.xl;
-                                font-weight: Typography.bold;
-                                horizontal-alignment: center;
-                            }
-
-                            // The preview follows the selected default or an overriding photo.
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: Spacing.sm;
-
-                                // Carousel: ‹ preset › with the live preview in
-                                // the middle. The arrows cycle the photo presets
-                                // (indices [0, preset-count), wrap-around);
-                                // tapping the avatar (pen badge) uploads a custom
-                                // photo. The arrows are wrapped in a centering
-                                // VerticalLayout so they sit at the avatar's
-                                // vertical mid-line, not the top of the taller row.
-                                HorizontalLayout {
-                                    alignment: center;
-                                    spacing: Spacing.sm;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        HeaderButton {
-                                            width: Spacing.button-height;
-                                            plain: true;
-                                            control-radius: Spacing.radius-control;
-                                            height: self.width;
-                                            glyph: 24px;
-                                            icon: Icons.chevron-left;
-                                            label: @tr("Previous avatar");
-                                            enabled: !root.loading && root.preset-count > 1;
-                                            clicked => {
-                                                root.select-default-avatar(Math.mod(root.selected-default-idx - 1 + root.preset-count, root.preset-count));
-                                            }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        accessible-role: button;
-                                        accessible-label: @tr("Upload your own photo");
-                                        accessible-action-default => { root.select-avatar(); }
-                                        KeyFocus { border-radius: parent.border-radius; activate => { root.select-avatar(); } }
-                                        width: 96px;
-                                        height: 96px;
-                                        background: transparent;
-                                        transform-scale-x: avatar-touch.pressed ? 94% : 100%;
-                                        transform-scale-y: avatar-touch.pressed ? 94% : 100%;
-                                        animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-                                        animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-
-                                        Avatar {
-                                            size: 96px;
-                                            source: root.avatar-source;
-                                            name: root.display-name;
-                                            fallback-text: "?";
-                                            fallback-bg: root.avatar-color;
-                                            fallback-fg: Colors.on-action;
-                                        }
-
-                                        Rectangle {
-                                            x: parent.width - self.width;
-                                            y: parent.height - self.height;
-                                            width: 30px;
-                                            height: 30px;
-                                            border-radius: 15px;
-                                            background: Colors.action-fill;
-                                            border-width: Spacing.stroke;
-                                            border-color: Colors.surface;
-                                            Image {
-                                                source: Icons.edit;
-                                                width: 16px;
-                                                height: 16px;
-                                                colorize: Colors.on-action;
-                                            }
-                                        }
-
-                                        avatar-touch := TouchArea {
-                                            enabled: !root.loading;
-                                            clicked => { root.select-avatar(); }
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        HeaderButton {
-                                            width: Spacing.button-height;
-                                            plain: true;
-                                            control-radius: Spacing.radius-control;
-                                            height: self.width;
-                                            glyph: 24px;
-                                            icon: Icons.chevron-right;
-                                            label: @tr("Next avatar");
-                                            enabled: !root.loading && root.preset-count > 1;
-                                            clicked => {
-                                                root.select-default-avatar(Math.mod(root.selected-default-idx + 1, root.preset-count));
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Upload is the avatar's pen badge (tap the avatar).
-                                // Only the destructive "Remove photo" lives here,
-                                // and only once a custom photo has been chosen.
-                                if root.has-avatar: HorizontalLayout {
-                                    alignment: center;
-                                    Button {
-                                        border-radius: Spacing.radius-control;
-                                        text: @tr("Remove photo");
-                                        variant: "secondary";
-                                        disabled: root.loading;
-                                        clicked => { root.remove-avatar(); }
-                                    }
-                                }
-                            }
-
-                            // Display name
-                            Input {
-                                inset-control: true;
-                                placeholder: @tr("Display name");
-                                text <=> root.display-name;
-                                disabled: root.loading;
-                                edited(text) => { root.clear-error(); }
-                                // Enter / Android IME action key advances to the
-                                // next field. See components/input.slint.
-                                accepted => { username-field.focus(); }
-                            }
-
-                            // No availability check: the server exposes no
-                            // username-lookup RPC, so the field is a plain
-                            // input and registration reports a clash
-                            // (OPEN-ITEMS §82).
-                            username-field := Input {
-                                inset-control: true;
-                                placeholder: @tr("Username");
-                                text <=> root.username;
-                                disabled: root.loading;
-                                edited(text) => { root.clear-error(); }
-                            }
-
-                            if root.username != "" && root.username-error != "": Text {
-                                text: root.username-error;
-                                color: Colors.error;
-                                wrap: word-wrap;
-                            }
-
-                            Button {
-                                border-radius: Spacing.radius-control;
-                                text: @tr("Continue");
-                                variant: "primary";
-                                disabled: display-name == "" || username == "" || root.username-error != "";
-                                clicked => { current-step = 2; }
-                            }
-                        }
-
-                        // --- STEP 2: PASSWORD ---
-                        if current-step == 2: VerticalLayout {
-                            spacing: Spacing.md;
-                            
-                            Text {
-                                text: @tr("Secure your account");
-                                color: Colors.text-primary;
-                                font-size: Typography.xl;
-                                font-weight: Typography.bold;
-                                horizontal-alignment: center;
-                            }
-
-                            // Password
-                            Input {
-                                inset-control: true;
-                                placeholder: @tr("Password");
-                                password: true;
-                                text <=> root.password;
-                                disabled: root.loading;
-                                edited(text) => { root.clear-error(); root.password-changed(text); }
-                                // Enter / Android IME action key advances to the
-                                // next field. See components/input.slint.
-                                accepted => { confirm-field.focus(); }
-                            }
-
-                            // Password strength meter (4 segments)
-                            if root.password-strength > 0: VerticalLayout {
-                                accessible-role: text;
-                                accessible-label: root.password-strength == 1 ? @tr("Password strength: Weak") :
-                                    root.password-strength == 2 ? @tr("Password strength: Fair") :
-                                    root.password-strength == 3 ? @tr("Password strength: Good") : @tr("Password strength: Strong");
-                                spacing: Spacing.xs;
-                                HorizontalLayout {
-                                    spacing: Spacing.xs;
-                                    height: 6px;
-                                    
-                                    for i in 4: Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 4px;
-                                        border-radius: 2px;
-                                        background: i < root.password-strength ? 
-                                            (root.password-strength == 1 ? Colors.error : 
-                                             root.password-strength == 2 ? Colors.warning :
-                                             root.password-strength == 3 ? Colors.info : Colors.success) : 
-                                            Colors.surface-hover;
-                                    }
-                                }
-                                Text {
-                                    text: root.password-strength == 1 ? @tr("password strength" => "Weak") :
-                                          root.password-strength == 2 ? @tr("password strength" => "Fair") :
-                                          root.password-strength == 3 ? @tr("password strength" => "Good") : @tr("password strength" => "Strong");
-                                    color: root.password-strength == 1 ? Colors.error : 
-                                           root.password-strength == 2 ? Colors.warning :
-                                           root.password-strength == 3 ? Colors.info : Colors.success;
-                                    font-size: Typography.xxs;
-                                }
-                            }
-
-                            // Confirm password
-                            confirm-field := Input {
-                                inset-control: true;
-                                placeholder: @tr("Confirm password");
-                                password: true;
-                                text <=> root.confirm-password;
-                                disabled: root.loading;
-                                error: password != "" && confirm-password != "" && !passwords-match;
-                                error-message: @tr("Passwords do not match");
-                                edited(text) => { root.clear-error(); }
-                            }
-
-                            Button {
-                                border-radius: Spacing.radius-control;
-                                text: @tr("Continue");
-                                variant: "primary";
-                                disabled: password == "" || !passwords-match || password-strength < 2;
-                                clicked => { current-step = 3; }
-                            }
-                        }
-
-                        // --- STEP 3: PIN ---
-                        if current-step == 3: VerticalLayout {
-                            spacing: Spacing.md;
-                            
-                            Text {
-                                text: @tr("Create recovery PIN");
-                                color: Colors.text-primary;
-                                font-size: Typography.xl;
-                                font-weight: Typography.bold;
-                                horizontal-alignment: center;
-                            }
-
-                            Text {
-                                text: @tr("Your PIN protects your encryption key backup. You'll need it to recover messages if you lose this device.");
-                                color: Colors.text-muted;
-                                font-size: Typography.sm;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                                // A wrapped Text inside an `if` under-reports its
-                                // height to the enclosing layout (Slint 1.17 sizes
-                                // it at the wrong width), so the card came out
-                                // ~2 lines short and Continue hung off its bottom.
-                                min-height: self.preferred-height;
-                            }
-
-                            Input {
-                                inset-control: true;
-                                placeholder: @tr("Create a PIN (8+ characters)");
-                                password: true;
-                                text <=> root.pin;
-                                disabled: root.loading;
-                                edited(text) => { root.clear-error(); root.pin-changed(text); }
-                            }
-
-                            if root.pin-error != "": Text {
-                                text: root.pin-error;
-                                color: Colors.error;
-                                font-size: Typography.sm;
-                                wrap: word-wrap;
-                                min-height: self.preferred-height;
-                            }
-
-                            // PIN strength (3 segments: weak/fair/strong)
-                            if root.pin-strength > 0: HorizontalLayout {
-                                accessible-role: text;
-                                accessible-label: root.visible-pin-strength == 1 ? @tr("PIN strength: Weak") :
-                                    root.visible-pin-strength == 2 ? @tr("PIN strength: Fair") : @tr("PIN strength: Strong");
-                                spacing: Spacing.xs;
-                                height: 8px;
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 4px; border-radius: 2px;
-                                    background: root.visible-pin-strength == 1 ? Colors.error : (root.visible-pin-strength == 2 ? Colors.warning : Colors.success);
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 4px; border-radius: 2px;
-                                    background: root.visible-pin-strength >= 2 ? (root.visible-pin-strength == 3 ? Colors.success : Colors.warning) : Colors.surface-hover;
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 4px; border-radius: 2px;
-                                    background: root.visible-pin-strength == 3 ? Colors.success : Colors.surface-hover;
-                                }
-                            }
-
-                            // Confirm PIN
-                            Input {
-                                inset-control: true;
-                                placeholder: @tr("Confirm PIN");
-                                password: true;
-                                text <=> root.confirm-pin;
-                                disabled: root.loading;
-                                error: pin != "" && confirm-pin != "" && !root.pins-match;
-                                error-message: @tr("PINs do not match");
-                                edited(text) => { root.clear-error(); }
-                            }
-
-                            Button {
-                                border-radius: Spacing.radius-control;
-                                text: @tr("Continue");
-                                variant: "primary";
-                                disabled: pin == "" || !pins-match || root.pin-error != "";
-                                clicked => { current-step = 4; }
-                            }
-                        }
-
-                        // --- STEP 4: REVIEW & SERVER ---
-                        if current-step == 4: VerticalLayout {
-                            spacing: Spacing.md;
-                            
-                            Text {
-                                text: @tr("Finalize registration");
-                                color: Colors.text-primary;
-                                font-size: Typography.xl;
-                                font-weight: Typography.bold;
-                                horizontal-alignment: center;
-                            }
-
-                            // Direct endpoint configuration. Shield registers over Tor to
-                            // the pinned onion service, so it has no URL to choose (§134).
-                            if !AnonMode.enabled: Text {
-                                text: @tr("Direct server URL");
-                                color: Colors.text-secondary;
-                                font-size: Typography.sm;
-                            }
-
-                            if !AnonMode.enabled: Input {
-                                inset-control: true;
-                                placeholder: @tr("Direct server URL");
-                                text <=> root.server-url;
-                                disabled: root.loading;
-                                edited(text) => { root.clear-error(); }
-                            }
-
-                            // The field is pre-seeded with the build-time baked
-                            // endpoint (lib.rs seeds AuthFlow.register-server-url
-                            // from ui_ctx.endpoint()), so no presets are needed.
-                            // The old "Localhost"/"Official" dev buttons were
-                            // removed — "Official" froze a placeholder
-                            // (api.chatter.example.com) that overwrote the correct
-                            // baked URL. A dev targeting localhost edits the field.
-
-                            if AnonMode.enabled: Text {
-                                text: @tr("Shield is on: registration goes over Tor to the configured onion service.");
-                                color: Colors.text-muted;
-                                font-size: Typography.xxs;
-                                wrap: word-wrap;
-                                min-height: self.preferred-height;
-                            }
-
-                            if root.loading && AnonMode.onboarding-progress != "": Text {
-                                text: AnonMode.onboarding-progress;
-                                color: Colors.text-secondary;
-                                font-size: Typography.sm;
-                                wrap: word-wrap;
-                                horizontal-alignment: center;
-                            }
-
-                            Button {
-                                border-radius: Spacing.radius-control;
-                                text: loading ? "" : @tr("Create account");
-                                variant: "primary";
-                                loading: root.loading;
-                                disabled: root.loading || server-url == "";
-
-                                clicked => {
-                                    root.register(root.username, root.password, root.display-name, root.pin, root.server-url);
-                                }
-                            }
-                        }
-
-                        // Login link (only on first step)
-                        if current-step == 1: HorizontalLayout {
+                        VerticalLayout {
                             alignment: center;
-                            spacing: Spacing.xs;
-                            Text { text: @tr("Already have an account?"); color: Colors.text-secondary; font-size: Typography.sm; }
-                            Text {
-                                text: @tr("Sign in");
-                                color: Colors.primary;
-                                font-size: Typography.sm;
-                                font-weight: Typography.medium;
-                                accessible-role: button;
-                                accessible-label: @tr("Sign in");
-                                accessible-action-default => { root.go-to-login(); }
-                                KeyFocus { activate => { root.go-to-login(); } }
-                                TouchArea { clicked => { root.go-to-login(); } }
+                            HeaderButton {
+                                width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
+                                plain: true;
+                                control-radius: Spacing.radius-control;
+                                height: self.width;
+                                glyph: Spacing.header-glyph;
+                                icon: Icons.chevron-left;
+                                label: @tr("Previous avatar");
+                                enabled: !root.loading && root.preset-count > 1;
+                                clicked => {
+                                    root.select-default-avatar(Math.mod(root.selected-default-idx - 1 + root.preset-count, root.preset-count));
+                                }
                             }
+                        }
+
+                        Rectangle {
+                            accessible-role: button;
+                            accessible-label: @tr("Upload your own photo");
+                            accessible-enabled: !root.loading;
+                            accessible-action-default => { if !root.loading { root.select-avatar(); } }
+                            KeyFocus { enabled: !root.loading; border-radius: Spacing.radius-full; activate => { root.select-avatar(); } }
+                            width: Spacing.auth-avatar;
+                            height: Spacing.auth-avatar;
+                            background: transparent;
+                            transform-scale-x: avatar-touch.pressed ? 94% : 100%;
+                            transform-scale-y: avatar-touch.pressed ? 94% : 100%;
+                            animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
+                            animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
+
+                            Avatar {
+                                size: Spacing.auth-avatar;
+                                source: root.avatar-source;
+                                name: root.display-name;
+                                fallback-text: "?";
+                                fallback-bg: root.avatar-color;
+                                fallback-fg: Colors.on-action;
+                            }
+
+                            Rectangle {
+                                x: parent.width - self.width;
+                                y: parent.height - self.height;
+                                width: Spacing.avatar-sm;
+                                height: self.width;
+                                border-radius: Spacing.radius-full;
+                                background: Colors.action-fill;
+                                border-width: Spacing.stroke;
+                                border-color: Colors.surface;
+                                Image {
+                                    source: Icons.edit;
+                                    width: Spacing.button-icon;
+                                    height: Spacing.button-icon;
+                                    colorize: Colors.on-action;
+                                }
+                            }
+
+                            avatar-touch := TouchArea {
+                                enabled: !root.loading;
+                                clicked => { root.select-avatar(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            HeaderButton {
+                                width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
+                                plain: true;
+                                control-radius: Spacing.radius-control;
+                                height: self.width;
+                                glyph: Spacing.header-glyph;
+                                icon: Icons.chevron-right;
+                                label: @tr("Next avatar");
+                                enabled: !root.loading && root.preset-count > 1;
+                                clicked => {
+                                    root.select-default-avatar(Math.mod(root.selected-default-idx + 1, root.preset-count));
+                                }
+                            }
+                        }
+                    }
+
+                    if root.has-avatar: HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            border-radius: Spacing.radius-control;
+                            text: @tr("Remove photo");
+                            variant: "secondary";
+                            touch: root.touch;
+                            disabled: root.loading;
+                            clicked => { root.remove-avatar(); }
                         }
                     }
                 }
 
+                AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Display name");
+                    text <=> root.display-name;
+                    disabled: root.loading;
+                    edited => { root.clear-error(); }
+                    accepted => { username-field.focus(); }
+                }
+
+                username-field := AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Username");
+                    text <=> root.username;
+                    disabled: root.loading;
+                    edited => { root.clear-error(); }
+                    accepted => { root.advance(); }
+                }
+
+                if root.username != "" && root.username-error != "": AuthCopy {
+                    text: root.username-error;
+                    color: Colors.error;
+                }
+            }
+
+            if root.current-step == 2: VerticalLayout {
+                spacing: Spacing.md;
+
+                AuthCopy { text: @tr("Use this password to sign in to your account."); }
+
+                AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Password");
+                    password: true;
+                    text <=> root.password;
+                    disabled: root.loading;
+                    edited(text) => { root.clear-error(); root.password-changed(text); }
+                    accepted => { confirm-field.focus(); }
+                }
+
+                if root.password-strength > 0: AuthCopy {
+                    text: root.password-strength == 1 ? @tr("Password strength: Weak")
+                        : root.password-strength == 2 ? @tr("Password strength: Fair")
+                        : root.password-strength == 3 ? @tr("Password strength: Good") : @tr("Password strength: Strong");
+                    color: root.password-strength == 1 ? Colors.error
+                        : root.password-strength == 2 ? Colors.warning
+                        : root.password-strength == 3 ? Colors.text-secondary : Colors.success;
+                }
+
+                confirm-field := AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Confirm password");
+                    password: true;
+                    text <=> root.confirm-password;
+                    disabled: root.loading;
+                    error: root.password != "" && root.confirm-password != "" && !root.passwords-match;
+                    edited => { root.clear-error(); }
+                    accepted => { root.advance(); }
+                }
+
+                if root.password != "" && root.confirm-password != "" && !root.passwords-match: AuthCopy {
+                    text: @tr("Passwords do not match");
+                    color: Colors.error;
+                }
+            }
+
+            if root.current-step == 3: VerticalLayout {
+                spacing: Spacing.md;
+
+                AuthCopy {
+                    text: @tr("Your PIN protects your encryption key backup. You'll need it to recover messages if you lose this device.");
+                }
+
+                AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Create a PIN (8+ characters)");
+                    password: true;
+                    text <=> root.pin;
+                    disabled: root.loading;
+                    error: root.pin-error != "";
+                    edited(text) => { root.clear-error(); root.pin-changed(text); }
+                    accepted => { confirm-pin-field.focus(); }
+                }
+
+                if root.pin-error != "": AuthCopy {
+                    text: root.pin-error;
+                    color: Colors.error;
+                }
+
+                if root.pin-strength > 0 && root.pin-error == "": AuthCopy {
+                    text: root.pin-strength == 1 ? @tr("PIN strength: Weak")
+                        : root.pin-strength == 2 ? @tr("PIN strength: Fair") : @tr("PIN strength: Strong");
+                    color: root.pin-strength == 1 ? Colors.error
+                        : root.pin-strength == 2 ? Colors.warning : Colors.success;
+                }
+
+                confirm-pin-field := AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Confirm PIN");
+                    password: true;
+                    text <=> root.confirm-pin;
+                    disabled: root.loading;
+                    error: root.pin != "" && root.confirm-pin != "" && !root.pins-match;
+                    edited => { root.clear-error(); }
+                    accepted => { root.advance(); }
+                }
+
+                if root.pin != "" && root.confirm-pin != "" && !root.pins-match: AuthCopy {
+                    text: @tr("PINs do not match");
+                    color: Colors.error;
+                }
+            }
+
+            if root.current-step == 4: VerticalLayout {
+                spacing: Spacing.md;
+
+                AuthCopy { text: @tr("This server will host your Chatter account."); }
+
+                Rectangle {
+                    background: Colors.surface-card;
+                    border-radius: Spacing.radius-panel;
+
+                    HorizontalLayout {
+                        padding: Spacing.md;
+                        spacing: Spacing.md;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Avatar {
+                                size: Spacing.avatar-md;
+                                source: root.avatar-source;
+                                name: root.display-name;
+                                fallback-bg: root.avatar-color;
+                                fallback-fg: Colors.on-action;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: Spacing.xxs;
+                            horizontal-stretch: 1;
+
+                            AuthCopy {
+                                text: root.display-name;
+                                color: Colors.text-primary;
+                                font-weight: Typography.semibold;
+                                wrap: char-wrap;
+                            }
+
+                            AuthCopy { text: root.username; wrap: char-wrap; }
+                        }
+                    }
+                }
+
+                ShieldOnboardingToggle {
+                    busy: root.loading;
+                    touch: root.touch;
+                }
+
+                if !AnonMode.enabled: AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Direct server URL");
+                    text <=> root.server-url;
+                    disabled: root.loading;
+                    edited => { root.clear-error(); }
+                    accepted => { root.advance(); }
+                }
+
+                if root.loading && AnonMode.onboarding-progress != "": AuthCopy {
+                    text: AnonMode.onboarding-progress;
+                }
+            }
+        }
+
+        AuthActions {
+            HorizontalLayout {
+                spacing: Spacing.sm;
+
+                if root.current-step == 1: Button {
+                    text: @tr("Sign in");
+                    variant: "secondary";
+                    outlined: true;
+                    border-radius: Spacing.radius-control;
+                    touch: root.touch;
+                    disabled: root.loading;
+                    clicked => { root.go-to-login(); }
+                }
+
+                Button {
+                    text: root.current-step < root.total-steps ? @tr("Continue") : @tr("Create account");
+                    border-radius: Spacing.radius-control;
+                    touch: root.touch;
+                    loading: root.loading;
+                    disabled: !root.can-advance;
+                    clicked => { root.advance(); }
+                }
             }
         }
     }

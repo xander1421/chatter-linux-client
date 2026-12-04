@@ -1,0 +1,201 @@
+import { Colors } from "../theme/colors.slint";
+import { Spacing } from "../theme/spacing.slint";
+import { Typography } from "../theme/typography.slint";
+import { Materials } from "../theme/materials.slint";
+import { GlassSurface } from "glass_surface.slint";
+import { Checkbox } from "checkbox.slint";
+import { Input } from "input.slint";
+
+export component AuthColumn inherits VerticalLayout {
+    in property <length> available-width;
+    in property <length> available-height;
+    in property <length> wide-height: self.preferred-height;
+    private property <bool> narrow: root.available-width <= Spacing.auth-column + 2 * Spacing.panel-gutter;
+    width: max(Spacing.none, min(Spacing.auth-column, root.available-width - 2 * Spacing.panel-gutter));
+    height: root.narrow ? root.available-height
+        : min(root.available-height, root.wide-height);
+    x: (root.available-width - self.width) / 2;
+    y: (root.available-height - self.height) / 2;
+    padding-top: Spacing.panel-gutter;
+    padding-bottom: Spacing.panel-gutter;
+    spacing: Spacing.panel-gutter;
+}
+
+export component AuthTitle inherits Text {
+    color: Colors.text-primary;
+    font-size: Typography.xl;
+    font-weight: Typography.semibold;
+    wrap: word-wrap;
+    min-width: Spacing.none;
+    min-height: self.preferred-height;
+}
+
+export component AuthCopy inherits Text {
+    color: Colors.text-secondary;
+    font-size: Typography.sm;
+    wrap: word-wrap;
+    min-width: Spacing.none;
+    min-height: self.preferred-height;
+}
+
+// The footer is a sibling of the viewport, so a shorter window or an open
+// keyboard reduces scroll space without taking away the primary action.
+export component AuthScroll inherits Flickable {
+    viewport-width: self.width;
+    viewport-height: max(self.height, form.preferred-height);
+    interactive: self.viewport-height > self.height;
+    vertical-stretch: 1;
+    min-height: Spacing.none;
+    preferred-height: form.preferred-height;
+
+    public function scroll-to-start() { root.viewport-y = Spacing.none; }
+
+    public function reveal(y: length, height: length) {
+        let top = y - root.absolute-position.y;
+        let bottom = top + height;
+        let offset = top < Spacing.lg ? Spacing.lg - top
+            : min(Spacing.none, root.height - bottom - Spacing.lg);
+        root.viewport-y = clamp(root.viewport-y + offset,
+            root.height - root.viewport-height, Spacing.none);
+    }
+
+    changed viewport-height => {
+        root.viewport-y = clamp(root.viewport-y,
+            root.height - root.viewport-height, Spacing.none);
+    }
+
+    form := VerticalLayout {
+        width: root.width;
+        height: self.preferred-height;
+        padding: Spacing.lg;
+        spacing: Spacing.md;
+        @children
+    }
+}
+
+export component AuthField inherits VerticalLayout {
+    in property <string> label;
+    in property <length> visible-height;
+    in property <bool> disabled <=> field.disabled;
+    in property <bool> password <=> field.password;
+    in property <bool> error <=> field.error;
+    in-out property <string> text <=> field.text;
+    callback accepted(string);
+    callback edited(string);
+    callback reveal(length, length);
+
+    forward-focus: field;
+    spacing: Spacing.xs;
+
+    // On mobile, focus arrives before the keyboard inset. Recheck when the
+    // scroll region resizes, including when the keyboard closes.
+    changed visible-height => {
+        if field.focused { root.reveal(root.absolute-position.y, root.height); }
+    }
+
+    AuthCopy {
+        text: root.label;
+        accessible-role: none;
+    }
+
+    field := Input {
+        inset-control: true;
+        accessible-name: root.label;
+        edited(text) => { root.edited(text); }
+        accepted(text) => { root.accepted(text); }
+        changed focused => {
+            if self.focused { root.reveal(root.absolute-position.y, root.height); }
+        }
+    }
+}
+
+export component AuthActions inherits GlassSurface {
+    border-radius: Spacing.radius-panel;
+    border-width: Spacing.stroke;
+    border-color: Colors.border;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: Spacing.sm;
+        spacing: Spacing.xs;
+        @children
+    }
+}
+
+export component AuthCheckRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.checked = !root.checked; }
+    }
+
+    HorizontalLayout {
+        spacing: Spacing.xs;
+
+        Checkbox {
+            enabled: root.enabled;
+            checked <=> root.checked;
+            label: root.label;
+        }
+
+        AuthCopy {
+            text: root.label;
+            accessible-role: none;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Required first-run dialogs fill the safe viewport on a phone. At wider
+// sizes their frame stays close to the content, up to the available height.
+export component AuthDialog inherits Rectangle {
+    in property <bool> show-modal;
+    in property <bool> full-page;
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+
+    accessible-role: groupbox;
+    accessible-id: root.show-modal ? "modal-overlay" : "";
+    opacity: root.show-modal ? 1 : 0;
+    animate opacity { duration: Materials.sheet-duration; easing: Materials.glide; }
+    visible: root.show-modal || self.opacity > 0;
+    background: root.full-page ? Colors.background : Materials.scrim;
+
+    TouchArea {
+        // The acknowledgement button is the dialog's exit on every viewport.
+        clicked => {}
+    }
+
+    GlassSurface {
+        material-enabled: false;
+        background: Colors.background;
+        border-radius: root.full-page ? Spacing.none : Spacing.radius-panel;
+        border-width: root.full-page ? Spacing.none : Spacing.stroke;
+        border-color: Colors.border;
+        clip: true;
+
+        private property <length> available-height: max(Spacing.none,
+            root.height - root.top-inset - root.bottom-inset);
+        width: min(Spacing.auth-column + 2 * Spacing.panel-gutter,
+            root.width - (root.full-page ? Spacing.none : 2 * Spacing.panel-gutter));
+        height: root.full-page ? self.available-height :
+            min(column.preferred-height, max(Spacing.none, self.available-height - 2 * Spacing.panel-gutter));
+        x: (root.width - self.width) / 2;
+        y: root.top-inset + (self.available-height - self.height) / 2;
+
+        // Drop inputs and recovery codes immediately when the host closes the
+        // dialog, including during the fading scrim. The host also drops the
+        // secure-screen flag at that point.
+        column := VerticalLayout {
+            visible: root.show-modal;
+            padding: Spacing.panel-gutter;
+            spacing: Spacing.panel-gutter;
+            @children
+        }
+    }
+}

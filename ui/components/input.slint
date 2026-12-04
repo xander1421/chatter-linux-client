@@ -9,6 +9,7 @@ import { Appearance } from "../theme/appearance.slint";
 
 export component Input inherits Rectangle {
     in property <string> placeholder: "";
+    in property <string> accessible-name: root.placeholder;
     in-out property <string> text: "";
     in property <int> caret-end-seq: 0;
     changed caret-end-seq => { input.set-selection-offsets(2147483647, 2147483647); }
@@ -43,7 +44,7 @@ export component Input inherits Rectangle {
     public function select-all() { input.select-all(); }
 
     // Internal state
-    property <bool> focused: input.has-focus;
+    out property <bool> focused: input.has-focus;
     property <bool> show-password: false;
 
     // Computed border color
@@ -151,7 +152,7 @@ export component Input inherits Rectangle {
                 // TextInput's default accessible value is its text, password or
                 // not: never hand a PIN or password to accessibility services.
                 accessible-value: root.password ? "" : self.text;
-                accessible-label: root.placeholder;
+                accessible-label: root.accessible-name;
                 enabled: !root.disabled;
                 vertical-alignment: center;
 

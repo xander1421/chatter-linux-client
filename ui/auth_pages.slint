@@ -46,6 +46,8 @@ export component AuthPages inherits Rectangle {
     if current-view == "login" || root.exiting-view == "login": LoginPage {
         z: 2;
         x: root.view-shift("login");
+        width: root.width;
+        height: root.height;
         opacity: root.view-opacity("login");
         touch: root.is-mobile-platform;
         server-url <=> AuthFlow.login-server-url;
@@ -82,6 +84,8 @@ export component AuthPages inherits Rectangle {
     if current-view == "register" || root.exiting-view == "register": RegisterPage {
         z: 2;
         x: root.view-shift("register");
+        width: root.width;
+        height: root.height;
         opacity: root.view-opacity("register");
         touch: root.is-mobile-platform;
         display-name <=> AuthFlow.register-display-name;
@@ -173,6 +177,8 @@ export component AuthPages inherits Rectangle {
     if current-view == "welcome" || root.exiting-view == "welcome": WelcomePage {
         z: 2;
         x: root.view-shift("welcome");
+        width: root.width;
+        height: root.height;
         opacity: root.view-opacity("welcome");
         display-name: SidebarPane.user-display-name;
         touch: root.is-mobile-platform;

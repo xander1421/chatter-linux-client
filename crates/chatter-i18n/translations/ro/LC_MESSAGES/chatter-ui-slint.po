@@ -6142,3 +6142,19 @@ msgid_plural "{0} · {n} unread"
 msgstr[0] "{0} · {n} necitit"
 msgstr[1] "{0} · {n} necitite"
 msgstr[2] "{0} · {n} necitite"
+
+#: ui/pages/register.slint
+msgid "Your username helps people find you on Chatter."
+msgstr "Numele de utilizator îi ajută pe ceilalți să te găsească pe Chatter."
+
+#: ui/pages/register.slint
+msgid "Use this password to sign in to your account."
+msgstr "Folosește această parolă pentru a te conecta la contul tău."
+
+#: ui/pages/register.slint
+msgid "Connect to your server"
+msgstr "Conectează-te la serverul tău"
+
+#: ui/pages/register.slint
+msgid "This server will host your Chatter account."
+msgstr "Acest server va găzdui contul tău Chatter."

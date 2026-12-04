@@ -913,6 +913,8 @@ export component MainWindow inherits Window {
             }
 
         AppModalHost {
+            auth-top-inset: root.safe-area-top + root.desktop-top-inset;
+            auth-bottom-inset: root.safe-area-bottom;
             connection-status: root.connection-status;
             server-unreachable: root.server-unreachable;
             connection-reconnect-attempt: root.connection-reconnect-attempt;

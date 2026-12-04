@@ -6114,3 +6114,19 @@ msgid "{0} · {n} unread"
 msgid_plural "{0} · {n} unread"
 msgstr[0] "{0} · {n} da leggere"
 msgstr[1] "{0} · {n} da leggere"
+
+#: ui/pages/register.slint
+msgid "Your username helps people find you on Chatter."
+msgstr "Il tuo nome utente permette agli altri di trovarti su Chatter."
+
+#: ui/pages/register.slint
+msgid "Use this password to sign in to your account."
+msgstr "Usa questa password per accedere al tuo account."
+
+#: ui/pages/register.slint
+msgid "Connect to your server"
+msgstr "Connettiti al tuo server"
+
+#: ui/pages/register.slint
+msgid "This server will host your Chatter account."
+msgstr "Il tuo account Chatter sarà ospitato su questo server."

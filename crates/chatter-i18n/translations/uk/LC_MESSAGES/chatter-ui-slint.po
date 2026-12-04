@@ -6145,3 +6145,19 @@ msgid_plural "{0} · {n} unread"
 msgstr[0] "{0} · {n} непрочитане"
 msgstr[1] "{0} · {n} непрочитані"
 msgstr[2] "{0} · {n} непрочитаних"
+
+#: ui/pages/register.slint
+msgid "Your username helps people find you on Chatter."
+msgstr "За іменем користувача вас зможуть знайти в Chatter."
+
+#: ui/pages/register.slint
+msgid "Use this password to sign in to your account."
+msgstr "Використовуйте цей пароль для входу в обліковий запис."
+
+#: ui/pages/register.slint
+msgid "Connect to your server"
+msgstr "Підключіться до сервера"
+
+#: ui/pages/register.slint
+msgid "This server will host your Chatter account."
+msgstr "Ваш обліковий запис Chatter буде розміщено на цьому сервері."

@@ -1,177 +1,59 @@
-import { Checkbox } from "../components/checkbox.slint";
-import { Materials } from "../theme/materials.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
-// SealedSenderIntroModal — honest one-screen explainer shown after registration.
-//
-// It states the sealed-sender property WITHOUT overclaiming: the server
-// delivers messages without learning who you're talking to (sender privacy
-// FROM THE SERVER — not anonymity from your contacts), and the user chooses
-// whether non-contacts may reach them this way. Mirrors recovery_codes.slint.
-
+import { AuthActions, AuthCheckRow, AuthCopy, AuthDialog, AuthScroll, AuthTitle } from "../components/auth_layout.slint";
+import { Button } from "../components/button.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
-import { Button } from "../components/button.slint";
 
-export component SealedSenderIntroModal inherits Rectangle {
-    // Screen readers and Tab stay inside while open (vendored winit
-    // AccessKit adapter, Android bridge, i-slint-core window.rs).
-    accessible-role: groupbox;
-    accessible-id: root.show-modal ? "modal-overlay" : "";
-    in property <bool> show-modal: false;
-    property <bool> entered: false;
-    changed show-modal => { if !root.show-modal { root.entered = false; } }
-    Timer {
-        interval: 16ms;
-        running: root.show-modal && !root.entered;
-        triggered => { root.entered = true; }
-    }
-
-    // Whether "allow sealed messages from anyone" is enabled. Off (default) =
-    // contacts-only. Two-way bound so the choice made here is the initial
-    // server value the caller persists.
+export component SealedSenderIntroModal inherits AuthDialog {
+    in property <bool> touch;
     in-out property <bool> allow-from-anyone: false;
-
     callback confirmed();
 
-    opacity: root.show-modal ? 1 : 0;
-    animate opacity { duration: Materials.sheet-duration; easing: Materials.glide; }
-    visible: root.show-modal || self.opacity > 0;
+    AuthScroll {
+        AuthTitle { text: @tr("Sealed sender: private by default"); }
 
-    background: Materials.scrim;
-
-    // Block backdrop clicks (no dismiss allowed — must acknowledge).
-    TouchArea {
-        width: 100%;
-        height: 100%;
-    }
-
-    GlassSurface {
-        material-enabled: false;
-        background: Colors.background;
-        elevation: 5;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-scale-x: root.show-modal && root.entered ? 100% : 94%;
-        transform-scale-y: root.show-modal && root.entered ? 100% : 91%;
-        animate transform-scale-x { duration: Materials.motion-standard; easing: Materials.spring; }
-        animate transform-scale-y { duration: Materials.motion-standard; easing: Materials.spring; }
-
-        width: min(480px, parent.width - 32px);
-        height: max(200px, min(content-layout.preferred-height, min(640px, parent.height - 48px)));
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: Spacing.radius-panel;
-        border-width: Spacing.stroke;
-        border-color: Colors.border;
-
-        TouchArea {
-            width: 100%;
-            height: 100%;
+        AuthCopy {
+            text: @tr("Chatter delivers your messages without the server learning who you are talking to. Your messages are always sent this way — nothing to turn on.");
         }
 
-        // Hidden the moment the dialog is logically closed (see
-        // recovery_codes.slint): the shell and scrim finish their fade with
-        // nothing inside them focusable, actionable or announced.
+        AuthCopy {
+            text: @tr("This is privacy from the server. It is not anonymity from the person you message — they still see who you are.");
+        }
+
         Rectangle {
-            visible: root.show-modal;
-            content-layout := VerticalLayout {
-                padding: Spacing.lg;
-                spacing: Spacing.md;
+            background: Colors.surface-card;
+            border-radius: Spacing.radius-panel;
 
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("Sealed sender: private by default");
-                    color: Colors.text-primary;
-                    font-size: Typography.xl;
-                    font-weight: Typography.semibold;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
+            VerticalLayout {
+                padding: Spacing.md;
+                spacing: Spacing.sm;
 
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("Chatter delivers your messages without the server learning who you are talking to. Your messages are always sent this way — nothing to turn on.");
-                    color: Colors.text-secondary;
-                    font-size: Typography.sm;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("This is privacy from the server. It is not anonymity from the person you message — they still see who you are.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-
-                Rectangle { height: Spacing.sm; }
-
-                // The one choice: who may reach you sealed.
-                Text {
+                AuthCopy {
                     text: @tr("Who can message you this way?");
                     color: Colors.text-primary;
-                    font-size: Typography.sm;
-                    font-weight: Typography.medium;
-                    horizontal-alignment: center;
+                    font-weight: Typography.semibold;
                 }
 
-                Rectangle {
-                    min-height: Spacing.button-height;
-                    TouchArea {
-                        enabled: root.show-modal;
-                        mouse-cursor: pointer;
-                        clicked => { root.allow-from-anyone = !root.allow-from-anyone; }
-                    }
-                    HorizontalLayout {
-                        spacing: Spacing.sm;
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 0;
-                            Checkbox {
-                                enabled: root.show-modal;
-                                checked <=> root.allow-from-anyone;
-                                label: @tr("Allow sealed messages from anyone");
-                            }
-                        }
-                        Text {
-                            text: @tr("Allow sealed messages from anyone");
-                            color: Colors.text-secondary;
-                            font-size: Typography.sm;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            wrap: word-wrap;
-                        }
-                    }
+                AuthCheckRow {
+                    label: @tr("Allow sealed messages from anyone");
+                    enabled: root.show-modal;
+                    checked <=> root.allow-from-anyone;
                 }
 
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
+                AuthCopy {
                     text: @tr("Off (recommended): only your contacts can reach you this way. On: anyone can. You can change this later in Settings.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-
-                Rectangle { height: Spacing.sm; }
-
-                Button {
-                    border-radius: Spacing.radius-control;
-                    text: @tr("Got it");
-                    variant: "primary";
-                    disabled: !root.show-modal;
-                    clicked => { root.confirmed(); }
                 }
             }
         }
     }
 
-    // The fade-out is presentation only: nothing in it is a live target.
-    if !root.show-modal: TouchArea {
-        width: 100%;
-        height: 100%;
+    AuthActions {
+        Button {
+            text: @tr("Got it");
+            border-radius: Spacing.radius-control;
+            touch: root.touch;
+            disabled: !root.show-modal;
+            clicked => { root.confirmed(); }
+        }
     }
 }

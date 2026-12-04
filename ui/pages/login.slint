@@ -1,15 +1,34 @@
 import { KeyFocus } from "../components/key_focus.slint";
-import { Materials } from "../theme/materials.slint";
-// Login page component
-
+import { AuthActions, AuthColumn, AuthCopy, AuthField, AuthScroll, AuthTitle } from "../components/auth_layout.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Button } from "../components/button.slint";
-import { Input } from "../components/input.slint";
 import { OfflineMeshNotice } from "../components/offline_mesh_notice.slint";
 import { ShieldOnboardingToggle } from "../anon_mode/shield_onboarding.slint";
 import { AnonMode } from "../anon_mode/anon_mode_global.slint";
+
+component LoginLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    min-height: max(copy.preferred-height, Spacing.touch-target-min);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    copy := AuthCopy {
+        text: root.label;
+        color: Colors.primary;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    KeyFocus { activate => { root.clicked(); } }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component LoginPage inherits Rectangle {
     in-out property <string> username: "";
@@ -43,28 +62,10 @@ export component LoginPage inherits Rectangle {
     // Touch density for the Shield header control.
     in property <bool> touch: false;
 
-    property <bool> submitted: false;
-    property <float> arrival: 0;
-    animate arrival { duration: Materials.motion-standard; easing: Materials.glide; }
-    init => { root.arrival = 1; }
-    property <length> error-nudge: 0px;
-    changed error => {
-        if root.error != "" {
-            root.error-nudge = -8px;
-            error-settle.start(); error-settle.restart();
-        }
-    }
-    error-settle := Timer {
-        interval: 16ms;
-        running: false;
-        triggered => { self.running = false; root.error-nudge = 0px; }
-    }
-
     // Shared by the Sign In button and the keyboard's Done key on the
     // password and PIN fields.
     function submit() {
         if root.loading { return; }
-        submitted = true;
         if username != "" && password != "" && server-url != "" {
             root.login(root.username, root.password, root.server-url, root.pin);
         }
@@ -79,304 +80,211 @@ export component LoginPage inherits Rectangle {
 
     background: Colors.background;
 
-    flick := Flickable {
-        width: 100%;
-        height: 100%;
-        viewport-height: content.preferred-height;
-        interactive: content.preferred-height > self.height;
+    AuthColumn {
+        available-width: root.width;
+        available-height: root.height;
 
-        content := VerticalLayout {
-            padding: Spacing.sm;
-            spacing: Spacing.none;
-            // Centre the card: a max-width alone left-aligns it, so on a
-            // tablet it sat against the left edge of a 1000dp+ screen.
-            cross-axis-alignment: center;
+        form := AuthScroll {
+            AuthCopy { text: @tr("Chatter"); }
+            AuthTitle { text: @tr("Sign in"); }
 
-            Rectangle { height: Spacing.xl * 2; }
+            ShieldOnboardingToggle {
+                busy: root.loading;
+                touch: root.touch;
+            }
 
-            Rectangle {
-                width: min(480px, flick.width - 2 * Spacing.sm);
-                background: Colors.surface-card;
-                border-radius: Spacing.radius-panel;
-                transform-origin: { x: self.width / 2, y: 0px };
-                transform-scale-x: 96% + root.arrival * 4%;
-                transform-scale-y: 94% + root.arrival * 6%;
-                opacity: 0.5 + root.arrival * 0.5;
+            // Username
+            AuthField {
+                visible-height: form.height;
+                reveal(y, h) => { form.reveal(y, h); }
+                label: @tr("Username");
+                text <=> root.username;
+                disabled: root.loading;
+                // Enter / Android IME action key advances to the next
+                // field (desktop Tab does this too, via built-in
+                // traversal). See components/input.slint.
+                accepted => { password-field.focus(); }
+            }
 
-                VerticalLayout {
-                    spacing: Spacing.md;
-                    padding: Spacing.sm;
+            // Password
+            password-field := AuthField {
+                visible-height: form.height;
+                reveal(y, h) => { form.reveal(y, h); }
+                label: @tr("Password");
+                password: true;
+                text <=> root.password;
+                disabled: root.loading;
+                accepted => { root.submit(); }
+            }
 
-                    ShieldOnboardingToggle {
-                        busy: root.loading;
-                        touch: root.touch;
-                    }
+            // PIN with explanation
+            VerticalLayout {
+                spacing: Spacing.xxs;
 
-                    Text {
-                        text: @tr("Chatter");
-                        color: Colors.text-primary;
-                        font-size: Typography.xxxl;
-                        font-weight: Typography.bold;
-                        horizontal-alignment: center;
-                    }
+                AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("PIN");
+                    password: true;
+                    text <=> root.pin;
+                    disabled: root.loading;
+                    accepted => { root.submit(); }
+                }
 
-                    Text {
-                        text: @tr("Sign in to continue");
-                        color: Colors.text-secondary;
-                        font-size: Typography.base;
-                        horizontal-alignment: center;
-                    }
+                AuthCopy {
+                    text: @tr("Your account PIN. Needed on a new device to restore your encryption keys.");
+                }
+            }
 
-                    // Username
-                    Input {
-                        inset-control: true;
-                        placeholder: @tr("Username");
-                        text <=> root.username;
-                        disabled: root.loading;
-                        // Enter / Android IME action key advances to the next
-                        // field (desktop Tab does this too, via built-in
-                        // traversal). See components/input.slint.
-                        accepted => { password-field.focus(); }
-                    }
+            // Server URL (always visible — required for connection)
+            AuthField {
+                visible-height: form.height;
+                reveal(y, h) => { form.reveal(y, h); }
+                label: @tr("Server URL");
+                text <=> root.server-url;
+                disabled: root.loading;
+                accepted => { root.submit(); }
+            }
 
-                    // Password
-                    password-field := Input {
-                        inset-control: true;
-                        placeholder: @tr("Password");
-                        password: true;
-                        text <=> root.password;
-                        disabled: root.loading;
-                        accepted => { root.submit(); }
-                    }
+            HorizontalLayout {
+                spacing: Spacing.sm;
 
-                    // PIN with explanation
-                    VerticalLayout {
-                        spacing: Spacing.xxs;
+                Button {
+                    border-radius: Spacing.radius-control;
+                    text: @tr("Localhost");
+                    variant: "secondary";
+                    horizontal-stretch: 1;
+                    disabled: root.loading;
+                    clicked => { root.server-url = "http://localhost:50051"; }
+                }
 
-                        Input {
-                            inset-control: true;
-                            placeholder: @tr("PIN");
-                            password: true;
-                            text <=> root.pin;
-                            disabled: root.loading;
-                            accepted => { root.submit(); }
-                        }
+                Button {
+                    border-radius: Spacing.radius-control;
+                    text: @tr("LAN");
+                    variant: "secondary";
+                    horizontal-stretch: 1;
+                    disabled: root.loading;
+                    clicked => { root.server-url = root.configured-server-url; }
+                }
 
-                        Text {
-                            text: @tr("Your account PIN. Needed on a new device to restore your encryption keys.");
-                            color: Colors.text-muted;
-                            font-size: Typography.xxs;
-                            wrap: word-wrap;
-                        }
-                    }
+            }
 
-                    // Server URL (always visible — required for connection)
-                    Input {
-                        inset-control: true;
-                        placeholder: @tr("Server URL");
-                        text <=> root.server-url;
-                        disabled: root.loading;
-                    }
+            if root.error != "": AuthCopy {
+                text: root.error;
+                color: Colors.error;
+            }
 
-                    HorizontalLayout {
-                        spacing: Spacing.sm;
+            if root.loading && root.verifying: Text {
+                text: @tr("Verifying this sign-in on your device… this can take a few seconds.");
+                color: Colors.text-secondary;
+                font-size: Typography.sm;
+                wrap: word-wrap;
+            }
 
-                        Button {
-                            border-radius: Spacing.radius-control;
-                            text: @tr("Localhost");
-                            variant: "secondary";
-                            horizontal-stretch: 1;
-                            disabled: root.loading;
-                            clicked => { root.server-url = "http://localhost:50051"; }
-                        }
+            // Destructive and irreversible, so it is a deliberate
+            // second action rather than something login does for you.
+            if root.identity-reset-available: identity-reset := VerticalLayout {
+                property <string> confirmation-password;
+                property <string> new-pin;
+                property <string> confirm-new-pin;
+                spacing: Spacing.sm;
 
-                        Button {
-                            border-radius: Spacing.radius-control;
-                            text: @tr("LAN");
-                            variant: "secondary";
-                            horizontal-stretch: 1;
-                            disabled: root.loading;
-                            clicked => { root.server-url = root.configured-server-url; }
-                        }
+                Text {
+                    text: @tr("Starting over gives this device new encryption keys. Your old messages stay unreadable, and each of your contacts will be asked to verify you again.");
+                    color: Colors.text-secondary;
+                    font-size: Typography.sm;
+                    wrap: word-wrap;
+                }
 
-                    }
+                AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Current password");
+                    password: true;
+                    disabled: root.loading;
+                    text <=> identity-reset.confirmation-password;
+                }
 
-                    if error != "": Rectangle {
-                        min-height: error-copy.preferred-height + Spacing.sm * 2;
-                        background: Colors.error.with-alpha(0.1);
-                        border-radius: Spacing.radius-control;
-                        error-copy := Text {
-                            x: Spacing.sm + root.error-nudge;
-                            y: Spacing.sm;
-                            width: parent.width - Spacing.sm * 2;
-                            text: root.error;
-                            color: Colors.error;
-                            font-size: Typography.sm;
-                            wrap: word-wrap;
-                            animate x { duration: Materials.motion-quick; easing: Materials.spring; }
-                        }
-                    }
+                if root.reset-needs-new-pin: AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("New PIN (8+ characters)");
+                    password: true;
+                    disabled: root.loading;
+                    text <=> identity-reset.new-pin;
+                }
 
-                    if root.loading && root.verifying: Text {
-                        text: @tr("Verifying this sign-in on your device… this can take a few seconds.");
-                        color: Colors.text-secondary;
-                        font-size: Typography.sm;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                    }
+                if root.reset-needs-new-pin: AuthField {
+                    visible-height: form.height;
+                    reveal(y, h) => { form.reveal(y, h); }
+                    label: @tr("Confirm new PIN");
+                    password: true;
+                    disabled: root.loading;
+                    text <=> identity-reset.confirm-new-pin;
+                }
 
-                    // Destructive and irreversible, so it is a deliberate
-                    // second action rather than something login does for you.
-                    if root.identity-reset-available: identity-reset := VerticalLayout {
-                        property <string> confirmation-password;
-                        property <string> new-pin;
-                        property <string> confirm-new-pin;
-                        spacing: Spacing.sm;
-
-                        Text {
-                            text: @tr("Starting over gives this device new encryption keys. Your old messages stay unreadable, and each of your contacts will be asked to verify you again.");
-                            color: Colors.text-secondary;
-                            font-size: Typography.sm;
-                            wrap: word-wrap;
-                        }
-
-                        Input {
-                            inset-control: true;
-                            placeholder: @tr("Current password");
-                            password: true;
-                            disabled: root.loading;
-                            text <=> identity-reset.confirmation-password;
-                        }
-
-                        if root.reset-needs-new-pin: Input {
-                            inset-control: true;
-                            placeholder: @tr("New PIN (8+ characters)");
-                            password: true;
-                            disabled: root.loading;
-                            text <=> identity-reset.new-pin;
-                        }
-
-                        if root.reset-needs-new-pin: Input {
-                            inset-control: true;
-                            placeholder: @tr("Confirm new PIN");
-                            password: true;
-                            disabled: root.loading;
-                            text <=> identity-reset.confirm-new-pin;
-                        }
-
-                        Button {
-                            border-radius: Spacing.radius-control;
-                            text: @tr("Start over with new keys");
-                            variant: "destructive";
-                            disabled: root.loading || identity-reset.confirmation-password == "" ||
-                                (root.reset-needs-new-pin &&
-                                    (identity-reset.new-pin == "" || identity-reset.new-pin != identity-reset.confirm-new-pin));
-                            clicked => {
-                                root.accept-new-identity(identity-reset.confirmation-password, identity-reset.new-pin);
-                                identity-reset.confirmation-password = "";
-                                identity-reset.new-pin = "";
-                                identity-reset.confirm-new-pin = "";
-                            }
-                        }
-                    }
-
-                    // Next to the error, because when the server is down the
-                    // error above is "failed to connect" and this is the rest of
-                    // that sentence.
-                    if root.server-unreachable: OfflineMeshNotice {
-                        account-free-surfaces: root.account-free-surfaces;
-                        continue-without-account => { root.continue-without-account(); }
-                    }
-
-                    // Forgot password
-                    HorizontalLayout {
-                        alignment: end;
-                        Text {
-                            text: @tr("Forgot password?");
-                            color: Colors.primary;
-                            font-size: Typography.xs;
-                            height: Spacing.touch-target-min;
-                            vertical-alignment: center;
-                            accessible-role: button;
-                            accessible-action-default => { root.go-to-recovery(); }
-                            KeyFocus { activate => { root.go-to-recovery(); } }
-                            TouchArea {
-                                clicked => { root.go-to-recovery(); }
-                            }
-                        }
-                    }
-
-                    if root.loading && AnonMode.onboarding-progress != "": Text {
-                        text: AnonMode.onboarding-progress;
-                        color: Colors.text-secondary;
-                        font-size: Typography.sm;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                    }
-
-                    // Login button
-                    Button {
-                        border-radius: Spacing.radius-control;
-                        text: loading ? "" : @tr("Sign in");
-                        variant: "primary";
-                        loading: root.loading;
-                        disabled: root.loading;
-
-                        clicked => { root.submit(); }
-                    }
-
-                    // Register link
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: Spacing.xs;
-
-                        Text {
-                            text: @tr("Don't have an account?");
-                            color: Colors.text-secondary;
-                            font-size: Typography.sm;
-                            height: Spacing.touch-target-min;
-                            vertical-alignment: center;
-                        }
-
-                        Text {
-                            text: @tr("Register");
-                            color: Colors.primary;
-                            font-size: Typography.sm;
-                            font-weight: Typography.medium;
-                            height: Spacing.touch-target-min;
-                            vertical-alignment: center;
-                            accessible-role: button;
-                            accessible-action-default => { root.register(); }
-                            KeyFocus { activate => { root.register(); } }
-
-                            TouchArea {
-                                clicked => { root.register(); }
-                            }
-                        }
-                    }
-
-                    // Link existing account on this device
-                    HorizontalLayout {
-                        alignment: center;
-                        Text {
-                            text: @tr("Link to an existing account on another device");
-                            color: Colors.primary;
-                            font-size: Typography.xs;
-                            min-height: Spacing.touch-target-min;
-                            vertical-alignment: center;
-                            accessible-role: button;
-                            accessible-action-default => { root.go-to-link-device(); }
-                            KeyFocus { activate => { root.go-to-link-device(); } }
-                            wrap: word-wrap;
-                            TouchArea {
-                                clicked => { root.go-to-link-device(); }
-                            }
-                        }
+                Button {
+                    border-radius: Spacing.radius-control;
+                    text: @tr("Start over with new keys");
+                    variant: "destructive";
+                    disabled: root.loading || identity-reset.confirmation-password == "" ||
+                        (root.reset-needs-new-pin &&
+                            (identity-reset.new-pin == "" || identity-reset.new-pin != identity-reset.confirm-new-pin));
+                    clicked => {
+                        root.accept-new-identity(identity-reset.confirmation-password, identity-reset.new-pin);
+                        identity-reset.confirmation-password = "";
+                        identity-reset.new-pin = "";
+                        identity-reset.confirm-new-pin = "";
                     }
                 }
             }
 
-            Rectangle { height: Spacing.xl; }
+            // Next to the error, because when the server is down the
+            // error above is "failed to connect" and this is the rest of
+            // that sentence.
+            if root.server-unreachable: OfflineMeshNotice {
+                account-free-surfaces: root.account-free-surfaces;
+                continue-without-account => { root.continue-without-account(); }
+            }
+
+            if root.loading && AnonMode.onboarding-progress != "": AuthCopy {
+                text: AnonMode.onboarding-progress;
+            }
+
+            LoginLink {
+                label: @tr("Forgot password?");
+                clicked => { root.go-to-recovery(); }
+            }
+
+            LoginLink {
+                label: @tr("Link to an existing account on another device");
+                clicked => { root.go-to-link-device(); }
+            }
+        }
+
+        AuthActions {
+            HorizontalLayout {
+                spacing: Spacing.sm;
+
+                Button {
+                    text: @tr("Create account");
+                    variant: "secondary";
+                    outlined: true;
+                    border-radius: Spacing.radius-control;
+                    touch: root.touch;
+                    disabled: root.loading;
+                    clicked => { root.register(); }
+                }
+
+                Button {
+                    text: @tr("Sign in");
+                    border-radius: Spacing.radius-control;
+                    touch: root.touch;
+                    loading: root.loading;
+                    disabled: root.loading;
+                    clicked => { root.submit(); }
+                }
+            }
         }
     }
 }
