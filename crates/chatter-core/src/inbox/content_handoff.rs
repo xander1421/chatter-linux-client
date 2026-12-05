@@ -154,14 +154,40 @@ impl ContentHandoff {
             if let Some(list) = roster {
                 let id = crate::domain::anon_group::AnonGroupId::try_from_slice(&list.group_id)
                     .ok_or("invalid roster group")?;
-                let (_, failed) = self
-                    .group
-                    .refresh_roster_avatars(
+                // Applying the roster can unblock posts already persisted by
+                // this poll. Replay those before fetching optional avatars.
+                self.replay_group_posts(repo, id.into()).await;
+
+                // The journal keeps failed avatar work pending. One bounded
+                // attempt per pass keeps the mailbox moving even if Tor storage
+                // is unavailable. The full avatar backoff can sleep for minutes.
+                let avatars = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    self.group.refresh_roster_avatars(
                         &id,
                         &list.members,
-                        &crate::services::secret_avatar::RETRY_DELAYS,
-                    )
-                    .await
+                        &[std::time::Duration::ZERO],
+                    ),
+                )
+                .await;
+
+                let group = self.group.clone();
+                let events = self.events.clone();
+                let members = list.members.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = group.drain_pending_after_roster(&id).await {
+                        tracing::warn!(%error, "Pending group post drain after roster failed");
+                    }
+                    if let Err(error) = group.retry_held_posts_for_group(&id).await {
+                        tracing::warn!(%error, "Held group post retry after roster failed");
+                    }
+                    events.emit_domain(DomainEvent::AnonGroupMemberListReceived {
+                        group_id: id,
+                        members,
+                    });
+                });
+                let (_, failed) = avatars
+                    .map_err(|_| "roster avatar fetch awaits replay".to_string())?
                     .map_err(|e| e.to_string())?;
                 if !failed.is_empty() {
                     return Err("roster avatar fetch awaits replay".into());
@@ -170,30 +196,6 @@ impl ContentHandoff {
             repo.finish_content_artifact(artifact)
                 .map_err(|e| e.to_string())?;
             tracing::info!(envelope_id = %artifact.key.envelope_id, kind = artifact.kind.as_str(), "secret receive artifact applied");
-            // A joiner's posts are held until the owner roster admits it;
-            // this journal is the live roster path, so release them here.
-            if let Some(list) = roster {
-                if let Some(id) =
-                    crate::domain::anon_group::AnonGroupId::try_from_slice(&list.group_id)
-                {
-                    let group = self.group.clone();
-                    let events = self.events.clone();
-                    let members = list.members.clone();
-                    tokio::spawn(async move {
-                        if let Err(error) = group.drain_pending_after_roster(&id).await {
-                            tracing::warn!(%error, "Pending group post drain after roster failed");
-                        }
-                        if let Err(error) = group.retry_held_posts_for_group(&id).await {
-                            tracing::warn!(%error, "Held group post retry after roster failed");
-                        }
-                        // Re-read bubble status after fan-out settles.
-                        events.emit_domain(DomainEvent::AnonGroupMemberListReceived {
-                            group_id: id,
-                            members,
-                        });
-                    });
-                }
-            }
             return Ok(());
         }
         if matches!(artifact.kind, ReceiveKind::JoinAck | ReceiveKind::Profile) {
@@ -514,6 +516,14 @@ impl ContentHandoff {
             tracing::info!(envelope_id = %artifact.key.envelope_id, kind = artifact.kind.as_str(), "secret receive artifact applied");
             return Ok(());
         }
+        self.apply_ready_content(repo, artifact).await
+    }
+
+    async fn apply_ready_content(
+        &self,
+        repo: &Arc<MessageRepository>,
+        artifact: &ReceiveArtifact,
+    ) -> Result<(), String> {
         let this = self.clone();
         let repo = repo.clone();
         let apply_artifact = artifact.clone();
@@ -874,9 +884,34 @@ impl ContentHandoff {
     }
 
     pub(crate) async fn replay(&self, repo: &Arc<MessageRepository>) {
+        self.replay_content(repo, None, |artifact| async move {
+            self.apply(repo, &artifact).await
+        }).await;
+    }
+
+    async fn replay_group_posts(&self, repo: &Arc<MessageRepository>, group: ChannelId) {
+        self.replay_content(repo, Some(group), |artifact| async move {
+            match self.apply_ready_content(repo, &artifact).await {
+                Err(error) if Self::permanent_error(&error) => {
+                    Self::drop_permanent(repo, &artifact, &error)
+                }
+                result => result,
+            }
+        }).await;
+    }
+
+    async fn replay_content<Fut>(
+        &self,
+        repo: &Arc<MessageRepository>,
+        group_posts: Option<ChannelId>,
+        mut apply: impl FnMut(ReceiveArtifact) -> Fut,
+    )
+    where
+        Fut: std::future::Future<Output = Result<(), String>>,
+    {
         let mut cursor = None;
         for _ in 0..11 {
-            let artifacts = match repo.pending_content_artifacts_after(cursor.as_ref()) {
+            let artifacts = match repo.pending_content_artifacts_after(cursor.as_ref(), group_posts) {
                 Ok(artifacts) => artifacts,
                 Err(error) => {
                     tracing::warn!(%error, "Secret receive replay deferred");
@@ -903,7 +938,7 @@ impl ContentHandoff {
                         continue;
                     }
                 }
-                if let Err(error) = self.apply(repo, &artifact).await {
+                if let Err(error) = apply(artifact.clone()).await {
                     match repo.content_artifact_still_pending(&artifact) {
                         Ok(false) => tracing::info!(envelope_id = %artifact.key.envelope_id,
                             outcome = "finished during replay", "Secret receive replay skipped"),

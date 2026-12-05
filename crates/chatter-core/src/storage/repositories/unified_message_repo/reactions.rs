@@ -360,11 +360,12 @@ impl UnifiedMessageRepository {
     pub(crate) fn pending_content_artifacts_after(
         &self,
         cursor: Option<&(u64, String)>,
+        group_posts: Option<ChannelId>,
     ) -> Result<Vec<crate::storage::receive_artifact::ReceiveArtifact>, StorageError> {
         use crate::storage::receive_artifact;
         let conn = self.db.read_connection()?;
         let (account, device) = reaction_receive_binding(&conn)?;
-        let mut stmt = conn.prepare("SELECT id FROM reaction_receive_artifacts WHERE local_account=?1 AND local_device=?2 AND kind!='reaction' AND state='pending' AND (?3 IS NULL OR (server_timestamp_ns,id)>(?3,?4)) ORDER BY server_timestamp_ns,id LIMIT ?5")?;
+        let mut stmt = conn.prepare("SELECT id FROM reaction_receive_artifacts WHERE local_account=?1 AND local_device=?2 AND kind!='reaction' AND state='pending' AND (?3 IS NULL OR (server_timestamp_ns,id)>(?3,?4)) AND (?6 IS NULL OR (transport='anon_group' AND scope=?6 AND kind='content')) ORDER BY server_timestamp_ns,id LIMIT ?5")?;
         let ids = stmt
             .query_map(
                 params![
@@ -372,7 +373,8 @@ impl UnifiedMessageRepository {
                     device,
                     cursor.map(|v| v.0 as i64),
                     cursor.map(|v| v.1.as_str()),
-                    receive_artifact::MAX_RECOVERY_BATCH as i64
+                    receive_artifact::MAX_RECOVERY_BATCH as i64,
+                    group_posts.map(|id| id.to_string()),
                 ],
                 |r| r.get::<_, String>(0),
             )?
