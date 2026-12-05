@@ -33,21 +33,6 @@ export component PrivacySettings inherits VerticalLayout {
 
     spacing: Spacing.panel-gutter;
 
-    // Section header
-    Text {
-        text: @tr("Privacy");
-        color: Colors.text-primary;
-        font-size: Typography.headline;
-        font-weight: Typography.headline-weight;
-    }
-
-    Text {
-        text: @tr("Control what information you share with others");
-        wrap: word-wrap;
-        color: Colors.text-muted;
-        font-size: Typography.sm;
-    }
-
     // Who can see my photo and name. Enforced by who
     // receives our profile key (core profile_visibility);
     // restricting rotates the key, so it may ask for the PIN.

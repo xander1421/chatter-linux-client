@@ -1,5 +1,4 @@
-import { SettingsChoice } from "settings_controls.slint";
-import { SettingsRow } from "../components/settings_row.slint";
+import { SettingsChoice, SettingsCardRow } from "settings_controls.slint";
 import { Icons } from "../theme/icons.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
@@ -17,14 +16,6 @@ export component AppearanceSettings inherits VerticalLayout {
 
 
     spacing: Spacing.panel-gutter;
-
-    // Section header
-    Text {
-        text: @tr("Appearance");
-        color: Colors.text-primary;
-        font-size: Typography.headline;
-        font-weight: Typography.headline-weight;
-    }
 
     // Theme. Kept on this device (core: `ThemeMode`),
     // applied live through the `Appearance` global.
@@ -64,12 +55,21 @@ export component AppearanceSettings inherits VerticalLayout {
         }
     }
 
-    SettingsRow {
-        icon: Icons.globe;
-        title: @tr("Language");
-        detail: Appearance.language == "system" ? @tr("System") : Appearance.language-display-name;
-        touch: root.mobile-platform;
-        clicked => { root.open-language(); }
+    Rectangle {
+        background: Colors.surface-card;
+        border-radius: Spacing.radius-panel;
+
+        VerticalLayout {
+            padding: Spacing.sm;
+
+            SettingsCardRow {
+                icon: Icons.globe;
+                title: @tr("Language");
+                detail: Appearance.language == "system" ? @tr("System") : Appearance.language-display-name;
+                touch: root.mobile-platform;
+                clicked => { root.open-language(); }
+            }
+        }
     }
 
     // Text size. Kept on this device (core: `TextSize`); every
