@@ -44,6 +44,8 @@ export component AudioPlayer inherits HorizontalLayout {
     property <length> icon-size: root.compact ? 12px : 16px;
     property <length> track-width: min(root.compact ? 160px : 180px,
         max(0px, root.content-max-width - root.button-size - root.spacing));
+    property <length> duration-width: min(root.track-width / 2, duration-measure.preferred-width);
+    property <length> seek-width: max(0px, root.track-width - root.duration-width - Spacing.sm);
     property <float> displayed-progress: root.is-this-playing ? clamp(root.audio-progress, 0.0, 1.0) : 0.0;
     animate displayed-progress { duration: Materials.motion-quick; easing: Materials.settle; }
 
@@ -105,61 +107,80 @@ export component AudioPlayer inherits HorizontalLayout {
             overflow: elide;
         }
 
-        Rectangle {
-            height: root.mobile ? Spacing.touch-target-min : Spacing.lg;
+        HorizontalLayout {
+            spacing: Spacing.sm;
+            Rectangle {
+                width: root.seek-width;
+                height: root.mobile ? Spacing.touch-target-min : Spacing.lg;
 
-            waveform := Rectangle {
-                width: parent.width;
-                height: Spacing.lg;
+                // Reserve the elapsed/total readout before playback so the seek target
+                // keeps the same geometry when playback starts.
+                duration-measure := Text {
+                    visible: false;
+                    text: @tr("{0} / {1}", root.duration-display, root.duration-display);
+                    font-size: Typography.caption;
+                }
 
-                HorizontalLayout {
-                    spacing: min(Spacing.xs, waveform.width / max(1, root.waveform.length * 2));
+                waveform := Rectangle {
+                    width: parent.width;
+                    height: Spacing.lg;
 
-                    for bar[idx] in root.waveform: VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Rectangle {
-                            property <float> bar-position: (idx + 1) / max(1.0, root.waveform.length);
-                            property <bool> is-played: root.is-this-playing && bar-position <= root.displayed-progress;
+                    HorizontalLayout {
+                        spacing: min(Spacing.xs, root.seek-width / max(1, root.waveform.length * 2));
 
-                            height: 3px + clamp(bar / 100.0, 0.0, 1.0) * (waveform.height - 3px);
-                            background: is-played ? Colors.primary : Colors.text-muted;
-                            border-radius: 1px;
-                            animate background { duration: Materials.motion-quick; easing: Materials.settle; }
+                        for bar[idx] in root.waveform: VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Rectangle {
+                                property <float> bar-position: (idx + 1) / max(1.0, root.waveform.length);
+                                property <bool> is-played: root.is-this-playing && bar-position <= root.displayed-progress;
+
+                                height: 3px + clamp(bar / 100.0, 0.0, 1.0) * (waveform.height - 3px);
+                                background: is-played ? Colors.primary : Colors.text-muted;
+                                border-radius: 1px;
+                                animate background { duration: Materials.motion-quick; easing: Materials.settle; }
+                            }
                         }
                     }
-                }
 
-                Rectangle {
-                    x: max(0px, min(parent.width - self.width, parent.width * root.displayed-progress - self.width / 2));
-                    y: (parent.height - self.height) / 2;
-                    width: min(parent.width, waveform-touch.pressed ? 10px : 6px);
-                    height: waveform-touch.pressed ? 10px : 6px;
-                    border-radius: self.width / 2;
-                    background: Colors.primary;
-                    visible: root.is-this-playing || waveform-touch.pressed;
-                    animate width { duration: Materials.motion-quick; easing: Materials.spring; }
-                    animate height { duration: Materials.motion-quick; easing: Materials.spring; }
+                    Rectangle {
+                        x: max(0px, min(parent.width - self.width, parent.width * root.displayed-progress - self.width / 2));
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width, waveform-touch.pressed ? 10px : 6px);
+                        height: waveform-touch.pressed ? 10px : 6px;
+                        border-radius: self.width / 2;
+                        background: Colors.primary;
+                        visible: root.is-this-playing || waveform-touch.pressed;
+                        animate width { duration: Materials.motion-quick; easing: Materials.spring; }
+                        animate height { duration: Materials.motion-quick; easing: Materials.spring; }
+                    }
                 }
-
+                waveform-touch := HoldArea {
+                    property <float> seek-pos: clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                    mouse-cursor: pointer;
+                    enabled-for-touch: root.mobile;
+                    clicked => {
+                        if (self.hold-fired) { return; }
+                        root.audio-seek(root.attachment-id, self.seek-pos);
+                    }
+                    moved => { if (self.pressed) { root.audio-seek(root.attachment-id, self.seek-pos); } }
+                    held => { root.more-clicked(self.anchor-x, self.anchor-y); }
+                }
             }
-            waveform-touch := HoldArea {
-                property <float> seek-pos: clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
-                mouse-cursor: pointer;
-                enabled-for-touch: root.mobile;
-                clicked => {
-                    if (self.hold-fired) { return; }
-                    root.audio-seek(root.attachment-id, self.seek-pos);
-                }
-                moved => { if (self.pressed) { root.audio-seek(root.attachment-id, self.seek-pos); } }
-                held => { root.more-clicked(self.anchor-x, self.anchor-y); }
+            Text {
+                width: root.duration-width;
+                overflow: elide;
+                text: root.is-this-playing ? @tr("{0} / {1}", root.audio-elapsed, root.duration-display) : root.duration-display;
+                color: Colors.text-muted;
+                font-size: Typography.caption;
+                vertical-alignment: center;
             }
         }
 
-        Text {
+        if root.is-download-failed: Text {
             overflow: elide;
-            text: root.is-download-failed ? @tr("Download failed · tap to retry") : (root.is-this-playing ? @tr("{0} / {1}", root.audio-elapsed, root.duration-display) : root.duration-display);
-            color: root.is-download-failed ? Colors.primary : Colors.text-muted;
+            text: @tr("Download failed · tap to retry");
+            color: Colors.primary;
             font-size: Typography.caption;
         }
     }

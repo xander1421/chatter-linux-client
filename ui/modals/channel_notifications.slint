@@ -18,15 +18,6 @@ export component ChannelNotificationsSection inherits VerticalLayout {
     spacing: Spacing.md;
     alignment: start;
 
-    Text {
-        width: parent.width;
-        text: @tr("Notifications");
-        color: Colors.text-primary;
-        font-size: Typography.lg;
-        font-weight: Typography.semibold;
-        wrap: word-wrap;
-    }
-
     // Mute toggle
     mute-row := ToggleRow {
         checked <=> root.is-muted;

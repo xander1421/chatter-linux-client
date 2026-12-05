@@ -150,17 +150,8 @@ export component ChannelMembersSection inherits Rectangle {
         spacing: Spacing.sm;
 
         Text {
-            text: @tr("Members");
-            color: Colors.text-primary;
-            font-size: Typography.headline;
-            font-weight: Typography.headline-weight;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        Text {
             text: @tr("{n} member" | "{n} members" % root.member-count);
+            horizontal-stretch: 1;
             color: Colors.text-muted;
             font-size: Typography.sm;
             vertical-alignment: center;

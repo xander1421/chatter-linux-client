@@ -241,7 +241,7 @@ export component MessageComposer inherits GlassSurface {
     property <bool> show-attachment-action: !root.is-editing && (MeshGlobal.active-id == "" || (MeshGlobal.active-kind != "dm" && MeshGlobal.active-kind != "private-channel"));
     property <bool> show-terminal-action: root.can-send || (!root.is-editing && MeshGlobal.active-id == "");
     property <length> action-shell-height: Spacing.composer-bar-height;
-    property <length> attachment-chip-height: Spacing.touch-target-min;
+    property <length> attachment-chip-height: attachment-strip.attachment-chip-height;
     property <length> attachment-band-height: attachment-chip-height + (root.mobile ? Spacing.sm * 2 : 0px);
     private property <length> preview-gap: root.mobile ? Spacing.xs : Spacing.sm;
     private property <length> preview-top-inset: root.mobile ? 0px : root.row-padding;
@@ -549,14 +549,14 @@ export component MessageComposer inherits GlassSurface {
             }
 
             // Attachment cards sit between the controls and the reply row.
-            if root.has-attachments: ComposerAttachmentStrip {
+            attachment-strip := ComposerAttachmentStrip {
+                visible: root.has-attachments;
                 compact: !root.mobile;
                 x: root.preview-top-inset;
                 y: root.preview-top;
                 width: max(0px, parent.width - 2 * self.x);
                 height: min(root.attachment-band-height,
                     max(0px, root.raised-toolbar-height + root.preview-top-inset - self.y - root.preview-gap));
-                attachment-chip-height: root.attachment-chip-height;
                 strip-reveal: root.strip-reveal;
                 disabled: root.disabled || !root.show-attachment-action;
                 pending-attachments: root.pending-attachments;
