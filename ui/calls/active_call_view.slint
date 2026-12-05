@@ -19,7 +19,7 @@ import { Appearance } from "../theme/appearance.slint";
 import { HeaderButton } from "../components/header_button.slint";
 import { Icons } from "../theme/icons.slint";
 import { Avatar } from "../components/avatar.slint";
-import { CallControls } from "call_controls.slint";
+import { CallControls, CallControlGeometry } from "call_controls.slint";
 import { ActiveCallData, CallParticipantData } from "types.slint";
 
 component ParticipantTile inherits Rectangle {
@@ -30,9 +30,7 @@ component ParticipantTile inherits Rectangle {
     in property <bool> show-speaker-rim: true;
     in property <bool> interactive: true;
     in property <length> bottom-clearance: 0px;
-    // The front/back lens swap sits on the local self-view, not in the call
-    // bar: with full 44px device carets the bar holds seven targets, all a
-    // 320px phone fits (owner 2026-11-13).
+    // The front/back lens swap belongs to the local self-view.
     in property <bool> show-camera-swap: false;
     in property <bool> camera-controls-below-preview: false;
     out property <length> preview-controls-height: root.camera-controls-below-preview
@@ -88,22 +86,25 @@ component ParticipantTile inherits Rectangle {
     // Preserve the entire camera or shared-screen frame at every tile size.
     if root.has-video-frame: Image {
         source: video-frame;
-        y: 0px;
+        y: root.screen-frame ? root.top-clearance : 0px;
         width: 100%;
-        height: root.preview-height;
-        image-fit: root.camera-controls-below-preview ? cover : contain;
+        height: root.screen-frame ? max(0px, root.preview-height - self.y - root.bottom-clearance)
+            : root.preview-height;
+        image-fit: contain;
     }
 
     if !root.has-video-frame: Rectangle {
         y: 0px;
         width: 100%;
         height: root.preview-height;
-        background: Colors.surface-hover;
+        background: Colors.background;
 
         // Avatar scales with the tile instead of a fixed thumbnail.
-        property <length> avatar-size: clamp(min(root.width, root.preview-height) * 36%, 24px, 144px);
+        property <length> avatar-size: clamp(min(root.width, max(0px, root.preview-height - root.top-clearance - root.bottom-clearance)) * 36%, 24px, 144px);
 
         VerticalLayout {
+            y: root.top-clearance;
+            height: max(0px, parent.height - root.top-clearance - root.bottom-clearance);
             alignment: center;
             spacing: Spacing.sm;
 
@@ -119,7 +120,8 @@ component ParticipantTile inherits Rectangle {
 
             if !root.camera-controls-below-preview: Text {
                 text: is-local ? @tr("You") : participant.display-name;
-                font-size: Typography.sm;
+                font-size: min(Typography.title, max(Typography.label, root.preview-height / 10));
+                font-weight: Typography.headline-weight;
                 color: Colors.text-primary;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -175,13 +177,15 @@ component ParticipantTile inherits Rectangle {
     if root.has-video-frame && !root.camera-controls-below-preview: Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - Spacing.xs - root.bottom-clearance;
-        width: name-text.preferred-width + Spacing.md;
-        height: Spacing.badge-md;
+        width: min(parent.width - 2 * Spacing.sm, name-text.preferred-width + 2 * Spacing.sm);
+        height: Typography.caption-line + Spacing.xs;
         border-radius: Spacing.radius-sm;
         background: Colors.overlay-heavy;
 
         name-text := Text {
-            x: Spacing.xs;
+            x: Spacing.sm;
+            width: max(0px, parent.width - 2 * Spacing.sm);
+            overflow: elide;
             text: is-local ? @tr("You") : participant.display-name;
             font-size: Typography.xs;
             color: Colors.text-primary;
@@ -297,15 +301,23 @@ export component ActiveCallView inherits Rectangle {
     // Keep the conversation below it; fullscreen still uses the entire slot.
     property <bool> spacious: root.width >= 600px;
     property <length> button-size: is-mobile-platform ? Spacing.touch-target-min : Spacing.button-height;
-    // Retain the compact audio selectors’ 48px control row.
-    property <length> controls-height: 48px;
+    property <bool> stacked-controls: root.width - 2 * root.frame-gutter - 2 * root.chrome-gutter
+        < CallControlGeometry.single-row-width;
+    property <length> controls-height: root.stacked-controls ? CallControlGeometry.stacked-height
+        : CallControlGeometry.single-row-height;
     property <length> verification-height: call-data.is-encrypted ? 36px * Appearance.text-grow : 0px;
     property <length> call-header-height: max(button-size, 32px * Appearance.text-grow);
     in property <bool> compact-layout: root.is-mobile-platform;
     property <length> frame-gutter: root.compact-layout ? 0px : Spacing.panel-gutter;
     property <length> stage-inset: root.frame-gutter > 0px ? Spacing.panel-gutter : 0px;
     property <length> chrome-gutter: Spacing.panel-gutter;
-    property <length> overlay-bottom: controls-height + 3 * root.chrome-gutter;
+    property <length> overlay-bottom: controls-height + 2 * root.chrome-gutter;
+    property <length> share-banner-height: root.is-screen-sharing
+        ? max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm) + 2 * Spacing.xs
+        : 0px;
+    property <length> participant-bottom: root.overlay-bottom
+        + (root.is-screen-sharing ? root.share-banner-height + Spacing.sm : 0px);
+    property <length> participant-top: root.call-header-height + 2 * root.chrome-gutter;
     property <length> voice-stage-height: tile-indices.length > 2 ? 200px : 140px;
     property <length> dock-height: spacious
         ? clamp(viewport-height * 0.60, 360px, 840px)
@@ -343,14 +355,16 @@ export component ActiveCallView inherits Rectangle {
             // model directly would recreate every tile and lose its travel.
             for slot[idx] in [0, 1, 2, 3, 4, 5]: ParticipantTile {
                 property <int> source-index: idx < root.tile-indices.length ? root.tile-indices[idx] : -1;
-                property <int> columns: root.tile-indices.length >= 5 ? 3 : 2;
+                property <int> columns: root.tile-indices.length >= 5 && parent.width >= Spacing.auth-column ? 3 : 2;
+                property <int> rows: Math.ceil(root.tile-indices.length / columns);
                 property <length> grid-width: (parent.width - 2 * root.chrome-gutter - (columns - 1) * Spacing.sm) / columns;
-                property <length> grid-height: (parent.height - 2 * root.chrome-gutter - Spacing.sm) / 2;
+                property <length> grid-height: max(0px, (parent.height - root.participant-top
+                    - root.participant-bottom - (rows - 1) * Spacing.sm) / max(1, rows));
                 property <float> pip-aspect: self.is-local && self.video-frame.width > 0 && self.video-frame.height > 0
                     ? self.video-frame.width / self.video-frame.height : 16 / 9;
                 property <length> pip-width: clamp(parent.width * 0.24, 88px, 180px);
                 property <length> pip-preview-height: min(pip-width / pip-aspect,
-                    max(1px, parent.height - root.overlay-bottom - root.call-header-height
+                    max(1px, parent.height - root.participant-bottom - root.participant-top
                         - self.preview-controls-height - 2 * Spacing.sm));
                 property <length> pip-height: pip-preview-height + self.preview-controls-height;
                 property <bool> full-stage: root.maximized-index >= 0 || root.tile-indices.length <= 1
@@ -361,8 +375,8 @@ export component ActiveCallView inherits Rectangle {
                     : pip ? parent.width - pip-width - 2 * Spacing.sm
                     : Spacing.sm + Math.mod(idx, columns) * (grid-width + Spacing.sm);
                 y: full-stage ? root.stage-inset
-                    : pip ? parent.height - pip-height - root.overlay-bottom - Spacing.sm
-                    : Spacing.sm + Math.floor(idx / columns) * (grid-height + Spacing.sm);
+                    : pip ? parent.height - pip-height - root.participant-bottom
+                    : root.participant-top + Math.floor(idx / columns) * (grid-height + Spacing.sm);
                 width: full-stage ? parent.width - 2 * root.stage-inset : pip ? pip-width : grid-width;
                 height: full-stage ? parent.height - 2 * root.stage-inset : pip ? pip-height : grid-height;
                 opacity: idx >= root.tile-indices.length
@@ -378,8 +392,8 @@ export component ActiveCallView inherits Rectangle {
                 video-frame: self.is-local ? root.local-video-frame
                     : source-index >= 0 && root.remote-video-frames.length > source-index
                         ? root.remote-video-frames[source-index] : root.empty-frame;
-                bottom-clearance: full-stage ? root.overlay-bottom : 0px;
-                top-clearance: full-stage ? root.call-header-height + root.chrome-gutter : 0px;
+                bottom-clearance: full-stage ? root.participant-bottom : 0px;
+                top-clearance: full-stage ? root.participant-top : 0px;
                 border-radius: full-stage && root.stage-inset == 0px ? 0px : Spacing.radius-panel;
                 // The pre-join destination tile has no call ID or local feed.
                 is-local: root.call-data.call-id != "" && source-index == call-data.participants.length - 1;
@@ -459,16 +473,18 @@ export component ActiveCallView inherits Rectangle {
                 elevation: 0;
 
                 x: (parent.width - self.width) / 2;
-                y: parent.height - root.overlay-bottom - Spacing.sm - self.height;
+                y: parent.height - root.overlay-bottom - self.height;
                 width: min(share-banner-row.preferred-width, parent.width - 2 * root.chrome-gutter);
-                height: Spacing.button-height + Spacing.sm;
+                height: root.share-banner-height;
                 border-radius: Spacing.radius-panel;
                 border-width: 1px;
                 border-color: Colors.border;
 
                 share-banner-row := HorizontalLayout {
                     padding-left: Spacing.md;
-                    padding-right: Spacing.md;
+                    padding-right: Spacing.xs;
+                    padding-top: Spacing.xs;
+                    padding-bottom: Spacing.xs;
                     spacing: Spacing.sm;
                     alignment: center;
 
@@ -482,8 +498,8 @@ export component ActiveCallView inherits Rectangle {
 
                     Text {
                         text: @tr("Sharing your screen");
-                        overflow: elide;
-                        font-size: Typography.xs;
+                        wrap: word-wrap;
+                        font-size: Typography.caption;
                         color: Colors.text-primary;
                         vertical-alignment: center;
                     }
@@ -492,6 +508,7 @@ export component ActiveCallView inherits Rectangle {
                         text: @tr("Stop");
                         label: @tr("Stop screen sharing");
                         variant: "destructive";
+                        touch: root.is-mobile-platform;
                         border-radius: Spacing.radius-control;
                         clicked => { root.toggle-screen-share(); }
                     }
@@ -612,7 +629,7 @@ export component ActiveCallView inherits Rectangle {
                     accessible-role: text;
                     accessible-label: @tr("Call participants");
                     accessible-value: call-data.participant-count;
-                    text: call-data.participant-count + " people";
+                    text: @tr("{n} participant" | "{n} participants" % call-data.participant-count);
                     font-size: Typography.xs;
                     color: Colors.text-muted;
                     vertical-alignment: center;
@@ -652,7 +669,8 @@ export component ActiveCallView inherits Rectangle {
                         accessible-label: @tr("Call key version {}", call-data.verification-key-version);
                         // The key changes as people join and leave; emojis only
                         // match between people on the same key, so say which.
-                        text: "key " + call-data.verification-key-version;
+                        text: call-data.verification-key-version;
+                        overflow: elide;
                         font-size: Typography.xs;
                         color: Colors.text-muted;
                         vertical-alignment: center;
@@ -675,10 +693,7 @@ export component ActiveCallView inherits Rectangle {
         CallControls {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - root.chrome-gutter;
-            // Seven separate 44px targets fill a 320px phone's row.
-            width: 7 * 44px;
-            height: controls-height;
-            button-size: root.button-size;
+            stacked: root.stacked-controls;
             is-connected: root.call-data.is-connected;
             is-muted: is-muted;
             is-video-enabled: is-video-enabled;
