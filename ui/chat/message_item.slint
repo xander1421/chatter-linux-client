@@ -1023,6 +1023,7 @@ export component MessageItem inherits Rectangle {
                                 (root.photo-message ? root.photo-width : root.text-max-width)
                                 - (root.photo-only ? 2 * Spacing.sm : 2 * Spacing.touch-target-min));
                             show-meta: !root.photo-only;
+                            align-meta-leading: !root.photo-message;
                             padding-left: root.photo-message ? Spacing.sm : Spacing.none;
                             padding-right: root.photo-message ? Spacing.sm : Spacing.none;
                             padding-bottom: root.photo-message ? Spacing.sm : Spacing.none;

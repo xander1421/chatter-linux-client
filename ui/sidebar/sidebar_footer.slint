@@ -229,9 +229,8 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { ActivityUi.open(); }
 
                     if root.server-unreachable || ActivityGlobal.unread-count > 0: Rectangle {
-                        x: root.touch ? (parent.width + Spacing.header-glyph) / 2 - self.width / 2
-                            : parent.width - self.width - Spacing.stroke;
-                        y: root.touch ? (parent.height - Spacing.header-glyph) / 2 - self.height / 2 : Spacing.stroke;
+                        x: (parent.width + min(Spacing.header-glyph, parent.width)) / 2 - self.width;
+                        y: (parent.height - min(Spacing.header-glyph, parent.width)) / 2;
                         width: 7px;
                         height: self.width;
                         border-radius: self.width / 2;
