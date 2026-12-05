@@ -6164,3 +6164,15 @@ msgstr "Ваш обліковий запис Chatter буде розміщено
 
 msgid "Attachments: {}"
 msgstr "Вкладення: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Збірка {} · Коміт {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Резервна копія у файлі"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Резервна копія на сервері"

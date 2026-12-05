@@ -1,4 +1,3 @@
-import { Appearance } from "../theme/appearance.slint";
 import { JarvisGlobal } from "../jarvis/jarvis_global.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
@@ -26,7 +25,7 @@ export component AISettings inherits VerticalLayout {
 
 
     spacing: Spacing.panel-gutter;
-    Text { text: @tr("Remote AI"); color: Colors.text-primary; font-size: Typography.sm; font-weight: Typography.semibold; }
+    Text { text: @tr("Remote AI"); color: Colors.text-primary; font-size: Typography.headline; font-weight: Typography.headline-weight; }
     // ── Cloud AI ───────────────────────────────────
     Rectangle {
         background: Colors.surface-card;

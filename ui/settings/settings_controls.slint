@@ -1,18 +1,94 @@
 import { Input } from "../components/input.slint";
 import { SettingsRow } from "../components/settings_row.slint";
-import { Appearance } from "../theme/appearance.slint";
+import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 
 export component SettingsCardRow inherits SettingsRow {
     border-radius: Spacing.radius-control;
-    title-size: 13px * Appearance.text-scale;
-    title-weight: Typography.semibold;
-    detail-color: Colors.text-muted;
 }
 
 export component SettingsInput inherits Input {
     field-fill: transparent;
     field-radius: Spacing.radius-control;
+}
+
+export component SettingsChoice inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback choose();
+
+    border-radius: Spacing.radius-control;
+    min-height: max(Spacing.touch-target-min, content.preferred-height);
+    background: choice-touch.has-hover && root.enabled ? Colors.row-hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-description: root.detail;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.choose(); } }
+
+    content := HorizontalLayout {
+        padding: Spacing.sm;
+        spacing: Spacing.md;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: Spacing.button-icon;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: Spacing.stroke;
+                border-color: root.selected ? Colors.primary : Colors.text-secondary;
+
+                Rectangle {
+                    width: Spacing.sm;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: root.selected ? Colors.primary : transparent;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: Spacing.xxs;
+
+            Text {
+                width: max(0px, root.width - 2 * Spacing.sm - Spacing.md - Spacing.button-icon);
+                text: root.title;
+                color: Colors.text-primary;
+                font-size: Typography.label;
+                font-weight: Typography.label-weight;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.detail != "": Text {
+                width: max(0px, root.width - 2 * Spacing.sm - Spacing.md - Spacing.button-icon);
+                text: root.detail;
+                color: Colors.text-secondary;
+                font-size: Typography.caption;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+        }
+    }
+
+    KeyFocus {
+        enabled: root.enabled;
+        border-radius: root.border-radius;
+        activate => { root.choose(); }
+    }
+    choice-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.choose(); }
+    }
 }

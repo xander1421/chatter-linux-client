@@ -14,7 +14,7 @@ import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 import { Modal } from "../components/modal.slint";
 import { Avatar } from "../components/avatar.slint";
-import { Toggle } from "../components/toggle.slint";
+import { ToggleRow } from "../components/toggle_row.slint";
 import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 import { Materials } from "../theme/materials.slint";
 
@@ -58,7 +58,7 @@ export component MenuRow inherits Rectangle {
         Text {
             text: root.label;
             color: root.destructive ? Colors.danger : Colors.text-primary;
-            font-size: root.card-row ? 13px * Appearance.text-scale : Typography.base;
+            font-size: root.card-row ? Typography.label : Typography.base;
             font-weight: root.card-row ? Typography.semibold : Typography.normal;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -222,50 +222,14 @@ export component AccountMenu inherits Rectangle {
                             padding: Spacing.sm;
                             MenuRow { card-row: true; icon: Icons.settings; label: @tr("Settings"); clicked => { root.settings(); } }
                             MenuDivider { }
-                            // The row handles pointer and accessibility activation.
-                            // Toggle handles keyboard activation.
-                            Rectangle {
-                                height: Spacing.list-row-height-touch;
+                            ToggleRow {
                                 border-radius: Spacing.radius-control;
-                                accessible-role: switch;
-                                accessible-label: @tr("Night mode");
-                                accessible-checkable: true;
-                                accessible-checked: Appearance.dark;
-                                accessible-action-default => { root.set-night-mode(!root.dark-palette); }
-                                background: night-touch.pressed ? Materials.pressed
-                                    : night-touch.has-hover ? Colors.surface-control : transparent;
-                                animate background { duration: Materials.motion-quick; easing: Materials.settle; }
-                                HorizontalLayout {
-                                    padding-left: Spacing.md;
-                                    padding-right: Spacing.md;
-                                    spacing: Spacing.lg;
-                                    VerticalLayout { alignment: center; horizontal-stretch: 0;
-                                        Image { source: Icons.moon; width: 24px; height: 24px; colorize: Colors.text-secondary; }
-                                    }
-                                    Text {
-                                        text: @tr("Night mode");
-                                        // The row's own label says it.
-                                        accessible-role: none;
-                                        color: Colors.text-primary;
-                                        font-size: 13px * Appearance.text-scale;
-                                        font-weight: Typography.semibold;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-                                    VerticalLayout { alignment: center; horizontal-stretch: 0;
-                                        // The row is the switch; a second, unnamed one
-                                        // sat inside it for TalkBack.
-                                        Toggle {
-                                            checked <=> root.night-mode;
-                                            accessible-role: none;
-                                            toggled(dark) => { root.set-night-mode(dark); }
-                                        }
-                                    }
-                                }
-                                night-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.set-night-mode(!root.dark-palette); }
-                                }
+                                row-padding: Spacing.sm;
+                                row-spacing: Spacing.md;
+                                icon: Icons.moon;
+                                title: @tr("Night mode");
+                                checked <=> root.night-mode;
+                                toggled(dark) => { root.set-night-mode(dark); }
                             }
                         }
                     }

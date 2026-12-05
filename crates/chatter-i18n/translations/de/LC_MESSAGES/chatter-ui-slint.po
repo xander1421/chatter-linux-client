@@ -6164,3 +6164,15 @@ msgstr "Auf diesem Server wird dein Chatter-Konto eingerichtet."
 
 msgid "Attachments: {}"
 msgstr "Anhänge: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Build {} · Commit {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Dateisicherung"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Serversicherung"

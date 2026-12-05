@@ -6125,3 +6125,15 @@ msgstr "Sua conta do Chatter ficará hospedada neste servidor."
 
 msgid "Attachments: {}"
 msgstr "Anexos: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Compilação {} · Commit {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Cópia de segurança em ficheiro"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Cópia de segurança no servidor"

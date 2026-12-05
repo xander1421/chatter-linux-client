@@ -18,7 +18,6 @@ import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Button } from "../components/button.slint";
 import { DismissButton } from "../components/dismiss_button.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { Icons } from "../theme/icons.slint";
 import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 import { SessionInfo, PendingLinkInfo } from "../modals/sessions.slint";
@@ -364,7 +363,7 @@ export component SettingsScreen inherits Rectangle {
                                     overflow: elide;
                                     color: (root.language-page ? "appearance" : root.active-section) == item.id ? Colors.text-primary :
                                            (item.enabled ? Colors.text-secondary : Colors.text-muted);
-                                    font-size: 13px * Appearance.text-scale;
+                                    font-size: Typography.label;
                                     font-weight: Typography.semibold;
                                     vertical-alignment: center;
                                 }
@@ -673,7 +672,7 @@ export component SettingsScreen inherits Rectangle {
                         devices-tab := SectionTab { section: "devices"; text: @tr("Linked devices"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         appearance-tab := SectionTab { section: "appearance"; text: @tr("Appearance"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         encryption-tab := SectionTab { section: "encryption"; text: @tr("Encryption"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
-                        ai-tab := SectionTab { visible: JarvisGlobal.enabled; min-width: JarvisGlobal.enabled ? self.intrinsic-width : 0px; section: "ai"; text: "AI"; active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
+                        ai-tab := SectionTab { visible: JarvisGlobal.enabled; min-width: JarvisGlobal.enabled ? self.intrinsic-width : 0px; section: "ai"; text: @tr("AI"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         about-tab := SectionTab { section: "about"; text: @tr("About"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                     }
                 }

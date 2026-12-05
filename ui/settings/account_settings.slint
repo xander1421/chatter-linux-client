@@ -1,4 +1,3 @@
-import { Appearance } from "../theme/appearance.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -65,8 +64,8 @@ export component AccountSettings inherits VerticalLayout {
     Text {
         text: @tr("Account");
         color: Colors.text-primary;
-        font-size: Typography.sm;
-        font-weight: Typography.semibold;
+        font-size: Typography.headline;
+        font-weight: Typography.headline-weight;
     }
 
     // Profile info row
@@ -102,7 +101,7 @@ export component AccountSettings inherits VerticalLayout {
                     Text {
                         text: root.display-name;
                         color: Colors.text-primary;
-                        font-size: 13px * Appearance.text-scale;
+                        font-size: Typography.label;
                         font-weight: Typography.semibold;
                         overflow: elide;
                     }
@@ -145,10 +144,9 @@ export component AccountSettings inherits VerticalLayout {
             padding: Spacing.sm;
             spacing: Spacing.sm;
             Text {
-                text: @tr("Security").to-uppercase();
+                text: @tr("Security");
                 color: Colors.text-muted;
-                font-size: 11px * Appearance.text-scale;
-                letter-spacing: self.font-size * 0.06;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
             }
 
@@ -541,6 +539,13 @@ export component AccountSettings inherits VerticalLayout {
                 show-chevron: false;
             }
 
+            Text {
+                text: @tr("File backup");
+                font-size: Typography.label;
+                font-weight: Typography.label-weight;
+                color: Colors.text-primary;
+                wrap: word-wrap;
+            }
             SettingsInput {
                 placeholder: @tr("File backup passphrase");
                 password: true;
@@ -564,6 +569,7 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Export to file…");
                     variant: "secondary";
+                    outlined: true;
                     horizontal-stretch: 1;
                     disabled: root.message-backup-busy || root.message-backup-passphrase == "";
                     clicked => {
@@ -576,6 +582,7 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Restore from file…");
                     variant: "secondary";
+                    outlined: true;
                     horizontal-stretch: 1;
                     disabled: root.message-backup-busy || root.message-backup-passphrase == "";
                     clicked => {
@@ -584,6 +591,13 @@ export component AccountSettings inherits VerticalLayout {
                 }
             }
 
+            Text {
+                text: @tr("Server backup");
+                font-size: Typography.label;
+                font-weight: Typography.label-weight;
+                color: Colors.text-primary;
+                wrap: word-wrap;
+            }
             SettingsInput {
                 placeholder: @tr("PIN (for server backup)");
                 password: true;
@@ -607,6 +621,7 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Back up to server");
                     variant: "secondary";
+                    outlined: true;
                     horizontal-stretch: 1;
                     disabled: root.message-backup-busy || root.message-backup-pin == "";
                     clicked => {
@@ -619,6 +634,7 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Restore from server");
                     variant: "secondary";
+                    outlined: true;
                     horizontal-stretch: 1;
                     disabled: root.message-backup-busy || root.message-backup-pin == "";
                     clicked => {
@@ -648,54 +664,23 @@ export component AccountSettings inherits VerticalLayout {
             padding: Spacing.sm;
             spacing: Spacing.sm;
             Text {
-                text: @tr("Danger zone").to-uppercase();
+                text: @tr("Danger zone");
                 color: Colors.text-muted;
-                font-size: 11px * Appearance.text-scale;
-                letter-spacing: self.font-size * 0.06;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
             }
 
-            // Logout row
-            HorizontalLayout {
-                spacing: Spacing.md;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: Spacing.xs;
-
-                    Text {
-                        text: @tr("Session on this device");
-                        color: Colors.text-primary;
-                        font-size: 13px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                    }
-
-                    Text {
-                        text: @tr("Sign out of your account on this device.");
-                        color: Colors.text-muted;
-                        font-size: Typography.xs;
-                    }
-                }
-
-                if !show-logout-confirm && !root.compact-mode: Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Log out");
-                    variant: "destructive";
-                    clicked => { show-logout-confirm = true; }
-                }
-            }
-
-            // Compact: full-width button stacked below
-            if !show-logout-confirm && root.compact-mode: Button {
-                border-radius: Spacing.radius-control;
+            SettingsCardRow {
                 touch: root.mobile-platform;
-                text: @tr("Log out");
-                variant: "destructive";
+                title: @tr("Session on this device");
+                detail: @tr("Sign out of your account on this device.");
+                action-label: show-logout-confirm ? "" : @tr("Log out");
+                show-chevron: false;
+                clickable: false;
                 clicked => { show-logout-confirm = true; }
             }
 
-            if show-logout-confirm: HorizontalLayout {
+            if show-logout-confirm: VerticalLayout {
                 alignment: end;
                 spacing: Spacing.sm;
 
@@ -724,58 +709,17 @@ export component AccountSettings inherits VerticalLayout {
                 background: Colors.error.with-alpha(0.2);
             }
 
-            // Delete account row
-            HorizontalLayout {
-                spacing: Spacing.md;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: Spacing.xs;
-
-                    Text {
-                        // Not plain "Account" — that is the
-                        // section header a few rows up.
-                        text: @tr("This account");
-                        color: Colors.text-primary;
-                        font-size: 13px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                    }
-
-                    Text {
-                        text: @tr("Permanently delete your account and all associated data. This action cannot be undone.");
-                        color: Colors.text-muted;
-                        font-size: Typography.xs;
-                        wrap: word-wrap;
-                    }
-                }
-
-                // First click reveals a confirmation step
-                // (with password) — never deletes directly.
-                if !show-delete-confirm && !root.compact-mode: Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Delete account");
-                    variant: "destructive";
-                    clicked => {
-                        root.delete-account-clicked();
-                        show-delete-confirm = true;
-                    }
-                }
-            }
-
-            // Compact: full-width button stacked below
-            if !show-delete-confirm && root.compact-mode: Button {
-                border-radius: Spacing.radius-control;
+            SettingsCardRow {
                 touch: root.mobile-platform;
-                text: @tr("Delete account");
-                variant: "destructive";
-                clicked => {
-                    root.delete-account-clicked();
-                    show-delete-confirm = true;
-                }
+                title: @tr("This account");
+                detail: @tr("Permanently delete your account and all associated data. This action cannot be undone.");
+                action-label: show-delete-confirm ? "" : @tr("Delete account");
+                show-chevron: false;
+                clickable: false;
+                destructive: true;
+                clicked => { show-delete-confirm = true; }
             }
 
-            // Inline delete confirmation (explicit confirm gate)
             if show-delete-confirm: VerticalLayout {
                 spacing: Spacing.sm;
 

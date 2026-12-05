@@ -6161,3 +6161,15 @@ msgstr "Acest server va găzdui contul tău Chatter."
 
 msgid "Attachments: {}"
 msgstr "Atașamente: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Compilare {} · Commit {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Copie de rezervă în fișier"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Copie de rezervă pe server"

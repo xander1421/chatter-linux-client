@@ -6133,3 +6133,15 @@ msgstr "Il tuo account Chatter sarà ospitato su questo server."
 
 msgid "Attachments: {}"
 msgstr "Allegati: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Build {} · Commit {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Backup su file"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Backup sul server"

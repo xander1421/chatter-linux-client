@@ -14,7 +14,7 @@ export component AboutSettings inherits VerticalLayout {
 
     spacing: Spacing.panel-gutter;
     Text { text: @tr("About Chatter"); color: Colors.text-primary;
-        font-size: Typography.sm; font-weight: Typography.semibold; }
+        font-size: Typography.headline; font-weight: Typography.headline-weight; }
     Rectangle {
         background: Colors.surface-card;
         border-radius: Spacing.radius-panel;
@@ -30,7 +30,7 @@ export component AboutSettings inherits VerticalLayout {
                 touch: root.mobile-platform;
                 icon: Icons.info;
                 title: @tr("Version");
-                detail: UpdateGlobal.installed-version + " · Build " + UpdateGlobal.build-code + " · Commit " + UpdateGlobal.build-commit;
+                detail: @tr("{} · Build {} · Commit {}", UpdateGlobal.installed-version, UpdateGlobal.build-code, UpdateGlobal.build-commit);
                 clickable: false;
                 show-chevron: false;
             }
@@ -39,11 +39,12 @@ export component AboutSettings inherits VerticalLayout {
                 touch: root.mobile-platform;
                 text: UpdateGlobal.checking || UpdateGlobal.state == "checking" ? @tr("Checking…") : @tr("Check for updates");
                 disabled: UpdateGlobal.checking || UpdateGlobal.state == "checking";
+                variant: "primary";
                 clicked => { UpdateGlobal.check(); }
             }
             if UpdateGlobal.state == "available": Text {
                 text: @tr("Update available — {}", UpdateGlobal.version);
-                color: Colors.text-primary; font-size: Typography.sm;
+                color: Colors.text-primary; font-size: Typography.body; wrap: word-wrap;
             }
             if UpdateGlobal.error != "": Text {
                 width: max(0px, parent.width - parent.padding * 2);

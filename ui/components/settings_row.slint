@@ -19,25 +19,26 @@ export component SettingsRow inherits Rectangle {
     in property <bool> clickable: true;
     in property <bool> destructive: false;
     in property <bool> touch: false;
+    in property <length> row-min-height: root.touch ? Spacing.list-row-height-touch : Spacing.button-height;
     callback clicked();
 
-    // Width left for the title and detail beside the icon and the action
-    // button or chevron.
-    private property <length> text-width: max(0px, root.width - Spacing.md * 2 - Spacing.button-icon
-        - (root.show-chevron || root.action-label != "" ? Spacing.md * 2 : Spacing.md)
-        - (root.action-label != "" ? max(Spacing.button-min-width, action-measure.preferred-width + Spacing.md * 2)
-            : root.show-chevron ? Spacing.button-icon : 0px));
+    private property <length> action-width: max(Spacing.button-min-width, action-measure.preferred-width + Spacing.md * 2);
+    private property <bool> stack-action: root.action-label != "" && root.action-width > (root.width - Spacing.md * 2) / 2;
+    private property <bool> has-chevron: root.show-chevron && root.action-label == "";
+    private property <length> text-width: max(0px, root.width - Spacing.md * 2
+        - (root.icon.width > 0 ? Spacing.button-icon + Spacing.md : 0px)
+        - (root.action-label != "" && !root.stack-action ? root.action-width + Spacing.md
+            : root.has-chevron ? Spacing.button-icon + Spacing.md : 0px));
 
-    min-height: root.touch ? Spacing.list-row-height-touch : Spacing.button-height;
-    preferred-height: max(self.min-height, row-content.preferred-height);
+    min-height: max(root.row-min-height, row-content.preferred-height);
     border-radius: Spacing.radius-md;
     background: row-touch.pressed ? Colors.surface-control-hover
         : row-touch.has-hover && root.clickable ? Colors.row-hover : transparent;
     animate background { duration: Materials.motion-quick; easing: Materials.settle; }
     accessible-role: button;
+    accessible-enabled: root.clickable || root.action-label != "";
     accessible-label: root.title;
     accessible-description: root.detail;
-    accessible-enabled: root.clickable || root.action-label != "";
     accessible-action-default => { if root.clickable || root.action-label != "" { root.clicked(); } }
 
     keys := FocusScope {
@@ -52,66 +53,90 @@ export component SettingsRow inherits Rectangle {
         }
     }
 
-    row-content := HorizontalLayout {
+    row-touch := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { if root.clickable { root.clicked(); } }
+    }
+
+    row-content := VerticalLayout {
         y: row-touch.pressed ? Spacing.xxs : 0px;
         animate y { duration: Materials.motion-quick; easing: Materials.spring; }
         padding-left: Spacing.md;
         padding-right: Spacing.md;
         padding-top: Spacing.xs;
         padding-bottom: Spacing.xs;
-        spacing: Spacing.md;
-        alignment: stretch;
+        spacing: Spacing.sm;
+        alignment: center;
 
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 0;
-            Image {
-                source: root.icon;
-                width: Spacing.button-icon;
-                height: Spacing.button-icon;
-                colorize: root.destructive ? Colors.danger : Colors.text-secondary;
+        HorizontalLayout {
+            spacing: Spacing.md;
+            alignment: stretch;
+
+            if root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Image {
+                    source: root.icon;
+                    width: Spacing.button-icon;
+                    height: Spacing.button-icon;
+                    colorize: root.destructive ? Colors.danger : Colors.text-secondary;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: Spacing.xxs;
+                Text {
+                    text: root.title;
+                    color: root.destructive ? Colors.danger : Colors.text-primary;
+                    font-size: root.title-size;
+                    font-weight: root.title-weight;
+                    vertical-alignment: center;
+                    // Translated titles run longer than the English ones: wrap
+                    // beside the action button rather than being cut by it.
+                    width: root.text-width;
+                    wrap: word-wrap;
+                }
+                if root.detail != "": Text {
+                    width: root.text-width;
+                    text: root.detail;
+                    color: root.detail-color;
+                    font-size: Typography.caption;
+                    wrap: word-wrap;
+                }
+            }
+            if root.action-label != "" && !root.stack-action: Button {
+                border-radius: root.border-radius;
+                width: root.action-width;
+                text: root.action-label;
+                variant: root.destructive ? "danger" : "secondary";
+                outlined: !root.destructive;
+                size: "small";
+                touch: root.touch;
+                clicked => { root.clicked(); }
+            }
+            if root.has-chevron: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Image {
+                    source: Icons.chevron-right;
+                    width: Spacing.button-icon;
+                    height: Spacing.button-icon;
+                    colorize: Colors.text-secondary;
+                }
             }
         }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: Spacing.xxs;
-            Text {
-                text: root.title;
-                color: root.destructive ? Colors.danger : Colors.text-primary;
-                font-size: root.title-size;
-                font-weight: root.title-weight;
-                vertical-alignment: center;
-                // Translated titles run longer than the English ones: wrap
-                // beside the action button rather than being cut by it.
-                width: root.text-width;
-                wrap: word-wrap;
-            }
-            if root.detail != "": Text {
-                width: root.text-width;
-                text: root.detail;
-                color: root.detail-color;
-                font-size: Typography.caption;
-                wrap: word-wrap;
-            }
-        }
-        if root.action-label != "": Button {
-            border-radius: root.border-radius;
+
+        if root.stack-action: Button {
             text: root.action-label;
             variant: root.destructive ? "danger" : "secondary";
+            outlined: !root.destructive;
+            border-radius: root.border-radius;
             size: "small";
             touch: root.touch;
             clicked => { root.clicked(); }
-        }
-        if root.show-chevron && root.action-label == "": VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 0;
-            Image {
-                source: Icons.chevron-right;
-                width: Spacing.button-icon;
-                height: Spacing.button-icon;
-                colorize: Colors.text-secondary;
-            }
         }
     }
 
@@ -130,10 +155,5 @@ export component SettingsRow inherits Rectangle {
         border-width: 2px;
         border-color: Colors.focus-ring;
         border-radius: root.border-radius;
-    }
-    row-touch := TouchArea {
-        enabled: root.clickable;
-        mouse-cursor: root.clickable ? pointer : default;
-        clicked => { if root.clickable { root.clicked(); } }
     }
 }

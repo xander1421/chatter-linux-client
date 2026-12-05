@@ -1,4 +1,4 @@
-import { Appearance } from "../theme/appearance.slint";
+import { SettingsCardRow } from "settings_controls.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -32,8 +32,8 @@ export component DevicesSettings inherits VerticalLayout {
     Text {
         text: @tr("Linked devices");
         color: Colors.text-primary;
-        font-size: Typography.sm;
-        font-weight: Typography.semibold;
+        font-size: Typography.headline;
+        font-weight: Typography.headline-weight;
     }
 
     Rectangle {
@@ -47,74 +47,18 @@ export component DevicesSettings inherits VerticalLayout {
 
         VerticalLayout {
             padding: Spacing.sm;
-            spacing: Spacing.md;
 
-            HorizontalLayout {
-                spacing: Spacing.md;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: Spacing.xs;
-
-                    HorizontalLayout {
-                        spacing: Spacing.sm;
-
-                        Text {
-                            text: @tr("Devices");
-                            color: Colors.text-primary;
-                            font-size: 13px * Appearance.text-scale;
-                            font-weight: Typography.semibold;
-                            vertical-alignment: center;
-                        }
-
-                        // Zero is also the initial value before sessions load.
-                        Rectangle {
-                            width: 24px;
-                            height: 20px;
-                            border-radius: Spacing.radius-sm;
-                            background: transparent;
-                            border-width: 1px;
-                            border-color: Colors.border;
-
-                            Text {
-                                text: root.sessions-loaded ? "\{root.session-count}" : "—";
-                                color: Colors.text-secondary;
-                                font-size: Typography.xs;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                width: 100%;
-                                height: 100%;
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: @tr("Phones and computers signed in to your account. Link a new device or sign one out.");
-                        color: Colors.text-muted;
-                        font-size: Typography.xs;
-                        wrap: word-wrap;
-                    }
-                }
-
-                if !root.compact-mode: Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Manage devices");
-                    variant: "secondary";
-                    clicked => { root.view-sessions-clicked(); }
-                }
-            }
-
-            // Compact: full-width button stacked below
-            if root.compact-mode: Button {
-                border-radius: Spacing.radius-control;
+            SettingsCardRow {
+                icon: Icons.smartphone;
+                title: @tr("Manage devices");
+                detail: (root.sessions-loaded ? @tr("Devices") + " · " + root.session-count + "\n" : "")
+                    + @tr("Phones and computers signed in to your account. Link a new device or sign one out.");
                 touch: root.mobile-platform;
-                text: @tr("Manage devices");
-                variant: "secondary";
                 clicked => { root.view-sessions-clicked(); }
             }
         }
     }
+
 
     if !root.compact-mode: VerticalLayout {
         spacing: Spacing.sm;
@@ -159,56 +103,60 @@ export component DevicesSettings inherits VerticalLayout {
             border-width: Elevation.rim-width;
             border-color: Elevation.card-rim;
 
-            HorizontalLayout {
+            VerticalLayout {
                 padding: Spacing.sm;
                 spacing: Spacing.md;
 
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        source: session.is-mobile ? Icons.smartphone : Icons.monitor;
-                        colorize: Colors.text-secondary;
-                        width: Spacing.button-icon;
-                        height: Spacing.button-icon;
-                    }
-                }
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: Spacing.xxs;
-
-                    HorizontalLayout {
-                        spacing: Spacing.sm;
-                        Text {
-                            text: session.device-info;
-                            color: Colors.text-primary;
-                            font-size: 13px * Appearance.text-scale;
-                            font-weight: Typography.semibold;
-                            overflow: elide;
-                            horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: Spacing.md;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: session.is-mobile ? Icons.smartphone : Icons.monitor;
+                            colorize: Colors.text-secondary;
+                            width: Spacing.button-icon;
+                            height: Spacing.button-icon;
                         }
-                        if session.is-current: Text {
-                            text: @tr("This device");
-                            color: Colors.success;
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Spacing.xxs;
+
+                        HorizontalLayout {
+                            spacing: Spacing.sm;
+                            Text {
+                                text: session.device-info;
+                                color: Colors.text-primary;
+                                font-size: Typography.label;
+                                font-weight: Typography.semibold;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if session.is-current: Text {
+                                text: @tr("This device");
+                                color: Colors.success;
+                                font-size: Typography.xs;
+                            }
+                        }
+                        Text {
+                            text: session.status-text != "" ? session.status-text : (session.is-current ? @tr("Active now") : @tr("Last active: {}", session.last-used));
+                            color: Colors.text-muted;
+                            font-size: Typography.xs;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Linked: {}", session.created-at);
+                            wrap: word-wrap;
+                            color: Colors.text-muted;
                             font-size: Typography.xs;
                         }
-                    }
-                    Text {
-                        text: session.status-text != "" ? session.status-text : (session.is-current ? @tr("Active now") : @tr("Last active: {}", session.last-used));
-                        color: Colors.text-muted;
-                        font-size: Typography.xs;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: @tr("Linked: {}", session.created-at);
-                        color: Colors.text-muted;
-                        font-size: Typography.xs;
-                    }
-                    if root.confirm-revoke-id == session.device-id: Text {
-                        text: @tr("Revoke this device? It must be linked again.");
-                        color: Colors.error;
-                        font-size: Typography.xs;
-                        wrap: word-wrap;
+                        if root.confirm-revoke-id == session.device-id: Text {
+                            text: @tr("Revoke this device? It must be linked again.");
+                            color: Colors.error;
+                            font-size: Typography.xs;
+                            wrap: word-wrap;
+                        }
                     }
                 }
 
@@ -220,6 +168,7 @@ export component DevicesSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: root.confirm-revoke-id == session.device-id ? @tr("Confirm") : @tr("Revoke");
                         variant: root.confirm-revoke-id == session.device-id ? "destructive" : "secondary";
+                        outlined: root.confirm-revoke-id != session.device-id;
                         disabled: root.sessions-revoking || root.sessions-loading;
                         clicked => {
                             if root.confirm-revoke-id == session.device-id {
@@ -253,7 +202,7 @@ export component DevicesSettings inherits VerticalLayout {
                     Text {
                         text: link.device-name != "" ? link.device-name : @tr("New device");
                         color: Colors.text-primary;
-                        font-size: 13px * Appearance.text-scale;
+                        font-size: Typography.label;
                         font-weight: Typography.semibold;
                     }
                     Text {

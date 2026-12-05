@@ -1,4 +1,3 @@
-import { Appearance } from "../theme/appearance.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -21,8 +20,8 @@ export component EncryptionSettings inherits VerticalLayout {
     Text {
         text: @tr("Encryption");
         color: Colors.text-primary;
-        font-size: Typography.sm;
-        font-weight: Typography.semibold;
+        font-size: Typography.headline;
+        font-weight: Typography.headline-weight;
     }
 
     Text {
@@ -66,7 +65,7 @@ export component EncryptionSettings inherits VerticalLayout {
                 // lives on the contact's profile.
                 text: @tr("Your identity key");
                 color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
             }
 

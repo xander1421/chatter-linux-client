@@ -6154,3 +6154,15 @@ msgstr "Ваш аккаунт Chatter будет размещён на этом 
 
 msgid "Attachments: {}"
 msgstr "Вложения: {}"
+
+#: ui/settings/about_settings.slint
+msgid "{} · Build {} · Commit {}"
+msgstr "{} · Сборка {} · Коммит {}"
+
+#: ui/settings/account_settings.slint
+msgid "File backup"
+msgstr "Резервная копия в файле"
+
+#: ui/settings/account_settings.slint
+msgid "Server backup"
+msgstr "Резервная копия на сервере"

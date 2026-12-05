@@ -1,5 +1,4 @@
-import { Appearance } from "../theme/appearance.slint";
-import { KeyFocus } from "../components/key_focus.slint";
+import { SettingsChoice } from "settings_controls.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -38,12 +37,13 @@ export component PrivacySettings inherits VerticalLayout {
     Text {
         text: @tr("Privacy");
         color: Colors.text-primary;
-        font-size: Typography.sm;
-        font-weight: Typography.semibold;
+        font-size: Typography.headline;
+        font-weight: Typography.headline-weight;
     }
 
     Text {
         text: @tr("Control what information you share with others");
+        wrap: word-wrap;
         color: Colors.text-muted;
         font-size: Typography.sm;
     }
@@ -65,10 +65,9 @@ export component PrivacySettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Who can see my photo and name").to-uppercase();
+                text: @tr("Who can see my photo and name");
                 color: Colors.text-muted;
-                font-size: 11px * Appearance.text-scale;
-                letter-spacing: self.font-size * 0.06;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
             }
 
@@ -84,58 +83,12 @@ export component PrivacySettings inherits VerticalLayout {
                 { key: "everyone", label: @tr("Everyone") },
                 { key: "contacts", label: @tr("My contacts") },
                 { key: "nobody", label: @tr("Nobody") },
-            ]: Rectangle {
-                property <bool> selected: (root.profile-visibility-pending != "" ? root.profile-visibility-pending : root.profile-visibility) == opt.key;
-                height: Spacing.touch-target-min;
-                border-radius: Spacing.radius-control;
-                background: selected ? Colors.tint-strong : visibility-touch.has-hover ? Colors.surface-hover : transparent;
-                accessible-role: button;
-                accessible-label: opt.label;
-                accessible-checkable: true;
-                accessible-checked: selected;
-                accessible-action-default => {
-                    if !root.profile-visibility-busy { root.profile-visibility-selected(opt.key); }
-                }
-                KeyFocus { border-radius: parent.border-radius; activate => { if !root.profile-visibility-busy { root.profile-visibility-selected(opt.key); } } }
-
-                HorizontalLayout {
-                    padding-left: Spacing.sm;
-                    padding-right: Spacing.sm;
-                    spacing: Spacing.md;
-                    alignment: start;
-
-                    // Radio indicator
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 9px;
-                            border-width: Spacing.stroke;
-                            border-color: selected ? Colors.primary : Colors.text-muted;
-
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: selected ? Colors.primary : transparent;
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: opt.label;
-                        vertical-alignment: center;
-                        color: selected ? Colors.text-primary : Colors.text-secondary;
-                        font-size: 13px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                    }
-                }
-
-                visibility-touch := TouchArea {
-                    enabled: !root.profile-visibility-busy;
-                    mouse-cursor: pointer;
-                    clicked => { root.profile-visibility-selected(opt.key); }
+            ]: SettingsChoice {
+                title: opt.label;
+                selected: (root.profile-visibility-pending != "" ? root.profile-visibility-pending : root.profile-visibility) == opt.key;
+                enabled: !root.profile-visibility-busy;
+                choose => {
+                    root.profile-visibility-selected(opt.key);
                 }
             }
 
@@ -245,10 +198,9 @@ export component PrivacySettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Who can find me by my username").to-uppercase();
+                text: @tr("Who can find me by my username");
                 color: Colors.text-muted;
-                font-size: 11px * Appearance.text-scale;
-                letter-spacing: self.font-size * 0.06;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
             }
             Text {
@@ -264,71 +216,13 @@ export component PrivacySettings inherits VerticalLayout {
             for opt in [
                 { discoverable: true, label: @tr("Everyone") },
                 { discoverable: false, label: @tr("Nobody") },
-            ]: Rectangle {
-                property <bool> selected: root.username-discoverable == opt.discoverable;
-                height: Spacing.touch-target-min;
-                border-radius: Spacing.radius-control;
-                background: selected ? Colors.tint-strong : username-touch.has-hover ? Colors.surface-hover : transparent;
-                accessible-role: button;
-                accessible-label: opt.label;
-                accessible-checkable: true;
-                accessible-checked: selected;
-                accessible-action-default => {
-                    if !selected {
+            ]: SettingsChoice {
+                title: opt.label;
+                selected: root.username-discoverable == opt.discoverable;
+                choose => {
+                    if !self.selected {
                         root.username-discoverable = opt.discoverable;
                         root.username-discoverable-changed(opt.discoverable);
-                    }
-                }
-                KeyFocus {
-                    border-radius: parent.border-radius;
-                    activate => {
-                        if !selected {
-                            root.username-discoverable = opt.discoverable;
-                            root.username-discoverable-changed(opt.discoverable);
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    padding-left: Spacing.sm;
-                    padding-right: Spacing.sm;
-                    spacing: Spacing.md;
-                    alignment: start;
-
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 9px;
-                            border-width: Spacing.stroke;
-                            border-color: selected ? Colors.primary : Colors.text-muted;
-
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: selected ? Colors.primary : transparent;
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: opt.label;
-                        vertical-alignment: center;
-                        color: selected ? Colors.text-primary : Colors.text-secondary;
-                        font-size: 13px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                    }
-                }
-
-                username-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if !selected {
-                            root.username-discoverable = opt.discoverable;
-                            root.username-discoverable-changed(opt.discoverable);
-                        }
                     }
                 }
             }
