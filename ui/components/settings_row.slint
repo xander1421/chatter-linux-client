@@ -112,7 +112,6 @@ export component SettingsRow inherits Rectangle {
                 width: root.action-width;
                 text: root.action-label;
                 variant: root.destructive ? "danger" : "secondary";
-                outlined: !root.destructive;
                 size: "small";
                 touch: root.touch;
                 clicked => { root.clicked(); }
@@ -132,7 +131,6 @@ export component SettingsRow inherits Rectangle {
         if root.stack-action: Button {
             text: root.action-label;
             variant: root.destructive ? "danger" : "secondary";
-            outlined: !root.destructive;
             border-radius: root.border-radius;
             size: "small";
             touch: root.touch;

@@ -89,7 +89,6 @@ export component CreateSectionModal inherits Rectangle {
                     max-width: Spacing.touch-target-min;
                     height: Spacing.touch-target-min;
                     variant: "secondary";
-                    outlined: true;
                     border-radius: Spacing.radius-control;
                     text: root.selected-emoji;
                     text-font-family: Typography.font-family-emoji;
@@ -196,7 +195,6 @@ export component CreateSectionModal inherits Rectangle {
                     border-radius: Spacing.radius-control;
                     text: @tr("Cancel");
                     variant: "secondary";
-                    outlined: true;
                     clicked => { root.close(); }
                 }
 

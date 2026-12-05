@@ -132,8 +132,7 @@ export component InvitePrivateGroupModal inherits Rectangle {
 
                                     Button {
                                         touch: true;
-                                        outlined: true;
-                                        variant: "ghost";
+                                        variant: "secondary";
                                         text: friend.role == "admin" ? @tr("Admin") : @tr("Member");
                                         label: @tr("Role for {0}: {1}", friend.display-name, self.text);
                                         clicked => { root.toggle-role(index); }

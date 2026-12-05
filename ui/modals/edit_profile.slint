@@ -105,7 +105,6 @@ export component EditProfileModal inherits Rectangle {
                                     text: @tr("Choose photo");
                                     touch: true;
                                     variant: "secondary";
-                                    outlined: true;
                                     clicked => { root.avatar-menu-open = false; root.change-avatar(); }
                                 }
                                 if root.has-photo: Button {
@@ -113,7 +112,6 @@ export component EditProfileModal inherits Rectangle {
                                     text: @tr("Remove photo");
                                     touch: true;
                                     variant: "secondary";
-                                    outlined: true;
                                     clicked => { root.avatar-menu-open = false; root.remove-avatar(); }
                                 }
                             }

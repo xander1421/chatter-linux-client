@@ -187,7 +187,6 @@ export component ProfileInfoCard inherits HorizontalLayout {
                         text: root.share-link == "" ? @tr("Create link") : @tr("Copy link");
                         variant: "secondary";
                         touch: true;
-                        outlined: true;
                         horizontal-stretch: 1;
                         clicked => {
                             if root.share-link == "" {
@@ -203,7 +202,6 @@ export component ProfileInfoCard inherits HorizontalLayout {
                         text: @tr("Reset link");
                         variant: "secondary";
                         touch: true;
-                        outlined: true;
                         horizontal-stretch: 1;
                         clicked => { root.reset-share-link(); }
                     }

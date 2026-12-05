@@ -104,7 +104,6 @@ export component FindTab inherits VerticalLayout {
                         touch: root.mobile-mode;
                         text: @tr("Share my code");
                         variant: root.code-input == "" ? "primary" : "secondary";
-                        outlined: root.code-input != "";
                         clicked => { root.share-code(); }
                     }
                     Button {
@@ -154,7 +153,6 @@ export component FindTab inherits VerticalLayout {
                             horizontal-stretch: 1;
                             text: @tr("Paste");
                             variant: "secondary";
-                            outlined: true;
                             clicked => { root.paste-code(); }
                         }
                         Button {
@@ -163,7 +161,6 @@ export component FindTab inherits VerticalLayout {
                             horizontal-stretch: 1;
                             text: @tr("Add");
                             variant: root.code-input == "" ? "secondary" : "primary";
-                            outlined: root.code-input == "";
                             loading: root.loading;
                             clicked => { root.connect-via-code(root.code-input); }
                         }

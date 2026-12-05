@@ -112,7 +112,6 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Edit profile");
                     variant: "secondary";
-                    outlined: true;
                     icon: Icons.edit;
                     clicked => { root.edit-profile-clicked(); }
                 }
@@ -122,7 +121,6 @@ export component AccountSettings inherits VerticalLayout {
             if root.compact-mode: Button {
                 text: @tr("Edit profile");
                 variant: "secondary";
-                outlined: true;
                 touch: true;
                 icon: Icons.edit;
                 clicked => { root.edit-profile-clicked(); }
@@ -568,7 +566,6 @@ export component AccountSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: @tr("Export to file…");
                         variant: "secondary";
-                        outlined: true;
                         horizontal-stretch: 1;
                         disabled: root.message-backup-busy || root.message-backup-passphrase == "";
                         clicked => {
@@ -581,7 +578,6 @@ export component AccountSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: @tr("Restore from file…");
                         variant: "secondary";
-                        outlined: true;
                         horizontal-stretch: 1;
                         disabled: root.message-backup-busy || root.message-backup-passphrase == "";
                         clicked => {
@@ -620,7 +616,6 @@ export component AccountSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: @tr("Back up to server");
                         variant: "secondary";
-                        outlined: true;
                         horizontal-stretch: 1;
                         disabled: root.message-backup-busy || root.message-backup-pin == "";
                         clicked => {
@@ -633,7 +628,6 @@ export component AccountSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: @tr("Restore from server");
                         variant: "secondary";
-                        outlined: true;
                         horizontal-stretch: 1;
                         disabled: root.message-backup-busy || root.message-backup-pin == "";
                         clicked => {

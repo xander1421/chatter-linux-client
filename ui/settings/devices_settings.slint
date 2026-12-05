@@ -160,7 +160,6 @@ export component DevicesSettings inherits VerticalLayout {
                         touch: root.mobile-platform;
                         text: root.confirm-revoke-id == session.device-id ? @tr("Confirm") : @tr("Revoke");
                         variant: root.confirm-revoke-id == session.device-id ? "destructive" : "secondary";
-                        outlined: root.confirm-revoke-id != session.device-id;
                         disabled: root.sessions-revoking || root.sessions-loading;
                         clicked => {
                             if root.confirm-revoke-id == session.device-id {

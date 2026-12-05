@@ -31,7 +31,6 @@ export component WelcomePage inherits Rectangle {
                 accessible-description: @tr("Find people you know on Chatter");
                 icon: Icons.user-plus;
                 variant: "secondary";
-                outlined: true;
                 border-radius: Spacing.radius-control;
                 touch: root.touch;
                 clicked => { root.add-friends(); }
@@ -42,7 +41,6 @@ export component WelcomePage inherits Rectangle {
                 accessible-description: @tr("Join public conversations");
                 icon: Icons.hash;
                 variant: "secondary";
-                outlined: true;
                 border-radius: Spacing.radius-control;
                 touch: root.touch;
                 clicked => { root.browse-channels(); }

@@ -12,7 +12,6 @@ export component Button inherits Rectangle {
     in property <string> size: "medium"; // small, medium, large
     in property <bool> touch: false;
     in property <bool> selected: false;
-    in property <bool> outlined: false;
     in property <bool> hover-enabled: true;
     in property <string> label: root.text; // accessible name for icon-only buttons
     in property <bool> disabled: false;
@@ -30,6 +29,9 @@ export component Button inherits Rectangle {
 
     // Internal state
     property <bool> hover: false;
+    property <bool> secondary: root.variant == "secondary";
+    property <bool> show-focus: keys.has-focus && Appearance.keyboard-focus-visible
+        && !root.disabled && !root.loading;
     property <bool> pressed: touch.pressed && !root.disabled && !root.loading;
 
     // A destructive button carries white text, so its fill must hold it at
@@ -41,26 +43,22 @@ export component Button inherits Rectangle {
     property <color> bg-color: {
         if disabled {
             variant == "primary" ? Colors.action-fill :
-            variant == "secondary" && !root.outlined ? Colors.fill-secondary :
             (variant == "destructive" || variant == "danger") ? root.destructive-fill :
             transparent
         } else if selected {
             Colors.tint-strong
         } else if pressed {
             variant == "primary" ? Colors.action-active :
-            variant == "secondary" ? Colors.fill-secondary-hover :
             (variant == "destructive" || variant == "danger") ? root.destructive-fill-active :
             variant == "danger-ghost" ? Colors.error.with-alpha(0.16) :
             Materials.pressed
         } else if hover && root.hover-enabled {
             variant == "primary" ? Colors.action-hover :
-            variant == "secondary" ? Colors.fill-secondary-hover :
             (variant == "destructive" || variant == "danger") ? root.destructive-fill-active :
             variant == "danger-ghost" ? Colors.error.with-alpha(0.10) :
             Materials.hover
         } else {
             variant == "primary" ? Colors.action-fill :
-            variant == "secondary" && !root.outlined ? Colors.fill-secondary :
             (variant == "destructive" || variant == "danger") ? root.destructive-fill :
             transparent
         }
@@ -81,7 +79,7 @@ export component Button inherits Rectangle {
         height: 0px;
         enabled: !root.disabled && !root.loading;
         key-pressed(event) => {
-            if event.text == Key.Space || event.text == Key.Return {
+            if !root.disabled && !root.loading && (event.text == Key.Space || event.text == Key.Return) {
                 root.clicked();
                 return accept;
             }
@@ -97,11 +95,12 @@ export component Button inherits Rectangle {
         border-radius: root.border-radius;
         background: root.bg-color;
         animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
-        border-width: keys.has-focus ? 2px : root.outlined ? Spacing.stroke : 0px;
-        border-color: keys.has-focus ? Colors.focus-ring : Colors.border;
+        border-width: root.show-focus ? 2px : root.secondary ? Spacing.stroke : 0px;
+        border-color: root.show-focus ? Colors.focus-ring : Colors.text-muted.with-alpha(0.8);
         animate border-width { duration: Materials.motion-quick; easing: Materials.settle; }
-        // 38%: Material's disabled level, including both fill and content.
-        opacity: root.disabled ? 0.38 : 1.0;
+        // The outlined variant uses the host surface for contrast. Keep its
+        // inactive label legible on both light and dark canvases.
+        opacity: root.disabled ? (root.secondary ? 0.66 : 0.38) : 1.0;
 
         Rectangle {
             border-radius: parent.border-radius;
@@ -222,7 +221,7 @@ export component Button inherits Rectangle {
 
     // Keep the hit target at its original geometry while the visual squishes.
     touch := TouchArea {
-        mouse-cursor: disabled ? default : pointer;
+        mouse-cursor: disabled || loading ? default : pointer;
 
         pointer-event(event) => {
             if !disabled && !loading && event.kind == PointerEventKind.move {

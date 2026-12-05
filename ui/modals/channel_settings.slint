@@ -393,7 +393,6 @@ export component ChannelSettingsModal inherits Rectangle {
                                         x: (parent.width - self.width) / 2;
                                         text: root.is-private-group ? @tr("Edit group info") : @tr("Edit channel info");
                                         variant: "secondary";
-                                        outlined: true;
                                         icon: Icons.edit;
                                         clicked => { root.active-section = "general"; }
                                     }
