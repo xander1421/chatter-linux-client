@@ -566,6 +566,11 @@ impl ChatterClient {
         crate::services::channel::membership_log::InviteLink::parse(text).is_some()
     }
 
+    /// Whether the join input names a channel directly.
+    pub fn is_channel_join_id(text: &str) -> bool {
+        text.trim().parse::<ChannelId>().is_ok()
+    }
+
     /// Join through a pasted join link, then set up group encryption as
     /// [`Self::join_channel`] does.
     pub async fn join_channel_via_link(
@@ -589,6 +594,7 @@ impl ChatterClient {
     pub async fn join_channel_from_input(
         self: &Arc<Self>,
         input: &str,
+        password: Option<&str>,
     ) -> Result<Channel, ChannelError> {
         let input = input.trim();
         if Self::is_channel_join_link(input) {
@@ -597,7 +603,7 @@ impl ChatterClient {
         let channel_id: ChannelId = input
             .parse()
             .map_err(|_| ChannelError::InvalidInput("not a channel id or invite link".into()))?;
-        self.join_channel(&channel_id, None).await
+        self.join_channel(&channel_id, password).await
     }
 
     /// Admit a REQUESTING joiner (signed `AddMember`).

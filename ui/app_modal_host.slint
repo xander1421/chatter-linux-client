@@ -120,8 +120,8 @@ export component AppModalHost inherits Rectangle {
         join-search(q) => {
             ModalHostState.search-channels(q);
         }
-        join-channel(id) => {
-            ModalHostState.join-channel(id);
+        join-channel(id, password) => {
+            ModalHostState.join-channel(id, password);
         }
         create(name, desc, template, config, ai-provider, ai-model) => {
             ModalHostState.create-channel(name, desc, template, config, ai-provider, ai-model);

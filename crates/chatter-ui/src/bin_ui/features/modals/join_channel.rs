@@ -37,10 +37,14 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             // A pasted join link is not a search: select it so Join uses it.
             // Core decides what a link is. This callback runs on the UI thread.
             let is_link = ChatterClient::is_channel_join_link(&query);
+            let is_id = ChatterClient::is_channel_join_id(&query);
             if let Some(w) = weak.upgrade() {
                 w.global::<MembershipGlobal>()
                     .set_join_input_is_link(is_link);
-                if is_link {
+                w.global::<MembershipGlobal>().set_join_input_is_id(is_id);
+                w.global::<crate::ModalHostState>()
+                    .set_join_channel_selected_id("".into());
+                if is_link || is_id {
                     w.global::<crate::ModalHostState>()
                         .set_join_channel_results(ModelRc::new(VecModel::from(Vec::<
                             SearchResultChannel,
@@ -51,7 +55,7 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     w.global::<crate::ModalHostState>()
                         .set_join_channel_error("".into());
                     w.global::<crate::ModalHostState>()
-                        .set_join_channel_selected_id(query.as_str().into());
+                        .set_join_channel_selected_id(query.trim().into());
                     return;
                 }
             }
@@ -185,11 +189,12 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let chat_state = ui_ctx.clone();
 
     window.global::<crate::ModalHostState>().on_join_channel(
-        move |channel_id_str: SharedString| {
+        move |channel_id_str: SharedString, password: SharedString| {
             let weak = weak_window.clone();
             let ui_ctx = ui_ctx.clone();
             let chat_state = chat_state.clone();
             let channel_id_str = channel_id_str.to_string();
+            let password = password.to_string();
             let Some(fence) = weak
                 .upgrade()
                 .and_then(|w| super::create_channel::RequestFence::capture(&w, &ui_ctx))
@@ -219,7 +224,7 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .and_then(|id| ui_ctx.get_channel_local(&id));
                 let joined = match existing {
                     Some(channel) => Ok(channel),
-                    None => ui_ctx.join_channel_from_input(&channel_id_str).await,
+                    None => ui_ctx.join_channel_from_input(&channel_id_str, Some(&password)).await,
                 };
                 match joined {
                     Ok(channel) => {
@@ -254,6 +259,7 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 w.global::<crate::ModalHostState>()
                                     .set_join_channel_selected_id("".into());
                                 w.global::<MembershipGlobal>().set_join_input_is_link(false);
+                                w.global::<MembershipGlobal>().set_join_input_is_id(false);
                                 w.global::<crate::ModalHostState>()
                                     .set_join_channel_results(ModelRc::new(VecModel::from(Vec::<
                                         SearchResultChannel,

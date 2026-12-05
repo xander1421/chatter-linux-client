@@ -19,10 +19,11 @@ export component JoinChannelTab inherits VerticalLayout {
     in property <string> join-error;
     in-out property <string> join-selected-id;
     property <bool> selected-joined: false;
+    property <string> join-password;
     changed join-selected-id => { if root.join-selected-id == "" { root.selected-joined = false; } }
     in property <bool> join-joining;
     callback join-search(string);
-    callback join-channel(string);
+    callback join-channel(string, string);
     callback close();
     // ============================================================
     // JOIN TAB
@@ -47,13 +48,25 @@ export component JoinChannelTab inherits VerticalLayout {
             text <=> root.join-search-query;
 
             edited(text) => {
+                root.join-password = "";
                 root.join-search(text);
             }
 
             accepted(text) => {
-                if root.join-search-query.character-count >= 32 {
-                    root.join-channel(root.join-search-query);
+                if root.join-selected-id != "" && !root.join-joining {
+                    root.join-channel(root.join-selected-id, root.join-password);
                 }
+            }
+        }
+    }
+
+    if MembershipGlobal.join-input-is-id && root.join-selected-id != "": Input {
+        placeholder: @tr("Channel password (if required)");
+        password: true;
+        text <=> root.join-password;
+        accepted => {
+            if !root.join-joining {
+                root.join-channel(root.join-selected-id, root.join-password);
             }
         }
     }
@@ -131,7 +144,7 @@ export component JoinChannelTab inherits VerticalLayout {
             }
         }
 
-        if !root.join-searching && root.join-error == "" && root.join-results.length == 0 && root.join-search-query != "" && !MembershipGlobal.join-input-is-link: Rectangle {
+        if !root.join-searching && root.join-error == "" && root.join-results.length == 0 && root.join-search-query != "" && !MembershipGlobal.join-input-is-link && !MembershipGlobal.join-input-is-id: Rectangle {
             width: 100%;
             height: 100%;
 
@@ -232,7 +245,7 @@ export component JoinChannelTab inherits VerticalLayout {
 
             clicked => {
                 if root.join-selected-id != "" && !root.join-joining {
-                    root.join-channel(root.join-selected-id);
+                    root.join-channel(root.join-selected-id, root.join-password);
                 }
             }
         }
