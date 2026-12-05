@@ -2,7 +2,7 @@ import { Icons } from "../theme/icons.slint";
 import { Materials } from "../theme/materials.slint";
 import { IconAction } from "icon_action.slint";
 import { GlassSurface } from "glass_surface.slint";
-import { MediaActions } from "image_viewer.slint";
+import { MediaActions, MediaControlBand } from "image_viewer.slint";
 // Video player modal component
 //
 // Full-screen video player. The chrome is the image viewer's: a glass header
@@ -10,7 +10,6 @@ import { MediaActions } from "image_viewer.slint";
 // media. The footer adds a playback row above the shared media actions.
 
 import { Colors } from "../theme/colors.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { DismissButton } from "dismiss_button.slint";
 import { Typography } from "../theme/typography.slint";
@@ -23,11 +22,12 @@ export component VideoPlayer inherits Rectangle {
     private property <bool> compact-layout: root.width < 600px;
     // Touch platform: the media actions take the 48px Android minimum, as in the image viewer.
     in property <bool> touch: false;
-    property <length> action-size: (root.touch ? Spacing.touch-target-min : Spacing.button-height) * Appearance.text-grow;
+    property <length> action-size: Spacing.touch-target-min;
+    property <length> header-height: root.touch ? Spacing.header-height-touch : Spacing.header-height;
     // Properties
     in property <bool> show: false;
     property <float> arrival: 0.0;
-    animate arrival { duration: Materials.motion-emphasized; easing: Materials.spring; }
+    animate arrival { duration: Materials.motion-standard; easing: Materials.settle; }
     arrival-timer := Timer {
         interval: 1ms;
         running: root.show && root.arrival == 0.0;
@@ -83,9 +83,9 @@ export component VideoPlayer inherits Rectangle {
     // The frame owns the layout, as in the image viewer.
     viewer-area := Rectangle {
         x: root.touch && root.compact-layout ? Spacing.sm : 2 * Spacing.panel-gutter;
-        y: root.touch && root.compact-layout ? Spacing.sm : 2 * Spacing.panel-gutter;
+        y: root.touch ? root.header-height + 2 * MediaControlBand.inset : 2 * Spacing.panel-gutter;
         width: root.width - 2 * self.x;
-        height: root.height - 2 * self.y;
+        height: max(0px, root.touch ? root.height - self.y - root.footer-height - 3 * MediaControlBand.inset : root.height - 2 * self.y);
         property <length> fit-width: root.frame.width <= 0 || root.frame.height <= 0
             ? self.width : min(self.width, self.height * root.frame.width / root.frame.height);
         property <length> fit-height: root.frame.width <= 0 || root.frame.height <= 0
@@ -116,19 +116,21 @@ export component VideoPlayer inherits Rectangle {
         }
     }
 
-    property <length> footer-height: root.action-size * 2;
-    property <length> chrome-width: min(viewer-area.width, max(300px, viewer-area.fit-width));
+    property <length> footer-height: root.touch ? MediaControlBand.video-height : 2 * root.action-size;
+    property <length> chrome-width: root.touch
+        ? min(root.width - 2 * MediaControlBand.inset, MediaControlBand.max-width)
+        : min(viewer-area.width, max(332px, viewer-area.fit-width));
     property <length> chrome-x: viewer-area.x + (viewer-area.width - root.chrome-width) / 2;
     property <length> chrome-top: (viewer-area.height - viewer-area.fit-height) / 2;
-    property <length> header-y: max(viewer-area.y, viewer-area.y + root.chrome-top - 48px * Appearance.text-grow - Spacing.sm);
+    property <length> header-y: max(viewer-area.y, viewer-area.y + root.chrome-top - root.header-height - Spacing.sm);
     property <length> footer-y: min(root.height - root.footer-height - viewer-area.y,
         viewer-area.y + root.chrome-top + viewer-area.fit-height + Spacing.sm);
 
     GlassSurface {
         x: root.chrome-x;
-        y: root.header-y - (1.0 - root.arrival) * 12px;
+        y: root.touch ? MediaControlBand.inset : root.header-y - (1.0 - root.arrival) * Spacing.md;
         width: root.chrome-width;
-        height: 48px * Appearance.text-grow;
+        height: root.header-height;
         material-enabled: true;
         border-radius: Spacing.radius-panel;
         border-width: 1px;
@@ -150,7 +152,8 @@ export component VideoPlayer inherits Rectangle {
 
     GlassSurface {
         x: root.chrome-x;
-        y: root.footer-y + (1.0 - root.arrival) * 12px;
+        y: root.touch ? root.height - self.height - MediaControlBand.inset
+            : root.footer-y + (1.0 - root.arrival) * Spacing.md;
         width: root.chrome-width;
         height: root.footer-height;
         border-radius: Spacing.radius-panel;
