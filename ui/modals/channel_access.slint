@@ -15,15 +15,6 @@ export component ChannelAccessSection inherits VerticalLayout {
     // Wrapped Text measures its height at its unwrapped width unless its width
     // is fixed; this section is sized to its preferred height, so an
     // under-measured line squeezed Create link onto the Join requests text.
-    Text {
-        width: parent.width;
-        text: @tr("Access");
-        color: Colors.text-primary;
-        font-size: Typography.headline;
-        font-weight: Typography.semibold;
-        wrap: word-wrap;
-    }
-
     if MembershipGlobal.access-public-badge != "": Rectangle {
         height: public-text.preferred-height + Spacing.sm * 2;
         background: Colors.warning.with-alpha(0.12);
@@ -143,15 +134,13 @@ export component ChannelAccessSection inherits VerticalLayout {
                     font-size: Typography.caption;
                     wrap: char-wrap;
                 }
-                HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        touch: true;
-                        icon: Icons.copy;
-                        text: @tr("Copy link");
-                        variant: "secondary";
-                        clicked => { MembershipGlobal.copy-link(MembershipGlobal.new-link); }
-                    }
+                Button {
+                    touch: true;
+                    text: @tr("Copy link");
+                    variant: "secondary";
+                    outlined: true;
+                    horizontal-stretch: 1;
+                    clicked => { MembershipGlobal.copy-link(MembershipGlobal.new-link); }
                 }
             }
         }

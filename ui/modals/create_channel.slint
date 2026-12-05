@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { StripTab } from "../components/tab_strip.slint";
 // CreateChannelModal - Single-page adaptive form.
 //
@@ -197,10 +198,12 @@ export component CreateChannelModal inherits Rectangle {
             // ============================================================
             Rectangle {
                 clip: true;
+                min-height: 0px;
                 vertical-stretch: 1;
-            Flickable {
+            create-scroll := ScrollView {
             width: parent.width;
             height: parent.height;
+            mouse-drag-pan-enabled: true;
             viewport-width: self.width;
             viewport-height: create-body.preferred-height;
             // Preserve the identity fields in view when the member picker
@@ -217,6 +220,8 @@ export component CreateChannelModal inherits Rectangle {
             }
 
             create-body := VerticalLayout {
+            width: create-scroll.width;
+            height: self.preferred-height;
             spacing: Spacing.lg;
 
             identity := ChannelIdentityFields {
@@ -723,7 +728,7 @@ export component CreateChannelModal inherits Rectangle {
             }
 
             } // create-body
-            } // Flickable
+            } // ScrollView
             } // Clipped body
 
             // ============================================================
@@ -747,6 +752,7 @@ export component CreateChannelModal inherits Rectangle {
 
                 Button {
                     border-radius: Spacing.radius-control;
+                    touch: root.touch;
                     text: @tr("Cancel");
                     variant: "secondary";
                     clicked => { root.close(); }
@@ -755,6 +761,7 @@ export component CreateChannelModal inherits Rectangle {
                 // Private-group: uses dedicated callback + requires selected friends
                 if root.is-private-group: Button {
                     border-radius: Spacing.radius-control;
+                    touch: root.touch;
                     text: root.loading ? "" : @tr("Create group");
                     variant: "primary";
                     disabled: identity.composed-name == "" || root.selected-friend-count == 0 || root.loading;
@@ -769,6 +776,7 @@ export component CreateChannelModal inherits Rectangle {
                 // Regular channel (open/invite): derive template string from state
                 if !root.is-private-group: Button {
                     border-radius: Spacing.radius-control;
+                    touch: root.touch;
                     text: root.loading ? "" : @tr("Create");
                     variant: "primary";
                     disabled: identity.composed-name == "" || root.loading || (root.use-ai && (root.ai-provider == "" || root.ai-model == ""));
