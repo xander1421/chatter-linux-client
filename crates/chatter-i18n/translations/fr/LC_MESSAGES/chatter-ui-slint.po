@@ -3904,21 +3904,46 @@ msgstr "Écrire à {}"
 msgid "Received ({})"
 msgstr "Reçues ({})"
 
+#: ui/modals/friends_request_tabs.slint
+msgctxt "request filter"
+msgid "Received"
+msgstr "Reçues"
+
 #: ui/modals/friends_request_tabs.slint:106
 msgid "Sent ({})"
 msgstr "Envoyées ({})"
+
+#: ui/modals/friends_request_tabs.slint
+msgctxt "request filter"
+msgid "Sent"
+msgstr "Envoyées"
 
 #: ui/modals/friends_request_tabs.slint:148
 msgid "Private ({})"
 msgstr "Privées ({})"
 
+#: ui/modals/friends_request_tabs.slint
+msgctxt "request filter"
+msgid "Private"
+msgstr "Privées"
+
 #: ui/modals/friends_request_tabs.slint:190
 msgid "Groups ({})"
 msgstr "Groupes ({})"
 
+#: ui/modals/friends_request_tabs.slint
+msgctxt "request filter"
+msgid "Groups"
+msgstr "Groupes"
+
 #: ui/modals/friends_request_tabs.slint:232
 msgid "Channels ({})"
 msgstr "Canaux ({})"
+
+#: ui/modals/friends_request_tabs.slint
+msgctxt "request filter"
+msgid "Channels"
+msgstr "Canaux"
 
 #: ui/modals/friends_requests_tab.slint:57
 msgid "Could not refresh requests. Showing the last loaded list."

@@ -1,3 +1,5 @@
+import { Button } from "../components/button.slint";
+import { SettingsRow } from "../components/settings_row.slint";
 import { EmptyState } from "../components/empty_state.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
@@ -20,17 +22,6 @@ export component FriendsTab inherits VerticalLayout {
     callback start-dm(string);
     vertical-stretch: 1;
     spacing: Spacing.sm;
-
-    // Friends count header
-    if root.friends.length > 0: Text {
-        z: 1;
-        text: root.private-mode
-            ? @tr("{n} private contact" | "{n} private contacts" % root.friends.length)
-            : @tr("{n} Friend" | "{n} Friends" % root.friends.length);
-        color: Colors.text-secondary;
-        font-size: Typography.xs;
-        font-weight: Typography.medium;
-    }
 
     if root.friends.length == 0: EmptyState {
         height: 100%;
@@ -62,6 +53,18 @@ export component FriendsTab inherits VerticalLayout {
                 alignment: start;
                 spacing: Spacing.xs;
 
+                HorizontalLayout {
+                    padding-left: Spacing.sm;
+                    Text {
+                        text: root.private-mode
+                            ? @tr("{n} private contact" | "{n} private contacts" % root.friends.length)
+                            : @tr("{n} Friend" | "{n} Friends" % root.friends.length);
+                        color: Colors.text-secondary;
+                        font-size: Typography.xs;
+                        font-weight: Typography.medium;
+                    }
+                }
+
                 for friend in root.friends: Rectangle {
                     min-height: max(root.row-height, Spacing.touch-target-min + 2 * Spacing.sm);
                     // One screen-reader stop per contact; Message and More
@@ -71,11 +74,7 @@ export component FriendsTab inherits VerticalLayout {
                         + (friend.custom-status != "" ? ", " + friend.custom-status
                             : !friend.is-anon && friend.last-seen-label != "" ? ", " + friend.last-seen-label : "");
                     accessible-action-default => {
-                        if (friend.is-anon) {
-                            root.start-dm(friend.user-id);
-                        } else {
-                            root.view-profile(friend.user-id);
-                        }
+                        root.start-dm(friend.user-id);
                     }
                     background: friend-touch.has-hover ? Colors.surface-hover : transparent;
                     border-radius: Spacing.radius-control;
@@ -85,21 +84,13 @@ export component FriendsTab inherits VerticalLayout {
                     friend-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
-                            if (friend.is-anon) {
-                                root.start-dm(friend.user-id);
-                            } else {
-                                root.view-profile(friend.user-id);
-                            }
+                            root.start-dm(friend.user-id);
                         }
                     }
                     KeyFocus {
                         border-radius: parent.border-radius;
                         activate => {
-                            if (friend.is-anon) {
-                                root.start-dm(friend.user-id);
-                            } else {
-                                root.view-profile(friend.user-id);
-                            }
+                            root.start-dm(friend.user-id);
                         }
                     }
 
@@ -165,80 +156,54 @@ export component FriendsTab inherits VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 0;
 
-                                // Message button
-                                Rectangle {
-                                    width: root.mobile-mode ? Spacing.touch-target-min : Spacing.button-height;
-                                    height: self.width;
-                                    border-radius: Spacing.radius-sm;
-                                    background: msg-touch.has-hover ? Colors.surface : transparent;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Message {}", friend.display-name);
-                                    accessible-action-default => { root.start-dm(friend.user-id); }
-                                    KeyFocus { border-radius: parent.border-radius; activate => { root.start-dm(friend.user-id); } }
-
-                                    Image {
-                                        source: Icons.message-circle;
-                                        colorize: Colors.text-secondary;
-                                        width: 18px;
-                                        height: 18px;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                    }
-
-                                    msg-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.start-dm(friend.user-id);
-                                        }
-                                    }
+                                Button {
+                                    variant: "icon";
+                                    touch: root.mobile-mode;
+                                    width: self.height;
+                                    icon: Icons.message-circle;
+                                    label: @tr("Message {}", friend.display-name);
+                                    clicked => { root.start-dm(friend.user-id); }
                                 }
 
-                                // More options: the profile, where Remove
-                                // Friend and Block live behind a confirm.
-                                Rectangle {
-                                    width: root.mobile-mode ? Spacing.touch-target-min : Spacing.button-height;
-                                    height: self.width;
-                                    border-radius: Spacing.radius-sm;
-                                    background: more-touch.has-hover ? Colors.surface : transparent;
-                                    accessible-role: button;
-                                    accessible-label: friend.is-anon ? @tr("Message {}", friend.display-name) : @tr("View profile of {}", friend.display-name);
-                                    accessible-action-default => {
-                                        if (friend.is-anon) {
-                                            root.start-dm(friend.user-id);
-                                        } else {
-                                            root.view-profile(friend.user-id);
-                                        }
-                                    }
-                                    KeyFocus {
-                                        border-radius: parent.border-radius;
-                                        activate => {
-                                            if (friend.is-anon) {
-                                                root.start-dm(friend.user-id);
-                                            } else {
-                                                root.view-profile(friend.user-id);
-                                            }
-                                        }
-                                    }
+                                if !friend.is-anon: Button {
+                                    variant: "icon";
+                                    touch: root.mobile-mode;
+                                    width: self.height;
+                                    icon: Icons.more-horizontal;
+                                    label: @tr("More options");
+                                    clicked => { contact-menu.show(); }
 
-                                    // Icons.more-vertical, not U+22EE:
-                                    // Inter has no vertical-ellipsis glyph
-                                    // and the fallback drew a notdef box.
-                                    Image {
-                                        source: Icons.more-vertical;
-                                        colorize: Colors.text-secondary;
-                                        width: 16px;
-                                        height: 16px;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                    }
+                                    contact-menu := PopupWindow {
+                                        close-policy: close-on-click-outside;
+                                        x: parent.width - menu-card.width;
+                                        y: parent.height;
 
-                                    more-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            if (friend.is-anon) {
-                                                root.start-dm(friend.user-id);
-                                            } else {
-                                                root.view-profile(friend.user-id);
+                                        menu-card := Rectangle {
+                                            width: 256px;
+                                            height: menu-content.preferred-height;
+                                            background: Colors.surface-card;
+                                            border-radius: Spacing.radius-panel;
+                                            border-width: Spacing.stroke;
+                                            border-color: Colors.border;
+
+                                            menu-content := VerticalLayout {
+                                                padding: Spacing.sm;
+                                                spacing: Spacing.sm;
+
+                                                SettingsRow {
+                                                    icon: Icons.user;
+                                                    title: @tr("View profile of {}", friend.display-name);
+                                                    touch: root.mobile-mode;
+                                                    show-chevron: false;
+                                                    clicked => { contact-menu.close(); root.view-profile(friend.user-id); }
+                                                }
+                                                SettingsRow {
+                                                    icon: Icons.message-circle;
+                                                    title: @tr("Message {}", friend.display-name);
+                                                    touch: root.mobile-mode;
+                                                    show-chevron: false;
+                                                    clicked => { contact-menu.close(); root.start-dm(friend.user-id); }
+                                                }
                                             }
                                         }
                                     }

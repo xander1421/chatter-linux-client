@@ -1,6 +1,21 @@
+import { Colors } from "../theme/colors.slint";
 import { StripTab, TabScrollIndicator } from "../components/tab_strip.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
+
+component RequestFilter inherits StripTab {
+    in property <bool> active;
+    accessible-item-selected: root.active;
+
+    if root.active: Rectangle {
+        y: parent.height - Spacing.xs;
+        x: (parent.width - self.width) / 2;
+        width: Spacing.lg;
+        height: Spacing.xxs;
+        border-radius: Spacing.radius-full;
+        background: Colors.primary;
+    }
+}
 
 export component RequestTabs inherits Rectangle {
     in-out property <string> requests-sub-tab;
@@ -50,31 +65,41 @@ export component RequestTabs inherits Rectangle {
             width: self.preferred-width;
             height: scroll.height;
             alignment: start;
-            spacing: Spacing.xs;
+            spacing: Spacing.sm;
 
-            received := StripTab {
-                text: @tr("Received ({})", root.received-requests-count);
-                selected: root.requests-sub-tab == "received";
+            received := RequestFilter {
+                text: root.received-requests-count > 0
+                    ? @tr("Received ({})", root.received-requests-count)
+                    : @tr("request filter" => "Received");
+                active: root.requests-sub-tab == "received";
                 clicked => { root.requests-sub-tab = "received"; }
             }
-            sent := StripTab {
-                text: @tr("Sent ({})", root.sent-requests-count);
-                selected: root.requests-sub-tab == "sent";
+            sent := RequestFilter {
+                text: root.sent-requests-count > 0
+                    ? @tr("Sent ({})", root.sent-requests-count)
+                    : @tr("request filter" => "Sent");
+                active: root.requests-sub-tab == "sent";
                 clicked => { root.requests-sub-tab = "sent"; }
             }
-            private-tab := StripTab {
-                text: @tr("Private ({})", root.private-requests-count);
-                selected: root.requests-sub-tab == "private";
+            private-tab := RequestFilter {
+                text: root.private-requests-count > 0
+                    ? @tr("Private ({})", root.private-requests-count)
+                    : @tr("request filter" => "Private");
+                active: root.requests-sub-tab == "private";
                 clicked => { root.requests-sub-tab = "private"; }
             }
-            groups := StripTab {
-                text: @tr("Groups ({})", root.group-invites-count);
-                selected: root.requests-sub-tab == "groups";
+            groups := RequestFilter {
+                text: root.group-invites-count > 0
+                    ? @tr("Groups ({})", root.group-invites-count)
+                    : @tr("request filter" => "Groups");
+                active: root.requests-sub-tab == "groups";
                 clicked => { root.requests-sub-tab = "groups"; }
             }
-            channels := StripTab {
-                text: @tr("Channels ({})", root.channel-invites-count);
-                selected: root.requests-sub-tab == "channels";
+            channels := RequestFilter {
+                text: root.channel-invites-count > 0
+                    ? @tr("Channels ({})", root.channel-invites-count)
+                    : @tr("request filter" => "Channels");
+                active: root.requests-sub-tab == "channels";
                 clicked => { root.requests-sub-tab = "channels"; }
             }
         }
