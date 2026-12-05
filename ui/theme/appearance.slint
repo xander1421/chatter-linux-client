@@ -15,6 +15,7 @@ export global Appearance {
     // translation. `languages` is "system" plus every shipped language.
     in-out property <string> language: "system";
     in property <[LanguageOption]> languages;
+    in property <string> language-display-name;
     callback language-changed(string);
     // Message rows already on screen were rendered by Rust in the old
     // language. Set when the language changes; `reload-messages` fires once

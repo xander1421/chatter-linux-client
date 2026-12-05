@@ -41,7 +41,13 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     )
     .collect();
     appearance.set_languages(slint::ModelRc::new(slint::VecModel::from(languages)));
-    appearance.set_language(apply_language(&ui_ctx.app_language()).into());
+    let saved = apply_language(&ui_ctx.app_language());
+    appearance.set_language(saved.into());
+    appearance.set_language_display_name(
+        chatter_i18n::language(saved)
+            .map_or("", |language| language.native_name)
+            .into(),
+    );
     let ui_ctx_language = ui_ctx.clone();
     let weak_language = window.as_weak();
     appearance.on_language_changed(move |value: SharedString| {
@@ -54,7 +60,13 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         }
         let saved = apply_language(&ui_ctx_language.app_language());
         if let Some(w) = weak_language.upgrade() {
-            w.global::<crate::Appearance>().set_language(saved.into());
+            let appearance = w.global::<crate::Appearance>();
+            appearance.set_language(saved.into());
+            appearance.set_language_display_name(
+                chatter_i18n::language(saved)
+                    .map_or("", |language| language.native_name)
+                    .into(),
+            );
             // Slint re-renders its own @tr text. Text that Rust pushed into
             // the UI was rendered in the old language and stays until
             // something pushes it again: the row previews, and the open

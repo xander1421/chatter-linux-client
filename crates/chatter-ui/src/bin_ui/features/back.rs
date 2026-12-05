@@ -463,6 +463,14 @@ pub fn handle_back(window: &MainWindow) -> bool {
         }
     }
 
+    if window.get_active_modal().as_str() == "settings" {
+        let settings = window.global::<crate::SettingsPane>();
+        if settings.get_navigation_section().as_str() == "language" {
+            settings.set_navigation_section("appearance".into());
+            return true;
+        }
+    }
+
     if pop(window) {
         return true;
     }

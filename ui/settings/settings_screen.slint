@@ -7,7 +7,7 @@ import { PrivacySettings } from "privacy_settings.slint";
 import { NotificationsSettings } from "notifications_settings.slint";
 import { EncryptionSettings } from "encryption_settings.slint";
 import { AISettings } from "ai_settings.slint";
-import { AppearanceSettings } from "appearance_settings.slint";
+import { AppearanceSettings, LanguageSettings } from "appearance_settings.slint";
 import { AboutSettings } from "about_settings.slint";
 import { Materials } from "../theme/materials.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
@@ -231,6 +231,9 @@ export component SettingsScreen inherits Rectangle {
     // Responsive breakpoint: compact mode when width < 500px
     property <bool> compact-mode: root.width < 500px;
 
+    private property <bool> language-page: root.active-section == "language";
+    private property <length> compact-tabs-height:
+        max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm) + 2 * Spacing.sm;
     property <bool> phone-layout: root.compact-mode && root.mobile-platform;
     property <length> page-gutter: root.phone-layout ? 0px : Spacing.panel-gutter;
     property <length> content-padding: root.phone-layout ? Spacing.md : Spacing.panel-gutter;
@@ -278,7 +281,7 @@ export component SettingsScreen inherits Rectangle {
                             back: true;
                             plain: true;
                             touch: false;
-                            clicked => { root.close-settings(); }
+                            clicked => { if root.language-page { root.active-section = "appearance"; } else { root.close-settings(); } }
                         }
 
                         Text {
@@ -314,14 +317,14 @@ export component SettingsScreen inherits Rectangle {
                             visible: item.id != "ai" || JarvisGlobal.enabled;
                             height: !self.visible ? 0px : root.mobile-platform ? Spacing.touch-target-min : Spacing.button-height;
                             border-radius: Spacing.radius-control;
-                            background: active-section == item.id ? Colors.tint-strong :
+                            background: (root.language-page ? "appearance" : root.active-section) == item.id ? Colors.tint-strong :
                                        (nav-touch.pressed && item.enabled ? Materials.pressed
                                        : nav-touch.has-hover && item.enabled ? Colors.row-hover : transparent);
                             animate background { duration: Materials.motion-quick; easing: Materials.settle; }
                             opacity: item.enabled ? 1.0 : 0.5;
                             accessible-role: tab;
                             accessible-label: item.label;
-                            accessible-item-selected: active-section == item.id;
+                            accessible-item-selected: (root.language-page ? "appearance" : root.active-section) == item.id;
                             accessible-enabled: item.enabled;
                             accessible-action-default => {
                                 if item.enabled {
@@ -359,7 +362,7 @@ export component SettingsScreen inherits Rectangle {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
                                     overflow: elide;
-                                    color: active-section == item.id ? Colors.text-primary :
+                                    color: (root.language-page ? "appearance" : root.active-section) == item.id ? Colors.text-primary :
                                            (item.enabled ? Colors.text-secondary : Colors.text-muted);
                                     font-size: 13px * Appearance.text-scale;
                                     font-weight: Typography.semibold;
@@ -405,7 +408,7 @@ export component SettingsScreen inherits Rectangle {
                     width: parent.width;
                     padding: root.content-padding;
                     padding-left: root.content-padding + Spacing.md * (1 - root.page-entry);
-                    padding-top: root.content-padding + (root.compact-mode ? Spacing.touch-target-min + Spacing.sm + root.page-gutter : Spacing.none);
+                    padding-top: root.content-padding + (root.compact-mode ? root.compact-tabs-height + root.page-gutter : Spacing.none);
                     padding-bottom: root.content-padding + root.bottom-inset;
                     spacing: Spacing.panel-gutter;
                     alignment: start;
@@ -552,8 +555,10 @@ export component SettingsScreen inherits Rectangle {
                         if active-section == "appearance": AppearanceSettings {
                             mobile-platform : root.mobile-platform;
                             search-shortcut <=> root.search-shortcut;
+                            open-language => { root.active-section = "language"; }
                             search-shortcut-changed(arg0) => { root.search-shortcut-changed(arg0); }
                         }
+                        if root.language-page: LanguageSettings { show-title: !root.compact-mode; }
                         if active-section == "about": AboutSettings {
                             mobile-platform : root.mobile-platform;
                             open-licenses() => { root.open-licenses(); }
@@ -582,7 +587,7 @@ export component SettingsScreen inherits Rectangle {
         border-color: Colors.border;
         border-radius: root.phone-layout ? 0px : Spacing.radius-panel;
 
-        height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm) + 2 * Spacing.sm;
+        height: root.compact-tabs-height;
 
         HorizontalLayout {
             padding-left: Spacing.sm;
@@ -597,12 +602,20 @@ export component SettingsScreen inherits Rectangle {
                 touch: root.mobile-platform;
                 back: true;
                 plain: true;
-                clicked => { root.close-settings(); }
+                clicked => { if root.language-page { root.active-section = "appearance"; } else { root.close-settings(); } }
+            }
+
+            if root.language-page: Text {
+                text: @tr("Language");
+                color: Colors.text-primary;
+                font-size: Typography.headline;
+                font-weight: Typography.headline-weight;
+                vertical-alignment: center;
             }
 
             // The section chips scroll across the remaining phone width. Fades
             // hint at more sections without adding a second navigation arrow.
-            Rectangle {
+            if !root.language-page: Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 clip: true;
