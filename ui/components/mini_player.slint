@@ -2,7 +2,6 @@
 // conversation is not the one on screen. Playback outlives the conversation
 // it started in, so the app places these controls above the current page.
 
-import { Appearance } from "../theme/appearance.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
@@ -26,7 +25,7 @@ export component MiniPlayer inherits Rectangle {
     callback close();   // stop playback
     callback open();    // return to the message
 
-    height: Spacing.touch-target-min + Spacing.sm
+    height: max(Spacing.touch-target-min, Typography.label-line + Typography.caption-line + Spacing.xxs) + Spacing.sm
         + (root.phone-layout ? 0px : 2 * Spacing.panel-gutter);
 
     GlassSurface {
@@ -48,7 +47,7 @@ export component MiniPlayer inherits Rectangle {
                 alignment: center;
                 IconAction {
                     size: Spacing.touch-target-min;
-                    visual-size: 32px;
+                    visual-size: Spacing.avatar-sm;
                     active: true;
                     label: root.playing ? @tr("Pause voice message") : @tr("Play voice message");
                     icon: root.playing ? Icons.pause : Icons.play;
@@ -71,7 +70,7 @@ export component MiniPlayer inherits Rectangle {
                     Text {
                         text: root.title;
                         color: Colors.text-primary;
-                        font-size: 13px * Appearance.text-scale;
+                        font-size: Typography.label;
                         font-weight: Typography.semibold;
                         overflow: elide;
                     }
@@ -79,7 +78,7 @@ export component MiniPlayer inherits Rectangle {
                     Text {
                         text: root.sender == "" ? root.elapsed : root.sender + " · " + root.elapsed;
                         color: Colors.text-muted;
-                        font-size: Typography.xs;
+                        font-size: Typography.caption;
                         overflow: elide;
                     }
                 }
@@ -101,7 +100,7 @@ export component MiniPlayer inherits Rectangle {
             x: Spacing.panel-gutter;
             y: parent.height - self.height - Spacing.xs;
             width: max(0px, parent.width - 2 * self.x);
-            height: 2px;
+            height: Spacing.xxs;
             border-radius: Spacing.radius-full;
             background: transparent;
             border-width: 1px;

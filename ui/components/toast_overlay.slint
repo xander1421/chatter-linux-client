@@ -1,4 +1,6 @@
 import { Toast } from "mod.slint";
+import { ChatPane } from "../app_chat_pane.slint";
+import { MediaControlBand } from "image_viewer.slint";
 import { Spacing } from "../theme/spacing.slint";
 
 // Window-sized host for transient notices and their dismissal timer.
@@ -8,6 +10,9 @@ export component ToastOverlay inherits Rectangle {
     in property <string> variant;
     in property <int> secret-chat-starts-pending;
     background: transparent;
+    property <bool> media-open: ChatPane.image-viewer-visible || ChatPane.video-player-visible;
+    property <length> media-bottom-clearance: MediaControlBand.inset + Spacing.sm
+        + (ChatPane.video-player-visible ? MediaControlBand.video-height : MediaControlBand.image-height);
 
     Toast {
         show-toast: root.show-toast;
@@ -26,12 +31,14 @@ export component ToastOverlay inherits Rectangle {
         // app's breakpoints (see ui/components/connection_banner.slint).
         property <bool> bottom-anchored: root.width < 520px;
 
-        x: bottom-anchored
+        x: root.media-open || bottom-anchored
             ? (root.width - self.width) / 2
             : root.width - self.width - Spacing.md;
         // Clear of the composer. The host is the inset content layer (like the
         // return-to-call bar), so the system insets are already excluded.
-        y: bottom-anchored
+        y: root.media-open
+            ? max(Spacing.lg, root.height - self.height - root.media-bottom-clearance)
+            : bottom-anchored
             ? root.height - self.height - 80px
             : Spacing.lg;
 

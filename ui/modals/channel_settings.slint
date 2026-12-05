@@ -1,7 +1,7 @@
+import { StripTab, TabScrollIndicator } from "../components/tab_strip.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 // ChannelSettingsModal - Modal for viewing and editing channel settings
 
-import { KeyFocus } from "../components/key_focus.slint";
 import { ChannelNotificationsSection } from "channel_notifications.slint";
 import { ChannelAccessSection } from "channel_access.slint";
 import { ChannelMembersSection } from "channel_members.slint";
@@ -20,6 +20,83 @@ import { DisappearingGlobal } from "../chat/disappearing_global.slint";
 import { ScrollView } from "std-widgets.slint";
 
 import { ChannelMemberData, BannedMemberData, ChannelRosterRowData } from "channel_member_types.slint";
+
+component ChannelSettingsTabs inherits Rectangle {
+    in-out property <string> section;
+    in property <bool> has-access;
+    private property <length> tab-height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm);
+    private property <bool> scrollable: row.min-width > scroll.width;
+
+    height: root.tab-height + 2 * Spacing.sm + (root.scrollable ? Spacing.sm : 0px);
+
+    function reveal-active() {
+        let left = root.section == "members" ? members.x : root.section == "access" ? access.x
+            : root.section == "notifications" ? alerts.x : overview.x;
+        let width = root.section == "members" ? members.width : root.section == "access" ? access.width
+            : root.section == "notifications" ? alerts.width : overview.width;
+        let offset = -scroll.viewport-x;
+        let next = left < offset ? left : max(offset, left + width - scroll.width);
+        scroll.viewport-x = -clamp(next, 0px, max(0px, scroll.viewport-width - scroll.width));
+    }
+
+    init => { root.reveal-active(); }
+    changed section => { root.reveal-active(); }
+
+    GlassSurface {
+        x: Spacing.md;
+        y: Spacing.sm;
+        width: parent.width - 2 * Spacing.md;
+        height: parent.height - 2 * Spacing.sm;
+        border-radius: Spacing.radius-panel;
+        elevation: 0;
+
+        scroll := Flickable {
+            height: root.tab-height;
+            viewport-width: max(self.width, row.min-width);
+            viewport-height: self.height;
+            interactive: root.scrollable;
+            changed viewport-width => { root.reveal-active(); }
+            changed width => { root.reveal-active(); }
+
+            row := HorizontalLayout {
+                width: scroll.viewport-width;
+                height: scroll.height;
+                spacing: Spacing.sm;
+
+                overview := StripTab {
+                    text: @tr("Info");
+                    selected: root.section == "overview";
+                    clicked => { root.section = "overview"; }
+                }
+                members := StripTab {
+                    text: @tr("Members");
+                    selected: root.section == "members";
+                    clicked => { root.section = "members"; }
+                }
+                access := StripTab {
+                    visible: root.has-access;
+                    min-width: root.has-access ? self.intrinsic-width : 0px;
+                    max-width: root.has-access ? 10000px : 0px;
+                    text: @tr("Access");
+                    selected: root.section == "access";
+                    clicked => { root.section = "access"; }
+                }
+                alerts := StripTab {
+                    text: @tr("Alerts");
+                    selected: root.section == "notifications";
+                    clicked => { root.section = "notifications"; }
+                }
+            }
+        }
+        TabScrollIndicator {
+            width: parent.width;
+            y: root.tab-height + Spacing.xs;
+            visible-width: scroll.width;
+            content-width: scroll.viewport-width;
+            scroll-offset: -scroll.viewport-x;
+        }
+    }
+}
 
 export component ChannelSettingsModal inherits Rectangle {
     in property <bool> show-modal: false;
@@ -138,9 +215,6 @@ export component ChannelSettingsModal inherits Rectangle {
     // Phone-width layout switch. No media queries in Slint; this is the one
     // place the breakpoint is decided (§112z).
     property <bool> narrow: root.width < 560px;
-    property <int> section-tab: root.active-section == "members" ? 1
-        : root.active-section == "access" ? 2
-        : root.active-section == "notifications" ? (root.has-access-pane ? 3 : 2) : 0;
     property <bool> has-edits: root.can-edit
         && (root.channel-name-draft != root.channel-name
             || root.channel-description-draft != root.channel-description || root.channel-has-icon-preview);
@@ -171,75 +245,10 @@ export component ChannelSettingsModal inherits Rectangle {
             spacing: 0;
             alignment: stretch;
 
-            if root.active-section != "general" && root.active-section != "destructive": Rectangle {
-                min-height: Spacing.touch-target-min + Spacing.sm * 2;
-                preferred-height: Spacing.touch-target-min + Spacing.sm * 2;
+            if root.active-section != "general" && root.active-section != "destructive": ChannelSettingsTabs {
                 vertical-stretch: 0;
-                background: transparent;
-
-                settings-tabs := GlassSurface {
-                    elevation: 0;
-                    material-tint: Colors.surface-card;
-                    x: Spacing.md;
-                    y: Spacing.sm;
-                    width: parent.width - Spacing.md * 2;
-                    height: Spacing.touch-target-min;
-                    border-radius: Spacing.radius-panel;
-                    property <int> tab-count: root.has-access-pane ? 4 : 3;
-
-                    Rectangle {
-                        x: 4px + root.section-tab * (settings-tabs.width - 8px) / settings-tabs.tab-count;
-                        y: 4px;
-                        width: (settings-tabs.width - 8px) / settings-tabs.tab-count;
-                        height: settings-tabs.height - 8px;
-                        background: Colors.surface-card;
-                        border-radius: Spacing.radius-panel;
-                        animate x { duration: Materials.motion-standard; easing: Materials.glide; }
-                        animate width { duration: Materials.motion-standard; easing: Materials.glide; }
-                    }
-
-                    for tab[index] in root.has-access-pane ? [@tr("Info"), @tr("Members"), @tr("Access"), @tr("Alerts")] : [@tr("Info"), @tr("Members"), @tr("Alerts")]: Rectangle {
-                        x: index * settings-tabs.width / settings-tabs.tab-count;
-                        width: settings-tabs.width / settings-tabs.tab-count;
-                        border-radius: Spacing.radius-control;
-                        height: settings-tabs.height;
-                        transform-scale-x: section-touch.pressed ? 0.96 : 1;
-                        transform-scale-y: section-touch.pressed ? 0.92 : 1;
-                        animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-                        animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-                        // A screen reader saw these as plain text it could not switch.
-                        accessible-role: AccessibleRole.tab;
-                        accessible-label: tab;
-                        accessible-item-selected: root.section-tab == index;
-                        accessible-action-default => {
-                            root.active-section = index == 0 ? "overview" : index == 1 ? "members"
-                                : root.has-access-pane && index == 2 ? "access" : "notifications";
-                        }
-                        KeyFocus {
-                            border-radius: parent.border-radius;
-                            activate => {
-                                root.active-section = index == 0 ? "overview" : index == 1 ? "members"
-                                    : root.has-access-pane && index == 2 ? "access" : "notifications";
-                            }
-                        }
-                        Text {
-                            accessible-role: none;
-                            text: tab;
-                            width: 100%; height: 100%;
-                            color: root.section-tab == index ? Colors.text-primary : Colors.text-secondary;
-                            font-size: Typography.sm;
-                            font-weight: root.section-tab == index ? Typography.semibold : Typography.medium;
-                            horizontal-alignment: center; vertical-alignment: center;
-                        }
-                        section-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.active-section = index == 0 ? "overview" : index == 1 ? "members"
-                                    : root.has-access-pane && index == 2 ? "access" : "notifications";
-                            }
-                        }
-                    }
-                }
+                section <=> root.active-section;
+                has-access: root.has-access-pane;
             }
 
             // Right content area

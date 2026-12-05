@@ -1,5 +1,6 @@
 // InviteMemberModal - Modal for inviting users to a channel
 
+import { EmptyState } from "../components/empty_state.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
 import { Materials } from "../theme/materials.slint";
@@ -68,7 +69,7 @@ export component InviteMemberModal inherits Rectangle {
                 Text {
                     text: @tr("Invite to");
                     color: Colors.text-secondary;
-                    font-size: Typography.sm;
+                    font-size: Typography.label;
                     vertical-alignment: center;
                 }
                 VerticalLayout {
@@ -84,7 +85,7 @@ export component InviteMemberModal inherits Rectangle {
                 Text {
                     text: root.channel-name;
                     color: Colors.text-secondary;
-                    font-size: Typography.sm;
+                    font-size: Typography.label;
                     overflow: elide;
                     vertical-alignment: center;
                 }
@@ -94,6 +95,7 @@ export component InviteMemberModal inherits Rectangle {
             Input {
                 inset-control: true;
                 vertical-stretch: 0;
+                control-height: Spacing.touch-target-min;
                 placeholder: @tr("Search by name or username...");
                 text <=> root.search-text;
                 edited(q) => { root.search-changed(q); }
@@ -101,7 +103,7 @@ export component InviteMemberModal inherits Rectangle {
 
             // User list (scrollable)
             Rectangle {
-                min-height: 200px;
+                min-height: 2 * Spacing.touch-target-min;
                 // Explicit: the implicit maximum merged from the Flickable
                 // stopped the list growing, and the sheet's spare height
                 // went to the rows above it instead.
@@ -110,7 +112,13 @@ export component InviteMemberModal inherits Rectangle {
                 background: Colors.surface-card;
                 border-radius: Spacing.radius-panel;
 
-                Flickable {
+                if root.users.length == 0: EmptyState {
+                    width: parent.width;
+                    height: parent.height;
+                    title: root.loading ? @tr("Loading…") : @tr("No matches");
+                }
+
+                if root.users.length > 0: Flickable {
                     viewport-height: user-list.preferred-height;
                     viewport-width: parent.width;
 
@@ -120,10 +128,10 @@ export component InviteMemberModal inherits Rectangle {
                         for user[index] in root.users: Rectangle {
                             // Members and banned users can't be invited.
                             property <bool> unavailable: user.already-member || user.banned;
-                            height: max(52px, Spacing.touch-target-min);
+                            height: Spacing.row-height-touch;
                             accessible-role: checkbox;
-                            accessible-label: user.display-name
-                                + (user.banned ? ", banned" : user.already-member ? ", already a member" : "");
+                            accessible-label: user.display-name;
+                            accessible-description: user.banned ? @tr("Banned") : user.already-member ? @tr("Member") : "";
                             accessible-checkable: !unavailable;
                             accessible-checked: user.selected;
                             accessible-enabled: !unavailable;
@@ -146,7 +154,7 @@ export component InviteMemberModal inherits Rectangle {
 
                                 // Avatar
                                 Avatar {
-                                    size: 36px;
+                                    size: Spacing.avatar-md;
                                     y: (parent.height - self.height) / 2;
                                     source: user.has-avatar ? user.avatar-source : @image-url("");
                                     name: user.display-name;
@@ -161,7 +169,7 @@ export component InviteMemberModal inherits Rectangle {
                                     Text {
                                         text: user.display-name;
                                         color: Colors.text-primary;
-                                        font-size: Typography.sm;
+                                        font-size: Typography.label;
                                         font-weight: Typography.medium;
                                         overflow: elide;
                                     }
@@ -169,7 +177,7 @@ export component InviteMemberModal inherits Rectangle {
                                     if user.username != "": Text {
                                         text: "@" + user.username;
                                         color: Colors.text-muted;
-                                        font-size: Typography.xs;
+                                        font-size: Typography.caption;
                                         overflow: elide;
                                     }
                                 }
@@ -186,7 +194,7 @@ export component InviteMemberModal inherits Rectangle {
                                         x: Spacing.sm;
                                         text: user.banned ? @tr("Banned") : @tr("Member");
                                         color: Colors.text-muted;
-                                        font-size: Typography.xs;
+                                        font-size: Typography.caption;
                                         vertical-alignment: center;
                                         height: 100%;
                                     }
@@ -241,6 +249,7 @@ export component InviteMemberModal inherits Rectangle {
 
                 // Cancel button
                 Button {
+                    touch: true;
                     border-radius: Spacing.radius-control;
                     text: @tr("Cancel");
                     variant: "secondary";
@@ -252,6 +261,7 @@ export component InviteMemberModal inherits Rectangle {
 
                 // Invite button
                 Button {
+                    touch: true;
                     border-radius: Spacing.radius-control;
                     text: root.loading ? "" :
                         (root.selected-count == 0 ? @tr("Invite") :

@@ -152,15 +152,15 @@ export component ChannelMembersSection inherits Rectangle {
         Text {
             text: @tr("Members");
             color: Colors.text-primary;
-            font-size: Typography.lg;
-            font-weight: Typography.semibold;
+            font-size: Typography.headline;
+            font-weight: Typography.headline-weight;
             horizontal-stretch: 1;
             vertical-alignment: center;
             overflow: elide;
         }
 
         Text {
-            text: root.member-count + " total";
+            text: @tr("{n} member" | "{n} members" % root.member-count);
             color: Colors.text-muted;
             font-size: Typography.sm;
             vertical-alignment: center;
@@ -210,7 +210,7 @@ export component ChannelMembersSection inherits Rectangle {
             for row in root.roster-rows: Rectangle {
         width: roster-list.width;
         property <ChannelMemberData> member: row.member;
-        height: row.kind == "member" || row.kind == "banned" ? 52px : 42px;
+        height: row.kind == "member" || row.kind == "banned" ? Spacing.row-height-touch : Spacing.touch-target-min;
         background: row.kind == "member" && root.role-picker-user == member.user-id ? Colors.tint-strong : transparent;
         border-radius: Spacing.radius-control;
         clip: true;
@@ -220,7 +220,7 @@ export component ChannelMembersSection inherits Rectangle {
         member-col := VerticalLayout {
         if row.kind == "member": VerticalLayout {
             HorizontalLayout {
-                height: 52px;
+                height: Spacing.row-height-touch;
                 spacing: Spacing.sm;
                 padding-left: Spacing.md;
                 padding-right: Spacing.xs;
@@ -408,7 +408,7 @@ export component ChannelMembersSection inherits Rectangle {
         }
 
         if row.kind == "banned": HorizontalLayout {
-            height: 52px;
+            height: Spacing.row-height-touch;
             spacing: Spacing.sm;
             padding: Spacing.xs;
 

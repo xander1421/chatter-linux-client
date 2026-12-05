@@ -5,201 +5,109 @@ import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 
+component AccessChoice inherits Rectangle {
+    in property <bool> selected;
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+    callback choose();
+
+    min-width: 4 * Spacing.md + 2 * Spacing.button-icon;
+    preferred-width: self.min-width;
+    min-height: Spacing.touch-target-min;
+    preferred-height: max(self.min-height, detail-text.y + detail-text.preferred-height + Spacing.md);
+    border-radius: Spacing.radius-control;
+    background: target.pressed ? Materials.pressed
+        : target.has-hover ? Colors.surface-hover : Colors.surface-card;
+    animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-description: root.detail;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.choose(); }
+    KeyFocus { border-radius: parent.border-radius; activate => { root.choose(); } }
+
+    Image {
+        source: root.icon;
+        x: Spacing.md;
+        width: Spacing.button-icon;
+        height: self.width;
+        colorize: Colors.text-secondary;
+    }
+
+    title-text := Text {
+        x: 2 * Spacing.md + Spacing.button-icon;
+        y: Spacing.md;
+        width: max(0px, root.width - 2 * self.x);
+        text: root.title;
+        color: Colors.text-primary;
+        font-size: Typography.label;
+        font-weight: Typography.label-weight;
+        wrap: word-wrap;
+    }
+    detail-text := Text {
+        x: title-text.x;
+        y: title-text.y + title-text.preferred-height + Spacing.xxs;
+        width: title-text.width;
+        text: root.detail;
+        color: Colors.text-secondary;
+        font-size: Typography.caption;
+        wrap: word-wrap;
+    }
+
+    Rectangle {
+        x: root.width - self.width - Spacing.md;
+        width: Spacing.button-icon;
+        height: self.width;
+        border-radius: Spacing.radius-full;
+        border-width: Spacing.stroke;
+        border-color: root.selected ? Colors.primary : Colors.text-muted;
+        if root.selected: Rectangle {
+            width: Spacing.sm;
+            height: self.width;
+            border-radius: Spacing.radius-full;
+            background: Colors.primary;
+        }
+    }
+
+    target := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.choose(); }
+    }
+}
+
 export component ChannelAccessChoices inherits VerticalLayout {
     in-out property <string> access-mode;
-    // ============================================================
-    // Access model — 3 options, stacked as full-width rows. Side by
-    // side at a fixed height their descriptions overflowed on a phone.
-    // ============================================================
-
-    spacing: Spacing.xs;
+    spacing: Spacing.sm;
 
     Text {
         text: @tr("Who can join?");
-        color: Colors.text-secondary;
-        font-size: Typography.sm;
-        font-weight: Typography.medium;
+        color: Colors.text-primary;
+        font-size: Typography.headline;
+        font-weight: Typography.headline-weight;
     }
 
-    VerticalLayout {
-        spacing: Spacing.sm;
-
-        // Open
-        Rectangle {
-            border-radius: Spacing.radius-control;
-            accessible-role: button;
-            accessible-label: @tr("channel access" => "Open");
-            accessible-checkable: true;
-            accessible-checked: root.access-mode == "open";
-            accessible-action-default => { root.access-mode = "open"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.access-mode = "open"; } }
-            border-width: root.access-mode == "open" ? Spacing.stroke : 0px;
-            border-color: Colors.primary;
-            background: root.access-mode == "open" ? Colors.tint-strong : (open-touch.pressed ? Materials.pressed : open-touch.has-hover ? Colors.surface-hover : Colors.surface-card);
-            transform-scale-x: open-touch.pressed ? 0.985 : 1;
-            transform-scale-y: open-touch.pressed ? 0.96 : 1;
-            animate background { duration: Materials.motion-quick; easing: Materials.settle; }
-            animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-            animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-
-            VerticalLayout {
-                padding: Spacing.sm;
-                spacing: Spacing.xxs;
-                alignment: center;
-
-                HorizontalLayout {
-                    spacing: Spacing.xs;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            source: Icons.globe;
-                            width: 16px;
-                            height: 16px;
-                            colorize: Colors.text-secondary;
-                        }
-                    }
-                    Text {
-                        accessible-role: none;
-                        text: @tr("channel access" => "Open");
-                        color: Colors.text-primary;
-                        font-size: Typography.sm;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("Anyone finds and joins. New members see messages from when they join.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            open-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.access-mode = "open"; }
-            }
-        }
-
-        // Invite-only
-        Rectangle {
-            border-radius: Spacing.radius-control;
-            accessible-role: button;
-            accessible-label: @tr("Invite-only");
-            accessible-checkable: true;
-            accessible-checked: root.access-mode == "invite";
-            accessible-action-default => { root.access-mode = "invite"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.access-mode = "invite"; } }
-            border-width: root.access-mode == "invite" ? Spacing.stroke : 0px;
-            border-color: Colors.primary;
-            background: root.access-mode == "invite" ? Colors.tint-strong : (invite-touch.pressed ? Materials.pressed : invite-touch.has-hover ? Colors.surface-hover : Colors.surface-card);
-            transform-scale-x: invite-touch.pressed ? 0.985 : 1;
-            transform-scale-y: invite-touch.pressed ? 0.96 : 1;
-            animate background { duration: Materials.motion-quick; easing: Materials.settle; }
-            animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-            animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-
-            VerticalLayout {
-                padding: Spacing.sm;
-                spacing: Spacing.xxs;
-                alignment: center;
-
-                HorizontalLayout {
-                    spacing: Spacing.xs;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            source: Icons.lock;
-                            width: 16px;
-                            height: 16px;
-                            colorize: Colors.text-secondary;
-                        }
-                    }
-                    Text {
-                        accessible-role: none;
-                        text: @tr("Invite-only");
-                        color: Colors.text-primary;
-                        font-size: Typography.sm;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("Hidden from discovery. Invite or password to join.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            invite-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.access-mode = "invite"; }
-            }
-        }
-
-        // Private group
-        Rectangle {
-            border-radius: Spacing.radius-control;
-            accessible-role: button;
-            accessible-label: @tr("Anon group");
-            accessible-checkable: true;
-            accessible-checked: root.access-mode == "private-group";
-            accessible-action-default => { root.access-mode = "private-group"; }
-            KeyFocus { border-radius: parent.border-radius; activate => { root.access-mode = "private-group"; } }
-            border-width: root.access-mode == "private-group" ? Spacing.stroke : 0px;
-            border-color: Colors.primary;
-            background: root.access-mode == "private-group" ? Colors.tint-strong : (pg-touch.pressed ? Materials.pressed : pg-touch.has-hover ? Colors.surface-hover : Colors.surface-card);
-            transform-scale-x: pg-touch.pressed ? 0.985 : 1;
-            transform-scale-y: pg-touch.pressed ? 0.96 : 1;
-            animate background { duration: Materials.motion-quick; easing: Materials.settle; }
-            animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-            animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-
-            VerticalLayout {
-                padding: Spacing.sm;
-                spacing: Spacing.xxs;
-                alignment: center;
-
-                HorizontalLayout {
-                    spacing: Spacing.xs;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            source: Icons.shield;
-                            width: 16px;
-                            height: 16px;
-                            colorize: root.access-mode == "private-group" ? Colors.glass-accent : Colors.text-secondary;
-                        }
-                    }
-                    Text {
-                        accessible-role: none;
-                        text: @tr("Anon group");
-                        color: root.access-mode == "private-group" ? Colors.glass-accent : Colors.text-primary;
-                        font-size: Typography.sm;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Text {
-                    width: max(0px, parent.width - parent.padding * 2);
-                    text: @tr("End-to-end encrypted. Server can't see it exists.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            pg-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.access-mode = "private-group"; }
-            }
-        }
+    AccessChoice {
+        selected: root.access-mode == "open";
+        icon: Icons.globe;
+        title: @tr("channel access" => "Open");
+        detail: @tr("Anyone finds and joins. New members see messages from when they join.");
+        choose => { root.access-mode = "open"; }
+    }
+    AccessChoice {
+        selected: root.access-mode == "invite";
+        icon: Icons.lock;
+        title: @tr("Invite-only");
+        detail: @tr("Hidden from discovery. Invite or password to join.");
+        choose => { root.access-mode = "invite"; }
+    }
+    AccessChoice {
+        selected: root.access-mode == "private-group";
+        icon: Icons.shield;
+        title: @tr("Anon group");
+        detail: @tr("End-to-end encrypted. Server can't see it exists.");
+        choose => { root.access-mode = "private-group"; }
     }
 
     // Encryption badge (open = no badge; invite/private-group = encrypted badge)

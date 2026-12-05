@@ -6156,3 +6156,18 @@ msgstr "Solicitud de mensaje"
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
 msgstr "Esperando respuesta..."
+#: ui/calls/call_history_screen.slint:178
+msgid "{n} call selected"
+msgid_plural "{n} calls selected"
+msgstr[0] "{n} llamada seleccionada"
+msgstr[1] "{n} llamadas seleccionadas"
+
+#: ui/calls/active_call_view.slint:632
+msgid "{n} participant"
+msgid_plural "{n} participants"
+msgstr[0] "{n} participante"
+msgstr[1] "{n} participantes"
+
+#: ui/mesh/mesh_compose_sheet.slint:141
+msgid "Seen nearby"
+msgstr "Detectados cerca"

@@ -6180,3 +6180,20 @@ msgstr "Cerere de mesaj"
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
 msgstr "Se așteaptă răspunsul..."
+#: ui/calls/call_history_screen.slint:178
+msgid "{n} call selected"
+msgid_plural "{n} calls selected"
+msgstr[0] "{n} apel selectat"
+msgstr[1] "{n} apeluri selectate"
+msgstr[2] "{n} de apeluri selectate"
+
+#: ui/calls/active_call_view.slint:632
+msgid "{n} participant"
+msgid_plural "{n} participants"
+msgstr[0] "{n} participant"
+msgstr[1] "{n} participanți"
+msgstr[2] "{n} de participanți"
+
+#: ui/mesh/mesh_compose_sheet.slint:141
+msgid "Seen nearby"
+msgstr "Detectate în apropiere"

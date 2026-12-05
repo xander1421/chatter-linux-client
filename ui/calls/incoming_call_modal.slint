@@ -1,6 +1,5 @@
-import { IconAction } from "../components/icon_action.slint";
+import { Button } from "../components/button.slint";
 import { Materials } from "../theme/materials.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 // Incoming call notification modal
 
@@ -27,7 +26,7 @@ export component IncomingCallModal inherits Rectangle {
     property <float> card-arrival: 0;
     init => { root.card-arrival = root.show ? 1 : 0; }
     changed show => { root.card-arrival = root.show ? 1 : 0; }
-    animate card-arrival { duration: Materials.motion-standard; easing: Materials.spring; }
+    animate card-arrival { duration: Materials.motion-standard; easing: Materials.settle; }
 
     // Full screen overlay
     width: 100%;
@@ -48,147 +47,126 @@ export component IncomingCallModal inherits Rectangle {
 
     GlassSurface {
         material-level: 3;
-        elevation: 5;
+        elevation: 0;
 
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (1 - root.card-arrival) * 28px;
-        width: min(320px, parent.width - 32px);
-        height: min(card-content.preferred-height, parent.height - 48px);
-        border-radius: Spacing.radius-panel;
+        y: (parent.height - self.height) / 2 + (1 - root.card-arrival) * Spacing.md;
+        width: min(Spacing.auth-column, parent.width - 2 * Spacing.lg);
+        height: max(0px, min(card-content.preferred-height, parent.height - 2 * Spacing.lg));
+        border-radius: Spacing.radius-sheet;
         border-width: 1px;
         border-color: Colors.border;
 
         card-content := VerticalLayout {
-            alignment: center;
-            spacing: Spacing.xl;
-            padding: Spacing.xxl;
+            padding: Spacing.lg;
+            spacing: Spacing.lg;
 
-            // Caller avatar with pulse ring — horizontally centered
-            HorizontalLayout {
-                alignment: center;
-
-                Rectangle {
-                    width: 96px;
-                    height: 96px;
-                    horizontal-stretch: 0;
-
-                    // The ring expands from the avatar instead of flashing in place.
-                    Rectangle {
-                        property <float> ripple: 0;
-                        width: Appearance.reduce-motion ? 96px : 80px + ripple * 32px;
-                        height: self.width;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: self.width / 2;
-                        background: transparent;
-                        border-width: Spacing.stroke;
-                        border-color: Colors.text-secondary.with-alpha(Appearance.reduce-motion ? 0.65 : (1 - ripple) * 0.9);
-                        animate ripple {
-                            duration: Materials.motion-emphasized * 3;
-                            iteration-count: Appearance.reduce-motion ? 1 : -1;
-                            easing: Materials.glide;
+            Flickable {
+                vertical-stretch: 1;
+                preferred-height: caller-content.preferred-height;
+                viewport-width: self.width;
+                viewport-height: caller-content.preferred-height;
+                interactive: self.viewport-height > self.height;
+                caller-content := VerticalLayout {
+                    width: parent.width;
+                    spacing: Spacing.lg;
+                    HorizontalLayout {
+                        alignment: center;
+                        Avatar {
+                            size: Spacing.auth-avatar;
+                            source: call-data.caller-avatar-source;
+                            fallback-text: call-data.caller-initials;
                         }
-                        init => { self.ripple = 1; }
                     }
 
-                    Avatar {
-                        width: 80px;
-                        height: 80px;
-                        x: 8px;
-                        y: 8px;
-                        size: 80px;
-                        source: call-data.caller-avatar-source;
-                        fallback-text: call-data.caller-initials;
+                    // Caller info
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: Spacing.sm;
+
+                        Text {
+                            text: call-data.caller-name;
+                            font-size: Typography.title;
+                            font-weight: Typography.title-weight;
+                            color: Colors.text-primary;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            // A channel call rings with its channel: answering joins
+                            // a call already under way rather than starting one.
+                            text: call-data.channel-name != ""
+                                ? (call-data.is-video-call ? @tr("Join group video call") : @tr("Join group voice call"))
+                                : (call-data.is-video-call ? @tr("Incoming video call...") : @tr("Incoming voice call..."));
+                            font-size: Typography.body;
+                            color: Colors.text-secondary;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        if call-data.channel-name != "": Text {
+                            text: call-data.channel-name;
+                            font-size: Typography.caption;
+                            color: Colors.text-muted;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        if root.replaces-active: Rectangle {
+                            background: Colors.error.with-alpha(0.15);
+                            border-radius: Spacing.radius-control;
+
+                            VerticalLayout {
+                                padding: Spacing.sm;
+                                Text {
+                                    text: @tr("Accepting will end your current call");
+                                    font-size: Typography.caption;
+                                    color: Colors.error;
+                                    font-weight: Typography.semibold;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if call-data.identity-warning != "": Rectangle {
+                            background: Colors.error.with-alpha(0.1);
+                            border-radius: Spacing.radius-control;
+
+                            VerticalLayout {
+                                padding: Spacing.sm;
+                                Text {
+                                    text: call-data.identity-warning;
+                                    font-size: Typography.caption;
+                                    color: Colors.error;
+                                    font-weight: Typography.semibold;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Caller info
-            VerticalLayout {
-                alignment: center;
+            HorizontalLayout {
                 spacing: Spacing.sm;
-
-                Text {
-                    text: call-data.caller-name;
-                    font-size: Typography.xl;
-                    font-weight: Typography.semibold;
-                    color: Colors.text-primary;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    // A channel call rings with its channel: answering joins
-                    // a call already under way rather than starting one.
-                    text: call-data.channel-name != ""
-                        ? (call-data.is-video-call ? @tr("Join group video call") : @tr("Join group voice call"))
-                        : (call-data.is-video-call ? @tr("Incoming video call...") : @tr("Incoming voice call..."));
-                    font-size: Typography.sm;
-                    color: Colors.text-secondary;
-                    horizontal-alignment: center;
-                }
-
-                if call-data.channel-name != "": Text {
-                    text: "in " + call-data.channel-name;
-                    font-size: Typography.xs;
-                    color: Colors.text-muted;
-                    horizontal-alignment: center;
-                }
-
-                if root.replaces-active: Rectangle {
-                    background: Colors.error.with-alpha(0.15);
-                    border-radius: Spacing.radius-control;
-
-                    VerticalLayout {
-                        padding: Spacing.sm;
-                        Text {
-                            text: @tr("Accepting will end your current call");
-                            font-size: Typography.xs;
-                            color: Colors.error;
-                            font-weight: Typography.semibold;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-
-                if call-data.identity-warning != "": Rectangle {
-                    background: Colors.error.with-alpha(0.1);
-                    border-radius: Spacing.radius-control;
-                    
-                    VerticalLayout {
-                        padding: Spacing.sm;
-                        Text {
-                            text: "⚠️ " + call-data.identity-warning;
-                            font-size: Typography.xs;
-                            color: Colors.error;
-                            font-weight: Typography.semibold;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-            }
-
-            // Action buttons
-            HorizontalLayout {
-                alignment: center;
-                spacing: Spacing.xxl;
-
-                IconAction {
-                    size: 64px;
-                    icon: Icons.phone-off;
+                Button {
+                    text: @tr("Decline");
                     label: @tr("Decline call");
-                    destructive: true;
-                    enabled: root.show;
+                    icon: Icons.phone-off;
+                    variant: "danger-ghost";
+                    touch: true;
+                    disabled: !root.show;
                     clicked => { root.decline-call(); }
                 }
-
-                IconAction {
-                    size: 64px;
-                    icon: call-data.is-video-call ? Icons.video : Icons.phone;
+                Button {
+                    text: @tr("Accept");
                     label: @tr("Accept call");
-                    active: true;
-                    enabled: root.show;
+                    icon: call-data.is-video-call ? Icons.video : Icons.phone;
+                    touch: true;
+                    disabled: !root.show;
                     clicked => { root.accept-call(); }
                 }
             }
