@@ -12,47 +12,41 @@ import { Appearance } from "../theme/appearance.slint";
 export component EmptyState inherits Rectangle {
     height: 152px * Appearance.text-grow;
     in property <image> icon;
+    in property <string> title: "";
     in property <string> message: "";
     in property <string> cta-text: "";
     in property <bool> show-cta: cta-text != "";
 
     callback cta-clicked();
-    property <float> arrival: 0;
-    init => { root.arrival = 1; }
-    animate arrival { duration: Materials.motion-emphasized; easing: Materials.spring; }
-    opacity: root.arrival;
-
     VerticalLayout {
         width: parent.width;
         height: parent.height;
-        y: (1 - root.arrival) * 12px;
         alignment: center;
         spacing: Spacing.xs;
         padding: Spacing.md;
 
-        // Icon in tinted circle
-        HorizontalLayout {
+        if root.icon.width > 0: HorizontalLayout {
             alignment: center;
-
-            Rectangle {
-                width: 36px;
-                height: 36px;
-                border-radius: 18px;
-                background: Colors.primary.with-alpha(0.10);
-
-                Image {
-                    source: root.icon;
-                    width: 18px;
-                    height: 18px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Colors.primary;
-                }
+            Image {
+                source: root.icon;
+                width: Spacing.xl;
+                height: Spacing.xl;
+                colorize: Colors.text-secondary;
+                accessible-role: none;
             }
         }
 
+        if root.title != "": Text {
+            text: root.title;
+            color: Colors.text-primary;
+            font-size: Typography.headline;
+            font-weight: Typography.headline-weight;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
         // Message text
-        Text {
+        if root.message != "": Text {
             text: root.message;
             color: Colors.text-muted;
             font-size: Typography.caption;

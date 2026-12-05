@@ -158,18 +158,14 @@ export component MessageQuote inherits Rectangle {
                 audio-seek(id, pos) => { root.audio-seek(id, pos); }
             }
 
-            // Non-audio: one-line preview/label filling the
-            // right of the thumbnail. Guard the empty edge so
-            // the quote is never just a bare sender name.
+            // Wrap the supplied preview beside the thumbnail.
             if root.reply-to-category != "audio": Text {
-                wrap: no-wrap;
-                max-lines: 1;
+                wrap: word-wrap;
                 text: root.reply-to-preview != ""
                     ? root.reply-to-preview
                     : (root.reply-to-category != "" ? @tr("📎 Attachment") : @tr("message preview" => "Message"));
                 color: Colors.text-muted;
                 font-size: Typography.xs;
-                overflow: elide;
             }
 
             // Signal-Desktop parity: warn when the original is gone.

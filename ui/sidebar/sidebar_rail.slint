@@ -161,7 +161,8 @@ export component SidebarRail inherits Rectangle {
     callback row-context-menu-opened(ChatRowData);
 
     private property <[SidebarCard]> cards: SidebarCards.cards;
-    private property <int> card-index;
+    private property <int> first-chat-card: root.cards.length > 0 && root.cards[0].kind == "saved" ? 1 : 0;
+    private property <int> card-index: root.first-chat-card;
     private property <int> item-index;
     private property <string> hover-hint;
     private property <length> hover-y;
@@ -170,8 +171,8 @@ export component SidebarRail inherits Rectangle {
     private property <length> action-height: root.touch ? Spacing.touch-target-min : 44px;
     private property <length> row-height: root.touch ? Spacing.touch-target-min : 42px;
     private property <length> card-padding: Spacing.xs;
-    private property <int> active-card: max(0, min(root.card-index, root.cards.length - 1));
-    private property <int> active-item: root.cards.length > 0
+    private property <int> active-card: max(root.first-chat-card, min(root.card-index, root.cards.length - 1));
+    private property <int> active-item: root.cards.length > root.first-chat-card
         ? max(0, min(root.item-index, root.item-count(root.cards[root.active-card]) - 1)) : 0;
     private property <bool> has-sections: root.cards.length > 0 && root.cards[root.cards.length - 1].kind == "section";
 
@@ -191,12 +192,12 @@ export component SidebarRail inherits Rectangle {
         return keys.has-focus && Appearance.keyboard-focus-visible && root.active-card == card && root.active-item == item;
     }
     function step(delta: int) {
-        if root.cards.length == 0 { return; }
+        if root.cards.length <= root.first-chat-card { return; }
         let active = root.active-card;
         let last = root.item-count(root.cards[active]) - 1;
         let item = root.active-item;
         if delta == -2 {
-            root.card-index = 0;
+            root.card-index = root.first-chat-card;
             root.item-index = 0;
         } else if delta == 2 {
             root.card-index = root.cards.length - 1;
@@ -204,13 +205,13 @@ export component SidebarRail inherits Rectangle {
         } else if item + delta >= 0 && item + delta <= last {
             root.card-index = active;
             root.item-index = item + delta;
-        } else if active + delta >= 0 && active + delta < root.cards.length {
+        } else if active + delta >= root.first-chat-card && active + delta < root.cards.length {
             root.card-index = active + delta;
             root.item-index = delta > 0 ? 0 : max(0, root.item-count(root.cards[root.card-index]) - 1);
         }
     }
     function activate(menu: bool) {
-        if root.cards.length == 0 { return; }
+        if root.cards.length <= root.first-chat-card { return; }
         let card = root.cards[root.active-card];
         if root.active-item < root.header-count(card) {
             if !menu { SidebarCards.toggle-collapsed(card.id); }
@@ -267,7 +268,7 @@ export component SidebarRail inherits Rectangle {
         padding-right: Spacing.panel-gutter;
         spacing: Spacing.panel-gutter;
 
-        RailSurface {
+        Rectangle {
             height: root.action-height;
             opacity: root.search-overlay-open ? 0 : 1;
             HeaderButton {
@@ -317,7 +318,9 @@ export component SidebarRail inherits Rectangle {
             stack := VerticalLayout {
                 width: scroll.width;
                 spacing: Spacing.panel-gutter;
-                for card[card-idx] in root.cards: RailSurface {
+                for card-idx in root.cards.length - root.first-chat-card: RailSurface {
+                    property <int> model-index: card-idx + root.first-chat-card;
+                    property <SidebarCard> card: root.cards[model-index];
                     height: root.item-count(card) * root.row-height + 2 * root.card-padding;
                     accessible-role: groupbox;
                     accessible-label: card.title;
@@ -332,7 +335,7 @@ export component SidebarRail inherits Rectangle {
                             emoji: card.emoji;
                             glyph: Icons.message-circle;
                             unread: card.collapsed ? card.unread : 0;
-                            focused: root.is-focused(card-idx, 0);
+                            focused: root.is-focused(card-idx + root.first-chat-card, 0);
                             activated => { SidebarCards.toggle-collapsed(card.id); }
                             hint-changed(keyboard, shown, y, height, label) => {
                                 root.update-hint(keyboard, shown, y, height, label);
@@ -342,7 +345,7 @@ export component SidebarRail inherits Rectangle {
                             touch: root.touch;
                             conversation: root.row-at(card, item-idx + root.header-count(card));
                             saved-open: root.saved-open;
-                            focused: root.is-focused(card-idx, item-idx + root.header-count(card));
+                            focused: root.is-focused(card-idx + root.first-chat-card, item-idx + root.header-count(card));
                             menu-requested(x, y) => {
                                 root.open-row-menu(card, self.conversation.chat-row, x, y, self.absolute-position.y);
                             }
@@ -371,7 +374,7 @@ export component SidebarRail inherits Rectangle {
                 return reject;
             }
         }
-        RailSurface {
+        Rectangle {
             height: root.action-height;
             HeaderButton {
                 width: parent.width;

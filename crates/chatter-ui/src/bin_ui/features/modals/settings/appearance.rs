@@ -27,13 +27,19 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
     // Language (Settings › Appearance). Same shape as the theme; the window
     // exists by now, which `select_bundled_translation` requires.
-    let languages: Vec<crate::LanguageOption> =
-        std::iter::once(crate::LanguageOption { code: "system".into(), name: "".into() })
-            .chain(chatter_i18n::LANGUAGES.iter().map(|language| crate::LanguageOption {
+    let languages: Vec<crate::LanguageOption> = std::iter::once(crate::LanguageOption {
+        code: "system".into(),
+        name: "".into(),
+    })
+    .chain(
+        chatter_i18n::LANGUAGES
+            .iter()
+            .map(|language| crate::LanguageOption {
                 code: language.code.into(),
                 name: language.native_name.into(),
-            }))
-            .collect();
+            }),
+    )
+    .collect();
     appearance.set_languages(slint::ModelRc::new(slint::VecModel::from(languages)));
     appearance.set_language(apply_language(&ui_ctx.app_language()).into());
     let ui_ctx_language = ui_ctx.clone();
@@ -138,7 +144,9 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
     // Reduce animations is device-local too, and read before the first frame
     // so no decorative loop starts only to be stopped.
-    appearance.set_reduce_motion(ui_ctx.reduce_motion_enabled());
+    #[cfg(target_os = "android")]
+    crate::platform::android::system_settings::apply_system_motion(window);
+    appearance.set_prefer_reduce_motion(ui_ctx.reduce_motion_enabled());
     appearance.set_animation_speed(ui_ctx.animation_speed());
     let ui_ctx_speed = ui_ctx.clone();
     let weak_speed = window.as_weak();
@@ -159,7 +167,8 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         }
         if let Some(w) = weak_motion.upgrade() {
             let reduce = ui_ctx_motion.reduce_motion_enabled();
-            w.global::<crate::Appearance>().set_reduce_motion(reduce);
+            w.global::<crate::Appearance>()
+                .set_prefer_reduce_motion(reduce);
             // Decorative playback in the GIF picker stops at once; tiles keep
             // their first frame.
             if reduce {

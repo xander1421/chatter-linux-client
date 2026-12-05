@@ -786,6 +786,7 @@ class MainActivity : GameActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        refreshSystemMotion()
         callAudio.retryMediaService()
         applySecureScreen()
         refreshFullScreenCallState()
@@ -799,12 +800,22 @@ class MainActivity : GameActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && activityResumed) {
+            refreshSystemMotion()
             refreshFullScreenCallState()
             maybeShowFullScreenCallPrompt()
             maybeShowUnifiedPushPrompt()
         }
         updateAppVisibility(hasFocus)
     }
+
+    private fun refreshSystemMotion() {
+        val scale = android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )
+        nativeSystemReduceMotion(scale == 0f)
+    }
+
+    private external fun nativeSystemReduceMotion(reduce: Boolean)
 
     private fun updateAppVisibility(hasFocus: Boolean) {
         val visible = activityResumed && (hasFocus || fullScreenCallDialog?.isShowing == true ||

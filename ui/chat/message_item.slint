@@ -1,4 +1,4 @@
-import { MessageBody } from "message_body.slint";
+import { EmojiText, MessageBody } from "message_body.slint";
 import { MessageCall } from "message_call.slint";
 import { MessageQuote } from "message_quote.slint";
 import { MessageAttachments } from "message_attachments.slint";
@@ -106,8 +106,11 @@ export component MessageItem inherits Rectangle {
     property <bool> album-message: root.has-attachments && root.attachments.length > 0 && root.attachments[0].album-count >= 2;
     property <bool> photo-message: root.album-message || (root.has-attachments && root.attachments.length == 1 && root.attachments[0].is-image);
     // Incoming photos reserve layout space before their decoded pixels arrive.
-    property <bool> paint-bubble-surface: !root.photo-message || root.is-own
-        || (!root.album-message && (root.attachments[0].has-thumbnail || root.attachments[0].is-download-failed));
+    property <bool> jumbo-emoji: !root.has-attachments && !root.is-reply
+        && !root.is-thread-reply && !root.is-deleted && !root.is-call
+        && !root.is-system && EmojiText.jumbo-count(root.content) > 0;
+    property <bool> paint-bubble-surface: !root.jumbo-emoji && (!root.photo-message || root.is-own
+        || (!root.album-message && (root.attachments[0].has-thumbnail || root.attachments[0].is-download-failed)));
     property <bool> photo-only: root.photo-message && root.content == "" && !root.is-reply && !root.is-thread-reply;
     property <float> photo-aspect: root.photo-message && !root.album-message && root.attachments[0].height > 0
         ? root.attachments[0].width / max(1, root.attachments[0].height) : 1.5;

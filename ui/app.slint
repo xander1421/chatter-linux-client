@@ -413,8 +413,8 @@ export component MainWindow inherits Window {
     background: Colors.background;
 
     // ========== Responsive sidebar auto-collapse ==========
-    // Auto-collapse sidebar on smaller screens (< 800px width)
-    property <bool> is-small-screen: root.width < 800px;
+    property <bool> is-small-screen: root.width < (root.is-mobile-platform
+        ? Spacing.tablet-sidebar-min + Spacing.tablet-sidebar-chat-min : Spacing.desktop-rail-breakpoint);
     // Mobile layout: only on actual mobile devices (Android) with narrow screens.
     // Desktop narrow windows keep the collapsed sidebar instead of going fullscreen.
     // is-small-screen drives the collapse-by-default + full-width side-panels.

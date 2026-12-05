@@ -23,8 +23,8 @@ export component AuthColumn inherits VerticalLayout {
 
 export component AuthTitle inherits Text {
     color: Colors.text-primary;
-    font-size: Typography.xl;
-    font-weight: Typography.semibold;
+    font-size: Typography.title;
+    font-weight: Typography.title-weight;
     wrap: word-wrap;
     min-width: Spacing.none;
     min-height: self.preferred-height;
@@ -109,16 +109,22 @@ export component AuthField inherits VerticalLayout {
     }
 }
 
-export component AuthActions inherits GlassSurface {
-    border-radius: Spacing.radius-panel;
-    border-width: Spacing.stroke;
-    border-color: Colors.border;
+export component AuthActions inherits VerticalLayout {
+    padding-left: Spacing.lg;
+    padding-right: Spacing.lg;
     vertical-stretch: 0;
 
-    VerticalLayout {
-        padding: Spacing.sm;
-        spacing: Spacing.xs;
-        @children
+    GlassSurface {
+        border-radius: Spacing.radius-panel;
+        border-width: Spacing.stroke;
+        border-color: Colors.border;
+        vertical-stretch: 0;
+
+        VerticalLayout {
+            padding: Spacing.sm;
+            spacing: Spacing.xs;
+            @children
+        }
     }
 }
 

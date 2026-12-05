@@ -2,11 +2,35 @@
 
 use jni::objects::{JObject, JValue};
 use slint::ComponentHandle;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use super::activity::{activity, clear_exception, with_jni_env};
 
 static FULL_SCREEN_CALL_STATE: AtomicI32 = AtomicI32::new(0);
+
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+pub fn apply_system_motion(window: &crate::MainWindow) {
+    window
+        .global::<crate::Appearance>()
+        .set_system_reduce_motion(REDUCE_MOTION.load(Ordering::Relaxed));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chatter_client_MainActivity_nativeSystemReduceMotion(
+    _env: jni::EnvUnowned<'_>,
+    _this: JObject,
+    reduce: jni::sys::jboolean,
+) {
+    REDUCE_MOTION.store(reduce != 0, Ordering::Relaxed);
+    if let Some(weak) = super::call_actions::main_window() {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = weak.upgrade() {
+                apply_system_motion(&window);
+            }
+        });
+    }
+}
 
 pub fn apply_full_screen_call_state(window: &crate::MainWindow) {
     window
@@ -122,16 +146,26 @@ pub fn open_message_notification_settings() {
 pub fn prepare_full_screen_call_prompt() {
     let result = with_jni_env(|env| {
         let act = activity()?;
-        let message = env.new_string(chatter_i18n::tr(
-            "Allow incoming calls to show on the lock screen.",
-        )).map_err(|e| e.to_string())?;
-        let allow = env.new_string(chatter_i18n::tr("Allow")).map_err(|e| e.to_string())?;
-        let later = env.new_string(chatter_i18n::tr("Not now")).map_err(|e| e.to_string())?;
+        let message = env
+            .new_string(chatter_i18n::tr(
+                "Allow incoming calls to show on the lock screen.",
+            ))
+            .map_err(|e| e.to_string())?;
+        let allow = env
+            .new_string(chatter_i18n::tr("Allow"))
+            .map_err(|e| e.to_string())?;
+        let later = env
+            .new_string(chatter_i18n::tr("Not now"))
+            .map_err(|e| e.to_string())?;
         let result = env.call_method(
             &act,
             jni::jni_str!("prepareFullScreenCallPrompt"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
-            &[JValue::Object(&message), JValue::Object(&allow), JValue::Object(&later)],
+            &[
+                JValue::Object(&message),
+                JValue::Object(&allow),
+                JValue::Object(&later),
+            ],
         );
         if result.is_err() {
             clear_exception(env);
@@ -161,7 +195,11 @@ pub fn prepare_unified_push_prompt(unlocked: bool) {
             &act,
             jni::jni_str!("prepareUnifiedPushPrompt"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Z)V"),
-            &[JValue::Object(&title), JValue::Object(&decline), JValue::Bool(unlocked)],
+            &[
+                JValue::Object(&title),
+                JValue::Object(&decline),
+                JValue::Bool(unlocked),
+            ],
         );
         if result.is_err() {
             clear_exception(env);

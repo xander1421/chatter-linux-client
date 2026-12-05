@@ -27,7 +27,9 @@ export global Appearance {
     // `reduce-motion-changed`. Every `animate` reads a Materials duration or
     // this flag, and the decorative loops (shimmer, typing dots, ringing
     // pulse, spinners) stop while it is on.
-    in-out property <bool> reduce-motion: false;
+    in property <bool> system-reduce-motion: false;
+    in-out property <bool> prefer-reduce-motion: false;
+    in-out property <bool> reduce-motion: prefer-reduce-motion || system-reduce-motion;
     callback reduce-motion-changed(bool);
     // Device-local multiplier for all visual motion; four times faster by default.
     in-out property <float> animation-speed: 1.0;

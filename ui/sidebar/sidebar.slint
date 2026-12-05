@@ -1256,7 +1256,7 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        if !root.mobile-mode: SidebarFooter {
+        if !root.mobile-mode && !root.card-rail: SidebarFooter {
             x: root.expanded-cards ? root.expanded-frame-inset : 0px;
             panel-width: root.expanded-cards ? root.width - self.x - Spacing.panel-gutter : root.width;
             panel-height: root.height - (root.expanded-cards ? root.expanded-frame-inset : 0px);

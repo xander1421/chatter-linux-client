@@ -38,7 +38,7 @@ export component AppearanceSettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Theme").to-uppercase();
+                text: @tr("Theme");
                 color: Colors.text-muted;
                 font-size: 11px * Appearance.text-scale;
                 letter-spacing: self.font-size * 0.06;
@@ -53,7 +53,7 @@ export component AppearanceSettings inherits VerticalLayout {
                 property <bool> selected: Appearance.theme == opt.key;
                 min-height: Spacing.touch-target-min;
                 border-radius: Spacing.radius-control;
-                background: selected ? Colors.tint-strong : theme-touch.has-hover ? Colors.surface-hover : transparent;
+                background: theme-touch.has-hover ? Colors.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: opt.label;
                 accessible-checkable: true;
@@ -143,7 +143,7 @@ export component AppearanceSettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Language").to-uppercase();
+                text: @tr("Language");
                 color: Colors.text-muted;
                 font-size: 11px * Appearance.text-scale;
                 letter-spacing: self.font-size * 0.06;
@@ -155,7 +155,7 @@ export component AppearanceSettings inherits VerticalLayout {
                 property <string> label: opt.code == "system" ? @tr("System") : opt.name;
                 min-height: Spacing.touch-target-min;
                 border-radius: Spacing.radius-control;
-                background: selected ? Colors.tint-strong : language-touch.has-hover ? Colors.surface-hover : transparent;
+                background: language-touch.has-hover ? Colors.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: label;
                 accessible-checkable: true;
@@ -243,7 +243,7 @@ export component AppearanceSettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Text size").to-uppercase();
+                text: @tr("Text size");
                 color: Colors.text-muted;
                 font-size: 11px * Appearance.text-scale;
                 letter-spacing: self.font-size * 0.06;
@@ -375,7 +375,7 @@ export component AppearanceSettings inherits VerticalLayout {
             row-spacing: Spacing.md;
             label-spacing: Spacing.sm;
             accessible-text: @tr("Reduce animations");
-            checked <=> Appearance.reduce-motion;
+            checked <=> Appearance.prefer-reduce-motion;
             toggled(value) => { Appearance.reduce-motion-changed(value); }
 
             Text {
@@ -405,7 +405,7 @@ export component AppearanceSettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Animation speed").to-uppercase();
+                text: @tr("Animation speed");
                 color: Colors.text-muted;
                 font-size: 11px * Appearance.text-scale;
                 letter-spacing: self.font-size * 0.06;
@@ -482,7 +482,7 @@ export component AppearanceSettings inherits VerticalLayout {
             spacing: Spacing.sm;
 
             Text {
-                text: @tr("Message spacing").to-uppercase();
+                text: @tr("Message spacing");
                 color: Colors.text-muted;
                 font-size: 11px * Appearance.text-scale;
                 letter-spacing: self.font-size * 0.06;
@@ -496,7 +496,7 @@ export component AppearanceSettings inherits VerticalLayout {
                 property <bool> selected: Appearance.density == opt.key;
                 min-height: Spacing.touch-target-min;
                 border-radius: Spacing.radius-control;
-                background: selected ? Colors.tint-strong : density-touch.has-hover ? Colors.surface-hover : transparent;
+                background: density-touch.has-hover ? Colors.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: opt.label;
                 accessible-checkable: true;
@@ -589,7 +589,7 @@ export component AppearanceSettings inherits VerticalLayout {
                 spacing: Spacing.sm;
 
                 Text {
-                    text: @tr("Search shortcut").to-uppercase();
+                    text: @tr("Search shortcut");
                     color: Colors.text-muted;
                     font-size: 11px * Appearance.text-scale;
                     letter-spacing: self.font-size * 0.06;

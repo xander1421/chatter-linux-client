@@ -231,14 +231,16 @@ export component CreateChannelModal inherits Rectangle {
             // live OUTSIDE this Flickable so they stay pinned and reachable
             // even when the viewport is short (Android landscape).
             // ============================================================
+            Rectangle {
+                clip: true;
+                vertical-stretch: 1;
             Flickable {
-            width: 100%;
-            vertical-stretch: 1;
+            width: parent.width;
+            height: parent.height;
             viewport-width: self.width;
             viewport-height: create-body.preferred-height;
             // Preserve the identity fields in view when the member picker
             // opens. The picker remains below the access choices.
-            clip: true;
             changed viewport-height => {
                 self.viewport-y = clamp(self.viewport-y, min(Spacing.none, self.height - self.viewport-height), Spacing.none);
             }
@@ -758,6 +760,7 @@ export component CreateChannelModal inherits Rectangle {
 
             } // create-body
             } // Flickable
+            } // Clipped body
 
             // ============================================================
             // Error banner

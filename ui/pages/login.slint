@@ -39,6 +39,7 @@ export component LoginPage inherits Rectangle {
     // or the compiled-in default). Seeded from Rust — never hardcode an IP
     // here; the previous literal was one dev's LAN address and was dead for
     // everyone else.
+    in property <bool> show-dev-server-controls: false;
     in property <string> configured-server-url: "";
     in property <bool> loading: false;
     in property <string> error: "";
@@ -136,8 +137,7 @@ export component LoginPage inherits Rectangle {
                 }
             }
 
-            // Server URL (always visible — required for connection)
-            AuthField {
+            if root.show-dev-server-controls: AuthField {
                 visible-height: form.height;
                 reveal(y, h) => { form.reveal(y, h); }
                 label: @tr("Server URL");
@@ -146,7 +146,7 @@ export component LoginPage inherits Rectangle {
                 accepted => { root.submit(); }
             }
 
-            HorizontalLayout {
+            if root.show-dev-server-controls: HorizontalLayout {
                 spacing: Spacing.sm;
 
                 Button {

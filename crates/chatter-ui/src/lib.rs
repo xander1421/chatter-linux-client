@@ -800,6 +800,9 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
     window
         .global::<crate::AuthFlow>()
         .set_configured_server_url(ui_ctx.endpoint().into());
+    window
+        .global::<crate::AuthFlow>()
+        .set_show_dev_server_controls(cfg!(feature = "dev-auto-register"));
 
     // Touch platform: touch-sized targets and gestures. The phone layout
     // (single pane, bottom nav) is NOT implied — app.slint's `compact-layout`

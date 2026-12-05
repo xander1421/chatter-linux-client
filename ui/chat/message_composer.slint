@@ -256,7 +256,7 @@ export component MessageComposer inherits GlassSurface {
         + (root.has-attachments ? root.attachment-band-height + root.preview-gap : 0px);
     private property <length> context-visible-height: min(root.context-row-height,
         max(0px, root.raised-toolbar-height + root.preview-top-inset - root.context-row-y - root.preview-gap));
-    private property <length> raised-action-row-height: lift-layout * (action-shell-height + Spacing.xs);
+    private property <length> raised-action-row-height: lift-layout * (action-shell-height + Spacing.xxs);
     property <length> raised-toolbar-height: raised-action-row-height + lift-layout
         * ((has-attachments ? attachment-band-height + preview-gap : 0px)
             + (context-row-height > 0px ? context-row-height + preview-gap : 0px));
@@ -496,7 +496,9 @@ export component MessageComposer inherits GlassSurface {
                 width: parent.width;
                 height: parent.height - self.y;
                 border-radius: root.mobile ? Spacing.radius-chrome : Spacing.radius-panel;
-                popup-rim: !root.mobile;
+                popup-rim: false;
+                border-width: Appearance.keyboard-focus-visible && text-input.has-focus ? Spacing.stroke : Spacing.none;
+                border-color: Colors.focus-ring;
                 material-level: root.material-level;
                 material-tint: root.mobile ? Materials.chat-chrome
                     : Appearance.glass-effects ? Materials.regular : Colors.surface-card;
@@ -602,12 +604,6 @@ export component MessageComposer inherits GlassSurface {
                 // Share the shell surface rather than nesting a second bright pill.
                 // The native TextInput stays mounted while controls lift and settle.
                 background: transparent;
-                // Keep the focus rim concentric with the composer island.
-                border-radius: root.mobile ? Spacing.radius-chrome-inner : Spacing.radius-control;
-                // The glass shell supplies the resting silhouette. Keep a
-                // physical-pixel focus cue without a second permanent rim.
-                border-width: text-input.has-focus ? 1phx : 0px;
-                border-color: Colors.primary;
                 opacity: root.disabled ? 0.5 : 1.0;
                 clip: true;
 

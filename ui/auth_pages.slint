@@ -52,6 +52,7 @@ export component AuthPages inherits Rectangle {
         touch: root.is-mobile-platform;
         server-url <=> AuthFlow.login-server-url;
         configured-server-url: AuthFlow.configured-server-url;
+        show-dev-server-controls: AuthFlow.show-dev-server-controls;
         username <=> AuthFlow.login-username;
         password <=> AuthFlow.login-password;
         pin <=> AuthFlow.login-pin;
