@@ -34,8 +34,7 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             // Increment counter for this search
             let search_id = counter.fetch_add(1, Ordering::SeqCst) + 1;
 
-            // A pasted join link is not a search: select it so Join uses it.
-            // Core decides what a link is. This callback runs on the UI thread.
+            // Select a direct join target without running a public search.
             let is_link = ChatterClient::is_channel_join_link(&query);
             let is_id = ChatterClient::is_channel_join_id(&query);
             if let Some(w) = weak.upgrade() {
@@ -72,6 +71,9 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 // Empty query - clear results
                 if query.trim().is_empty() {
                     let _ = slint::invoke_from_event_loop(move || {
+                        if counter.load(Ordering::SeqCst) != search_id {
+                            return;
+                        }
                         if let Some(w) = weak.upgrade() {
                             w.global::<crate::ModalHostState>()
                                 .set_join_channel_results(ModelRc::new(VecModel::from(Vec::<
@@ -89,7 +91,11 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 // Set searching state
                 let weak_loading = weak.clone();
+                let loading_counter = counter.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    if loading_counter.load(Ordering::SeqCst) != search_id {
+                        return;
+                    }
                     if let Some(w) = weak_loading.upgrade() {
                         w.global::<crate::ModalHostState>()
                             .set_join_channel_searching(true);
@@ -136,6 +142,9 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             .collect();
 
                         let _ = slint::invoke_from_event_loop(move || {
+                            if counter.load(Ordering::SeqCst) != search_id {
+                                return;
+                            }
                             if let Some(w) = weak.upgrade() {
                                 let results: Vec<SearchResultChannel> = raw
                                     .into_iter()
@@ -171,6 +180,9 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         let error_msg = chatter_i18n::trf("Search failed: {}", &[&e]);
 
                         let _ = slint::invoke_from_event_loop(move || {
+                            if counter.load(Ordering::SeqCst) != search_id {
+                                return;
+                            }
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
                                     .set_join_channel_searching(false);

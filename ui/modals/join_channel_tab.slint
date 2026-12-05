@@ -48,6 +48,7 @@ export component JoinChannelTab inherits VerticalLayout {
             text <=> root.join-search-query;
 
             edited(text) => {
+                root.selected-joined = false;
                 root.join-password = "";
                 root.join-search(text);
             }
