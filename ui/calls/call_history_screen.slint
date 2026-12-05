@@ -1,7 +1,6 @@
 import { EmptyState } from "../components/empty_state.slint";
 import { StripTab, TabScrollIndicator } from "../components/tab_strip.slint";
 import { PopupSurface } from "../components/popup_surface.slint";
-import { IconAction } from "../components/icon_action.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Materials } from "../theme/materials.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
@@ -535,31 +534,31 @@ export component CallHistoryScreen inherits Rectangle {
                                     }
                                 }
 
-                                // Redial. Both types are offered rather than
-                                // repeating the original call's type: wanting to
-                                // switch is exactly why you'd come back to a row.
-                                // Fixed width, no stretch, so the two buttons
-                                // sit at the same x on every row; the row's full
-                                // height, so the target is centred and tall.
-                                if row.can-call-back && !root.selecting: HorizontalLayout {
-                                    spacing: Spacing.sm;
+                                // Keep both redial actions in the row with quiet,
+                                // transparent controls and separate touch targets.
+                                if row.can-call-back && !root.selecting: VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 0;
 
-                                    IconAction {
-                                        size: Spacing.touch-target-min;
-                                        visual-size: Spacing.button-height;
-                                        icon: Icons.phone;
-                                        label: @tr("Call {}", row.name);
-                                        clicked => { root.call-back(row.conversation-id, row.conversation-type, false); }
-                                    }
+                                    HorizontalLayout {
+                                        height: Spacing.touch-target-min;
+                                        spacing: Spacing.sm;
 
-                                    IconAction {
-                                        size: Spacing.touch-target-min;
-                                        visual-size: Spacing.button-height;
-                                        icon: Icons.video;
-                                        label: @tr("Video call {}", row.name);
-                                        clicked => { root.call-back(row.conversation-id, row.conversation-type, true); }
+                                        Button {
+                                            variant: "icon";
+                                            touch: true;
+                                            icon: Icons.phone;
+                                            label: @tr("Call {}", row.name);
+                                            clicked => { root.call-back(row.conversation-id, row.conversation-type, false); }
+                                        }
+
+                                        Button {
+                                            variant: "icon";
+                                            touch: true;
+                                            icon: Icons.video;
+                                            label: @tr("Video call {}", row.name);
+                                            clicked => { root.call-back(row.conversation-id, row.conversation-type, true); }
+                                        }
                                     }
                                 }
                             }
