@@ -28,12 +28,12 @@ export component ChannelIdentityFields inherits HorizontalLayout {
         spacing: Spacing.xs;
 
         Rectangle {
-            width: 64px;
-            height: 64px;
+            width: Spacing.header-height-touch;
+            height: self.width;
             border-radius: Spacing.radius-control;
             background: transparent;
-            border-width: 1px;
-            border-color: Colors.border;
+            border-width: Spacing.stroke;
+            border-color: Colors.field-outline;
             clip: true;
             accessible-role: button;
             accessible-label: root.has-icon-preview ? @tr("Change channel icon") : @tr("Upload channel icon");
@@ -49,8 +49,8 @@ export component ChannelIdentityFields inherits HorizontalLayout {
 
             if !root.has-icon-preview: Image {
                 source: Icons.image;
-                width: 24px;
-                height: 24px;
+                width: Spacing.xl;
+                height: self.width;
                 colorize: Colors.text-muted;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;

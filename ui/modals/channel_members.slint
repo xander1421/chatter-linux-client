@@ -187,7 +187,6 @@ export component ChannelMembersSection inherits Rectangle {
         wrap: word-wrap;
     }
     if root.members.length > 0 || root.roster-rows.length > 0: Rectangle {
-        background: Colors.surface-card;
         border-radius: Spacing.radius-panel;
         clip: true;
         height: max(0px, root.height - Spacing.touch-target-min - Spacing.md
@@ -202,7 +201,8 @@ export component ChannelMembersSection inherits Rectangle {
         width: roster-list.width;
         property <ChannelMemberData> member: row.member;
         height: row.kind == "member" || row.kind == "banned" ? Spacing.row-height-touch : Spacing.touch-target-min;
-        background: row.kind == "member" && root.role-picker-user == member.user-id ? Colors.tint-strong : transparent;
+        background: row.kind == "member" && root.role-picker-user == member.user-id ? Colors.tint-strong
+            : row.kind == "member" || row.kind == "banned" ? Colors.surface-card : transparent;
         border-radius: Spacing.radius-control;
         clip: true;
         animate height { duration: Materials.motion-standard; easing: Materials.glide; }

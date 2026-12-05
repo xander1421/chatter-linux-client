@@ -90,6 +90,8 @@ export global Colors {
 
     // Borders and dividers
     out property <color> border: Appearance.dark ? #343b3c : #d4dada;
+    // Input outlines need contrast against both the page and tinted sheets.
+    out property <color> field-outline: Appearance.dark ? #687676 : #6e7d7d;
     // The ring is drawn inside Button. Use the opposite ink tone so it is
     // visible over every fill, including the teal primary and red danger.
     out property <color> focus-ring: Appearance.keyboard-focus-visible
