@@ -181,7 +181,15 @@ impl MessageService {
         // DataMessage for the receivers' fork / staleness cross-check.
         let group_state = if require_encryption {
             self.sync_channel_state_if_behind(channel_id);
-            Some(self.group_gate().for_distribution(channel_id)?)
+            let verified = self.group_gate().for_distribution(channel_id)?;
+            // A just-joined channel may still be waiting for the independently
+            // refreshed endorsement. Wait before encrypting and binding the
+            // durable request to this epoch. If a link is revoked while it
+            // waits, the queued plaintext can be prepared at the new head.
+            if !self.has_private_channel_endorsement_at(channel_id, &verified.state_hash) {
+                return Err(MessageError::PrivateChannelEndorsementsPending);
+            }
+            Some(verified)
         } else {
             None
         };

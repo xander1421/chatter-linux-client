@@ -275,8 +275,16 @@ impl MessageService {
 
     pub(super) fn has_private_channel_endorsements(&self, channel_id: &ChannelId) -> bool {
         self.group_gate().for_distribution(channel_id).is_ok_and(|verified| {
-            self.group_send_tokens.get(channel_id, &verified.state_hash, now_secs()).is_some()
+            self.has_private_channel_endorsement_at(channel_id, &verified.state_hash)
         })
+    }
+
+    pub(super) fn has_private_channel_endorsement_at(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+    ) -> bool {
+        self.group_send_tokens.get(channel_id, state_hash, now_secs()).is_some()
     }
 
     async fn refresh_group_send_token(
