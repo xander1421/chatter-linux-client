@@ -1,5 +1,4 @@
 import { Button } from "../components/button.slint";
-import { SettingsRow } from "../components/settings_row.slint";
 import { EmptyState } from "../components/empty_state.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
@@ -165,48 +164,17 @@ export component FriendsTab inherits VerticalLayout {
                                     clicked => { root.start-dm(friend.user-id); }
                                 }
 
+                                // More options open the profile, where Remove
+                                // Friend and Block live behind a confirm. No
+                                // PopupWindow here: inside `if` in a `for` it
+                                // panics the vendored Slint Rust generator.
                                 if !friend.is-anon: Button {
                                     variant: "icon";
                                     touch: root.mobile-mode;
                                     width: self.height;
                                     icon: Icons.more-horizontal;
-                                    label: @tr("More options");
-                                    clicked => { contact-menu.show(); }
-
-                                    contact-menu := PopupWindow {
-                                        close-policy: close-on-click-outside;
-                                        x: parent.width - menu-card.width;
-                                        y: parent.height;
-
-                                        menu-card := Rectangle {
-                                            width: 256px;
-                                            height: menu-content.preferred-height;
-                                            background: Colors.surface-card;
-                                            border-radius: Spacing.radius-panel;
-                                            border-width: Spacing.stroke;
-                                            border-color: Colors.border;
-
-                                            menu-content := VerticalLayout {
-                                                padding: Spacing.sm;
-                                                spacing: Spacing.sm;
-
-                                                SettingsRow {
-                                                    icon: Icons.user;
-                                                    title: @tr("View profile of {}", friend.display-name);
-                                                    touch: root.mobile-mode;
-                                                    show-chevron: false;
-                                                    clicked => { contact-menu.close(); root.view-profile(friend.user-id); }
-                                                }
-                                                SettingsRow {
-                                                    icon: Icons.message-circle;
-                                                    title: @tr("Message {}", friend.display-name);
-                                                    touch: root.mobile-mode;
-                                                    show-chevron: false;
-                                                    clicked => { contact-menu.close(); root.start-dm(friend.user-id); }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    label: @tr("View profile of {}", friend.display-name);
+                                    clicked => { root.view-profile(friend.user-id); }
                                 }
                             }
                         }
