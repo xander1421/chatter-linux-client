@@ -21,6 +21,7 @@ import { MeshList } from "../mesh/mesh_list.slint";
 import { ConversationKind } from "../chat/conversation_kind.slint";
 import { SidebarFooter, SidebarShieldToggle } from "sidebar_footer.slint";
 import { SidebarRail } from "sidebar_rail.slint";
+import { HeaderButton } from "../components/header_button.slint";
 import { SidebarHeader } from "sidebar_header.slint";
 import { ActivityBell } from "../activity/activity_bell.slint";
 import { KeyFocus } from "../components/key_focus.slint";
@@ -1235,39 +1236,35 @@ export component Sidebar inherits Rectangle {
                 padding-top: (root.top-row-height - parent.action-box) / 2;
                 padding-bottom: (root.top-row-height - parent.action-box) / 2;
                 spacing: Spacing.sm;
-                // iOS large-title bar: actions only, the title is MeshList's.
-                Rectangle { horizontal-stretch: 1; }
-                ActivityBell { touch: root.touch; server-unreachable: root.server-unreachable;
-                    connection-status: root.connection-status; }
-                Rectangle {
-                    width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
-                    height: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
-                    border-radius: Spacing.radius-full;
-                    background: compose-touch.has-hover ? Colors.surface-control-hover : Colors.surface-control;
-                    Image {
-                        source: Icons.plus; width: Spacing.header-glyph; height: Spacing.header-glyph;
-                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                        colorize: Colors.primary;
-                    }
-                    compose-touch := TouchArea {
-                        mouse-cursor: pointer; accessible-role: button; accessible-label: @tr("New mesh conversation");
-                        clicked => { MeshGlobal.open-sheet("mesh-compose"); }
-                    }
+                Text {
+                    text: @tr("Mesh");
+                    color: Colors.text-primary;
+                    font-size: Typography.title;
+                    font-weight: Typography.title-weight;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
                 }
-                Rectangle {
-                    width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
-                    height: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
-                    border-radius: Spacing.radius-full;
-                    background: setup-touch.has-hover ? Colors.surface-control-hover : Colors.surface-control;
-                    Image {
-                        source: Icons.settings; width: Spacing.header-glyph; height: Spacing.header-glyph;
-                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                        colorize: Colors.text-secondary;
-                    }
-                    setup-touch := TouchArea {
-                        mouse-cursor: pointer; accessible-role: button; accessible-label: @tr("Mesh settings");
-                        clicked => { MeshGlobal.open-setup(); }
-                    }
+                ActivityBell {
+                    plain: true;
+                    touch: root.touch;
+                    server-unreachable: root.server-unreachable;
+                    connection-status: root.connection-status;
+                }
+                HeaderButton {
+                    plain: true;
+                    touch: root.touch;
+                    icon: Icons.plus;
+                    icon-color: Colors.primary;
+                    label: @tr("New mesh conversation");
+                    clicked => { MeshGlobal.open-sheet("mesh-compose"); }
+                }
+                HeaderButton {
+                    plain: true;
+                    touch: root.touch;
+                    icon: Icons.settings;
+                    label: @tr("Mesh settings");
+                    clicked => { MeshGlobal.open-setup(); }
                 }
             }
         }
