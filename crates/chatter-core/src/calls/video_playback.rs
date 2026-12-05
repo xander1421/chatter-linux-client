@@ -12,6 +12,7 @@ use livekit::track::RemoteVideoTrack;
 use livekit::webrtc::video_frame::VideoBufferType;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use parking_lot::RwLock;
+use tokio_util::sync::CancellationToken;
 
 use super::shared_frames::{SharedVideoFrames, VideoFrameData};
 
@@ -43,7 +44,7 @@ pub struct VideoPlayback {
 
 struct ActiveVideoStream {
     track_sid: String,
-    stop_signal: Arc<AtomicBool>,
+    stop_signal: CancellationToken,
     is_screen_share: bool,
 }
 
@@ -142,8 +143,27 @@ impl VideoPlayback {
             frame_key,
         );
 
-        let stop_signal = Arc::new(AtomicBool::new(false));
-        let stop_signal_clone = stop_signal.clone();
+        let stop_signal = CancellationToken::new();
+        {
+            let mut streams = self.streams.write();
+            if streams
+                .get(&frame_key)
+                .is_some_and(|current| current.track_sid == track_sid)
+            {
+                return;
+            }
+            if let Some(old) = streams.insert(
+                frame_key.clone(),
+                ActiveVideoStream {
+                    track_sid: track_sid.clone(),
+                    stop_signal: stop_signal.clone(),
+                    is_screen_share,
+                },
+            ) {
+                old.stop_signal.cancel();
+            }
+        }
+        let streams = self.streams.clone();
         let shared_frames = self.shared_frames.clone();
         let paused_peers = self.paused_peers.clone();
         let participant_id_clone = frame_key.clone();
@@ -161,7 +181,7 @@ impl VideoPlayback {
         // `video_stream` is `Send` (it had to be for the previous
         // `tokio::spawn`), so moving it across the thread boundary is sound.
         let recv_thread_name = format!("video-recv-{participant_id_clone}");
-        let _ = std::thread::Builder::new()
+        let receiver = std::thread::Builder::new()
             .name(recv_thread_name)
             .spawn(move || {
                 let rt = match tokio::runtime::Builder::new_current_thread()
@@ -199,8 +219,12 @@ impl VideoPlayback {
             // in which case `Arc::get_mut` will simply fail next round).
             let mut prev_arc: Option<Arc<Vec<u8>>> = None;
 
-            while !stop_signal_clone.load(Ordering::Relaxed) {
-                match video_stream.next().await {
+            loop {
+                let next = tokio::select! {
+                    _ = stop_signal.cancelled() => break,
+                    frame = video_stream.next() => frame,
+                };
+                match next {
                     Some(frame) => {
                         // Locally paused — drop the frame after decode so the
                         // LiveKit ring buffer drains and resume is instant.
@@ -279,14 +303,21 @@ impl VideoPlayback {
                         // callers — and the extra Arc clone it held also fought
                         // the recycle pool below. Dropped entirely.
                         let t2 = std::time::Instant::now();
-                        if let Some(ref shared) = shared_frames {
-                            shared.set_frame(
-                                participant_id_clone.clone(),
-                                rgba_arc.clone(),
-                                width,
-                                height,
-                                is_screen_share,
-                            );
+                        {
+                            // Serialize publication with replacement/removal.
+                            let _streams = streams.read();
+                            if stop_signal.is_cancelled() {
+                                break;
+                            }
+                            if let Some(ref shared) = shared_frames {
+                                shared.set_frame(
+                                    participant_id_clone.clone(),
+                                    rgba_arc.clone(),
+                                    width,
+                                    height,
+                                    is_screen_share,
+                                );
+                            }
                         }
                         let t_store = t2.elapsed();
 
@@ -339,40 +370,48 @@ impl VideoPlayback {
             tracing::debug!("Video stream receiver stopped for {}", participant_id_clone);
                 });
             });
-
-        // Store the active stream under the same key the frames use, so
-        // remove_track targets the right one (camera vs screen share).
-        let mut streams = self.streams.write();
-        streams.insert(
-            frame_key,
-            ActiveVideoStream {
-                track_sid,
-                stop_signal,
-                is_screen_share,
-            },
-        );
+        if let Err(error) = receiver {
+            tracing::error!(%error, "Failed to start video receiver");
+            self.remove_track_if_sid(&participant_id, is_screen_share, &track_sid);
+        }
     }
 
-    /// Remove a participant's video track. `is_screen_share` selects which of the
-    /// peer's two possible tracks (camera or screen) to drop.
+    /// Remove a participant's camera or screen stream when they leave.
     pub fn remove_track(&self, participant_id: &str, is_screen_share: bool) {
+        self.remove_stream(participant_id, is_screen_share, None);
+    }
+
+    /// Ignore an unsubscribe for a publication a replacement has superseded.
+    pub(crate) fn remove_track_if_sid(
+        &self,
+        participant_id: &str,
+        is_screen_share: bool,
+        sid: &str,
+    ) -> bool {
+        self.remove_stream(participant_id, is_screen_share, Some(sid))
+    }
+
+    fn remove_stream(
+        &self,
+        participant_id: &str,
+        is_screen_share: bool,
+        sid: Option<&str>,
+    ) -> bool {
         let frame_key = screen_share_frame_id(participant_id, is_screen_share);
-        tracing::info!("Removing video track: {}", frame_key);
-
-        // Stop the stream receiver
         let mut streams = self.streams.write();
-        if let Some(stream) = streams.remove(&frame_key) {
-            stream.stop_signal.store(true, Ordering::Relaxed);
+        if sid.is_some_and(|sid| {
+            streams.get(&frame_key).is_none_or(|stream| stream.track_sid != sid)
+        }) {
+            return false;
         }
-
-        // Remove stored frame
-        let mut frames = self.frames.write();
-        frames.remove(&frame_key);
-
-        // Remove from shared frames
+        if let Some(stream) = streams.remove(&frame_key) {
+            stream.stop_signal.cancel();
+        }
+        self.frames.write().remove(&frame_key);
         if let Some(ref shared) = self.shared_frames {
             shared.remove_frame(&frame_key);
         }
+        true
     }
 
     /// Get the latest frame for a participant as raw video data.
@@ -520,7 +559,7 @@ impl VideoPlayback {
         // Stop all active streams
         let mut streams = self.streams.write();
         for (_, stream) in streams.drain() {
-            stream.stop_signal.store(true, Ordering::Relaxed);
+            stream.stop_signal.cancel();
         }
 
         // Clear all frames
