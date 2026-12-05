@@ -6137,3 +6137,11 @@ msgstr "Tu cuenta de Chatter se alojará en este servidor."
 
 msgid "Attachments: {}"
 msgstr "Archivos adjuntos: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Solicitud de mensaje"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Esperando respuesta..."

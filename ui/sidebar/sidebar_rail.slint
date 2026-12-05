@@ -131,7 +131,7 @@ component RailItem inherits Rectangle {
 component RailAvatar inherits RailItem {
     in property <SidebarCardRow> conversation;
     in property <bool> saved-open;
-    label: root.conversation.name;
+    label: root.conversation.chat-row.secret-request == "" ? root.conversation.name : root.conversation.chat-row.display-name;
     online: root.conversation.online;
     spoken-label: root.conversation.chat-row.accessible-label-text != "" ? root.conversation.chat-row.accessible-label-text : root.hint;
     avatar-source: root.conversation.avatar-source;

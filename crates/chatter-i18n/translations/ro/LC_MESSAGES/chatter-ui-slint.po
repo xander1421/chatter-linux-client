@@ -6161,3 +6161,11 @@ msgstr "Acest server va găzdui contul tău Chatter."
 
 msgid "Attachments: {}"
 msgstr "Atașamente: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Cerere de mesaj"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Se așteaptă răspunsul..."

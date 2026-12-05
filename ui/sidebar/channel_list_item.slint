@@ -7,7 +7,6 @@
 
 import { Colors } from "../theme/colors.slint";
 import { Materials } from "../theme/materials.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { HoldArea } from "../components/hold_area.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Icons } from "../theme/icons.slint";
@@ -42,39 +41,6 @@ export component ChannelListItem inherits Rectangle {
     callback swipe-down(length, length);
     callback swipe-moved(length, length);
     callback swipe-ended(bool);
-
-    // Typing animation (0.0 to 1.0 cycling), same as the DM row above it.
-    // The dots fade through their background's alpha, not `opacity`: Slint
-    // wraps an element with `opacity` in an Opacity item that is rendered even
-    // when clipped away, which read this animated value, and so kept the
-    // animation (and a frame every vsync) running for a row scrolled out of
-    // the sidebar. A background is read only when the dot is drawn, so the
-    // animation ticks only while a dot is on screen.
-    property <float> typing-animation-progress: 0.0;
-
-    states [
-        typing when is-typing: {
-            typing-animation-progress: 1.0;
-            in {
-                animate typing-animation-progress {
-                    // Reduce animations: the dots hold one static mark.
-                    duration: Materials.motion-emphasized;
-                    iteration-count: Appearance.reduce-motion ? 1 : -1;
-                }
-            }
-        }
-    ]
-
-    // Calculate dot opacity with staggered timing
-    pure function dot-opacity(dot-index: int) -> float {
-        if dot-index == 0 {
-            0.3 + 0.7 * Math.max(0.0, Math.cos(typing-animation-progress * 360deg))
-        } else if dot-index == 1 {
-            0.3 + 0.7 * Math.max(0.0, Math.cos((typing-animation-progress - 0.33) * 360deg))
-        } else {
-            0.3 + 0.7 * Math.max(0.0, Math.cos((typing-animation-progress - 0.66) * 360deg))
-        }
-    }
 
     // The collapsed rail's slot: one shape and one size for every rail item
     // (see `rail-slot-*` in sidebar.slint — kept in step by hand because the
@@ -203,7 +169,7 @@ export component ChannelListItem inherits Rectangle {
                     wrap: no-wrap;
                     color: Colors.text-primary;
                     font-size: root.name-size;
-                    font-weight: root.card-mode || root.unread-count > 0 ? 600 : 500;
+                    font-weight: root.unread-count > 0 ? Typography.semibold : Typography.medium;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
@@ -239,30 +205,11 @@ export component ChannelListItem inherits Rectangle {
             // Typing indicator or last-message preview. A channel nobody has
             // posted in yet keeps its old one-line look instead of reserving a
             // blank second line.
-            if root.is-typing: HorizontalLayout {
-                spacing: Spacing.xs;
-                alignment: start;
-
-                // Animated dots with staggered opacity
-                VerticalLayout {
-                    alignment: center;
-                    HorizontalLayout {
-                        spacing: Spacing.xs;
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(0)); }
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(1)); }
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(2)); }
-                    }
-                }
-
-                Text {
-                    text: root.typing-text != "" ? root.typing-text : @tr("typing");
-                    color: Colors.primary;
-                    font-size: Typography.xs;
-                    // "Alpha is typing…" elides; at its natural width it
-                    // pushed the row's timestamp out past the edge.
-                    min-width: 0px;
-                    overflow: elide;
-                }
+            if root.is-typing: Text {
+                text: root.typing-text != "" ? root.typing-text : @tr("typing");
+                color: Colors.text-secondary;
+                font-size: root.preview-size;
+                overflow: elide;
             }
 
             if !root.is-typing && root.last-message != "": Rectangle {
@@ -297,7 +244,7 @@ export component ChannelListItem inherits Rectangle {
                 text: root.timestamp;
                 wrap: no-wrap;
                 color: Colors.text-muted;
-                font-size: Typography.xs2;
+                font-size: Typography.caption;
                 horizontal-alignment: right;
             }
 
@@ -312,7 +259,7 @@ export component ChannelListItem inherits Rectangle {
                     text: root.mention-count > 99 ? "@99+" : "@" + root.mention-count;
                     min-width: self.preferred-width;
                     color: Colors.primary;
-                    font-size: Typography.xs2;
+                    font-size: Typography.caption;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
@@ -326,7 +273,7 @@ export component ChannelListItem inherits Rectangle {
                     badge-text := Text {
                         text: root.unread-count > 99 ? "99+" : root.unread-count;
                         color: Colors.on-action;
-                        font-size: Typography.xs2;
+                        font-size: Typography.caption;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;

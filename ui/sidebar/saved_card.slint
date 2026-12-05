@@ -15,7 +15,7 @@ export component SavedCard inherits GlassSurface {
     in property <bool> roving-highlight;
     callback opened();
 
-    border-radius: 12px;
+    border-radius: Spacing.radius-panel;
     elevation: 0;
     material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
     accessible-role: groupbox;
@@ -27,10 +27,10 @@ export component SavedCard inherits GlassSurface {
         y: Spacing.xs;
         width: parent.width - 2 * self.x;
         height: content.preferred-height;
-        border-radius: Spacing.sm;
+        border-radius: Spacing.radius-control;
         background: root.selected ? Colors.primary.with-alpha(0.16)
             : row-touch.has-hover ? Colors.row-hover : transparent;
-        border-width: root.roving-highlight ? 2px : 0px;
+        border-width: root.roving-highlight ? Spacing.stroke * 2 : 0px;
         border-color: Colors.focus-ring;
         accessible-role: list-item;
         accessible-label: root.preview == "" ? @tr("Saved messages") : @tr("Saved messages: {}", root.preview);
@@ -44,13 +44,15 @@ export component SavedCard inherits GlassSurface {
                 alignment: center;
                 horizontal-stretch: 0;
                 Rectangle {
-                    width: 34px;
+                    width: Spacing.avatar-sm;
                     height: self.width;
-                    border-radius: self.width / 2;
-                    background: Colors.surface-control;
+                    border-radius: Spacing.radius-control;
+                    background: transparent;
+                    border-width: Spacing.stroke;
+                    border-color: Colors.border;
                     Image {
                         source: Icons.bookmark;
-                        width: 18px;
+                        width: Spacing.md;
                         height: self.width;
                         colorize: Colors.text-secondary;
                     }
@@ -62,21 +64,21 @@ export component SavedCard inherits GlassSurface {
                 Text {
                     text: @tr("Saved messages");
                     color: Colors.text-primary;
-                    font-size: 13px * Appearance.text-scale;
-                    font-weight: 600;
+                    font-size: Typography.label;
+                    font-weight: Typography.semibold;
                     overflow: elide;
                 }
                 if root.preview != "": Text {
                     text: root.preview;
                     color: Colors.text-muted;
-                    font-size: Typography.xs;
+                    font-size: Typography.caption;
                     overflow: elide;
                 }
             }
             if root.time-label != "": Text {
                 text: root.time-label;
                 color: Colors.text-muted;
-                font-size: Typography.xs;
+                font-size: Typography.caption;
                 vertical-alignment: top;
             }
         }

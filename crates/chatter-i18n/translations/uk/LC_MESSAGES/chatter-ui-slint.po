@@ -6164,3 +6164,11 @@ msgstr "Ваш обліковий запис Chatter буде розміщено
 
 msgid "Attachments: {}"
 msgstr "Вкладення: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Запит на листування"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Очікування відповіді..."

@@ -6154,3 +6154,11 @@ msgstr "Ваш аккаунт Chatter будет размещён на этом 
 
 msgid "Attachments: {}"
 msgstr "Вложения: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Запрос на переписку"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Ожидание ответа..."

@@ -6133,3 +6133,11 @@ msgstr "Il tuo account Chatter sarà ospitato su questo server."
 
 msgid "Attachments: {}"
 msgstr "Allegati: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Richiesta di messaggio"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "In attesa di risposta..."

@@ -33,8 +33,13 @@ impl ChatRowExt for ChatRowSendData {
         };
 
         let initials = initials_from_name(&self.display_name);
-        let display_name = self.shown_name();
+        let secret_request = match self.label {
+            ChatRowLabel::Plain => "",
+            ChatRowLabel::IncomingSecretRequest => "incoming",
+            ChatRowLabel::OutgoingSecretRequest => "outgoing",
+        };
         let timestamp = self.timestamp_text();
+        let display_name = self.display_name;
         let accessible_label_text =
             chat_row_accessible_label(&display_name, self.unread_count, &self.last_message);
         crate::ChatRowData {
@@ -42,7 +47,7 @@ impl ChatRowExt for ChatRowSendData {
             conversation_type: super::conversation_kind(&self.kind),
             user_id: self.user_id.into(),
             display_name: display_name.into(),
-            secret_request: !matches!(self.label, ChatRowLabel::Plain),
+            secret_request: secret_request.into(),
             accessible_label_text: accessible_label_text.into(),
             avatar_source,
             has_avatar,

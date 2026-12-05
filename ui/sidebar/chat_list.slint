@@ -21,7 +21,7 @@ export struct ChatRowData {
     conversation-type: ConversationKind,
     user-id: string,             // DM rows: the peer
     display-name: string,
-    secret-request: bool,
+    secret-request: string,
     accessible-label-text: string,
     avatar-source: image,
     has-avatar: bool,
@@ -54,7 +54,10 @@ export component ChatRow inherits Rectangle {
     in property <bool> keyboard-highlight: false;
 
     accessible-role: list-item;
-    accessible-label: root.data.accessible-label-text;
+    property <string> secret-request-label: root.data.secret-request == "incoming" ? @tr("Message request")
+        : root.data.secret-request == "outgoing" ? @tr("Waiting for response...") : "";
+    accessible-label: root.secret-request-label == "" ? root.data.accessible-label-text
+        : root.secret-request-label + " · " + root.data.accessible-label-text;
     accessible-action-default => { root.activate(); }
     // Long press for a screen reader (TalkBack: double tap and hold): the
     // row menu (Archive, Mute, Pin, …) had no other route but a swipe.
@@ -187,7 +190,7 @@ export component ChatRow inherits Rectangle {
         width: parent.width;
         display-name: root.data.display-name;
         anonymous: root.data.conversation-type == ConversationKind.anon-dm;
-        secret-request: root.data.secret-request;
+        secret-request: root.secret-request-label;
         avatar-source: root.data.avatar-source;
         initials: root.data.initials;
         presence-status: root.data.presence-status;

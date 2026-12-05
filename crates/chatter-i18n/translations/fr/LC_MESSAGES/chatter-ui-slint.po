@@ -6162,3 +6162,11 @@ msgstr "Ce serveur hébergera votre compte Chatter."
 
 msgid "Attachments: {}"
 msgstr "Pièces jointes : {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Demande de message"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "En attente de réponse..."

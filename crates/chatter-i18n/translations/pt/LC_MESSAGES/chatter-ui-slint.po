@@ -6125,3 +6125,11 @@ msgstr "Sua conta do Chatter ficará hospedada neste servidor."
 
 msgid "Attachments: {}"
 msgstr "Anexos: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Pedido de mensagem"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Aguardando resposta..."

@@ -5922,3 +5922,11 @@ msgstr ""
 
 msgid "Attachments: {}"
 msgstr ""
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr ""
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr ""

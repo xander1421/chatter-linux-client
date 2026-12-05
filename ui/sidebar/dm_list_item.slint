@@ -5,7 +5,6 @@
 
 import { Colors } from "../theme/colors.slint";
 import { Materials } from "../theme/materials.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { HoldArea } from "../components/hold_area.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Icons } from "../theme/icons.slint";
@@ -20,7 +19,7 @@ export component DMListItem inherits Rectangle {
     in property <image> avatar-source;
     in property <bool> anonymous: false;
     in property <string> initials: "";
-    in property <bool> secret-request: false;
+    in property <string> secret-request;
     in property <string> presence-status: "offline"; // "online", "away", "dnd", "offline"
     in property <string> last-message: "";
     in property <string> draft-preview: "";
@@ -44,40 +43,6 @@ export component DMListItem inherits Rectangle {
     callback swipe-down(length, length);
     callback swipe-moved(length, length);
     callback swipe-ended(bool);
-
-    // Typing animation (0.0 to 1.0 cycling)
-    // The dots fade through their background's alpha, not `opacity`: Slint
-    // wraps an element with `opacity` in an Opacity item that is rendered even
-    // when clipped away, which read this animated value, and so kept the
-    // animation (and a frame every vsync) running for a row scrolled out of
-    // the sidebar. A background is read only when the dot is drawn, so the
-    // animation ticks only while a dot is on screen.
-    property <float> typing-animation-progress: 0.0;
-
-    // Animation states
-    states [
-        typing when is-typing: {
-            typing-animation-progress: 1.0;
-            in {
-                animate typing-animation-progress {
-                    // Reduce animations: the dots hold one static mark.
-                    duration: Materials.motion-emphasized;
-                    iteration-count: Appearance.reduce-motion ? 1 : -1;
-                }
-            }
-        }
-    ]
-
-    // Calculate dot opacity with staggered timing
-    pure function dot-opacity(dot-index: int) -> float {
-        if dot-index == 0 {
-            0.3 + 0.7 * Math.max(0.0, Math.cos(typing-animation-progress * 360deg))
-        } else if dot-index == 1 {
-            0.3 + 0.7 * Math.max(0.0, Math.cos((typing-animation-progress - 0.33) * 360deg))
-        } else {
-            0.3 + 0.7 * Math.max(0.0, Math.cos((typing-animation-progress - 0.66) * 360deg))
-        }
-    }
 
     // The collapsed rail's slot: one shape and one size for every rail item
     // (see `rail-slot-*` in sidebar.slint — kept in step by hand because the
@@ -188,7 +153,7 @@ export component DMListItem inherits Rectangle {
                 // Secret chat (anon DM): a lock before the name, Telegram's
                 // mark for a device-bound conversation that is its own row
                 // beside the regular DM with the same person.
-                if root.anonymous && !root.secret-request: VerticalLayout {
+                if root.anonymous: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Image {
@@ -211,7 +176,7 @@ export component DMListItem inherits Rectangle {
                     // the flatness the phone list was just fixed for.
                     color: Colors.text-primary;
                     font-size: root.name-size;
-                    font-weight: root.card-mode || root.unread-count > 0 ? 600 : 500;
+                    font-weight: root.unread-count > 0 ? Typography.semibold : Typography.medium;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
@@ -245,26 +210,11 @@ export component DMListItem inherits Rectangle {
             }
 
             // Typing indicator or last message preview
-            if root.is-typing: HorizontalLayout {
-                spacing: Spacing.xs;
-                alignment: start;
-
-                // Animated dots with staggered opacity
-                VerticalLayout {
-                    alignment: center;
-                    HorizontalLayout {
-                        spacing: Spacing.xs;
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(0)); }
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(1)); }
-                        Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Colors.primary.with-alpha(root.dot-opacity(2)); }
-                    }
-                }
-
-                Text {
-                    text: @tr("typing");
-                    color: Colors.primary;
-                    font-size: Typography.xs;
-                }
+            if root.is-typing: Text {
+                text: @tr("typing");
+                color: Colors.text-secondary;
+                font-size: root.preview-size;
+                overflow: elide;
             }
 
             if !root.is-typing: Rectangle {
@@ -280,7 +230,9 @@ export component DMListItem inherits Rectangle {
                 if root.draft-preview == "": Text {
                     width: parent.width;
                     height: parent.height;
-                    text: root.last-message;
+                    text: root.secret-request == "" ? root.last-message
+                        : root.last-message == "" || root.last-message == root.secret-request ? root.secret-request
+                        : root.secret-request + " · " + root.last-message;
                     wrap: no-wrap;
                     color: Colors.text-muted;
                     font-size: root.preview-size;
@@ -299,7 +251,7 @@ export component DMListItem inherits Rectangle {
                 text: root.timestamp;
                 wrap: no-wrap;
                 color: Colors.text-muted;
-                font-size: Typography.xs2;
+                font-size: Typography.caption;
                 horizontal-alignment: right;
             }
 
@@ -315,7 +267,7 @@ export component DMListItem inherits Rectangle {
                     text: root.mention-count > 99 ? "@99+" : "@" + root.mention-count;
                     min-width: self.preferred-width;
                     color: Colors.primary;
-                    font-size: Typography.xs2;
+                    font-size: Typography.caption;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
@@ -329,7 +281,7 @@ export component DMListItem inherits Rectangle {
                     badge-text := Text {
                         text: root.unread-count > 99 ? "99+" : root.unread-count;
                         color: Colors.on-action;
-                        font-size: Typography.xs2;
+                        font-size: Typography.caption;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;

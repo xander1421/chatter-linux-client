@@ -6164,3 +6164,11 @@ msgstr "Auf diesem Server wird dein Chatter-Konto eingerichtet."
 
 msgid "Attachments: {}"
 msgstr "Anhänge: {}"
+
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Nachrichtenanfrage"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Warten auf Antwort..."
