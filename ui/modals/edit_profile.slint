@@ -45,128 +45,131 @@ export component EditProfileModal inherits Rectangle {
         VerticalLayout {
             spacing: Spacing.md;
 
-            Flickable {
-                vertical-stretch: 1;
-                viewport-height: profile-fields.preferred-height;
-                viewport-width: self.width;
+            Rectangle {
                 clip: true;
+                vertical-stretch: 1;
 
-                profile-fields := VerticalLayout {
-                    width: parent.width;
-                    spacing: Spacing.lg;
-                    padding: Spacing.md;
+                Flickable {
+                    viewport-height: profile-fields.preferred-height;
+                    viewport-width: self.width;
 
-                    // Avatar Section
-                    VerticalLayout {
-                        spacing: Spacing.sm;
-                        alignment: center;
+                    profile-fields := VerticalLayout {
+                        width: parent.width;
+                        spacing: Spacing.lg;
+                        padding: Spacing.md;
 
-                        HorizontalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 96px;
-                                height: 96px;
-                                background: transparent;
-                                accessible-role: button;
-                                accessible-label: @tr("Edit profile photo");
-                                accessible-action-default => { root.avatar-menu-open = !root.avatar-menu-open; }
-                                // The preview is a 96px circle; without this the ring inherits the
-                                // transparent parent's 0 radius and boxes the round avatar.
-                                KeyFocus { border-radius: parent.width / 2; activate => { root.avatar-menu-open = !root.avatar-menu-open; } }
-                                Avatar {
-                                    size: 96px;
-                                    name: root.display-name;
-                                    source: root.avatar;
-                                    fallback-text: "?";
-                                    fallback-bg: root.avatar-color;
-                                    fallback-fg: Colors.on-action;
-                                }
-                                Rectangle {
-                                    x: parent.width - self.width;
-                                    y: parent.height - self.height;
-                                    width: Spacing.xxl;
-                                    height: self.width;
-                                    border-radius: self.width / 2;
-                                    background: Colors.action-fill;
-                                    border-width: Spacing.stroke;
-                                    border-color: Colors.surface;
-                                    Image { source: Icons.edit; width: 16px; height: 16px; colorize: Colors.on-action; }
-                                }
-                                TouchArea { enabled: !root.loading; clicked => { root.avatar-menu-open = !root.avatar-menu-open; } }
-                            }
-                        }
-                        if root.avatar-menu-open: VerticalLayout {
-                            alignment: center;
+                        // Avatar Section
+                        VerticalLayout {
                             spacing: Spacing.sm;
-                            Button {
-                                border-radius: Spacing.radius-control;
-                                text: @tr("Choose photo");
-                                touch: true;
-                                variant: "secondary";
-                                outlined: true;
-                                clicked => { root.avatar-menu-open = false; root.change-avatar(); }
+                            alignment: center;
+
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 96px;
+                                    height: 96px;
+                                    background: transparent;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Edit profile photo");
+                                    accessible-action-default => { root.avatar-menu-open = !root.avatar-menu-open; }
+                                    // The preview is a 96px circle; without this the ring inherits the
+                                    // transparent parent's 0 radius and boxes the round avatar.
+                                    KeyFocus { border-radius: parent.width / 2; activate => { root.avatar-menu-open = !root.avatar-menu-open; } }
+                                    Avatar {
+                                        size: 96px;
+                                        name: root.display-name;
+                                        source: root.avatar;
+                                        fallback-text: "?";
+                                        fallback-bg: root.avatar-color;
+                                        fallback-fg: Colors.on-action;
+                                    }
+                                    Rectangle {
+                                        x: parent.width - self.width;
+                                        y: parent.height - self.height;
+                                        width: Spacing.xxl;
+                                        height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: Colors.action-fill;
+                                        border-width: Spacing.stroke;
+                                        border-color: Colors.surface;
+                                        Image { source: Icons.edit; width: 16px; height: 16px; colorize: Colors.on-action; }
+                                    }
+                                    TouchArea { enabled: !root.loading; clicked => { root.avatar-menu-open = !root.avatar-menu-open; } }
+                                }
                             }
-                            if root.has-photo: Button {
-                                border-radius: Spacing.radius-control;
-                                text: @tr("Remove photo");
-                                touch: true;
-                                variant: "secondary";
-                                outlined: true;
-                                clicked => { root.avatar-menu-open = false; root.remove-avatar(); }
+                            if root.avatar-menu-open: VerticalLayout {
+                                alignment: center;
+                                spacing: Spacing.sm;
+                                Button {
+                                    border-radius: Spacing.radius-control;
+                                    text: @tr("Choose photo");
+                                    touch: true;
+                                    variant: "secondary";
+                                    outlined: true;
+                                    clicked => { root.avatar-menu-open = false; root.change-avatar(); }
+                                }
+                                if root.has-photo: Button {
+                                    border-radius: Spacing.radius-control;
+                                    text: @tr("Remove photo");
+                                    touch: true;
+                                    variant: "secondary";
+                                    outlined: true;
+                                    clicked => { root.avatar-menu-open = false; root.remove-avatar(); }
+                                }
                             }
                         }
-                    }
 
-                    AvatarPicker {
-                        choices: root.avatar-options;
-                        selected-index: root.selected-default-idx;
-                        name: root.display-name;
-                        disabled: root.loading;
-                        selected(i) => { root.select-default-avatar(i); }
-                    }
-
-                    // Display Name Section
-                    VerticalLayout {
-                        spacing: Spacing.xs;
-                        Text {
-                            text: @tr("Display name");
-                            color: Colors.text-secondary;
-                            font-size: Typography.label;
+                        AvatarPicker {
+                            choices: root.avatar-options;
+                            selected-index: root.selected-default-idx;
+                            name: root.display-name;
+                            disabled: root.loading;
+                            selected(i) => { root.select-default-avatar(i); }
                         }
-                        Input {
-                            inset-control: true;
-                            text <=> root.display-name;
-                            placeholder: @tr("Your name");
-                        }
-                    }
 
-                    // Bio Section
-                    VerticalLayout {
-                        spacing: Spacing.xs;
-                        Text {
-                            text: @tr("Bio");
-                            color: Colors.text-secondary;
-                            font-size: Typography.label;
+                        // Display Name Section
+                        VerticalLayout {
+                            spacing: Spacing.xs;
+                            Text {
+                                text: @tr("Display name");
+                                color: Colors.text-secondary;
+                                font-size: Typography.label;
+                            }
+                            Input {
+                                inset-control: true;
+                                text <=> root.display-name;
+                                placeholder: @tr("Your name");
+                            }
                         }
-                        // Using a manual multi-line text input — Neo inset
-                        Rectangle {
-                            height: Typography.body-line * 3 + Spacing.sm * 2;
-                            border-radius: Spacing.radius-control;
-                            background: transparent;
-                            border-width: Spacing.stroke;
-                            border-color: bio-input.has-focus ? Colors.primary : Colors.border;
-                            animate border-color { duration: Materials.motion-quick; easing: Materials.settle; }
 
-                            bio-input := TextInput {
-                                x: Spacing.md;
-                                y: Spacing.sm;
-                                width: parent.width - Spacing.md * 2;
-                                height: parent.height - Spacing.sm * 2;
-                                color: Colors.text-primary;
-                                font-size: Typography.body;
-                                text <=> root.bio;
-                                wrap: word-wrap;
-                                single-line: false;
+                        // Bio Section
+                        VerticalLayout {
+                            spacing: Spacing.xs;
+                            Text {
+                                text: @tr("Bio");
+                                color: Colors.text-secondary;
+                                font-size: Typography.label;
+                            }
+                            // Using a manual multi-line text input — Neo inset
+                            Rectangle {
+                                height: Typography.body-line * 3 + Spacing.sm * 2;
+                                border-radius: Spacing.radius-control;
+                                background: transparent;
+                                border-width: Spacing.stroke;
+                                border-color: bio-input.has-focus ? Colors.primary : Colors.border;
+                                animate border-color { duration: Materials.motion-quick; easing: Materials.settle; }
+
+                                bio-input := TextInput {
+                                    x: Spacing.md;
+                                    y: Spacing.sm;
+                                    width: parent.width - Spacing.md * 2;
+                                    height: parent.height - Spacing.sm * 2;
+                                    color: Colors.text-primary;
+                                    font-size: Typography.body;
+                                    text <=> root.bio;
+                                    wrap: word-wrap;
+                                    single-line: false;
+                                }
                             }
                         }
                     }
