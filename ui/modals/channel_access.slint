@@ -6,6 +6,19 @@ import { Button } from "../components/button.slint";
 import { ToggleRow } from "../components/toggle_row.slint";
 import { MembershipGlobal } from "../chat/membership_global.slint";
 
+component LinkAction inherits Button {
+    min-width: max(Spacing.button-min-width, measure.preferred-width + 2 * Spacing.md
+        + (root.icon.width > 0 ? Spacing.button-icon + Spacing.sm : 0px));
+    touch: true;
+
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: Typography.label;
+        font-weight: Typography.label-weight;
+    }
+}
+
 export component ChannelAccessSection inherits VerticalLayout {
     in property <string> channel-id;
     in-out property <bool> link-needs-approval;
@@ -105,17 +118,13 @@ export component ChannelAccessSection inherits VerticalLayout {
             }
         }
 
-        HorizontalLayout {
-            alignment: start;
-            Button {
-                touch: true;
-                icon: Icons.link;
-                text: @tr("Create link");
-                variant: "primary";
-                disabled: MembershipGlobal.access-busy;
-                loading: MembershipGlobal.access-busy;
-                clicked => { MembershipGlobal.create-link(root.channel-id, root.link-needs-approval); }
-            }
+        LinkAction {
+            icon: Icons.link;
+            text: @tr("Create link");
+            variant: "primary";
+            disabled: MembershipGlobal.access-busy;
+            loading: MembershipGlobal.access-busy;
+            clicked => { MembershipGlobal.create-link(root.channel-id, root.link-needs-approval); }
         }
 
         if MembershipGlobal.new-link != "": Rectangle {
@@ -134,8 +143,7 @@ export component ChannelAccessSection inherits VerticalLayout {
                     font-size: Typography.caption;
                     wrap: char-wrap;
                 }
-                Button {
-                    touch: true;
+                LinkAction {
                     text: @tr("Copy link");
                     variant: "secondary";
                     horizontal-stretch: 1;
@@ -151,31 +159,20 @@ export component ChannelAccessSection inherits VerticalLayout {
             border-width: Spacing.stroke;
             border-color: Colors.border;
 
-            link-row := HorizontalLayout {
+            link-row := VerticalLayout {
                 padding: Spacing.sm;
                 spacing: Spacing.sm;
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        source: Icons.link;
-                        width: Spacing.button-icon;
-                        height: self.width;
-                        colorize: Colors.text-secondary;
-                    }
-                }
+
                 Text {
-                    width: max(0px, parent.width - 4 * Spacing.sm - Spacing.button-icon - revoke.preferred-width);
-                    horizontal-stretch: 1;
+                    width: max(0px, parent.width - 2 * Spacing.sm);
                     text: link.summary;
                     color: Colors.text-primary;
                     font-size: Typography.caption;
-                    vertical-alignment: center;
                     wrap: word-wrap;
                 }
-                VerticalLayout {
-                    alignment: center;
-                    revoke := Button {
-                        touch: true;
+                HorizontalLayout {
+                    alignment: end;
+                    LinkAction {
                         text: @tr("Revoke");
                         variant: "danger-ghost";
                         disabled: MembershipGlobal.access-busy;
