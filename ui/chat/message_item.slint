@@ -90,7 +90,9 @@ export component MessageItem inherits Rectangle {
     in property <bool> has-attachments: false;
     // What a screen reader says for the body: the text, else what the first
     // attachment is (a voice note or photo has no text to read).
-    property <string> attachment-spoken: root.attachment-count == 0 ? ""
+    property <string> attachment-spoken: root.attachments.length == 0 && root.attachment-count == 0 ? ""
+        : root.attachment-count > 1 && !root.album-message ? @tr("Attachments: {}", root.attachment-count)
+        : root.attachments.length == 0 ? @tr("File")
         : root.attachments[0].category == "audio" ? @tr("Voice message, {}", root.attachments[0].duration-display)
         : root.attachments[0].is-image ? @tr("Photo" | "{n} photos" % root.attachment-count)
         : root.attachments[0].is-video ? @tr("Video")

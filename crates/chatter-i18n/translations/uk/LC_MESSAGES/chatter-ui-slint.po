@@ -6161,3 +6161,6 @@ msgstr "Підключіться до сервера"
 #: ui/pages/register.slint
 msgid "This server will host your Chatter account."
 msgstr "Ваш обліковий запис Chatter буде розміщено на цьому сервері."
+
+msgid "Attachments: {}"
+msgstr "Вкладення: {}"

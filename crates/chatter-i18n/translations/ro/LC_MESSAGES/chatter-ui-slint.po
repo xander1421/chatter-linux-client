@@ -6158,3 +6158,6 @@ msgstr "Conectează-te la serverul tău"
 #: ui/pages/register.slint
 msgid "This server will host your Chatter account."
 msgstr "Acest server va găzdui contul tău Chatter."
+
+msgid "Attachments: {}"
+msgstr "Atașamente: {}"

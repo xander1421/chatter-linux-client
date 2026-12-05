@@ -236,13 +236,11 @@ export component CreateChannelModal inherits Rectangle {
             vertical-stretch: 1;
             viewport-width: self.width;
             viewport-height: create-body.preferred-height;
-            // The friend picker a group needs opens below the fold on a short
-            // window, and "Create group" stays disabled with no visible reason.
-            property <bool> picker-shown: root.is-private-group;
-            changed picker-shown => {
-                if self.picker-shown {
-                    self.viewport-y = min(0px, self.height - self.viewport-height);
-                }
+            // Preserve the identity fields in view when the member picker
+            // opens. The picker remains below the access choices.
+            clip: true;
+            changed viewport-height => {
+                self.viewport-y = clamp(self.viewport-y, min(Spacing.none, self.height - self.viewport-height), Spacing.none);
             }
 
             // Beneath the form: a tap on blank space puts the keyboard away.

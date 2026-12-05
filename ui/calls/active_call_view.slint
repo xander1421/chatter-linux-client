@@ -27,6 +27,7 @@ component ParticipantTile inherits Rectangle {
     in property <image> video-frame;
     in property <bool> is-local: false;
     in property <bool> show-video: true;
+    in property <bool> show-speaker-rim: true;
     in property <bool> interactive: true;
     in property <length> bottom-clearance: 0px;
     // The front/back lens swap sits on the local self-view, not in the call
@@ -78,7 +79,7 @@ component ParticipantTile inherits Rectangle {
     animate width { duration: Materials.motion-standard; easing: Materials.spring; }
     animate height { duration: Materials.motion-standard; easing: Materials.spring; }
     // A neutral rim marks the current speaker on the video stage.
-    border-width: participant.is-speaking ? 2 * Spacing.stroke : 0px;
+    border-width: root.show-speaker-rim && participant.is-speaking ? Spacing.stroke : Spacing.none;
     border-color: Colors.text-secondary;
     clip: true;
 
@@ -354,6 +355,7 @@ export component ActiveCallView inherits Rectangle {
                 property <length> pip-height: pip-preview-height + self.preview-controls-height;
                 property <bool> full-stage: root.maximized-index >= 0 || root.tile-indices.length <= 1
                     || (root.tile-indices.length == 2 && idx == 0);
+                show-speaker-rim: !self.full-stage;
                 property <bool> pip: root.maximized-index < 0 && root.tile-indices.length == 2 && idx == 1;
                 x: full-stage ? root.stage-inset
                     : pip ? parent.width - pip-width - 2 * Spacing.sm

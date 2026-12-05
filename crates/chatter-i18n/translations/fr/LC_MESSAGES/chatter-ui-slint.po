@@ -6159,3 +6159,6 @@ msgstr "Connectez-vous à votre serveur"
 #: ui/pages/register.slint
 msgid "This server will host your Chatter account."
 msgstr "Ce serveur hébergera votre compte Chatter."
+
+msgid "Attachments: {}"
+msgstr "Pièces jointes : {}"

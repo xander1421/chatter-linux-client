@@ -14,11 +14,11 @@ use std::sync::Arc;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::bin_ui::converters::avatar_bytes_to_image;
-use chatter_core::ui::message_row::initials_from_name;
 use crate::{ActiveCallData, CallParticipantData, MainWindow};
 use chatter_core::client::ChatterClient;
 use chatter_core::client::calls::AcceptedIncomingCall;
 use chatter_core::client::calls::{CallEndReason, CallOrchestratorEvent, OrchestratedCallKind};
+use chatter_core::ui::message_row::initials_from_name;
 
 use super::timers::{
     start_call_timer, start_video_frame_timer, stop_call_timer, stop_video_frame_timer,
@@ -28,8 +28,7 @@ thread_local! {
     // Only a user's tap dismisses an identity. Unrelated async rendering is
     // never inferred to be dismissal merely because the modal is hidden.
     static DISMISSED_INCOMING: std::cell::RefCell<std::collections::HashSet<(u64, String)>> = Default::default();
-    #[cfg(target_os = "android")]
-    static PERMISSION_PROMPTED: std::cell::RefCell<std::collections::HashSet<(u64, String)>> = Default::default();
+
 }
 
 fn dismiss_incoming(revision: u64, call: &str) {
@@ -676,13 +675,7 @@ pub fn wire_orchestrator_events(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
                             let was_answering = DISMISSED_INCOMING.with(|dismissed| {
                                 dismissed.borrow().contains(&(revision, call.as_str().to_owned()))
                             });
-                            #[cfg(target_os = "android")]
-                            let was_prompted = PERMISSION_PROMPTED.with(|prompted| {
-                                prompted.borrow().contains(&(revision, call.as_str().to_owned()))
-                            });
-                            #[cfg(not(target_os = "android"))]
-                            let was_prompted = false;
-                            if was_answering || was_prompted {
+                            if was_answering {
                                 let weak = weak.clone();
                                 let ui_ctx = ui_ctx.clone();
                                 let id = call.as_str().to_owned();
@@ -693,11 +686,7 @@ pub fn wire_orchestrator_events(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
                                         w.global::<crate::CallView>().set_active_call_visible(false);
                                     }
                                     w.set_toast_message(
-                                        if was_answering {
-                                            chatter_i18n::tr("Call ended")
-                                        } else {
-                                            chatter_i18n::tr("Missed call")
-                                        }
+                                        chatter_i18n::tr("Call ended")
                                         .into(),
                                     );
                                     w.set_toast_variant("info".into());
@@ -793,8 +782,6 @@ fn reconcile_incoming_modal(
                 channel_context.as_deref(),
                 *replaces_active,
             );
-            #[cfg(target_os = "android")]
-            prompt_incoming_permissions(&w, &ui_ctx, revision, call.as_str(), *is_video);
         });
     });
 }
@@ -887,79 +874,6 @@ fn load_presented_incoming(w: &MainWindow, ui_ctx: &ChatterClient, revision: u64
             channel_context.as_deref(),
             *replaces_active,
         );
-    });
-}
-
-#[cfg(target_os = "android")]
-fn prompt_incoming_permissions(
-    w: &MainWindow,
-    ui_ctx: &Arc<ChatterClient>,
-    revision: u64,
-    call_id: &str,
-    is_video: bool,
-) {
-    use crate::platform::android::permissions;
-    if denied_call_permission(is_video).is_none() {
-        return;
-    }
-    let key = (revision, call_id.to_owned());
-    if !PERMISSION_PROMPTED.with(|prompted| prompted.borrow_mut().insert(key)) {
-        return;
-    }
-    let weak = w.as_weak();
-    let ui_ctx = ui_ctx.clone();
-    let call_id = call_id.to_owned();
-    let _ = slint::spawn_local(async move {
-        let mut requested = vec![permissions::RECORD_AUDIO];
-        if is_video {
-            requested.push(permissions::CAMERA);
-        }
-        // Ringing in the background, Android blocks this dialog and cancels
-        // it when Accept brings the app forward. That is no refusal: leave
-        // the call ringing and let Accept ask again in the foreground.
-        if permissions::ensure_answered(&requested).await.is_none() {
-            return;
-        }
-        let Some((message, name)) = denied_call_permission(is_video) else {
-            return;
-        };
-        if !ui_ctx.call_session_is_current(revision) {
-            return;
-        }
-        let Some(w) = weak.upgrade() else { return };
-        // Accept owns the same permission result when the user tapped while
-        // the dialog was open. It will decline and explain that decision.
-        if w.global::<crate::CallView>().get_active_call_visible()
-            && w.global::<crate::CallView>()
-                .get_active_call_data()
-                .call_id
-                .as_str()
-                == call_id
-        {
-            return;
-        }
-        let still_ringing = ui_ctx.incoming_call_presentation_state().is_some_and(|state| {
-            state.with_snapshot(|snapshot| snapshot.session_revision == Some(revision)
-                && snapshot.presentations.iter().any(|event| matches!(event,
-                    CallOrchestratorEvent::IncomingPresented { call, .. } if call.as_str() == call_id)))
-        });
-        if !still_ringing {
-            return;
-        }
-        dismiss_incoming(revision, &call_id);
-        w.global::<crate::CallView>()
-            .set_incoming_call_visible(false);
-        w.global::<crate::CallView>()
-            .set_incoming_call_replaces_active(false);
-        w.set_toast_message(message.into());
-        w.set_toast_variant("error".into());
-        w.set_toast_visible(true);
-        permissions::show_call_permission_denied(name);
-        tokio::spawn(async move {
-            let _ = ui_ctx
-                .decline_presented_incoming_call_in_session(&call_id, revision)
-                .await;
-        });
     });
 }
 
@@ -1087,7 +1001,9 @@ fn handle_orchestrator_event(
 mod session_tests {
     use super::*;
     use chatter_core::domain::ids::UserId;
-    use chatter_core::testing::services::call_worker::{CallHandle, CallWorkerHandle, OrchestratedCallKind};
+    use chatter_core::testing::services::call_worker::{
+        CallHandle, CallWorkerHandle, OrchestratedCallKind,
+    };
 
     const CHILD_MARKER: &str = "CHATTER_UI_INCOMING_SESSION_TEST_CHILD";
     const FIXTURE_COMPLETED: &str = "incoming session fixture completed";
@@ -1182,7 +1098,8 @@ mod session_tests {
             .data_dir(dir.path().to_string_lossy())
             .build()
             .unwrap();
-        let pool = chatter_core::testing::network::grpc::GrpcClientPool::new("https://localhost:1").unwrap();
+        let pool = chatter_core::testing::network::grpc::GrpcClientPool::new("https://localhost:1")
+            .unwrap();
         let worker = CallWorkerHandle::spawn(pool.call_client());
         assert!(client.call_service().set(worker.clone()).is_ok());
         let window = MainWindow::new().unwrap();
