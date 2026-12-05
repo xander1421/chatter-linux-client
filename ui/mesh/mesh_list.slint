@@ -40,13 +40,6 @@ export component MeshList inherits Rectangle {
         }
         if !root.collapsed: VerticalLayout {
             spacing: Spacing.panel-gutter;
-            HorizontalLayout {
-                padding-left: Spacing.lg; padding-right: Spacing.sm; spacing: Spacing.xs;
-                Text {
-                    text: @tr("Mesh"); color: Colors.text-primary; font-size: Typography.title;
-                    font-weight: Typography.title-weight; vertical-alignment: center; horizontal-stretch: 1;
-                }
-            }
             VerticalLayout {
                 padding-left: Spacing.panel-gutter; padding-right: Spacing.panel-gutter;
                 Rectangle {

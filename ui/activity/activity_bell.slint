@@ -1,5 +1,6 @@
 import { ActivityGlobal } from "activity_global.slint";
 import { Colors } from "../theme/colors.slint";
+import { Materials } from "../theme/materials.slint";
 import { Icons } from "../theme/icons.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
@@ -13,12 +14,15 @@ export global ActivityUi {
 
 export component ActivityBell inherits Rectangle {
     in property <bool> touch: false;
+    in property <bool> plain: false;
     in property <bool> server-unreachable: false;
     in property <string> connection-status: "connected";
     width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
     height: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
     border-radius: Spacing.radius-full;
-    background: bell-touch.has-hover ? Colors.surface-control-hover : Colors.surface-control;
+    background: root.plain
+        ? (bell-touch.pressed ? Materials.pressed : bell-touch.has-hover ? Materials.hover : transparent)
+        : (bell-touch.has-hover ? Colors.surface-control-hover : Colors.surface-control);
 
     Image {
         source: Icons.bell;
