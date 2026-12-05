@@ -732,6 +732,9 @@ impl UnifiedMessageRepository {
     /// message without it, and replacing it here wiped the quote from a
     /// stored reply after restart (OPEN-ITEMS §112l).
     ///
+    /// Pins are changed only by pin actions. An edit, reply-context write or
+    /// server snapshot may hold the flags from before a pin or unpin.
+    ///
     /// The reaction projections (`reaction_counts_blob`,
     /// `current_user_reactions_blob`) are not written here either: they are a
     /// cache of `unified_reactions`, rebuilt only by the reaction writers
@@ -751,17 +754,16 @@ impl UnifiedMessageRepository {
             "UPDATE messages SET
                 content_type = ?1, content_json = ?2, encrypted_content = ?3,
                 thread_id = ?4, reply_to = COALESCE(?5, reply_to), attachments_blob = ?6,
-                pinned_at = CASE WHEN ?7 = 0 THEN NULL WHEN is_pinned = 0 THEN ?22 ELSE pinned_at END,
-                is_pinned = ?7, is_edited = ?8, is_deleted = ?9, is_read = ?10,
-                updated_at = ?11, edited_at = ?12,
-                mentioned_integrations_blob = ?13, targets_ai_bot = ?14,
-                delivery_status = ?15,
-                reply_to_author_id = COALESCE(?16, reply_to_author_id),
-                reply_to_text = COALESCE(?17, reply_to_text),
-                reply_to_thumbnail = COALESCE(?18, reply_to_thumbnail),
-                reply_to_thumbnail_mime = COALESCE(?19, reply_to_thumbnail_mime),
-                failure_reason = ?20
-             WHERE id = ?21",
+                is_edited = ?7, is_deleted = ?8, is_read = ?9,
+                updated_at = ?10, edited_at = ?11,
+                mentioned_integrations_blob = ?12, targets_ai_bot = ?13,
+                delivery_status = ?14,
+                reply_to_author_id = COALESCE(?15, reply_to_author_id),
+                reply_to_text = COALESCE(?16, reply_to_text),
+                reply_to_thumbnail = COALESCE(?17, reply_to_thumbnail),
+                reply_to_thumbnail_mime = COALESCE(?18, reply_to_thumbnail_mime),
+                failure_reason = ?19
+             WHERE id = ?20",
             params![
                 content_type_discriminant(&message.content),
                 content_json,
@@ -769,7 +771,6 @@ impl UnifiedMessageRepository {
                 message.thread_id.map(|id| id.to_string()),
                 message.reply_to.map(|id| id.to_string()),
                 attachments_blob,
-                message.is_pinned as i32,
                 message.is_edited as i32,
                 message.is_deleted as i32,
                 is_read as i32,
@@ -784,7 +785,6 @@ impl UnifiedMessageRepository {
                 message.reply_to_thumbnail_mime.as_deref(),
                 message.failure_reason.as_deref(),
                 message.id.to_string(),
-                Utc::now().timestamp_nanos_opt().unwrap_or_default(),
             ],
         )?;
         if rows == 0 {
