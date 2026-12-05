@@ -64,12 +64,21 @@ export component SidebarFooter inherits GlassSurface {
     in property <bool> server-unreachable;
     in property <int> missed-call-count;
     private property <bool> ai-available: JarvisGlobal.enabled && JarvisGlobal.opted-in;
-    private property <int> expanded-slot-count: 6 + (root.touch ? 1 : 0)
+    private property <int> primary-slot-count: 3
         + (root.mesh-available ? 1 : 0) + (root.ai-available ? 1 : 0);
+    private property <int> expanded-slot-count: root.primary-slot-count + 3;
     private property <length> expanded-gap: root.touch ? Spacing.sm : Spacing.radius-sm;
-    private property <length> expanded-slot-width: root.touch ? Spacing.touch-target-min : clamp(
+    private property <length> expanded-slot-width: clamp(
         (root.panel-width - 2 * Spacing.sm - root.expanded-slot-count * root.expanded-gap)
             / root.expanded-slot-count, 0px, Spacing.avatar-sm);
+    private property <length> primary-slot-width: root.touch
+        ? root.touch-slot-width(root.primary-slot-count) : root.expanded-slot-width;
+    private property <length> secondary-slot-width: root.touch
+        ? root.touch-slot-width(4) : root.expanded-slot-width;
+    pure function touch-slot-width(count: int) -> length {
+        return max(Spacing.touch-target-min,
+            (root.panel-width - 2 * Spacing.sm - (count - 1) * root.expanded-gap) / count);
+    }
     callback profile-clicked();
     callback friends-clicked();
     callback calls-clicked();
@@ -105,6 +114,7 @@ export component SidebarFooter inherits GlassSurface {
 
                 HorizontalLayout {
                 y: 0px;
+                width: parent.width;
                 height: root.touch ? Spacing.touch-target-min : Spacing.composer-bar-height;
                 alignment: start;
                 padding-left: Spacing.sm;
@@ -112,7 +122,7 @@ export component SidebarFooter inherits GlassSurface {
                 spacing: root.expanded-gap;
 
                 Rectangle {
-                    width: root.expanded-slot-width;
+                    width: root.primary-slot-width;
                     accessible-role: button;
                     accessible-label: @tr("Profile");
                     accessible-action-default => { root.profile-clicked(); }
@@ -121,7 +131,7 @@ export component SidebarFooter inherits GlassSurface {
                         VerticalLayout {
                             alignment: center;
                             Avatar {
-                                size: min(root.expanded-slot-width, root.touch ? 30px : 24px);
+                                size: root.touch ? 30px : min(root.expanded-slot-width, 24px);
                                 source: root.user-avatar-source;
                                 fallback-text: root.user-initials;
                                 alt-name: root.user-display-name;
@@ -137,7 +147,9 @@ export component SidebarFooter inherits GlassSurface {
                 }
                 if !root.touch: Rectangle { horizontal-stretch: 1; }
                 HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.primary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: AnonMode.enabled ? Icons.user-plus : Icons.users;
@@ -145,7 +157,9 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { root.friends-clicked(); }
                 }
                 HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.primary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.phone;
@@ -153,7 +167,8 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { root.calls-clicked(); }
 
                     if root.missed-call-count > 0: Rectangle {
-                        x: parent.width - self.width;
+                        x: root.touch ? (parent.width + Spacing.header-glyph) / 2 - self.width / 2
+                            : parent.width - self.width;
                         height: Spacing.badge-sm;
                         width: self.height + (root.missed-call-count > 9 ? Spacing.xs : 0px);
                         border-radius: self.height / 2;
@@ -169,7 +184,9 @@ export component SidebarFooter inherits GlassSurface {
                     }
                 }
                 if root.mesh-available: HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.primary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: root.active-tab == "mesh" ? Icons.message-circle : Icons.radio;
@@ -177,7 +194,9 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { root.tab-selected(root.active-tab == "mesh" ? "chats" : "mesh"); }
                 }
                 if root.ai-available: HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.primary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.jarvis;
@@ -200,7 +219,9 @@ export component SidebarFooter inherits GlassSurface {
                     padding-right: Spacing.sm;
                     spacing: root.expanded-gap;
                 HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.secondary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.bell;
@@ -208,8 +229,9 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { ActivityUi.open(); }
 
                     if root.server-unreachable || ActivityGlobal.unread-count > 0: Rectangle {
-                        x: parent.width - self.width - 1px;
-                        y: 1px;
+                        x: root.touch ? (parent.width + Spacing.header-glyph) / 2 - self.width / 2
+                            : parent.width - self.width - Spacing.stroke;
+                        y: root.touch ? (parent.height - Spacing.header-glyph) / 2 - self.height / 2 : Spacing.stroke;
                         width: 7px;
                         height: self.width;
                         border-radius: self.width / 2;
@@ -221,12 +243,16 @@ export component SidebarFooter inherits GlassSurface {
                     }
                 }
                 SidebarShieldToggle {
-                    width: root.expanded-slot-width;
+                    width: root.secondary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     glyph: Spacing.header-glyph;
                     clicked => { root.anon-mode-clicked(); }
                 }
                 HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.secondary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.settings;
@@ -234,7 +260,9 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { root.settings-clicked(); }
                 }
                 if root.touch: HeaderButton {
-                    width: root.expanded-slot-width;
+                    width: root.secondary-slot-width;
+                    min-height: root.touch ? Spacing.touch-target-min : self.width;
+                    shell: root.touch ? Spacing.touch-target-min : self.width;
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.chevron-left;
