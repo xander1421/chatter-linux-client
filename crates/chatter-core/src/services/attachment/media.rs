@@ -8,13 +8,6 @@ use std::time::Duration;
 #[cfg(target_os = "android")]
 static VIDEO_WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-// Old cached JPEGs can have the coded aspect. Remember successful native
-// refreshes for this process so loading history does not repeatedly decode
-// already-correct thumbnails. The attachment repository remains authoritative.
-#[cfg(target_os = "android")]
-static CHECKED_VIDEO_PREVIEWS: std::sync::Mutex<std::collections::VecDeque<AttachmentId>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
-
 /// Platform extractor receives only a source authenticated by the attachment service.
 pub type ThumbnailOwner = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type VideoThumbnailExtractor =
@@ -337,13 +330,6 @@ impl AttachmentService {
         })
     }
 
-    #[cfg(target_os = "android")]
-    pub(crate) fn video_preview_checked(&self, id: &AttachmentId) -> bool {
-        CHECKED_VIDEO_PREVIEWS
-            .lock()
-            .is_ok_and(|checked| checked.contains(id))
-    }
-
     /// Revoke decoder reads immediately when the requesting account owner changes.
     pub fn decrypt_and_extract_video_thumbnail_guarded(
         &self,
@@ -380,15 +366,6 @@ impl AttachmentService {
                 return Err(AttachmentError::InvalidAttachment(
                     "video preview owner changed".into(),
                 ));
-            }
-            if result.is_ok()
-                && let Ok(mut checked) = CHECKED_VIDEO_PREVIEWS.lock()
-                && !checked.contains(attachment_id)
-            {
-                if checked.len() >= 512 {
-                    checked.pop_front();
-                }
-                checked.push_back(*attachment_id);
             }
             return result;
         }
@@ -571,11 +548,11 @@ mod video_thumbnail_tests {
     }
     #[test]
     fn video_thumbnail_authenticates_owned_ciphertext_before_decoder() {
+        use chatter_attachment_crypto::AttachmentCrypto;
         use crate::domain::attachment::{
             Attachment, AttachmentStatus, ContentLocation, FileMetadata,
         };
         use crate::storage::repositories::AttachmentRepository;
-        use chatter_attachment_crypto::AttachmentCrypto;
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(
             crate::storage::Database::open(&dir.path().join("video-auth.db"), "owned-video-test")
@@ -688,9 +665,9 @@ mod video_thumbnail_tests {
 #[cfg(test)]
 mod image_preview_tests {
     use super::*;
+    use chatter_attachment_crypto::AttachmentCrypto;
     use crate::domain::attachment::{Attachment, AttachmentStatus, ContentLocation, FileMetadata};
     use crate::storage::repositories::AttachmentRepository;
-    use chatter_attachment_crypto::AttachmentCrypto;
 
     struct Fixture {
         _dir: tempfile::TempDir,

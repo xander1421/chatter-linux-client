@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::client::ChatterClient;
+use crate::ui::display::ReplyParentMedia;
 use crate::domain::attachment::Attachment;
-use crate::domain::disappearing::{is_timer_notice, timer_label};
 use crate::domain::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use crate::domain::mention::MentionMember;
 use crate::domain::message::{
     CallMessageType, ConversationType, Message, MessageContent, SystemMessage,
 };
-use crate::ui::display::ReplyParentMedia;
+use crate::domain::disappearing::{is_timer_notice, timer_label};
 
 /// One message row (can be sent across threads).
 #[derive(Clone, Debug)]
@@ -495,8 +495,7 @@ impl ChatterClient {
         )
     }
 
-    /// Off-thread history resolver: old downloaded videos receive a preview
-    /// refresh from the authenticated source to correct stored orientation.
+    /// Off-thread history resolver: old downloaded videos also receive previews.
     /// Four attempts per page bound decoder work independently of history size.
     pub fn attachment_display_resolver(&self) -> impl Fn(&AttachmentId) -> Option<Attachment> + '_ {
         #[cfg(target_os = "android")]
@@ -511,12 +510,11 @@ impl ChatterClient {
             let mut attachment = attachment;
             #[cfg(target_os = "android")]
             if attachment.metadata.is_video()
-                && (attachment
+                && attachment
                     .metadata
                     .thumbnail
                     .as_ref()
                     .is_none_or(|b| b.is_empty())
-                    || !self.attachments().video_preview_checked(id))
                 && !attachment.needs_download()
                 && remaining.get() > 0
             {
