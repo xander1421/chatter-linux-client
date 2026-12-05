@@ -53,7 +53,7 @@ export component ReactionPicker inherits Rectangle {
 
     // Logical close is immediate; the fade finishes before the surface goes.
     opacity: root.show ? 1 : 0;
-    animate opacity { duration: Materials.motion-standard; easing: Materials.glide; }
+    animate opacity { duration: Materials.menu-duration; easing: Materials.glide; }
     visible: root.show || self.opacity > 0;
 
     // Full screen backdrop, dimmed like the message menu it replaces.
@@ -73,14 +73,9 @@ export component ReactionPicker inherits Rectangle {
 
     // Reaction picker card
     picker-shell := GlassSurface {
-        enter-distance: self.flip-up ? -20px : 20px;
-        enter-duration: Materials.motion-standard;
+        enter-distance: self.flip-up ? -Spacing.sm : Spacing.sm;
+        enter-duration: Materials.menu-duration;
         shown: root.show;
-        transform-origin: { x: max(0px, min(root.position-x - self.x, self.width)), y: max(0px, min(root.position-y - self.y, self.height)) };
-        transform-scale-x: root.show ? 100% : 84%;
-        transform-scale-y: root.show ? 100% : 84%;
-        animate transform-scale-x { duration: Materials.motion-standard; easing: Materials.spring; }
-        animate transform-scale-y { duration: Materials.motion-standard; easing: Materials.spring; }
 
         material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
         border-width: Spacing.stroke;
@@ -111,7 +106,7 @@ export component ReactionPicker inherits Rectangle {
                 height: root.quick-row-height;
                 viewport-height: root.quick-row-height;
                 viewport-width: root.touch
-                    ? max(self.width, QuickReactions.emojis.length * root.quick-target + 2 * Spacing.sm)
+                    ? max(self.width, QuickReactions.emojis.length * (root.quick-target + Spacing.sm) + Spacing.sm)
                     : self.width;
                 interactive: root.touch;
 
@@ -120,17 +115,12 @@ export component ReactionPicker inherits Rectangle {
                     height: root.quick-row-height;
                     padding-left: Spacing.sm;
                     padding-right: Spacing.sm;
-                    spacing: 0;
+                    spacing: root.touch ? Spacing.sm : Spacing.none;
 
                     for emoji[index] in QuickReactions.emojis: Rectangle {
                         horizontal-stretch: 1;
                         height: root.quick-row-height;
                         min-width: root.touch ? root.quick-target : 0px;
-                        transform-scale-x: root.show ? 100% : 64%;
-                        transform-scale-y: root.show ? 100% : 64%;
-                        animate transform-scale-x { duration: Materials.motion-standard; easing: Materials.spring; }
-                        animate transform-scale-y { duration: Materials.motion-standard; easing: Materials.spring; }
-
                         Rectangle {
                             width: root.quick-target;
                             height: root.quick-target;

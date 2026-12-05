@@ -6174,3 +6174,10 @@ msgstr "Sauvegarde dans un fichier"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Sauvegarde sur le serveur"
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Demande de message"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "En attente de réponse..."

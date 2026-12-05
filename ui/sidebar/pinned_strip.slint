@@ -66,7 +66,7 @@ export component PinnedStrip inherits Flickable {
                 name: row.name;
                 fallback-text: row.initials;
                 anonymous: row.chat-row.conversation-type == ConversationKind.anon-dm;
-                show-presence: row.online;
+                show-presence: row.online && row.chat-row.conversation-type == ConversationKind.server-dm;
                 presence-color: Colors.online;
                 accessible-role: none;
             }
@@ -92,7 +92,7 @@ export component PinnedStrip inherits Flickable {
             Text {
                 y: root.avatar-size + Spacing.sm;
                 width: parent.width;
-                text: row.short-name;
+                text: row.chat-row.secret-request == "" ? row.short-name : row.chat-row.display-name;
                 font-size: Typography.xs;
                 font-weight: Typography.semibold;
                 color: Colors.text-secondary;

@@ -75,7 +75,7 @@ export component MessageCall inherits HorizontalLayout {
         property <bool> is-outgoing: root.is-own;
 
         // Reserve room for the arrow and callback icon as labels contract.
-        property <length> icon-size: 40px;
+        property <length> icon-size: Spacing.avatar-md;
         property <length> controls-width: Spacing.md * 3 + Spacing.xs + call-arrow.preferred-width + self.icon-size;
         width: max(self.controls-width, min(call-content.preferred-width, root.bubble-max-width));
         height: call-content.preferred-height;
@@ -109,7 +109,7 @@ export component MessageCall inherits HorizontalLayout {
             y: 0;
             width: parent.width;
             height: self.preferred-height;
-            padding: Spacing.md;
+            padding: Spacing.sm;
             spacing: Spacing.xs;
             alignment: start;
 
@@ -118,7 +118,7 @@ export component MessageCall inherits HorizontalLayout {
                 overflow: elide;
                 min-width: 0px;
                 color: Colors.sender-name;
-                font-size: Typography.sm;
+                font-size: Typography.label;
                 font-weight: Typography.medium;
             }
 
@@ -137,8 +137,8 @@ export component MessageCall inherits HorizontalLayout {
                         call-arrow := Text {
                             property <string> arrow: is-outgoing ? "\u{2197}" : "\u{2199}";
                             text: arrow;
-                            color: is-missed ? Colors.error : (is-outgoing ? Colors.success : Colors.primary);
-                            font-size: Typography.sm;
+                            color: is-missed ? Colors.error : Colors.text-secondary;
+                            font-size: Typography.label;
                             vertical-alignment: center;
                         }
 
@@ -167,20 +167,21 @@ export component MessageCall inherits HorizontalLayout {
                                 : self.text;
                             min-width: 0px;
                             horizontal-stretch: 1;
-                            overflow: elide;
+                            wrap: word-wrap;
                             color: is-missed ? Colors.error : Colors.text-primary;
-                            font-size: Typography.sm;
+                            font-size: Typography.label;
                             font-weight: Typography.medium;
                         }
                     }
 
-                    // Duration belongs to the call status, not the footer clock.
-                    if root.call-duration != "": Text {
-                        text: root.call-duration;
+                    if root.call-duration != "" || root.timestamp != "": Text {
+                        text: root.call-duration == "" ? root.timestamp
+                            : root.timestamp == "" ? root.call-duration
+                            : root.call-duration + " · " + root.timestamp;
                         min-width: 0px;
-                        overflow: elide;
+                        wrap: word-wrap;
                         color: Colors.text-muted;
-                        font-size: Typography.xs;
+                        font-size: Typography.caption;
                     }
                 }
 
@@ -195,27 +196,17 @@ export component MessageCall inherits HorizontalLayout {
                         width: icon-size;
                         height: icon-size;
                         border-radius: Spacing.radius-full;
-                        background: is-missed ? Colors.error.transparentize(0.8) : Colors.primary.transparentize(0.85);
+                        background: is-missed ? Colors.error.transparentize(0.8) : Colors.surface-card;
 
                         Image {
                             width: 20px;
                             height: 20px;
                             source: root.call-is-video ? Icons.video : Icons.phone;
-                            colorize: is-missed ? Colors.error : Colors.primary;
+                            colorize: is-missed ? Colors.error : Colors.text-secondary;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
                         }
                     }
-                }
-            }
-
-            // Clock is a separate bottom/right footer, like normal bubbles.
-            HorizontalLayout {
-                alignment: end;
-                Text {
-                    text: root.timestamp;
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
                 }
             }
         }

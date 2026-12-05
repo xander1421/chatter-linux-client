@@ -1,7 +1,6 @@
 // Virtual row markers; the caller decides where each marker belongs.
 import { Appearance } from "../theme/appearance.slint";
 import { Colors } from "../theme/colors.slint";
-import { Materials } from "../theme/materials.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 
@@ -15,34 +14,23 @@ export component UnreadDivider inherits HorizontalLayout {
 
     Rectangle {
         horizontal-stretch: 1;
-        height: 1px;
-        background: Colors.primary;
-        opacity: 0.5;
+        height: Spacing.stroke;
+        background: Colors.border;
     }
 
-    // A row, so no glass (glass_surface.slint:1): the chip is a
-    // plain fill in the material's tint, which over the flat list
-    // background is what the glass rendered anyway.
-    Rectangle {
-        border-radius: self.height / 2;
-        background: Materials.regular;
-        min-width: unread-label.preferred-width + Spacing.md * 2;
-        height: 24px * Appearance.text-grow;
-        unread-label := Text {
-            text: @tr("Unread messages");
-            color: Colors.primary;
-            font-size: Typography.xs;
-            font-weight: Typography.medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+    Text {
+        text: @tr("Unread messages");
+        color: Colors.primary;
+        font-size: Typography.caption;
+        font-weight: Typography.medium;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     Rectangle {
         horizontal-stretch: 1;
-        height: 1px;
-        background: Colors.primary;
-        opacity: 0.5;
+        height: Spacing.stroke;
+        background: Colors.border;
     }
 
 }

@@ -452,6 +452,7 @@ export component MessageComposer inherits GlassSurface {
     // inside its bounds between consecutive key events.
     // "Touch input", plumbed from ChatLayout.
     in property <bool> mobile: false;
+    in property <bool> pane-in-motion: false;
     in property <bool> enter-sends: true;
 
     // Accessories retain their own material when the raised main row is transparent.
@@ -461,6 +462,8 @@ export component MessageComposer inherits GlassSurface {
         width: root.width;
         height: root.format-bar-height;
         material-level: root.material-level;
+        material-enabled: !root.pane-in-motion;
+        opaque: root.pane-in-motion;
         material-tint: Materials.chat-chrome;
         darkening: Materials.chat-darkening;
         elevation: root.elevation;
@@ -500,6 +503,8 @@ export component MessageComposer inherits GlassSurface {
                 border-width: Appearance.keyboard-focus-visible && text-input.has-focus ? Spacing.stroke : Spacing.none;
                 border-color: Colors.focus-ring;
                 material-level: root.material-level;
+                material-enabled: !root.pane-in-motion;
+                opaque: root.pane-in-motion;
                 material-tint: root.mobile ? Materials.chat-chrome
                     : Appearance.glass-effects ? Materials.regular : Colors.surface-card;
                 darkening: root.mobile ? Materials.chat-darkening : 1.0;

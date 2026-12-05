@@ -44,7 +44,7 @@ export component MessageItem inherits Rectangle {
     // Keep that common case out of the nested rich-text layout/repeater.
     // 70% of the pane, but capped: on a wide tablet or desktop window a long
     // message otherwise ran ~130 characters to a line.
-    property <length> bubble-max-width: min(root.width * 0.7, 600px * Appearance.text-grow);
+    property <length> bubble-max-width: min(root.width * (root.mobile ? 0.78 : 0.7), 600px * Appearance.text-grow);
     property <length> text-max-width: root.bubble-max-width - Spacing.sm * 2;
 
     // Only short plain messages can share a line with passive metadata.
@@ -207,16 +207,15 @@ export component MessageItem inherits Rectangle {
     // The list marks only a newly appended row. Virtualized history rows
     // remain still when they are recycled during a scroll.
     in property <bool> animate-arrival: false;
-    in property <int> arrival-stagger-index: 0;
     property <float> arrival-progress: 1;
     init => {
-        if (root.animate-arrival) {
+        if (root.animate-arrival && !Appearance.reduce-motion) {
             arrival-timer.running = true;
             root.arrival-progress = 0;
         }
     }
     changed animate-arrival => {
-        if (root.animate-arrival) {
+        if (root.animate-arrival && !Appearance.reduce-motion) {
             arrival-timer.running = true;
             root.arrival-progress = 0;
         }
@@ -227,9 +226,8 @@ export component MessageItem inherits Rectangle {
         triggered => { self.running = false; root.arrival-progress = 1; }
     }
     animate arrival-progress {
-        duration: arrival-timer.running ? 0ms : Materials.motion-emphasized;
-        easing: Materials.spring;
-        delay: Appearance.reduce-motion ? 0ms : min(root.arrival-stagger-index, 5) * 30ms / Appearance.animation-speed;
+        duration: arrival-timer.running ? 0ms : Materials.motion-quick;
+        easing: Materials.settle;
     }
     in property <bool> selection-mode: false;
     // Touch platform. Gates the hold gesture so a desktop left-button hold
@@ -473,9 +471,6 @@ export component MessageItem inherits Rectangle {
         width: 100%;
         y: (root.is-own ? 42px : 20px) * (1 - root.arrival-progress);
         opacity: root.arrival-progress;
-        transform-origin: { x: root.is-own ? self.width : 0px, y: self.height };
-        transform-scale-x: root.is-own ? 84% + 16% * root.arrival-progress : 96% + 4% * root.arrival-progress;
-        transform-scale-y: root.is-own ? 84% + 16% * root.arrival-progress : 96% + 4% * root.arrival-progress;
         padding: root.is-continuation ? Spacing.message-padding-continuation : Spacing.message-padding;
         padding-left: Spacing.sm;
         padding-right: Spacing.sm;
@@ -487,10 +482,11 @@ export component MessageItem inherits Rectangle {
             height: system-text.preferred-height + Spacing.sm;
 
             system-text := Text {
-                width: 100%;
-                text: root.content;
+                width: min(parent.width, root.bubble-max-width);
+                x: (parent.width - self.width) / 2;
+                text: root.timestamp == "" ? root.content : root.content + " · " + root.timestamp;
                 color: Colors.text-muted;
-                font-size: Typography.xs;
+                font-size: Typography.caption;
                 vertical-alignment: center;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -592,7 +588,12 @@ export component MessageItem inherits Rectangle {
                     filter-pointer-event(event) => {
                         if (event.kind == PointerEventKind.down) {
                             root.hold-tier = 0;
-                            root.begin-swipe(self.mouse-x, self.mouse-y);
+                            // The reaction strip owns horizontal gestures in
+                            // its footer band. Reply drags start in the message.
+                            if !root.has-reactions || self.mouse-y < self.height
+                                - Spacing.touch-target-min - Spacing.sm - Spacing.xxs {
+                                root.begin-swipe(self.mouse-x, self.mouse-y);
+                            }
                         } else if (event.kind == PointerEventKind.move) {
                             root.move-swipe(self.mouse-x, self.mouse-y);
                             if (root.swipe-active) { return accept; }
@@ -1018,6 +1019,9 @@ export component MessageItem inherits Rectangle {
                         // Footer: reactions start, clock and status end, on one row.
                         if (!root.photo-only || root.has-reactions) && !root.inline-stamp: MessageFooter {
                             width: root.photo-message ? root.photo-width : self.preferred-width;
+                            reaction-width-limit: max(Spacing.touch-target-min,
+                                (root.photo-message ? root.photo-width : root.text-max-width)
+                                - (root.photo-only ? 2 * Spacing.sm : 2 * Spacing.touch-target-min));
                             show-meta: !root.photo-only;
                             padding-left: root.photo-message ? Spacing.sm : Spacing.none;
                             padding-right: root.photo-message ? Spacing.sm : Spacing.none;

@@ -6149,3 +6149,10 @@ msgstr "Copia de seguridad en archivo"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Copia de seguridad en el servidor"
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Solicitud de mensaje"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Esperando respuesta..."

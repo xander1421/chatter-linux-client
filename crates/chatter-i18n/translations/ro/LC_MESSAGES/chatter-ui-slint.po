@@ -6173,3 +6173,10 @@ msgstr "Copie de rezervă în fișier"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Copie de rezervă pe server"
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Cerere de mesaj"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Se așteaptă răspunsul..."

@@ -278,6 +278,7 @@ export component ChatLayout inherits Rectangle {
     in property <bool> selection-mode: false;
     in property <bool> mobile: false;
     in property <bool> page-active: true;
+    in property <bool> pane-in-motion: false;
     // A message menu (context menu or reaction picker) is up.
     in property <bool> menu-open: false;
     callback selection-toggled(string);
@@ -498,6 +499,8 @@ export component ChatLayout inherits Rectangle {
         // dock already shows channel name/encryption/timer.
         if !root.hide-header: ChatHeader {
             mobile: root.mobile;
+            material-enabled: !root.pane-in-motion;
+            opaque: root.pane-in-motion;
             backdrop-paused: message-list.scrolling;
             pinned-bar-shown: root.has-pinned-messages;
             channel-id: root.channel-id;
@@ -660,6 +663,8 @@ export component ChatLayout inherits Rectangle {
             vertical-stretch: 0;
             height: notice-column.preferred-height;
             elevation: 0;
+            material-enabled: !root.pane-in-motion;
+            opaque: root.pane-in-motion;
             backdrop-paused: message-list.scrolling;
 
             Rectangle {
@@ -719,6 +724,7 @@ export component ChatLayout inherits Rectangle {
         // Hidden while selecting messages: the selection bar owns the screen
         // then, and a live composer invited typing into a mode that ignores it.
         composer := MessageComposer {
+            pane-in-motion: root.pane-in-motion;
             keyboard-open: root.keyboard-open;
             enter-sends: root.composer-enter-sends;
             collapsed: root.composer-notice != "" || root.selection-mode;

@@ -3,7 +3,6 @@
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
-import { Appearance } from "../theme/appearance.slint";
 
 // Initials from a display name. Backed by core's `initials_from_name`
 // (wired in lib.rs) so every avatar abbreviates a name the same way.
@@ -80,28 +79,16 @@ export component Avatar inherits Rectangle {
         background: transparent;
     }
 
-    // Presence indicator dot — bottom-left, sitting just outside the circle
-    // for maximum visibility (no longer clipped by the avatar mask).
-    if show-presence: Rectangle {
-        width: root.size * 0.28;
+    // Presence stays attached to the avatar; unread badges sit above or in
+    // the metadata column. Keep the dot static on scrolling surfaces.
+    if root.show-presence: Rectangle {
+        width: max(Spacing.sm, root.size / 4);
         height: self.width;
-        x: -1px;
-        y: root.height - self.height + 1px;
+        x: root.width - self.width;
+        y: root.height - self.height;
         border-radius: self.width / 2;
         background: root.presence-color;
-        border-width: 2px;
+        border-width: Spacing.stroke * 2;
         border-color: Colors.background;
-        // Keep the halo at the breathing animation's midpoint. A clock-bound
-        // color makes every online avatar redraw the whole window at idle.
-        if root.presence-color == Colors.online: Rectangle {
-            width: parent.width + 5px;
-            height: self.width;
-            x: -2.5px;
-            y: -2.5px;
-            border-radius: self.width / 2;
-            background: transparent;
-            border-width: 1px;
-            border-color: Colors.online.with-alpha(Appearance.reduce-motion ? 0 : 0.28);
-        }
     }
 }

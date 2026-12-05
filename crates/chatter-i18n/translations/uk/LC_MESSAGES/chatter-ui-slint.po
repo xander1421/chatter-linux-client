@@ -6176,3 +6176,10 @@ msgstr "Резервна копія у файлі"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Резервна копія на сервері"
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Запит на листування"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "Очікування відповіді..."

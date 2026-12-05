@@ -14,6 +14,7 @@ export component MessageFooter inherits HorizontalLayout {
     // limit and for a channel post the server refused.
     in property <bool> can-retry;
     in property <bool> has-reactions;
+    in property <length> reaction-width-limit: 240px;
     in property <bool> is-edited;
     in property <bool> disappearing;
     in property <bool> is-own;
@@ -37,40 +38,30 @@ export component MessageFooter inherits HorizontalLayout {
     if root.has-reactions: HorizontalLayout {
         alignment: start;
         horizontal-stretch: 0;
-        reactions-pill := Rectangle {
-            // Grows with the text size; on touch the row is
-            // tall enough to tell neighbouring chips apart
-            // under a thumb (22px was the whole hit box).
-            height: (root.mobile ? 28px : 22px) * Appearance.text-grow;
-            width: reactions-row.preferred-width + 8px;
-            background: transparent;
-            border-width: 0px;
+        reaction-strip := Flickable {
+            height: root.mobile ? Spacing.touch-target-min : Spacing.lg * Appearance.text-grow;
+            width: min(root.reaction-width-limit, reactions-row.preferred-width);
+            viewport-width: max(self.width, reactions-row.preferred-width);
+            viewport-height: self.height;
+            interactive: self.viewport-width > self.width;
             // A group: each reaction inside is its own button. As a button it
             // had nothing to do and AT-SPI listed it with no action.
             accessible-role: groupbox;
             accessible-label: @tr("Reactions: {}", root.reaction-summary);
 
             reactions-row := HorizontalLayout {
-                padding-left: Spacing.none;
-                padding-right: Spacing.none;
+                width: reaction-strip.viewport-width;
+                height: reaction-strip.height;
                 spacing: Spacing.sm;
                 alignment: center;
 
                 for reaction in root.reactions: Rectangle {
-                    // Hug the emoji: only a small horizontal pad, no forced
-                    // 48px touch floor (it wasted space around a ~16px glyph).
-                    width: entry.preferred-width + (root.mobile ? Spacing.sm : 4px);
-                    border-radius: self.height / 2;
-                    // Own reactions: a neutral 8% tint, no ring and no
-                    // brand-colour pill around a lone emoji (owner's
-                    // call); the accessible label carries "yours".
-                    border-width: 0px;
-                    background: reaction.own ? Colors.text-primary.with-alpha(0.08) : transparent;
-                    transform-scale-x: reaction-touch.pressed ? 90% : 100%;
-                    transform-scale-y: reaction-touch.pressed ? 90% : 100%;
-                    animate transform-scale-x { duration: reaction-touch.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
-                    animate transform-scale-y { duration: reaction-touch.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
-                    animate background { duration: Materials.motion-quick; easing: Materials.glide; }
+                    width: max(root.mobile ? Spacing.touch-target-min : Spacing.lg,
+                        entry.preferred-width + Spacing.sm);
+                    border-radius: Spacing.radius-control;
+                    background: reaction-touch.pressed ? Materials.pressed
+                        : reaction.own ? Materials.hover : transparent;
+                    animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
                     accessible-role: button;
                     accessible-label: reaction.own ? @tr("{}, your reaction", reaction.emoji) : reaction.emoji;
                     accessible-action-default => { root.reaction-toggled(root.sender-id, root.timestamp-ns, reaction.emoji); }
@@ -82,7 +73,7 @@ export component MessageFooter inherits HorizontalLayout {
                         Text {
                             text: reaction.emoji;
                             font-family: Typography.font-family-emoji;
-                            font-size: root.mobile ? Typography.sm : Typography.xs;
+                            font-size: root.mobile ? Typography.body : Typography.caption;
                             vertical-alignment: center;
                         }
 

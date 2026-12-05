@@ -6145,3 +6145,10 @@ msgstr "Backup su file"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Backup sul server"
+#: ui/sidebar/chat_list.slint
+msgid "Message request"
+msgstr "Richiesta di messaggio"
+
+#: ui/sidebar/chat_list.slint
+msgid "Waiting for response..."
+msgstr "In attesa di risposta..."

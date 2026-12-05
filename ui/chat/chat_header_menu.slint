@@ -44,7 +44,7 @@ export component ChatHeaderMenu inherits Rectangle {
     in property <bool> show: true;
     property <bool> entered: false;
     property <float> menu-progress: 0;
-    animate menu-progress { duration: Materials.motion-standard; easing: Materials.settle; }
+    animate menu-progress { duration: Materials.menu-duration; easing: Materials.settle; }
     init => { if (Appearance.reduce-motion && root.show) { root.menu-progress = 1; } }
     changed show => {
         root.entered = false;
@@ -69,7 +69,7 @@ export component ChatHeaderMenu inherits Rectangle {
 
         // Keep the menu aligned with its action; reveal it with a short settle.
         x: root.card-x;
-        y: max(0px, root.card-y - 4px * (1 - root.menu-progress));
+        y: max(0px, root.card-y - Spacing.xs * (1 - root.menu-progress));
         width: root.card-width;
         height: root.card-height;
         // Eat taps on the card's own padding.
