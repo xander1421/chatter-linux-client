@@ -250,7 +250,8 @@ impl ContentHandoff {
                     } else {
                         None
                     };
-                    self.group.handle_join_ack_ordered(
+                    self.group
+                        .handle_join_ack_ordered(
                             id,
                             sender,
                             artifact.sender_device,
@@ -259,13 +260,15 @@ impl ContentHandoff {
                             name,
                             avatar,
                             ack.timestamp,
-                            || { self.events.emit_domain(DomainEvent::AnonGroupMemberJoined {
-                                group_id: id,
-                                user_id: sender,
-                                profile_key,
-                                display_name: None,
-                                avatar: None,
-                            }); },
+                            || {
+                                self.events.emit_domain(DomainEvent::AnonGroupMemberJoined {
+                                    group_id: id,
+                                    user_id: sender,
+                                    profile_key,
+                                    display_name: None,
+                                    avatar: None,
+                                });
+                            },
                         )
                         .await
                         .map_err(|e| e.to_string())?;
