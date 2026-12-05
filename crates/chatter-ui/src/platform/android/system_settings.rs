@@ -22,7 +22,7 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeSystemReduceMo
     _this: JObject,
     reduce: jni::sys::jboolean,
 ) {
-    REDUCE_MOTION.store(reduce != 0, Ordering::Relaxed);
+    REDUCE_MOTION.store(reduce, Ordering::Relaxed);
     if let Some(weak) = super::call_actions::main_window() {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(window) = weak.upgrade() {
