@@ -19,6 +19,10 @@ pub enum ChannelError {
     #[error("not authorized")]
     NotAuthorized,
 
+    /// A password capability did not authorize this join.
+    #[error("channel password rejected")]
+    PasswordRejected,
+
     /// Input validation failed.
     #[error("invalid input: {0}")]
     InvalidInput(String),
@@ -74,6 +78,9 @@ impl ChannelError {
             Self::NotLoggedIn => chatter_i18n::tr("You're signed out."),
             Self::NotAuthorized | Self::Network(NetworkError::PermissionDenied) => {
                 chatter_i18n::tr("You don't have permission to do that.")
+            }
+            Self::PasswordRejected => {
+                chatter_i18n::tr("Wrong password, or this channel does not accept it")
             }
             Self::ChannelNotFound(_) => chatter_i18n::tr("Channel not found."),
             Self::InvalidInput(m) | Self::Network(NetworkError::InvalidRequest(m)) => {

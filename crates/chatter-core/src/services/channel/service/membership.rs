@@ -90,11 +90,19 @@ impl ChannelService {
         channel_id: &ChannelId,
         password: Option<&str>,
     ) -> Result<crate::domain::channel::Channel, ChannelError> {
-        let proof = match password.filter(|p| !p.is_empty()) {
+        let password = password.filter(|p| !p.is_empty());
+        let proof = match password {
             Some(p) => JoinProof::Key(password_invite_key(channel_id, p)?),
             None => JoinProof::None,
         };
-        self.join_with(channel_id, proof).await
+        match self.join_with(channel_id, proof).await {
+            Err(ChannelError::Network(crate::error::NetworkError::PermissionDenied))
+                if password.is_some() =>
+            {
+                Err(ChannelError::PasswordRejected)
+            }
+            result => result,
+        }
     }
 
     /// Join through a `chatter://join/...` link.

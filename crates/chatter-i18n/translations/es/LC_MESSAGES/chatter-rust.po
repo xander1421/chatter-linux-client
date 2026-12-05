@@ -4196,3 +4196,6 @@ msgstr ""
 #: crates/chatter-core/src/client/sidebar.rs:120
 msgid "Chats"
 msgstr "Chats"
+
+msgid "Wrong password, or this channel does not accept it"
+msgstr "Contraseña incorrecta o este canal no la acepta"

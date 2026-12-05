@@ -4193,3 +4193,6 @@ msgstr ""
 #: crates/chatter-core/src/client/sidebar.rs:120
 msgid "Chats"
 msgstr "Чати"
+
+msgid "Wrong password, or this channel does not accept it"
+msgstr "Неправильний пароль або цей канал його не приймає"

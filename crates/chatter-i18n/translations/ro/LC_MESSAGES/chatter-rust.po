@@ -4216,3 +4216,6 @@ msgstr ""
 #: crates/chatter-core/src/client/sidebar.rs:120
 msgid "Chats"
 msgstr "Conversații"
+
+msgid "Wrong password, or this channel does not accept it"
+msgstr "Parolă greșită sau acest canal nu o acceptă"
