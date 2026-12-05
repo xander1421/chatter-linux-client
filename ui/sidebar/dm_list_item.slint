@@ -90,11 +90,11 @@ export component DMListItem inherits Rectangle {
     // density keeps the tighter pair — but the *hierarchy* is the same on both,
     // which is what the colours below say.
     property <length> row-height: root.mobile-mode ? Spacing.row-height-touch : Spacing.row-height-desktop;
-    property <length> avatar-size: root.card-mode ? 34px : root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
+    property <length> avatar-size: root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
     // The selected-state ring sits 2px outside the avatar on every density.
     property <length> avatar-ring: root.avatar-size + 4px;
-    property <length> name-size: root.card-mode ? 13px * Appearance.text-scale : root.mobile-mode ? Typography.base : Typography.sm;
-    property <length> preview-size: root.card-mode ? Typography.xs : root.mobile-mode ? Typography.sm : Typography.xs;
+    property <length> name-size: root.mobile-mode ? Typography.body : Typography.label;
+    property <length> preview-size: root.mobile-mode ? Typography.label : Typography.caption;
     property <length> badge-size: root.mobile-mode ? 24px : 20px;
 
     // Layout. Collapsed rows are 48px so the 44px slot has breathing room

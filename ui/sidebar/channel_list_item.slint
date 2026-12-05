@@ -87,11 +87,11 @@ export component ChannelListItem inherits Rectangle {
     // next to a 52px row with white text reads as two lists spliced together.
     // That was fixed for touch first; the same argument was always true of the
     // mouse-density list, it was just quieter about it.
-    property <length> name-size: root.card-mode ? 13px * Appearance.text-scale : root.mobile-mode ? Typography.base : Typography.sm;
-    property <length> preview-size: root.card-mode ? Typography.xs : root.mobile-mode ? Typography.sm : Typography.xs;
+    property <length> name-size: root.mobile-mode ? Typography.body : Typography.label;
+    property <length> preview-size: root.mobile-mode ? Typography.label : Typography.caption;
     property <length> badge-size: root.mobile-mode ? 24px : 20px;
     property <length> glyph-size: root.mobile-mode ? 24px : 16px;
-    property <length> icon-box: root.card-mode ? 34px : root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
+    property <length> icon-box: root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
 
     // Layout. Collapsed rows are 48px so the 44px slot has breathing room
     // above and below.

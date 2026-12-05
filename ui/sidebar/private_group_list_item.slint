@@ -82,8 +82,8 @@ export component PrivateGroupListItem inherits Rectangle {
     // reads as three lists spliced together.
     in property <bool> mobile-mode: false;
     in property <bool> card-mode: false;
-    property <length> name-size: root.card-mode ? 13px * Appearance.text-scale : root.mobile-mode ? Typography.base : Typography.sm;
-    property <length> preview-size: root.card-mode ? Typography.xs : root.mobile-mode ? Typography.sm : Typography.xs;
+    property <length> name-size: root.mobile-mode ? Typography.body : Typography.label;
+    property <length> preview-size: root.mobile-mode ? Typography.label : Typography.caption;
     property <length> badge-size: root.mobile-mode ? 24px : 20px;
 
     // Collapsed rows are 48px so the 44px slot has breathing room above and
@@ -143,7 +143,7 @@ export component PrivateGroupListItem inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Avatar {
-                size: root.card-mode ? 34px : root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
+                size: root.mobile-mode ? Spacing.row-avatar-touch : Spacing.row-avatar-desktop;
                 source: root.avatar-source;
                 name: root.name;
                 anonymous: true;

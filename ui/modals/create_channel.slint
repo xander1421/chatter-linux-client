@@ -1,3 +1,4 @@
+import { StripTab } from "../components/tab_strip.slint";
 // CreateChannelModal - Single-page adaptive form.
 //
 // UX: one-step form with access-model pills (Open / Invite-only / Private group),
@@ -171,52 +172,15 @@ export component CreateChannelModal inherits Rectangle {
             // ============================================================
             // Tab switcher: Create | Join
             // ============================================================
-            tab-track := Rectangle {
-                height: Spacing.touch-target-min;
-                background: Colors.surface-control;
-                border-radius: Spacing.radius-panel;
+            HorizontalLayout {
+                spacing: Spacing.sm;
 
-                // One surface travels between tabs, preserving its shape and
-                // position instead of replacing two unrelated backgrounds.
-                Rectangle {
-                    x: root.active-tab == 0 ? 4px : tab-track.width / 2;
-                    y: 4px;
-                    width: (tab-track.width - 8px) / 2;
-                    height: tab-track.height - 8px;
-                    background: Colors.tint-strong;
-                    border-radius: Spacing.radius-control;
-                    animate x { duration: Materials.motion-standard; easing: Materials.glide; }
-                }
-
-                for tab[index] in [@tr("Create"), @tr("Join")]: Rectangle {
-                    x: index * tab-track.width / 2;
-                    width: tab-track.width / 2;
-                    height: tab-track.height;
-                    transform-scale-x: tab-touch.pressed ? 0.96 : 1;
-                    transform-scale-y: tab-touch.pressed ? 0.92 : 1;
-                    animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-                    animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-                    accessible-role: AccessibleRole.tab;
-                    accessible-label: tab;
-                    accessible-item-selected: root.active-tab == index;
-                    accessible-action-default => { root.active-tab = index; }
-                    KeyFocus { border-radius: parent.border-radius; activate => { root.active-tab = index; } }
-
-                    Text {
-                        accessible-role: none;
-                        text: tab;
-                        width: 100%;
-                        height: 100%;
-                        color: root.active-tab == index ? Colors.text-primary : Colors.text-secondary;
-                        font-size: Typography.sm;
-                        font-weight: root.active-tab == index ? Typography.semibold : Typography.medium;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    tab-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.active-tab = index; }
-                    }
+                for label[index] in [@tr("Create"), @tr("Join")]: StripTab {
+                    text: label;
+                    touch: root.touch;
+                    selected: root.active-tab == index;
+                    horizontal-stretch: 1;
+                    clicked => { root.active-tab = index; }
                 }
             }
 

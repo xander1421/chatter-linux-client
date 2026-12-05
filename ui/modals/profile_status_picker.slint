@@ -1,3 +1,4 @@
+import { Materials } from "../theme/materials.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
 import { Elevation } from "../theme/elevation.slint";
@@ -82,8 +83,8 @@ export component ProfileStatusPicker inherits VerticalLayout {
                             width: 18px;
                             height: 18px;
                             colorize: Colors.text-muted;
-                            rotation-angle: root.expanded ? 180deg : 0deg;
-                            animate rotation-angle { duration: 150ms; }
+                            transform-rotation: root.expanded ? 180deg : 0deg;
+                            animate transform-rotation { duration: Materials.motion-quick; easing: Materials.settle; }
                         }
                     }
                 }
