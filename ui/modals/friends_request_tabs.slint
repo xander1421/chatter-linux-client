@@ -19,6 +19,7 @@ component RequestFilter inherits StripTab {
 
 export component RequestTabs inherits Rectangle {
     in-out property <string> requests-sub-tab;
+    in property <color> edge-color: Colors.background;
     in property <int> received-requests-count;
     in property <int> sent-requests-count;
     in property <int> private-requests-count;
@@ -26,16 +27,20 @@ export component RequestTabs inherits Rectangle {
     in property <int> channel-invites-count;
     private property <length> tab-height: max(Spacing.touch-target-min,
         Typography.label-line + 2 * Spacing.sm);
-    private property <bool> scrollable: request-tabs.width > scroll.width;
+    private property <bool> scrollable: scroll.viewport-width > scroll.width;
+    private property <length> scroll-offset: max(0px, -scroll.viewport-x);
+    private property <length> max-offset: max(0px, scroll.viewport-width - scroll.width);
+    private property <length> fade-width: Spacing.md;
     z: 1;
     height: root.tab-height + (root.scrollable ? Spacing.sm : 0px);
     min-width: 0px;
     horizontal-stretch: 1;
 
     function reveal(start: length, end: length) {
-        let offset = -scroll.viewport-x;
-        let next = start < offset ? start : max(offset, end - scroll.width);
-        scroll.viewport-x = -clamp(next, 0px, max(0px, scroll.viewport-width - scroll.width));
+        let left = max(0px, start - root.fade-width);
+        let right = min(scroll.viewport-width, end + root.fade-width);
+        let next = left < root.scroll-offset ? left : max(root.scroll-offset, right - scroll.width);
+        scroll.viewport-x = -clamp(next, 0px, root.max-offset);
     }
 
     function reveal-active() {
@@ -103,6 +108,21 @@ export component RequestTabs inherits Rectangle {
                 clicked => { root.requests-sub-tab = "channels"; }
             }
         }
+    }
+
+    // Draw over the scroll viewport. Rectangles do not intercept swipes or taps.
+    Rectangle {
+        width: root.fade-width;
+        height: root.tab-height;
+        opacity: clamp(root.scroll-offset / root.fade-width, 0.0, 1.0);
+        background: @linear-gradient(90deg, root.edge-color 0%, root.edge-color.with-alpha(0) 100%);
+    }
+    Rectangle {
+        x: parent.width - self.width;
+        width: root.fade-width;
+        height: root.tab-height;
+        opacity: clamp((root.max-offset - root.scroll-offset) / root.fade-width, 0.0, 1.0);
+        background: @linear-gradient(90deg, root.edge-color.with-alpha(0) 0%, root.edge-color 100%);
     }
 
     TabScrollIndicator {

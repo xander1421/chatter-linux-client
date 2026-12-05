@@ -1,15 +1,11 @@
-import { SettingsRow } from "../components/settings_row.slint";
 import { Button } from "../components/button.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Icons } from "../theme/icons.slint";
 import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 export component ProfileActionTiles inherits VerticalLayout {
-    in property <bool> scoped-member;
-    in property <bool> is-muted;
     in property <bool> is-anonymous;
     in property <bool> is-friend;
     callback send-message();
-    callback toggle-mute();
     callback start-call(bool);
     callback open-more();
     padding-left: Spacing.md;
@@ -17,8 +13,8 @@ export component ProfileActionTiles inherits VerticalLayout {
     spacing: Spacing.sm;
 
     in property <bool> mobile-mode;
-    private property <bool> can-message: !root.scoped-member && (!AnonMode.enabled || root.is-friend);
-    private property <bool> can-call: !root.scoped-member && !root.is-anonymous;
+    private property <bool> can-message: !AnonMode.enabled || root.is-friend;
+    private property <bool> can-call: !root.is-anonymous;
 
     if root.can-message: Button {
         text: @tr("Message");
@@ -28,7 +24,7 @@ export component ProfileActionTiles inherits VerticalLayout {
         clicked => { root.send-message(); }
     }
 
-    if root.can-call || !root.scoped-member: HorizontalLayout {
+    HorizontalLayout {
         spacing: Spacing.sm;
 
         if root.can-call: Button {
@@ -40,7 +36,7 @@ export component ProfileActionTiles inherits VerticalLayout {
             icon: Icons.phone;
             clicked => { root.start-call(false); }
         }
-        if !root.scoped-member: Button {
+        Button {
             horizontal-stretch: 1;
             touch: root.mobile-mode;
             border-radius: Spacing.radius-control;
@@ -49,15 +45,5 @@ export component ProfileActionTiles inherits VerticalLayout {
             icon: Icons.more-horizontal;
             clicked => { root.open-more(); }
         }
-    }
-
-    SettingsRow {
-        touch: root.mobile-mode;
-        icon: root.is-muted ? Icons.bell-off : Icons.bell;
-        title: root.scoped-member
-            ? (root.is-muted ? @tr("Unmute conversation") : @tr("Mute conversation"))
-            : (root.is-muted ? @tr("Unmute") : @tr("Mute"));
-        show-chevron: false;
-        clicked => { root.toggle-mute(); }
     }
 }

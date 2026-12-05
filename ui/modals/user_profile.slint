@@ -226,9 +226,11 @@ export component UserProfileModal inherits Rectangle {
                 x: Spacing.panel-gutter;
                 y: Spacing.panel-gutter;
                 width: parent.width - 2 * self.x;
+                material-enabled: !root.mobile-mode;
+                background: root.mobile-mode && page-scroll.viewport-y < 0px ? Colors.background : transparent;
                 border-width: root.mobile-mode ? 0px : Spacing.stroke;
                 border-color: Colors.border;
-                border-radius: root.mobile-mode ? self.height / 2 : Spacing.radius-panel;
+                border-radius: root.mobile-mode ? 0px : Spacing.radius-panel;
                 height: root.mobile-mode ? Spacing.header-action-box-touch : Spacing.header-action-box;
                 HorizontalLayout {
                     padding-left: Spacing.xs;
@@ -239,11 +241,13 @@ export component UserProfileModal inherits Rectangle {
                     // has scrolled behind this bar.
                     if root.shared-page-open: DismissButton {
                         back: true;
+                        plain: root.mobile-mode;
                         clicked => { root.shared-page-open = false; root.shared-page-closed(); }
                     }
 
                     if root.mobile-mode && !root.root-screen && !root.shared-page-open: DismissButton {
                         back: true;
+                        plain: true;
                         clicked => { root.close(); }
                     }
 
@@ -382,14 +386,11 @@ export component UserProfileModal inherits Rectangle {
                     }
 
                     // ── Action tiles ──────────────────────────────────
-                    if !root.is-self && !root.is-blocked: ProfileActionTiles {
+                    if !root.is-self && !root.is-blocked && !root.scoped-member: ProfileActionTiles {
                         mobile-mode: root.mobile-mode;
-                        scoped-member: root.scoped-member;
-                        is-muted: root.is-muted;
                         is-anonymous: root.is-anonymous;
                         is-friend: root.is-friend;
                         send-message => { root.send-message(); }
-                        toggle-mute => { root.toggle-mute(); }
                         start-call(video) => { root.start-call(video); }
                         open-more => { root.more-open = !root.more-open; }
                     }
@@ -413,12 +414,7 @@ export component UserProfileModal inherits Rectangle {
                         }
                     }
 
-                    // ── Disappearing messages ─────────────────────────
-                    // This DM's timer (Signal's "Disappearing messages" in
-                    // conversation settings). Friends only: core has no DM to
-                    // announce a timer to anyone else. The row shows the value;
-                    // tapping it opens the choices in place.
-                    if DisappearingGlobal.dm-can-set && !root.is-self && !root.is-blocked: HorizontalLayout {
+                    if !root.is-self && !root.is-blocked: HorizontalLayout {
                         padding-left: Spacing.md;
                         padding-right: Spacing.md;
 
@@ -433,52 +429,29 @@ export component UserProfileModal inherits Rectangle {
                             border-color: Elevation.card-rim;
 
                             timer-card := VerticalLayout {
-                                padding: Spacing.md;
+                                padding: Spacing.sm;
                                 spacing: Spacing.sm;
 
-                                timer-row := Rectangle {
-                                    height: timer-row-layout.preferred-height;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Disappearing messages: {}", DisappearingGlobal.dm-label);
-                                    accessible-action-default => { root.timer-picker-open = !root.timer-picker-open; }
-                                    KeyFocus { border-radius: parent.border-radius; activate => { root.timer-picker-open = !root.timer-picker-open; } }
-
-                                    timer-row-layout := HorizontalLayout {
-                                        spacing: Spacing.sm;
-
-                                        Image {
-                                            source: Icons.clock;
-                                            width: 20px;
-                                            height: 20px;
-                                            y: (parent.height - self.height) / 2;
-                                            colorize: Colors.text-secondary;
-                                        }
-
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: Spacing.xxs;
-
-                                            Text {
-                                                text: @tr("Disappearing messages");
-                                                color: Colors.text-primary;
-                                                font-size: Typography.base;
-                                            }
-
-                                            Text {
-                                                text: DisappearingGlobal.dm-label;
-                                                color: Colors.text-muted;
-                                                font-size: Typography.xs;
-                                            }
-                                        }
-                                    }
-
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.timer-picker-open = !root.timer-picker-open; }
-                                    }
+                                SettingsRow {
+                                    touch: root.mobile-mode;
+                                    icon: root.is-muted ? Icons.bell-off : Icons.bell;
+                                    title: root.scoped-member
+                                        ? (root.is-muted ? @tr("Unmute conversation") : @tr("Mute conversation"))
+                                        : (root.is-muted ? @tr("Unmute") : @tr("Mute"));
+                                    show-chevron: false;
+                                    clicked => { root.toggle-mute(); }
                                 }
 
-                                if root.timer-picker-open: DisappearingSettings {
+                                if DisappearingGlobal.dm-can-set: SettingsRow {
+                                    touch: root.mobile-mode;
+                                    icon: Icons.clock;
+                                    title: @tr("Disappearing messages");
+                                    detail: DisappearingGlobal.dm-label;
+                                    show-chevron: false;
+                                    clicked => { root.timer-picker-open = !root.timer-picker-open; }
+                                }
+
+                                if DisappearingGlobal.dm-can-set && root.timer-picker-open: DisappearingSettings {
                                     peer-id: root.user-id;
                                     current-ttl: DisappearingGlobal.dm-seconds;
                                 }

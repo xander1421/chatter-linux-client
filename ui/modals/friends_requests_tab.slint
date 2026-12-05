@@ -46,6 +46,7 @@ export component RequestsTab inherits VerticalLayout {
 
     // Sub-tab bar
     RequestTabs {
+        edge-color: root.mobile-mode ? Colors.background : Colors.surface-card;
         requests-sub-tab <=> root.requests-sub-tab;
         received-requests-count: root.received-requests.length;
         sent-requests-count: root.sent-requests.length;
