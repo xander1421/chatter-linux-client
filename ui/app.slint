@@ -391,7 +391,7 @@ export component MainWindow inherits Window {
             ChatPane.composer-gif-picker-visible = false;
             ChatPane.composer-emoji-picker-visible = false;
             VoiceRecording.cancel();
-            root.chat-pane-closed();
+            if root.compact-layout { root.chat-pane-closed(); }
         }
     }
     // ========== Toast notification properties ==========
