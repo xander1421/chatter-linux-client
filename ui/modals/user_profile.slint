@@ -1,3 +1,4 @@
+import { SettingsRow } from "../components/settings_row.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { SharedContentItem, SharedTab } from "profile_shared_types.slint";
 import { ProfileSharedList } from "profile_shared_list.slint";
@@ -8,7 +9,7 @@ import { ProfileActionTiles } from "profile_action_tiles.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 // UserProfileModal — the contact/self profile page.
 //
-// Telegram-shaped: avatar and name on top, a row of square action tiles, an
+// Avatar and name on top, conversation actions, an
 // info card of value-over-label rows, then the point of the screen — a pill
 // tab strip over everything ever shared in this conversation (Media, Files,
 // Links, Voice, GIFs, Music), newest first and paged.
@@ -37,29 +38,14 @@ import { DisappearingSettings } from "../chat/disappearing_settings.slint";
 import { DisappearingGlobal } from "../chat/disappearing_global.slint";
 
 
-// Telegram-style list row for the profile's action card: leading glyph,
-// left-aligned label, red only for the destructive action.
-component ProfileActionRow inherits Rectangle {
-    in property <image> icon;
+component ProfileActionRow inherits SettingsRow {
     in property <string> text;
-    in property <bool> destructive: false;
-    in property <length> row-height: 48px;
-    callback clicked();
-    height: root.row-height;
-    background: touch.has-hover ? Colors.surface-hover : transparent;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    KeyFocus { border-radius: parent.border-radius; activate => { root.clicked(); } }
-    HorizontalLayout {
-        padding-left: Spacing.md; padding-right: Spacing.md; spacing: Spacing.md;
-        VerticalLayout { alignment: center;
-            Image { source: root.icon; width: 20px; height: 20px; colorize: root.destructive ? Colors.danger : Colors.text-secondary; }
-        }
-        Text { text: root.text; color: root.destructive ? Colors.danger : Colors.text-primary;
-            font-size: Typography.base; vertical-alignment: center; horizontal-stretch: 1; }
-    }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    in property <length> row-height: Spacing.touch-target-min;
+    title: root.text;
+    show-chevron: false;
+    touch: true;
+    row-min-height: root.row-height;
+    border-radius: Spacing.radius-control;
 }
 
 export component UserProfileModal inherits Rectangle {
@@ -138,7 +124,7 @@ export component UserProfileModal inherits Rectangle {
 
     property <length> row-height: root.mobile-mode ? Spacing.list-row-height-touch : 56px * Appearance.text-grow;
     property <length> avatar-size: root.mobile-mode ? 112px : 96px;
-    property <length> name-size: root.mobile-mode ? Typography.xxxl : Typography.xxl;
+    property <length> name-size: Typography.title;
     property <length> header-stretch: min(36px, max(0px, -page-scroll.viewport-y));
 
     callback close();
@@ -351,45 +337,15 @@ export component UserProfileModal inherits Rectangle {
 
                         // Signal shows a badge only once verified; an
                         // unverified "?" read as "suspicious person".
-                        if !root.is-self && root.is-verified: Rectangle {
-                            // A small inline mark beside the name, not a
-                            // button-sized tile.
-                            width: 20px;
-                            height: 20px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: self.width / 2;
-                            background: Colors.online;
-                            accessible-role: button;
-                            accessible-label: @tr("Verified — show safety number");
-                            accessible-action-default => {
+                        if !root.is-self && root.is-verified: Button {
+                            width: Spacing.touch-target-min;
+                            height: Spacing.touch-target-min;
+                            icon: Icons.check;
+                            label: @tr("Verified — show safety number");
+                            variant: "ghost";
+                            clicked => {
                                 if root.safety-number == "" { root.view-safety-number(); }
                                 root.show-safety-number = true;
-                            }
-                            KeyFocus {
-                                border-radius: parent.border-radius;
-                                activate => {
-                                    if root.safety-number == "" { root.view-safety-number(); }
-                                    root.show-safety-number = true;
-                                }
-                            }
-
-                            Text {
-                                text: "\u{2713}";
-                                color: Colors.on-action;
-                                font-size: Typography.xs;
-                                font-weight: Typography.bold;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    if root.safety-number == "" {
-                                        root.view-safety-number();
-                                    }
-                                    root.show-safety-number = true;
-                                }
                             }
                         }
                     }
@@ -417,31 +373,17 @@ export component UserProfileModal inherits Rectangle {
                         }
                     }
 
-                    // ── Custom status pill ────────────────────────────
-                    if root.status-text != "": HorizontalLayout {
-                        alignment: center;
-
-                        Rectangle {
-                            width: status-pill-text.width + Spacing.md * 2;
-                            height: 28px;
-                            background: Colors.inset;
-                            border-radius: Spacing.radius-full;
-
-                            status-pill-text := Text {
-                                x: Spacing.md;
-                                text: root.status-text;
-                                color: Colors.text-secondary;
-                                font-size: Typography.xs;
-                                vertical-alignment: center;
-                                height: 100%;
-                            }
-                        }
+                    if root.status-text != "": Text {
+                        text: root.status-text;
+                        color: Colors.text-secondary;
+                        font-size: Typography.body;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
                     }
 
                     // ── Action tiles ──────────────────────────────────
-                    // Four equal tiles, icon over label. Self sees only the
-                    // one action that applies to their own profile.
                     if !root.is-self && !root.is-blocked: ProfileActionTiles {
+                        mobile-mode: root.mobile-mode;
                         scoped-member: root.scoped-member;
                         is-muted: root.is-muted;
                         is-anonymous: root.is-anonymous;
@@ -452,7 +394,7 @@ export component UserProfileModal inherits Rectangle {
                         open-more => { root.more-open = !root.more-open; }
                     }
 
-                    if root.more-open && !root.is-self: HorizontalLayout {
+                    if root.more-open && !root.is-self && !root.scoped-member: HorizontalLayout {
                         padding-left: Spacing.md; padding-right: Spacing.md;
                         Rectangle {
                             height: more-content.preferred-height;
@@ -464,9 +406,9 @@ export component UserProfileModal inherits Rectangle {
                             border-color: Elevation.card-rim;
                             more-content := VerticalLayout {
                                 padding: Spacing.sm; spacing: Spacing.xs;
-                                if !root.scoped-member && !root.is-anonymous: Button { text: @tr("Video call"); variant: "secondary"; clicked => { root.more-open = false; root.start-call(true); } }
-                                if root.can-start-secret-chat && !root.scoped-member: Button { text: @tr("Start secret chat"); variant: "secondary"; clicked => { root.more-open = false; root.start-secret-chat(); } }
-                                if !root.scoped-member: Button { text: @tr("Safety number"); variant: "secondary"; clicked => { root.more-open = false; root.view-safety-number(); root.show-safety-number = true; } }
+                                if !root.is-anonymous: ProfileActionRow { icon: Icons.video; text: @tr("Video call"); clicked => { root.more-open = false; root.start-call(true); } }
+                                if root.can-start-secret-chat: ProfileActionRow { icon: Icons.lock; text: @tr("Start secret chat"); clicked => { root.more-open = false; root.start-secret-chat(); } }
+                                ProfileActionRow { icon: Icons.shield; text: @tr("Safety number"); clicked => { root.more-open = false; root.view-safety-number(); root.show-safety-number = true; } }
                             }
                         }
                     }

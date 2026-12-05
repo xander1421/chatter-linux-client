@@ -1,5 +1,5 @@
 import { Colors } from "../theme/colors.slint";
-import { Elevation } from "../theme/elevation.slint";
+import { SettingsRow } from "../components/settings_row.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Button } from "../components/button.slint";
@@ -46,131 +46,132 @@ export component FindTab inherits VerticalLayout {
 
     vertical-stretch: 1;
 
-    VerticalLayout {
-        init => { root.ensure-code(); }
-        vertical-stretch: 1;
-        spacing: Spacing.sm;
+    HorizontalLayout {
+        alignment: center;
 
-        // ===== QR hero (tight) =====
-        Rectangle {
-            vertical-stretch: 0;
-            background: Colors.surface-card;
-            border-radius: Spacing.radius-panel;
-            drop-shadow-blur: Elevation.card-blur;
-            drop-shadow-offset-y: Elevation.card-offset;
-            drop-shadow-color: Elevation.card-shadow;
-            border-width: Elevation.rim-width;
-            border-color: Elevation.card-rim;
+        VerticalLayout {
+            // A single reading column on both form factors. The host scrolls
+            // it above the IME without moving or recreating the input.
+            width: min(root.width, 480px);
+            init => { root.ensure-code(); }
+            padding: Spacing.panel-gutter;
+            spacing: Spacing.lg;
+            alignment: start;
 
-            VerticalLayout {
-                padding: Spacing.sm;
-                spacing: Spacing.xs;
-                alignment: center;
+            Rectangle {
+                background: Colors.surface-card;
+                border-radius: Spacing.radius-panel;
 
-                HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 236px;
-                        height: 236px;
-                        background: Colors.qr-background;
-                        border-radius: Spacing.radius-md;
-                        Image {
-                            source: root.qr-code-image;
-                            width: 224px;
-                            height: 224px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            image-fit: contain;
+                VerticalLayout {
+                    padding: Spacing.md;
+                    spacing: Spacing.sm;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: min(192px, max(0px, root.width - Spacing.xl * 2));
+                            height: self.width;
+                            background: Colors.qr-background;
+                            border-radius: Spacing.radius-control;
+                            Image {
+                                source: root.qr-code-image;
+                                width: max(0px, parent.width - 2 * Spacing.xs);
+                                height: self.width;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                image-fit: contain;
+                            }
+                            if !root.show-qr || root.my-code == "": Text {
+                                text: "…";
+                                color: Colors.qr-placeholder;
+                                font-size: Typography.headline;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
-                        if !root.show-qr || root.my-code == "": Text {
-                            text: "…";
-                            color: Colors.qr-placeholder;
-                            font-size: Typography.xl;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: root.effective-private-mode ? @tr("Scan to start a secret chat with me") : @tr("Scan to add me");
+                        color: Colors.text-secondary;
+                        font-size: Typography.body;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    Button {
+                        border-radius: Spacing.radius-control;
+                        touch: root.mobile-mode;
+                        text: @tr("Share my code");
+                        variant: root.code-input == "" ? "primary" : "secondary";
+                        outlined: root.code-input != "";
+                        clicked => { root.share-code(); }
+                    }
+                    Button {
+                        touch: root.mobile-mode;
+                        text: @tr("Copy my code");
+                        variant: "ghost";
+                        clicked => { root.copy-code(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                background: Colors.surface-card;
+                border-radius: Spacing.radius-panel;
+
+                VerticalLayout {
+                    padding: Spacing.md;
+                    spacing: Spacing.sm;
+
+                    if root.can-scan: SettingsRow {
+                        title: @tr("Scan a code");
+                        touch: root.mobile-mode;
+                        clicked => { root.scan-code(); }
+                    }
+
+                    Input {
+                        inset-control: true;
+                        placeholder: @tr("Paste a code or link");
+                        text <=> root.code-input;
+                        caret-end-seq: root.code-caret-end-seq;
+                        edited => { root.code-edited(); }
+                        accepted(code) => { root.connect-via-code(code); }
+                    }
+
+                    if root.code-status != "": Text {
+                        text: root.code-status;
+                        color: Colors.text-secondary;
+                        font-size: Typography.caption;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Spacing.sm;
+                        Button {
+                            border-radius: Spacing.radius-control;
+                            touch: root.mobile-mode;
+                            horizontal-stretch: 1;
+                            text: @tr("Paste");
+                            variant: "secondary";
+                            outlined: true;
+                            clicked => { root.paste-code(); }
+                        }
+                        Button {
+                            border-radius: Spacing.radius-control;
+                            touch: root.mobile-mode;
+                            horizontal-stretch: 1;
+                            text: @tr("Add");
+                            variant: root.code-input == "" ? "secondary" : "primary";
+                            outlined: root.code-input == "";
+                            loading: root.loading;
+                            clicked => { root.connect-via-code(root.code-input); }
                         }
                     }
                 }
-
-                Text {
-                    text: root.effective-private-mode ? @tr("Scan to start a secret chat with me") : @tr("Scan to add me");
-                    color: Colors.text-secondary;
-                    font-size: Typography.sm;
-                    horizontal-alignment: center;
-                }
             }
-        }
 
-        // Share is the hero way to hand out your code — opens the OS share
-        // sheet so the code goes straight into another app. Copy is the quiet
-        // fallback.
-        Button {
-            border-radius: Spacing.radius-control;
-            touch: root.mobile-mode;
-            horizontal-stretch: 1;
-            text: @tr("Share my code");
-            variant: root.code-input == "" ? "primary" : "secondary";
-            clicked => { root.share-code(); }
+            Rectangle { height: Spacing.md; }
         }
-
-        Button {
-            border-radius: Spacing.radius-control;
-            touch: root.mobile-mode;
-            horizontal-stretch: 1;
-            text: @tr("Copy my code");
-            variant: "secondary";
-            clicked => { root.copy-code(); }
-        }
-
-        if root.can-scan: Button {
-            border-radius: Spacing.radius-control;
-            touch: root.mobile-mode;
-            horizontal-stretch: 1;
-            text: @tr("Scan a code");
-            variant: "secondary";
-            clicked => { root.scan-code(); }
-        }
-
-        // Add someone by their code — input on its own line, actions beneath it.
-        Input {
-            inset-control: true;
-            horizontal-stretch: 1;
-            placeholder: @tr("Paste a code or link");
-            text <=> root.code-input;
-            caret-end-seq: root.code-caret-end-seq;
-            edited => { root.code-edited(); }
-            accepted(code) => { root.connect-via-code(code); }
-        }
-        HorizontalLayout {
-            spacing: Spacing.sm;
-            Button {
-                border-radius: Spacing.radius-control;
-                touch: root.mobile-mode;
-                horizontal-stretch: 1;
-                text: @tr("Paste");
-                variant: "secondary";
-                clicked => { root.paste-code(); }
-            }
-            Button {
-                border-radius: Spacing.radius-control;
-                touch: root.mobile-mode;
-                horizontal-stretch: 1;
-                text: @tr("Add");
-                variant: root.code-input == "" ? "secondary" : "primary";
-                loading: root.loading;
-                clicked => { root.connect-via-code(root.code-input); }
-            }
-        }
-
-        if root.code-status != "": Text {
-            text: root.code-status;
-            color: (root.code-status == "Friend request sent!" || root.code-status == "Secret chat started!" || root.code-status == "Copied to clipboard!") ? Colors.success :
-                   (root.code-status == "Pasted from clipboard" || root.code-status == "Secret chat is getting ready…" || root.code-status == "Connecting…") ? Colors.text-secondary : Colors.error;
-            font-size: Typography.xs;
-            wrap: word-wrap;
-            height: self.preferred-height;
-        }
-
-        Rectangle { vertical-stretch: 1; }
     }
 }

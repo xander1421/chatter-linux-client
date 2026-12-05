@@ -1,3 +1,4 @@
+import { EmptyState } from "../components/empty_state.slint";
 import { RequestTabs } from "friends_request_tabs.slint";
 import { FriendRequestData, ChannelInviteData } from "friends_data.slint";
 import { Colors } from "../theme/colors.slint";
@@ -7,21 +8,6 @@ import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 import { Button } from "../components/button.slint";
 import { Avatar } from "../components/avatar.slint";
-
-// Every request list's empty state: icon, title, one hint — as Blocked.
-component RequestsEmpty inherits VerticalLayout {
-    in property <image> icon;
-    in property <string> title;
-    in property <string> hint;
-    alignment: center;
-    spacing: Spacing.sm;
-    HorizontalLayout {
-        alignment: center;
-        Image { source: root.icon; width: 40px; height: 40px; colorize: Colors.text-muted; }
-    }
-    Text { text: root.title; color: Colors.text-muted; font-size: Typography.base; horizontal-alignment: center; }
-    Text { text: root.hint; color: Colors.text-muted; font-size: Typography.sm; horizontal-alignment: center; wrap: word-wrap; }
-}
 
 export component RequestsTab inherits VerticalLayout {
     in property <bool> mobile-mode;
@@ -77,14 +63,12 @@ export component RequestsTab inherits VerticalLayout {
     if root.requests-sub-tab == "received": VerticalLayout {
         vertical-stretch: 1;
 
-        if root.received-requests.length == 0 && !root.read-error: RequestsEmpty {
-
+        if root.received-requests.length == 0 && !root.read-error: EmptyState {
+            height: 100%;
+            vertical-stretch: 1;
             icon: Icons.user-plus;
-
             title: @tr("No pending requests");
-
-            hint: @tr("Friend requests you receive appear here");
-
+            message: @tr("Friend requests you receive appear here");
         }
 
         if root.received-requests.length > 0: Rectangle {
@@ -157,7 +141,7 @@ export component RequestsTab inherits VerticalLayout {
                             }
 
                             HorizontalLayout {
-                                padding-left: Spacing.avatar-md + Spacing.sm;
+                                padding-left: root.mobile-mode ? Spacing.none : Spacing.avatar-md + Spacing.sm;
                                 spacing: Spacing.sm;
                                 alignment: start;
 
@@ -195,14 +179,12 @@ export component RequestsTab inherits VerticalLayout {
     if root.requests-sub-tab == "sent": VerticalLayout {
         vertical-stretch: 1;
 
-        if root.sent-requests.length == 0 && !root.read-error: RequestsEmpty {
-
+        if root.sent-requests.length == 0 && !root.read-error: EmptyState {
+            height: 100%;
+            vertical-stretch: 1;
             icon: Icons.user-plus;
-
             title: @tr("No outgoing requests");
-
-            hint: @tr("Requests you send appear here until they are answered");
-
+            message: @tr("Requests you send appear here until they are answered");
         }
 
         if root.sent-requests.length > 0: Rectangle {
@@ -283,7 +265,7 @@ export component RequestsTab inherits VerticalLayout {
                             }
 
                             HorizontalLayout {
-                                padding-left: Spacing.avatar-md + Spacing.sm;
+                                padding-left: root.mobile-mode ? Spacing.none : Spacing.avatar-md + Spacing.sm;
                                 alignment: start;
 
                                 Button {
@@ -309,28 +291,12 @@ export component RequestsTab inherits VerticalLayout {
     if root.requests-sub-tab == "private": VerticalLayout {
         vertical-stretch: 1;
 
-        if root.private-requests.length == 0: VerticalLayout {
-            alignment: center;
-            spacing: Spacing.sm;
-
-            HorizontalLayout {
-                alignment: center;
-                Image { source: Icons.lock; width: 40px; height: 40px; colorize: Colors.text-muted; }
-            }
-
-            Text {
-                text: @tr("No private message requests");
-                color: Colors.text-muted;
-                font-size: Typography.base;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: @tr("Private requests use end-to-end encryption\nwith no server involvement");
-                color: Colors.text-muted.with-alpha(0.7);
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-            }
+        if root.private-requests.length == 0: EmptyState {
+            height: 100%;
+            vertical-stretch: 1;
+            icon: Icons.lock;
+            title: @tr("No private message requests");
+            message: @tr("Private requests use end-to-end encryption\nwith no server involvement");
         }
 
         if root.private-requests.length > 0: Rectangle {
@@ -389,22 +355,12 @@ export component RequestsTab inherits VerticalLayout {
                                             overflow: elide;
                                         }
 
-                                        Rectangle {
-                                            width: 16px;
-                                            height: 16px;
-                                            border-radius: Spacing.radius-control;
-                                            background: transparent;
-                                            border-width: 1px;
-                                            border-color: Colors.border;
-
-                                            Text {
-                                                text: "\u{1F512}";  // Private badge
-                                                font-size: Typography.xxs;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                                width: 100%;
-                                                height: 100%;
-                                            }
+                                        Image {
+                                            source: Icons.lock;
+                                            width: Spacing.md;
+                                            height: self.width;
+                                            colorize: Colors.text-secondary;
+                                            accessible-role: none;
                                         }
                                     }
 
@@ -419,7 +375,7 @@ export component RequestsTab inherits VerticalLayout {
                             }
 
                             HorizontalLayout {
-                                padding-left: Spacing.avatar-md + Spacing.sm;
+                                padding-left: root.mobile-mode ? Spacing.none : Spacing.avatar-md + Spacing.sm;
                                 spacing: Spacing.sm;
                                 alignment: start;
 
@@ -470,33 +426,12 @@ export component RequestsTab inherits VerticalLayout {
     if root.requests-sub-tab == "groups": VerticalLayout {
         vertical-stretch: 1;
 
-        if root.group-invites.length == 0: VerticalLayout {
-            alignment: center;
-            spacing: Spacing.sm;
-
-            HorizontalLayout {
-                alignment: center;
-                Image {
-                    source: Icons.users;
-                    width: 40px;
-                    height: 40px;
-                    colorize: Colors.text-muted;
-                }
-            }
-
-            Text {
-                text: @tr("No pending group invites");
-                color: Colors.text-muted;
-                font-size: Typography.base;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: @tr("Group invites use end-to-end encryption\nwith anonymous mailboxes");
-                color: Colors.text-muted.with-alpha(0.7);
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-            }
+        if root.group-invites.length == 0: EmptyState {
+            height: 100%;
+            vertical-stretch: 1;
+            icon: Icons.users;
+            title: @tr("No pending group invites");
+            message: @tr("Group invites use end-to-end encryption\nwith anonymous mailboxes");
         }
 
         if root.group-invites.length > 0: Rectangle {
@@ -575,7 +510,7 @@ export component RequestsTab inherits VerticalLayout {
                             }
 
                             HorizontalLayout {
-                                padding-left: Spacing.avatar-md + Spacing.sm;
+                                padding-left: root.mobile-mode ? Spacing.none : Spacing.avatar-md + Spacing.sm;
                                 spacing: Spacing.sm;
                                 alignment: start;
 
@@ -615,28 +550,12 @@ export component RequestsTab inherits VerticalLayout {
     if root.requests-sub-tab == "channels": VerticalLayout {
         vertical-stretch: 1;
 
-        if root.channel-invites.length == 0: VerticalLayout {
-            alignment: center;
-            spacing: Spacing.sm;
-
-            HorizontalLayout {
-                alignment: center;
-                Image { source: Icons.hash; width: 40px; height: 40px; colorize: Colors.text-muted; }
-            }
-
-            Text {
-                text: @tr("No pending channel invites");
-                color: Colors.text-muted;
-                font-size: Typography.base;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: @tr("Channel invitations you receive will appear here");
-                color: Colors.text-muted.with-alpha(0.7);
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-            }
+        if root.channel-invites.length == 0: EmptyState {
+            height: 100%;
+            vertical-stretch: 1;
+            icon: Icons.hash;
+            title: @tr("No pending channel invites");
+            message: @tr("Channel invitations you receive will appear here");
         }
 
         if root.channel-invites.length > 0: Rectangle {
@@ -719,7 +638,7 @@ export component RequestsTab inherits VerticalLayout {
                             }
 
                             HorizontalLayout {
-                                padding-left: Spacing.avatar-md + Spacing.sm;
+                                padding-left: root.mobile-mode ? Spacing.none : Spacing.avatar-md + Spacing.sm;
                                 spacing: Spacing.sm;
                                 alignment: start;
 

@@ -87,8 +87,8 @@ export component ProfileInfoCard inherits HorizontalLayout {
                 }
 
                 if root.is-self: Rectangle {
-                    width: Spacing.button-height;
-                    height: Spacing.button-height;
+                    width: Spacing.touch-target-min;
+                    height: Spacing.touch-target-min;
                     border-radius: Spacing.radius-sm;
                     background: qr-touch.has-hover ? Colors.surface-hover : transparent;
                     accessible-role: button;
@@ -186,6 +186,8 @@ export component ProfileInfoCard inherits HorizontalLayout {
                         border-radius: Spacing.radius-control;
                         text: root.share-link == "" ? @tr("Create link") : @tr("Copy link");
                         variant: "secondary";
+                        touch: true;
+                        outlined: true;
                         horizontal-stretch: 1;
                         clicked => {
                             if root.share-link == "" {
@@ -200,6 +202,8 @@ export component ProfileInfoCard inherits HorizontalLayout {
                         border-radius: Spacing.radius-control;
                         text: @tr("Reset link");
                         variant: "secondary";
+                        touch: true;
+                        outlined: true;
                         horizontal-stretch: 1;
                         clicked => { root.reset-share-link(); }
                     }

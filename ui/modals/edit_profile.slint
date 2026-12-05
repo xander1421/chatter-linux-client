@@ -49,6 +49,7 @@ export component EditProfileModal inherits Rectangle {
                 vertical-stretch: 1;
                 viewport-height: profile-fields.preferred-height;
                 viewport-width: self.width;
+                clip: true;
 
                 profile-fields := VerticalLayout {
                     width: parent.width;
@@ -83,9 +84,9 @@ export component EditProfileModal inherits Rectangle {
                                 Rectangle {
                                     x: parent.width - self.width;
                                     y: parent.height - self.height;
-                                    width: 30px;
-                                    height: 30px;
-                                    border-radius: 15px;
+                                    width: Spacing.xxl;
+                                    height: self.width;
+                                    border-radius: self.width / 2;
                                     background: Colors.action-fill;
                                     border-width: Spacing.stroke;
                                     border-color: Colors.surface;
@@ -94,19 +95,23 @@ export component EditProfileModal inherits Rectangle {
                                 TouchArea { enabled: !root.loading; clicked => { root.avatar-menu-open = !root.avatar-menu-open; } }
                             }
                         }
-                        if root.avatar-menu-open: HorizontalLayout {
+                        if root.avatar-menu-open: VerticalLayout {
                             alignment: center;
                             spacing: Spacing.sm;
                             Button {
                                 border-radius: Spacing.radius-control;
                                 text: @tr("Choose photo");
+                                touch: true;
                                 variant: "secondary";
+                                outlined: true;
                                 clicked => { root.avatar-menu-open = false; root.change-avatar(); }
                             }
                             if root.has-photo: Button {
                                 border-radius: Spacing.radius-control;
                                 text: @tr("Remove photo");
+                                touch: true;
                                 variant: "secondary";
+                                outlined: true;
                                 clicked => { root.avatar-menu-open = false; root.remove-avatar(); }
                             }
                         }
@@ -126,7 +131,7 @@ export component EditProfileModal inherits Rectangle {
                         Text {
                             text: @tr("Display name");
                             color: Colors.text-secondary;
-                            font-size: Typography.sm;
+                            font-size: Typography.label;
                         }
                         Input {
                             inset-control: true;
@@ -141,11 +146,11 @@ export component EditProfileModal inherits Rectangle {
                         Text {
                             text: @tr("Bio");
                             color: Colors.text-secondary;
-                            font-size: Typography.sm;
+                            font-size: Typography.label;
                         }
                         // Using a manual multi-line text input — Neo inset
                         Rectangle {
-                            height: 80px;
+                            height: Typography.body-line * 3 + Spacing.sm * 2;
                             border-radius: Spacing.radius-control;
                             background: transparent;
                             border-width: Spacing.stroke;
@@ -158,7 +163,7 @@ export component EditProfileModal inherits Rectangle {
                                 width: parent.width - Spacing.md * 2;
                                 height: parent.height - Spacing.sm * 2;
                                 color: Colors.text-primary;
-                                font-size: Typography.base;
+                                font-size: Typography.body;
                                 text <=> root.bio;
                                 wrap: word-wrap;
                                 single-line: false;
@@ -192,10 +197,11 @@ export component EditProfileModal inherits Rectangle {
                 padding-right: Spacing.md;
                 spacing: Spacing.md;
                 alignment: end;
-                
+
                 Button {
                     border-radius: Spacing.radius-control;
                     text: @tr("Cancel");
+                    touch: true;
                     variant: "ghost";
                     clicked => { root.close(); }
                 }
@@ -203,6 +209,7 @@ export component EditProfileModal inherits Rectangle {
                 Button {
                     border-radius: Spacing.radius-control;
                     text: @tr("Save changes");
+                    touch: true;
                     variant: "primary";
                     loading: root.loading;
                     disabled: root.loading;

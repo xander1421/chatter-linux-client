@@ -1,3 +1,4 @@
+import { EmptyState } from "../components/empty_state.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -21,7 +22,7 @@ export component FriendsTab inherits VerticalLayout {
     spacing: Spacing.sm;
 
     // Friends count header
-    Text {
+    if root.friends.length > 0: Text {
         z: 1;
         text: root.private-mode
             ? @tr("{n} private contact" | "{n} private contacts" % root.friends.length)
@@ -31,38 +32,12 @@ export component FriendsTab inherits VerticalLayout {
         font-weight: Typography.medium;
     }
 
-    if root.friends.length == 0: Rectangle {
+    if root.friends.length == 0: EmptyState {
+        height: 100%;
         vertical-stretch: 1;
-
-        VerticalLayout {
-            alignment: center;
-            spacing: Spacing.sm;
-
-            // Use the app's own icon, like every other empty state (§112u).
-            HorizontalLayout {
-                alignment: center;
-                Image {
-                    source: Icons.users;
-                    width: 40px;
-                    height: 40px;
-                    colorize: Colors.text-muted;
-                }
-            }
-
-            Text {
-                text: root.private-mode ? @tr("No private contacts yet") : @tr("No friends yet");
-                color: Colors.text-muted;
-                font-size: Typography.base;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: root.private-mode ? @tr("Share your private code to start a secret chat") : @tr("Use + to add a friend");
-                color: Colors.text-muted;
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-            }
-        }
+        icon: Icons.users;
+        title: root.private-mode ? @tr("No private contacts yet") : @tr("No friends yet");
+        message: root.private-mode ? @tr("Share your private code to start a secret chat") : @tr("Use + to add a friend");
     }
 
     if root.friends.length > 0: Rectangle {
@@ -88,7 +63,7 @@ export component FriendsTab inherits VerticalLayout {
                 spacing: Spacing.xs;
 
                 for friend in root.friends: Rectangle {
-                    height: root.row-height;
+                    min-height: max(root.row-height, Spacing.touch-target-min + 2 * Spacing.sm);
                     // One screen-reader stop per contact; Message and More
                     // stay their own.
                     accessible-role: button;
@@ -180,20 +155,20 @@ export component FriendsTab inherits VerticalLayout {
                         // the name, the centred icons drifted with
                         // the name's length. Fixed, they form one
                         // right-hand column.
-                        // Centred on the name: fixed 44px buttons in
+                        // Centred on the name: fixed-size buttons in
                         // a HorizontalLayout otherwise sit at its top.
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 0;
                             HorizontalLayout {
-                                spacing: Spacing.xs;
+                                spacing: Spacing.sm;
                                 alignment: center;
                                 horizontal-stretch: 0;
 
                                 // Message button
                                 Rectangle {
-                                    width: 44px;
-                                    height: 44px;
+                                    width: root.mobile-mode ? Spacing.touch-target-min : Spacing.button-height;
+                                    height: self.width;
                                     border-radius: Spacing.radius-sm;
                                     background: msg-touch.has-hover ? Colors.surface : transparent;
                                     accessible-role: button;
@@ -221,8 +196,8 @@ export component FriendsTab inherits VerticalLayout {
                                 // More options: the profile, where Remove
                                 // Friend and Block live behind a confirm.
                                 Rectangle {
-                                    width: 44px;
-                                    height: 44px;
+                                    width: root.mobile-mode ? Spacing.touch-target-min : Spacing.button-height;
+                                    height: self.width;
                                     border-radius: Spacing.radius-sm;
                                     background: more-touch.has-hover ? Colors.surface : transparent;
                                     accessible-role: button;

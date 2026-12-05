@@ -1,3 +1,4 @@
+import { EmptyState } from "../components/empty_state.slint";
 import { BlockedUserData } from "friends_data.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -28,36 +29,13 @@ export component BlockedTab inherits VerticalLayout {
         font-weight: Typography.medium;
     }
 
-    if root.blocked-users.length == 0: VerticalLayout {
+    if root.blocked-users.length == 0: EmptyState {
+        height: 100%;
         vertical-stretch: 1;
-        alignment: center;
-        spacing: Spacing.sm;
-
-        // U+1F6AB is another tofu box on the S9 (§112u).
-        HorizontalLayout {
-                alignment: center;
-                Image {
-                    source: Icons.slash;
-                    width: 40px;
-                    height: 40px;
-                    colorize: Colors.text-muted;
-                }
-            }
-
-            Text {
-                text: @tr("No blocked users");
-                color: Colors.text-muted;
-                font-size: Typography.base;
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: @tr("Users you block won't be able to message you");
-                color: Colors.text-muted;
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-            }
-        }
+        icon: Icons.slash;
+        title: @tr("No blocked users");
+        message: @tr("Users you block won't be able to message you");
+    }
 
     if root.blocked-users.length > 0: Rectangle {
         vertical-stretch: 1;
@@ -78,54 +56,58 @@ export component BlockedTab inherits VerticalLayout {
                 spacing: Spacing.xs;
 
                 for user in root.blocked-users: Rectangle {
-                    height: root.row-height;
+                    min-height: max(root.row-height, blocked-content.preferred-height);
                     background: blocked-touch.has-hover ? Colors.surface-hover : transparent;
                     border-radius: Spacing.radius-control;
 
                     // TouchArea first (behind) for hover detection
                     blocked-touch := TouchArea {}
 
-                    HorizontalLayout {
+                    blocked-content := VerticalLayout {
                         padding: Spacing.sm;
                         spacing: Spacing.sm;
 
-                        Avatar {
-                            size: root.row-avatar;
-                            source: user.avatar-source;
-                            anonymous: user.anon;
-                            name: user.display-name;
-                        }
-
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: Spacing.xxs;
-
-                            Text {
-                                text: user.display-name;
-                                color: Colors.text-primary;
-                                font-size: root.row-name-size;
-                                font-weight: Typography.medium;
-                                overflow: elide;
+                        HorizontalLayout {
+                            spacing: Spacing.sm;
+                            Avatar {
+                                size: root.row-avatar;
+                                source: user.avatar-source;
+                                anonymous: user.anon;
+                                name: user.display-name;
                             }
 
-                            if root.confirm-remove-id == user.user-id: Text {
-                                text: user.anon ? @tr("Delete this chat? They stay blocked.") : @tr("Remove from friends and unblock?");
-                                color: Colors.text-secondary;
-                                font-size: Typography.xs;
-                                overflow: elide;
-                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: Spacing.xxs;
 
-                            if root.confirm-remove-id != user.user-id && user.blocked-at != "": Text {
-                                text: @tr("Blocked {}", user.blocked-at);
-                                color: Colors.text-muted;
-                                font-size: Typography.xs;
+                                Text {
+                                    text: user.display-name;
+                                    color: Colors.text-primary;
+                                    font-size: root.row-name-size;
+                                    font-weight: Typography.medium;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.confirm-remove-id == user.user-id: Text {
+                                    text: user.anon ? @tr("Delete this chat? They stay blocked.") : @tr("Remove from friends and unblock?");
+                                    color: Colors.text-secondary;
+                                    font-size: Typography.xs;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.confirm-remove-id != user.user-id && user.blocked-at != "": Text {
+                                    text: @tr("Blocked {}", user.blocked-at);
+                                    color: Colors.text-secondary;
+                                    font-size: Typography.caption;
+                                    wrap: word-wrap;
+                                }
                             }
                         }
 
                         if root.confirm-remove-id != user.user-id: HorizontalLayout {
-                            alignment: center;
-                            spacing: Spacing.xs;
+                            alignment: end;
+                            spacing: Spacing.sm;
 
                             Button {
                                 touch: root.mobile-mode;
@@ -154,8 +136,8 @@ export component BlockedTab inherits VerticalLayout {
                         }
 
                         if root.confirm-remove-id == user.user-id: HorizontalLayout {
-                            alignment: center;
-                            spacing: Spacing.xs;
+                            alignment: end;
+                            spacing: Spacing.sm;
 
                             Button {
                                 touch: root.mobile-mode;
