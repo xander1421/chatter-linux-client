@@ -1111,6 +1111,7 @@ export component Sidebar inherits Rectangle {
         if root.active-tab == "mesh" && MeshGlobal.enabled && !root.desktop-rail: Flickable {
             width: root.width;
             height: root.height;
+            viewport-width: self.width;
             viewport-height: mesh-content.preferred-height;
             mesh-content := VerticalLayout {
                 padding-top: (root.collapsed ? (DesktopChrome.macos ? max(Spacing.none, root.titlebar-height - 2 * Spacing.sm) : root.traffic-lights-width > Spacing.none ? root.titlebar-height : Spacing.none) : root.top-row-height)
