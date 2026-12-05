@@ -161,6 +161,9 @@ export component MeshSetupSheet inherits Rectangle {
                                 SettingsRow {
                                     icon: Icons.link;
                                     title: @tr("Pair a nearby contact");
+                                    detail: !MeshGlobal.mesh-on ? @tr("Mesh off")
+                                        : MeshGlobal.radio-running ? ""
+                                        : MeshGlobal.radio-down == "bluetooth-off" ? @tr("Bluetooth is off") : @tr("Radio unavailable");
                                     touch: root.touch;
                                     clickable: MeshGlobal.radio-running;
                                     show-chevron: false;

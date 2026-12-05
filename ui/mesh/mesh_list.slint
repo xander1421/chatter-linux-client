@@ -1,3 +1,4 @@
+import { EmptyState } from "../components/empty_state.slint";
 import { Appearance } from "../theme/appearance.slint";
 import { Button } from "../components/button.slint";
 import { Colors } from "../theme/colors.slint";
@@ -127,28 +128,17 @@ export component MeshList inherits Rectangle {
                 }
             }
             if MeshGlobal.conversations.length == 0: VerticalLayout {
-                padding-left: Spacing.panel-gutter; padding-right: Spacing.panel-gutter;
-                spacing: Spacing.md; alignment: center;
-                Rectangle {
-                    width: 64px; height: 64px; border-radius: Spacing.radius-full;
-                    background: transparent;
-                    border-width: 1px;
-                    border-color: Colors.border;
-                    Image {
-                        source: Icons.message-circle; width: 30px; height: 30px;
-                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                        colorize: Colors.text-secondary;
-                    }
+                padding-left: Spacing.panel-gutter;
+                padding-right: Spacing.panel-gutter;
+                spacing: Spacing.sm;
+                EmptyState {
+                    icon: Icons.message-circle;
+                    title: @tr("No mesh conversations");
+                    message: @tr("Create a private group or pair a contact in Mesh settings.");
                 }
-                Text { text: @tr("No mesh conversations"); color: Colors.text-primary;
-                    font-size: 14px * Appearance.text-scale; font-weight: Typography.semibold; horizontal-alignment: center; }
-                Text {
-                    text: @tr("Create a private group or pair a contact in Mesh settings.");
-                    color: Colors.text-muted; font-size: Typography.xs; horizontal-alignment: center; wrap: word-wrap; }
                 Button {
                     text: @tr("New group");
                     label: @tr("New mesh group");
-                    variant: "primary";
                     touch: root.touch;
                     border-radius: Spacing.radius-control;
                     clicked => { MeshGlobal.open-sheet("mesh-compose"); }

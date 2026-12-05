@@ -280,6 +280,7 @@ export component AppSecondaryModals inherits Rectangle {
     // Anon Mode PIN gate
     if root.is-presented("anon-mode-pin"): AnonModePinModal {
         show-modal: root.active-modal == "anon-mode-pin";
+        touch: root.is-mobile-platform;
         pin <=> root.anon-mode-pin;
         error: root.anon-mode-pin-error;
         verifying: root.anon-mode-verifying;

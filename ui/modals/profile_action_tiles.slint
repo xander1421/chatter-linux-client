@@ -1,3 +1,4 @@
+import { Typography } from "../theme/typography.slint";
 import { Button } from "../components/button.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Icons } from "../theme/icons.slint";
@@ -13,7 +14,7 @@ export component ProfileActionTiles inherits HorizontalLayout {
     callback open-more();
     padding-left: Spacing.md;
     padding-right: Spacing.md;
-    spacing: Spacing.xs;
+    spacing: Spacing.sm;
 
     // "Message" in Anon Mode only for a friend: the friend
     // DM goes over the mailbox there; core has no DM to
@@ -44,9 +45,9 @@ export component ProfileActionTiles inherits HorizontalLayout {
         horizontal-stretch: 1;
         preferred-width: 0px;
         min-width: 0px;
-        height: 62px;
+        height: max(Spacing.touch-target-min, Spacing.button-icon + Typography.label-line + 2 * Spacing.sm);
         border-radius: Spacing.radius-control;
-        variant: act.id == "message" ? "primary" : "secondary";
+        variant: act.id == "message" ? "primary" : "ghost";
         text: act.id == "mute" ? (root.is-muted ? @tr("Unmute") : @tr("Mute")) : act.label;
         label: act.label;
         icon: act.icon;
