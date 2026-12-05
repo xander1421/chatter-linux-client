@@ -47,6 +47,35 @@ export component MessageItem inherits Rectangle {
     property <length> bubble-max-width: min(root.width * 0.7, 600px * Appearance.text-grow);
     property <length> text-max-width: root.bubble-max-width - Spacing.sm * 2;
 
+    // Only short plain messages can share a line with passive metadata.
+    // Measure the translated and scaled clock and leave room for two ticks.
+    private property <bool> inline-stamp: root.is-dm && root.content != ""
+        && root.rich-content.length == 0 && !root.jumbo-emoji
+        && !root.has-attachments && !root.has-reactions && root.reactions.length == 0
+        && !root.is-call && !root.is-system && !root.is-deleted && !root.is-ai
+        && !root.is-reply && !root.is-thread-reply && !root.is-edited
+        && !root.disappearing && !root.is-pinned && !root.mesh-delivery
+        && (!root.is-own || root.delivery-status == "" || root.delivery-status == "sent"
+            || root.delivery-status == "delivered" || root.delivery-status == "read")
+        && stamp-body-measure.preferred-height <= Typography.label-line
+        && stamp-body-measure.preferred-width + stamp-time-measure.preferred-width
+            + Spacing.xxl + 2 * Spacing.md <= root.text-max-width;
+
+    stamp-body-measure := Text {
+        visible: false;
+        accessible-role: none;
+        text: root.content;
+        font-size: Typography.label;
+        font-family: Typography.font-family;
+    }
+
+    stamp-time-measure := Text {
+        visible: false;
+        accessible-role: none;
+        text: root.timestamp;
+        font-size: Typography.caption;
+    }
+
     // Flags
     in property <bool> is-own: false;
     in property <bool> is-edited: false;
@@ -880,26 +909,35 @@ export component MessageItem inherits Rectangle {
                         // Non-link text and right-click pass through to bubble-touch.
                         // Link taps own their stream and feed the same hold timer
                         // through pointer-event (vendored core/compiler patch).
-                        if !root.photo-message && root.content != "": MessageBody {
-                            bubble-right: bubble.absolute-position.x + bubble.width;
-                            bubble-y: bubble.absolute-position.y;
-                            content: root.content;
-                            hold-tier: root.hold-tier;
-                            is-own: root.is-own;
-                            message-id: root.message-id;
-                            mobile: root.mobile;
-                            press-anchor-x: bubble-touch.absolute-position.x;
-                            press-anchor-y: bubble-touch.absolute-position.y + bubble-touch.height;
-                            rich-content: root.rich-content;
-                            selection-mode: root.selection-mode;
-                            text-max-width: root.text-max-width;
-                            begin-message-press(a0, a1, a2, a3, a4, a5) => { root.begin-message-press(a0, a1, a2, a3, a4, a5); }
-                            move-message-press(a0, a1) => { root.move-message-press(a0, a1); }
-                            cancel-hold() => { root.cancel-hold(); }
-                            selection-toggled(a0) => { root.selection-toggled(a0); }
-                            open-message-link(a0, a1) => { root.open-message-link(a0, a1); }
-                            message-clicked(a0) => { root.message-clicked(a0); }
-                            clear-hold-tier() => { root.hold-tier = 0; }
+                        if !root.photo-message && root.content != "": HorizontalLayout {
+                            spacing: Spacing.sm;
+                            MessageBody {
+                                bubble-right: bubble.absolute-position.x + bubble.width;
+                                bubble-y: bubble.absolute-position.y;
+                                content: root.content;
+                                hold-tier: root.hold-tier;
+                                is-own: root.is-own;
+                                message-id: root.message-id;
+                                mobile: root.mobile;
+                                press-anchor-x: bubble-touch.absolute-position.x;
+                                press-anchor-y: bubble-touch.absolute-position.y + bubble-touch.height;
+                                rich-content: root.rich-content;
+                                selection-mode: root.selection-mode;
+                                text-max-width: root.text-max-width;
+                                begin-message-press(a0, a1, a2, a3, a4, a5) => { root.begin-message-press(a0, a1, a2, a3, a4, a5); }
+                                move-message-press(a0, a1) => { root.move-message-press(a0, a1); }
+                                cancel-hold() => { root.cancel-hold(); }
+                                selection-toggled(a0) => { root.selection-toggled(a0); }
+                                open-message-link(a0, a1) => { root.open-message-link(a0, a1); }
+                                message-clicked(a0) => { root.message-clicked(a0); }
+                                clear-hold-tier() => { root.hold-tier = 0; }
+                            }
+                            if root.inline-stamp: MessageFooter {
+                                horizontal-stretch: 0;
+                                timestamp: root.timestamp;
+                                is-own: root.is-own;
+                                delivery-status: root.delivery-status;
+                            }
                         }
 
                         // Attachments
@@ -978,7 +1016,7 @@ export component MessageItem inherits Rectangle {
                         }
 
                         // Footer: reactions start, clock and status end, on one row.
-                        if !root.photo-only || root.has-reactions: MessageFooter {
+                        if (!root.photo-only || root.has-reactions) && !root.inline-stamp: MessageFooter {
                             width: root.photo-message ? root.photo-width : self.preferred-width;
                             show-meta: !root.photo-only;
                             padding-left: root.photo-message ? Spacing.sm : Spacing.none;
