@@ -1,6 +1,5 @@
 import { Appearance } from "../theme/appearance.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
-import { ModalContainer } from "../components/modal_container.slint";
+import { Modal } from "../components/modal.slint";
 import { Button } from "../components/button.slint";
 import { Input } from "../components/input.slint";
 import { SettingsRow } from "../components/settings_row.slint";
@@ -66,41 +65,14 @@ export component MeshSetupSheet inherits Rectangle {
         }
     }
 
-    ModalContainer {
+    Modal {
         show: root.show-modal;
-        accessible-title: @tr("Mesh settings");
+        title: @tr("Mesh settings");
         modal-width: 540px;
         max-modal-height: 760px;
         fill-height: true;
         close => { root.close(); }
         VerticalLayout {
-            padding: Spacing.panel-gutter;
-            spacing: Spacing.panel-gutter;
-            GlassSurface {
-                height: Spacing.touch-target-min + 2 * Spacing.xxs;
-                border-radius: Spacing.radius-panel;
-                elevation: 0;
-                HorizontalLayout {
-                    padding: Spacing.xxs;
-                    spacing: Spacing.xs;
-                    Text {
-                        text: @tr("Mesh settings");
-                        color: Colors.text-primary;
-                        font-size: 14px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    Button {
-                        text: @tr("Done");
-                        variant: "ghost";
-                        touch: root.touch;
-                        border-radius: Spacing.radius-control;
-                        clicked => { root.close(); }
-                    }
-                }
-            }
             Flickable {
                 width: 100%; vertical-stretch: 1;
                 viewport-height: setup-content.preferred-height;
@@ -220,7 +192,6 @@ export component MeshSetupSheet inherits Rectangle {
                                 Input { placeholder: @tr("Nickname"); text <=> root.name-draft;
                                     control-height: Spacing.touch-target-min; horizontal-stretch: 1;
                                     accepted(value) => { MeshGlobal.set-nickname(value); } }
-                                // "Save", not "Done": the sheet's own Done closes it.
                                 Button { text: @tr("Save"); variant: "ghost"; touch: root.touch;
                                     clicked => { MeshGlobal.set-nickname(root.name-draft); } }
                             }

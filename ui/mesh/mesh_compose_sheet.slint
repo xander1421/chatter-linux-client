@@ -1,7 +1,5 @@
 import { Button } from "../components/button.slint";
-import { DismissButton } from "../components/dismiss_button.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
-import { ModalContainer } from "../components/modal_container.slint";
+import { Modal } from "../components/modal.slint";
 import { Input } from "../components/input.slint";
 import { SettingsRow } from "../components/settings_row.slint";
 import { MeshGlobal } from "mesh_global.slint";
@@ -19,9 +17,6 @@ export component MeshComposeSheet inherits Rectangle {
     property <string> channel-draft: "";
     property <string> invite-draft: "";
     property <string> cell-draft: "";
-    function go-back() {
-        if root.page == "menu" { root.close(); } else { root.page = "menu"; }
-    }
     function submit() {
         if root.page == "group" && root.group-draft != "" {
             if MeshGlobal.create-private-channel(root.group-draft) {
@@ -53,50 +48,17 @@ export component MeshComposeSheet inherits Rectangle {
         : root.page == "invite" ? @tr("Join with invite")
         : root.page == "cell" ? @tr("Join location cell") : @tr("compose menu" => "New");
 
-    ModalContainer {
+    Modal {
         show: root.show-modal;
-        accessible-title: root.page-title;
+        title: root.page-title;
         modal-width: 500px;
         max-modal-height: 700px;
         close => { root.close(); }
         VerticalLayout {
-            padding: Spacing.panel-gutter;
-            spacing: Spacing.panel-gutter;
-            GlassSurface {
-                preferred-height: compose-header.preferred-height;
-                border-radius: Spacing.radius-panel;
-                elevation: 0;
-                compose-header := HorizontalLayout {
-                    padding: Spacing.xxs;
-                    spacing: Spacing.sm;
-                    DismissButton {
-                        back: root.page != "menu";
-                        label: root.page == "menu" ? @tr("Cancel") : @tr("Back");
-                        touch: root.touch;
-                        clicked => { root.go-back(); }
-                    }
-                    Text {
-                        text: root.page-title;
-                        color: Colors.text-primary;
-                        font-size: Typography.headline;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        wrap: word-wrap;
-                    }
-                    if root.page != "menu": Button {
-                        text: root.page == "group" ? @tr("Create") : @tr("Join");
-                        disabled: !root.can-submit;
-                        touch: root.touch;
-                        border-radius: Spacing.radius-control;
-                        clicked => { root.submit(); }
-                    }
-                }
-            }
+            spacing: Spacing.sm;
             VerticalLayout {
                 width: parent.width;
                 spacing: Spacing.panel-gutter;
-                padding-bottom: Spacing.sm;
                 if root.page == "menu": VerticalLayout {
                     spacing: Spacing.sm;
                     Rectangle {
@@ -182,6 +144,24 @@ export component MeshComposeSheet inherits Rectangle {
                     width: parent.width;
                     text: MeshGlobal.notice; color: Colors.text-secondary;
                     font-size: Typography.sm; wrap: word-wrap; }
+            }
+
+            if root.page != "menu": HorizontalLayout {
+                spacing: Spacing.sm;
+                alignment: end;
+                Button {
+                    text: @tr("Back");
+                    touch: root.touch;
+                    variant: "ghost";
+                    clicked => { root.page = "menu"; }
+                }
+                Button {
+                    text: root.page == "group" ? @tr("Create") : @tr("Join");
+                    disabled: !root.can-submit;
+                    touch: root.touch;
+                    border-radius: Spacing.radius-control;
+                    clicked => { root.submit(); }
+                }
             }
         }
     }

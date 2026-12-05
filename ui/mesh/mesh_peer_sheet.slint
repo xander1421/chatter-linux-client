@@ -1,7 +1,6 @@
 import { Appearance } from "../theme/appearance.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
 // A local contact card for a self-asserted mesh identity.
-import { ModalContainer } from "../components/modal_container.slint";
+import { Modal } from "../components/modal.slint";
 import { Button } from "../components/button.slint";
 import { Input } from "../components/input.slint";
 import { SettingsRow } from "../components/settings_row.slint";
@@ -56,41 +55,14 @@ export component MeshPeerSheet inherits Rectangle {
     property <bool> peer-verified: MeshGlobal.sheet-binding-label == "Verified Chatter contact";
     property <bool> active-dm: MeshGlobal.active-kind == "dm" && MeshGlobal.active-scope == MeshGlobal.sheet-peer-id;
 
-    ModalContainer {
+    Modal {
         show: root.show-modal;
-        accessible-title: @tr("Mesh peer");
+        title: @tr("Contact");
         modal-width: 500px;
         max-modal-height: 760px;
         fill-height: true;
         close => { root.close(); }
         VerticalLayout {
-            padding: Spacing.panel-gutter;
-            spacing: Spacing.panel-gutter;
-            GlassSurface {
-                height: Spacing.touch-target-min + 2 * Spacing.xxs;
-                border-radius: Spacing.radius-panel;
-                elevation: 0;
-                HorizontalLayout {
-                    padding: Spacing.xxs;
-                    spacing: Spacing.xs;
-                    Text {
-                        text: @tr("Contact");
-                        color: Colors.text-primary;
-                        font-size: 14px * Appearance.text-scale;
-                        font-weight: Typography.semibold;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    Button {
-                        text: @tr("Done");
-                        variant: "ghost";
-                        touch: root.touch;
-                        border-radius: Spacing.radius-control;
-                        clicked => { root.close(); }
-                    }
-                }
-            }
             Flickable {
                 width: 100%; vertical-stretch: 1;
                 viewport-height: peer-content.preferred-height;
