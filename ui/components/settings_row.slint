@@ -10,7 +10,7 @@ import { Materials } from "../theme/materials.slint";
 export component SettingsRow inherits Rectangle {
     in property <image> icon;
     in property <string> title;
-    in property <length> title-size: Typography.sm;
+    in property <length> title-size: Typography.label;
     in property <int> title-weight: Typography.medium;
     in property <string> detail: "";
     in property <color> detail-color: Colors.text-secondary;
@@ -91,7 +91,7 @@ export component SettingsRow inherits Rectangle {
                 width: root.text-width;
                 text: root.detail;
                 color: root.detail-color;
-                font-size: Typography.xs;
+                font-size: Typography.caption;
                 wrap: word-wrap;
             }
         }
@@ -122,7 +122,7 @@ export component SettingsRow inherits Rectangle {
         y: 0;
         visible: false;
         text: root.action-label;
-        font-size: Typography.sm;
+        font-size: Typography.label;
         font-weight: Typography.medium;
     }
 

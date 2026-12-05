@@ -1,3 +1,4 @@
+import { Materials } from "../theme/materials.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
@@ -440,7 +441,7 @@ export component MessageAttachments inherits VerticalLayout {
                 image-fit: contain;
                 // Fade in as the loader decodes it, instead of snapping in.
                 opacity: attachment.has-thumbnail ? 1.0 : 0.0;
-                animate opacity { duration: 240ms; easing: ease-in-out; }
+                animate opacity { duration: Materials.sheet-duration; easing: Materials.steady; }
             }
 
             // No thumbnail: the play button IS the icon, stacked

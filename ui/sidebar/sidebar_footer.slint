@@ -66,10 +66,10 @@ export component SidebarFooter inherits GlassSurface {
     private property <bool> ai-available: JarvisGlobal.enabled && JarvisGlobal.opted-in;
     private property <int> expanded-slot-count: 6 + (root.touch ? 1 : 0)
         + (root.mesh-available ? 1 : 0) + (root.ai-available ? 1 : 0);
-    private property <length> expanded-gap: 6px;
-    private property <length> expanded-slot-width: clamp(
+    private property <length> expanded-gap: root.touch ? Spacing.sm : Spacing.radius-sm;
+    private property <length> expanded-slot-width: root.touch ? Spacing.touch-target-min : clamp(
         (root.panel-width - 2 * Spacing.sm - root.expanded-slot-count * root.expanded-gap)
-            / root.expanded-slot-count, 0px, root.touch ? root.footer-icon-size : 32px);
+            / root.expanded-slot-count, 0px, Spacing.avatar-sm);
     callback profile-clicked();
     callback friends-clicked();
     callback calls-clicked();
@@ -99,9 +99,14 @@ export component SidebarFooter inherits GlassSurface {
                 ? !root.touch || DesktopChrome.macos ? root.rail-footer-height
                     : root.rail-button-count * root.rail-icon-size
                         + (root.rail-button-count - 1) * 8px + 16px + Spacing.md + 8px
-                : Spacing.composer-bar-height;
+                : root.touch ? Spacing.touch-footer-height : Spacing.composer-bar-height;
 
-            if !root.collapsed: HorizontalLayout {
+            if !root.collapsed: Rectangle {
+
+                HorizontalLayout {
+                y: 0px;
+                height: root.touch ? Spacing.touch-target-min : Spacing.composer-bar-height;
+                alignment: start;
                 padding-left: Spacing.sm;
                 padding-right: Spacing.sm;
                 spacing: root.expanded-gap;
@@ -130,11 +135,11 @@ export component SidebarFooter inherits GlassSurface {
                     KeyFocus { border-radius: Spacing.sm; activate => { root.profile-clicked(); } }
                     TouchArea { mouse-cursor: pointer; clicked => { root.profile-clicked(); } }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                if !root.touch: Rectangle { horizontal-stretch: 1; }
                 HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: AnonMode.enabled ? Icons.user-plus : Icons.users;
                     label: AnonMode.enabled ? @tr("Add contact") : @tr("Friends");
                     clicked => { root.friends-clicked(); }
@@ -142,7 +147,7 @@ export component SidebarFooter inherits GlassSurface {
                 HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: Icons.phone;
                     label: root.missed-call-count > 0 ? @tr("Calls, {} missed", root.missed-call-count) : @tr("Calls");
                     clicked => { root.calls-clicked(); }
@@ -166,7 +171,7 @@ export component SidebarFooter inherits GlassSurface {
                 if root.mesh-available: HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: root.active-tab == "mesh" ? Icons.message-circle : Icons.radio;
                     label: root.active-tab == "mesh" ? @tr("Chats") : @tr("Mesh");
                     clicked => { root.tab-selected(root.active-tab == "mesh" ? "chats" : "mesh"); }
@@ -174,16 +179,30 @@ export component SidebarFooter inherits GlassSurface {
                 if root.ai-available: HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: Icons.jarvis;
                     label: @tr("AI");
                     // The virtual assistant channel uses the nil UUID.
                     clicked => { root.channel-selected("00000000-0000-0000-0000-000000000000"); }
                 }
+                if !root.touch: Rectangle {
+                    width: 3 * (root.expanded-slot-width + root.expanded-gap);
+                }
+                }
+
+                HorizontalLayout {
+                    y: root.touch ? Spacing.touch-target-min + Spacing.sm : 0px;
+                    x: root.touch ? 0px : parent.width - self.width;
+                    width: root.touch ? parent.width : 3 * (root.expanded-slot-width + root.expanded-gap) + Spacing.sm;
+                    height: root.touch ? Spacing.touch-target-min : Spacing.composer-bar-height;
+                    alignment: root.touch ? start : end;
+                    padding-left: root.touch ? Spacing.sm : 0px;
+                    padding-right: Spacing.sm;
+                    spacing: root.expanded-gap;
                 HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: Icons.bell;
                     label: ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity");
                     clicked => { ActivityUi.open(); }
@@ -203,13 +222,13 @@ export component SidebarFooter inherits GlassSurface {
                 }
                 SidebarShieldToggle {
                     width: root.expanded-slot-width;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     clicked => { root.anon-mode-clicked(); }
                 }
                 HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: Icons.settings;
                     label: @tr("Settings");
                     clicked => { root.settings-clicked(); }
@@ -217,10 +236,11 @@ export component SidebarFooter inherits GlassSurface {
                 if root.touch: HeaderButton {
                     width: root.expanded-slot-width;
                     plain: true;
-                    glyph: 16px;
+                    glyph: Spacing.header-glyph;
                     icon: Icons.chevron-left;
                     label: @tr("Collapse sidebar");
                     clicked => { root.toggle-collapsed(); }
+                }
                 }
             }
 

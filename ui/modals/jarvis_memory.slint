@@ -59,7 +59,7 @@ export component JarvisMemoryModal inherits GlassSurface {
     shown: root.show;
     enter-distance: 16px;
     opacity: root.show ? 1 : 0;
-    animate opacity { duration: Materials.sheet-duration; easing: ease-out; }
+    animate opacity { duration: Materials.sheet-duration; easing: Materials.settle; }
     visible: root.show || self.opacity > 0;
 
     in property <[MemoryFactData]> facts: [];

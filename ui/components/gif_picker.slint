@@ -34,7 +34,7 @@ component GifTile inherits Rectangle {
     border-radius: Spacing.radius-md;
     clip: true;
     opacity: root.reveal * (area.pressed ? 0.84 : 1.0);
-    animate opacity { duration: Materials.motion-quick; easing: Materials.spring; delay: Appearance.reduce-motion ? 0ms : mod(root.stagger-index, 8) * 18ms / Appearance.animation-speed; }
+    animate opacity { duration: Materials.motion-quick; easing: Materials.spring; }
     background: area.pressed ? Materials.pressed : area.has-hover ? Materials.hover : transparent;
     border-width: root.ready ? 0px : Spacing.stroke;
     border-color: Colors.border;
@@ -192,7 +192,7 @@ export component GifPicker inherits Rectangle {
                             stagger-index: index;
                             x: mod(index, root.columns) * (root.tile-width + root.grid-gap);
                             y: Math.floor(index / root.columns) * root.row-stride + (1.0 - root.reveal-progress) * 14px;
-                            animate y { duration: Materials.motion-standard; easing: Materials.spring; delay: Appearance.reduce-motion ? 0ms : mod(index, 8) * 18ms / Appearance.animation-speed; }
+                            animate y { duration: Materials.motion-standard; easing: Materials.spring; }
                             width: root.tile-width;
                             height: root.tile-height;
                             picked(id, url) => { root.gif-selected(id, url); }
@@ -219,7 +219,7 @@ export component GifPicker inherits Rectangle {
                             stagger-index: index;
                             x: mod(index, root.columns) * (root.tile-width + root.grid-gap);
                             y: Math.floor(index / root.columns) * root.row-stride + (1.0 - root.reveal-progress) * 14px;
-                            animate y { duration: Materials.motion-standard; easing: Materials.spring; delay: Appearance.reduce-motion ? 0ms : mod(index, 8) * 18ms / Appearance.animation-speed; }
+                            animate y { duration: Materials.motion-standard; easing: Materials.spring; }
                             width: root.tile-width;
                             height: root.tile-height;
                             picked(id, url) => { root.gif-selected(id, url); }

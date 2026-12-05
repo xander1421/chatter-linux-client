@@ -103,7 +103,7 @@ export component Input inherits Rectangle {
                 height: 100%;
                 text: root.placeholder;
                 color: Colors.text-muted;
-                font-size: Typography.base;
+                font-size: Typography.body;
                 vertical-alignment: center;
                 opacity: focused ? 0.5 : 1.0;
                 animate opacity { duration: Materials.feedback-duration; }
@@ -145,7 +145,7 @@ export component Input inherits Rectangle {
                 width: parent.width - Spacing.md * 2 - (root.password ? Spacing.touch-target-min : 0px);
                 height: parent.height;
                 color: Colors.text-primary;
-                font-size: Typography.base;
+                font-size: Typography.body;
                 text <=> root.text;
                 // Toggle between password and text type
                 input-type: root.password && !root.show-password ? InputType.password : InputType.text;
@@ -232,7 +232,7 @@ export component Input inherits Rectangle {
             text: root.error-message;
             overflow: elide;
             color: Colors.error;
-            font-size: Typography.xs;
+            font-size: Typography.caption;
         }
     }
 }

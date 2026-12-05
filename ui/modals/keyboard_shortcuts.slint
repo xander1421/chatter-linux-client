@@ -48,7 +48,7 @@ export component KeyboardShortcutsDialog inherits Rectangle {
     callback close();
     background: Materials.scrim;
     opacity: root.shown ? 1 : 0;
-    animate opacity { duration: Materials.menu-duration; easing: ease-out; }
+    animate opacity { duration: Materials.menu-duration; easing: Materials.settle; }
     visible: root.shown || root.opacity > 0;
 
     TouchArea {

@@ -1,43 +1,6 @@
-import { KeyFocus } from "../components/key_focus.slint";
-import { Materials } from "../theme/materials.slint";
-import { Colors } from "../theme/colors.slint";
+import { StripTab, TabScrollIndicator } from "../components/tab_strip.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
-
-component RequestTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    callback activate();
-
-    width: max(Spacing.touch-target-min, caption.preferred-width + 2 * Spacing.sm);
-    border-radius: Spacing.radius-control;
-    accessible-role: tab;
-    accessible-label: root.label;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.activate(); }
-
-    Rectangle {
-        width: parent.width;
-        height: min(parent.height, caption.preferred-height + 2 * Spacing.xs);
-        border-radius: parent.border-radius;
-        background: root.selected ? Colors.tint-strong : touch.has-hover ? Materials.hover : transparent;
-    }
-
-    caption := Text {
-        text: root.label;
-        font-size: Typography.xs;
-        font-weight: Typography.semibold;
-        color: root.selected ? Colors.text-primary : Colors.text-secondary;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    KeyFocus { border-radius: root.border-radius; activate => { root.activate(); } }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.activate(); }
-    }
-}
 
 export component RequestTabs inherits Rectangle {
     in-out property <string> requests-sub-tab;
@@ -47,7 +10,7 @@ export component RequestTabs inherits Rectangle {
     in property <int> group-invites-count;
     in property <int> channel-invites-count;
     private property <length> tab-height: max(Spacing.touch-target-min,
-        Typography.xs + 2 * Spacing.sm);
+        Typography.label-line + 2 * Spacing.sm);
     private property <bool> scrollable: request-tabs.width > scroll.width;
     z: 1;
     height: root.tab-height + (root.scrollable ? Spacing.sm : 0px);
@@ -89,49 +52,40 @@ export component RequestTabs inherits Rectangle {
             alignment: start;
             spacing: Spacing.xs;
 
-            received := RequestTab {
-                label: @tr("Received ({})", root.received-requests-count);
+            received := StripTab {
+                text: @tr("Received ({})", root.received-requests-count);
                 selected: root.requests-sub-tab == "received";
-                activate => { root.requests-sub-tab = "received"; }
+                clicked => { root.requests-sub-tab = "received"; }
             }
-            sent := RequestTab {
-                label: @tr("Sent ({})", root.sent-requests-count);
+            sent := StripTab {
+                text: @tr("Sent ({})", root.sent-requests-count);
                 selected: root.requests-sub-tab == "sent";
-                activate => { root.requests-sub-tab = "sent"; }
+                clicked => { root.requests-sub-tab = "sent"; }
             }
-            private-tab := RequestTab {
-                label: @tr("Private ({})", root.private-requests-count);
+            private-tab := StripTab {
+                text: @tr("Private ({})", root.private-requests-count);
                 selected: root.requests-sub-tab == "private";
-                activate => { root.requests-sub-tab = "private"; }
+                clicked => { root.requests-sub-tab = "private"; }
             }
-            groups := RequestTab {
-                label: @tr("Groups ({})", root.group-invites-count);
+            groups := StripTab {
+                text: @tr("Groups ({})", root.group-invites-count);
                 selected: root.requests-sub-tab == "groups";
-                activate => { root.requests-sub-tab = "groups"; }
+                clicked => { root.requests-sub-tab = "groups"; }
             }
-            channels := RequestTab {
-                label: @tr("Channels ({})", root.channel-invites-count);
+            channels := StripTab {
+                text: @tr("Channels ({})", root.channel-invites-count);
                 selected: root.requests-sub-tab == "channels";
-                activate => { root.requests-sub-tab = "channels"; }
+                clicked => { root.requests-sub-tab = "channels"; }
             }
         }
     }
 
-    // Keep the scroll affordance visible whenever some tabs are off screen.
-    if root.scrollable: Rectangle {
+    TabScrollIndicator {
         x: 0px;
         y: root.tab-height + Spacing.xs;
         width: parent.width;
-        height: 2 * Spacing.stroke;
-        border-radius: Spacing.radius-full;
-        background: Colors.border;
-
-        Rectangle {
-            x: -scroll.viewport-x * parent.width / max(1px, scroll.viewport-width);
-            width: scroll.width * parent.width / max(1px, scroll.viewport-width);
-            height: parent.height;
-            border-radius: parent.border-radius;
-            background: Colors.text-muted;
-        }
+        visible-width: scroll.width;
+        content-width: scroll.viewport-width;
+        scroll-offset: -scroll.viewport-x;
     }
 }

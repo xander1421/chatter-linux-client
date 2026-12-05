@@ -171,7 +171,7 @@ export component Button inherits Rectangle {
 
                 anim-progress: 0;
                 animate anim-progress {
-                    duration: Appearance.reduce-motion ? 0ms : 800ms / Appearance.animation-speed;
+                    duration: Materials.pulse-duration;
                     iteration-count: Appearance.reduce-motion ? 1 : -1;
                 }
 
@@ -185,7 +185,7 @@ export component Button inherits Rectangle {
                 text: root.text;
                 font-family: root.text-font-family;
                 color: root.foreground;
-                font-size: Typography.sm;
+                font-size: Typography.label;
                 font-weight: Typography.medium;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -212,7 +212,7 @@ export component Button inherits Rectangle {
                 text: root.text;
                 font-family: root.text-font-family;
                 color: root.foreground;
-                font-size: Typography.xs;
+                font-size: Typography.caption;
                 horizontal-alignment: center;
                 overflow: elide;
             }

@@ -1,0 +1,43 @@
+import { Colors } from "../theme/colors.slint";
+import { Spacing } from "../theme/spacing.slint";
+import { Typography } from "../theme/typography.slint";
+import { Button } from "button.slint";
+
+export component StripTab inherits Button {
+    out property <length> intrinsic-width: max(Spacing.touch-target-min, caption.preferred-width + 2 * Spacing.md);
+    min-width: root.intrinsic-width;
+    preferred-width: root.min-width;
+    touch: true;
+    height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm);
+    variant: "ghost";
+    border-radius: Spacing.radius-control;
+    accessible-role: tab;
+    accessible-item-selected: self.selected;
+
+    caption := Text {
+        visible: false;
+        text: root.text;
+        font-size: Typography.label;
+        font-weight: Typography.semibold;
+    }
+}
+
+export component TabScrollIndicator inherits Rectangle {
+    in property <length> visible-width;
+    in property <length> content-width;
+    in property <length> scroll-offset;
+
+    visible: root.content-width > root.visible-width;
+    height: Spacing.xxs;
+    border-radius: Spacing.radius-full;
+    background: Colors.border;
+
+    Rectangle {
+        x: clamp(root.scroll-offset, 0px, max(0px, root.content-width - root.visible-width))
+            * root.width / max(Spacing.xxs, root.content-width);
+        width: root.visible-width * root.width / max(Spacing.xxs, root.content-width);
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: Colors.text-secondary;
+    }
+}

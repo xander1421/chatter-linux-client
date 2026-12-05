@@ -172,7 +172,7 @@ export component ConnectionBanner inherits Rectangle {
                         opacity: 0.4;
                     }
                 ]
-                animate opacity { duration: Appearance.reduce-motion ? 0ms : 800ms / Appearance.animation-speed; easing: ease-in-out; }
+                animate opacity { duration: Materials.pulse-duration; easing: Materials.steady; }
             }
 
             // Status text. Two wordings for the same fact: the long one explains

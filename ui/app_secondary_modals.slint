@@ -443,7 +443,7 @@ export component AppSecondaryModals inherits Rectangle {
         height: root.window-height;
         background: Materials.scrim;
         opacity: self.shown ? 1 : 0;
-        animate opacity { duration: Materials.sheet-duration; easing: ease-out; }
+        animate opacity { duration: Materials.sheet-duration; easing: Materials.settle; }
         visible: self.shown || self.opacity > 0;
         TouchArea { enabled: parent.shown; clicked => { ModalHostState.nav-close("jarvis-memory"); } }
     }

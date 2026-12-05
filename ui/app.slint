@@ -286,7 +286,9 @@ export component MainWindow inherits Window {
     // there. The sidebar, the chat's x and the menus all read this one value.
     property <bool> sidebar-is-rail: SidebarPane.sidebar-collapsed
         || (root.is-small-screen && !SidebarPane.small-screen-expanded);
-    property <length> sidebar-expanded-width: root.is-mobile-platform ? Spacing.sidebar-width
+    property <length> sidebar-expanded-width: root.is-mobile-platform
+        ? min(clamp(root.width / 3, Spacing.tablet-sidebar-min, Spacing.tablet-sidebar-max),
+            root.width - Spacing.tablet-sidebar-chat-min)
         : clamp(SidebarPane.sidebar-preferred-width > 0px ? SidebarPane.sidebar-preferred-width
             : DesktopChrome.macos ? DesktopChrome.sidebar-width : Spacing.sidebar-width,
             220px, max(220px, min(480px, root.width - 2 * DesktopChrome.frame-inset - 320px)));

@@ -1,3 +1,4 @@
+import { StripTab, TabScrollIndicator } from "../components/tab_strip.slint";
 import { JarvisGlobal } from "../jarvis/jarvis_global.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { AccountSettings } from "account_settings.slint";
@@ -25,11 +26,11 @@ import { SessionInfo, PendingLinkInfo } from "../modals/sessions.slint";
 // Shared model data remains exported through this screen for its callers.
 
 // Compact navigation uses the shared button and its existing keyboard handling.
-component SectionTab inherits Button {
+component SectionTab inherits StripTab {
     in property <string> section;
     in-out property <string> active;
     hover-enabled: !self.touch;
-    height: Spacing.touch-target-min;
+    height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm);
     variant: "ghost";
     border-radius: Spacing.radius-control;
     selected: self.active == self.section;
@@ -581,7 +582,7 @@ export component SettingsScreen inherits Rectangle {
         border-color: Colors.border;
         border-radius: root.phone-layout ? 0px : Spacing.radius-panel;
 
-        height: Spacing.touch-target-min + Spacing.sm;
+        height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm) + 2 * Spacing.sm;
 
         HorizontalLayout {
             padding-left: Spacing.sm;
@@ -659,21 +660,17 @@ export component SettingsScreen inherits Rectangle {
                         devices-tab := SectionTab { section: "devices"; text: @tr("Linked devices"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         appearance-tab := SectionTab { section: "appearance"; text: @tr("Appearance"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         encryption-tab := SectionTab { section: "encryption"; text: @tr("Encryption"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
-                        ai-tab := SectionTab { visible: JarvisGlobal.enabled; width: JarvisGlobal.enabled ? self.preferred-width : 0px; section: "ai"; text: "AI"; active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
+                        ai-tab := SectionTab { visible: JarvisGlobal.enabled; min-width: JarvisGlobal.enabled ? self.intrinsic-width : 0px; section: "ai"; text: "AI"; active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                         about-tab := SectionTab { section: "about"; text: @tr("About"); active <=> root.active-section; touch: root.mobile-platform; reveal => { tabs.reveal-active(); } }
                     }
                 }
-                if tabs.viewport-x < 0px: Rectangle {
-                    x: 0;
-                    width: Spacing.md;
-                    height: parent.height;
-                    background: @linear-gradient(90deg, Colors.background 0%, Colors.background.with-alpha(0) 100%);
-                }
-                if tab-layout.preferred-width + tabs.viewport-x > tabs.width: Rectangle {
-                    x: parent.width - self.width;
-                    width: Spacing.md;
-                    height: parent.height;
-                    background: @linear-gradient(90deg, Colors.background.with-alpha(0) 0%, Colors.background 100%);
+                TabScrollIndicator {
+                    x: 0px;
+                    y: parent.height - Spacing.xs;
+                    width: parent.width;
+                    visible-width: tabs.width;
+                    content-width: tabs.viewport-width;
+                    scroll-offset: -tabs.viewport-x;
                 }
             }
         }

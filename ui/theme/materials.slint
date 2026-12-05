@@ -78,9 +78,11 @@ export global Materials {
     out property <duration> sheet-duration: Appearance.reduce-motion ? 0ms : 240ms / Appearance.animation-speed;
     // Shared ease-out, without overshoot. Preserve aliases for existing callers.
     out property <easing> settle: cubic-bezier(0.22, 1, 0.36, 1);
+    out property <easing> steady: cubic-bezier(0.45, 0, 0.55, 1);
     out property <easing> spring: settle;
     out property <easing> glide: settle;
     out property <duration> motion-quick: Appearance.reduce-motion ? 0ms : 160ms / Appearance.animation-speed;
-    out property <duration> motion-standard: Appearance.reduce-motion ? 0ms : 320ms / Appearance.animation-speed;
+    out property <duration> motion-standard: Appearance.reduce-motion ? 0ms : 240ms / Appearance.animation-speed;
+    out property <duration> pulse-duration: Appearance.reduce-motion ? 0ms : 800ms / Appearance.animation-speed;
     out property <duration> motion-emphasized: Appearance.reduce-motion ? 0ms : 480ms / Appearance.animation-speed;
 }
