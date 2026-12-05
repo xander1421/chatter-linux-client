@@ -2,7 +2,7 @@ import { GlassSurface } from "glass_surface.slint";
 // Modal shell with one glass surface and shared header controls.
 // Uses ModalContainer to ensure proper sizing and centering (not full-screen)
 
-import { Appearance } from "../theme/appearance.slint";
+import { Materials } from "../theme/materials.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
@@ -25,14 +25,16 @@ component ModalHeader inherits GlassSurface {
     callback more-clicked();
 
     z: 1;
-    material-enabled: !root.plain-header;
+    private property <bool> page-title: root.full-screen && root.root-screen;
+    material-enabled: !root.plain-header && !root.page-title;
+    background: root.page-title ? Materials.ambient : transparent;
     border-width: root.full-screen || root.plain-header ? 0px : Spacing.stroke;
     border-color: Colors.border;
-    border-radius: root.full-screen && !root.plain-header ? self.height / 2 : root.full-screen ? 0px : Spacing.radius-panel;
+    border-radius: root.full-screen && !root.plain-header && !root.page-title ? self.height / 2 : root.full-screen ? 0px : Spacing.radius-panel;
     height: root.full-screen ? Spacing.header-action-box-touch : Spacing.header-action-box;
     HorizontalLayout {
         spacing: Spacing.header-action-gap;
-        padding-left: root.full-screen ? (root.root-screen ? Spacing.lg : Spacing.none) : root.padding-title ? Spacing.sm : Spacing.none;
+        padding-left: root.full-screen ? (root.root-screen ? Spacing.sm : Spacing.none) : root.padding-title ? Spacing.sm : Spacing.none;
         // The row is as tall as its one control, so title and glyph
         // share a vertical centre at both densities.
 
@@ -46,8 +48,8 @@ component ModalHeader inherits GlassSurface {
         Text {
             text: root.title;
             color: Colors.text-primary;
-            font-size: root.full-screen ? Typography.lg : 14px * Appearance.text-scale;
-            font-weight: Typography.semibold;
+            font-size: root.page-title ? Typography.title : root.full-screen ? Typography.headline : Typography.label;
+            font-weight: root.page-title ? Typography.title-weight : Typography.semibold;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -55,6 +57,7 @@ component ModalHeader inherits GlassSurface {
 
         if root.show-more: HeaderButton {
             touch: root.full-screen;
+            plain: root.page-title;
             icon: Icons.more-vertical;
             label: @tr("More options");
             clicked => { root.more-clicked(); }
