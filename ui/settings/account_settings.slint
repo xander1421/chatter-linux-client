@@ -533,116 +533,122 @@ export component AccountSettings inherits VerticalLayout {
                 show-chevron: false;
             }
 
-            Text {
-                text: @tr("File backup");
-                font-size: Typography.label;
-                font-weight: Typography.label-weight;
-                color: Colors.text-primary;
-                wrap: word-wrap;
-            }
-            SettingsInput {
-                placeholder: @tr("File backup passphrase");
-                password: true;
-                disabled: root.message-backup-busy;
-                text <=> root.message-backup-passphrase;
-            }
-
-            if root.message-backup-passphrase == "": Text {
-                width: max(0px, parent.width - parent.padding * 2);
-                text: @tr("Enter a backup passphrase to enable file export and restore.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
-
             VerticalLayout {
+                // Match the icon, gap and leading inset in SettingsRow.
+                padding-left: Spacing.md * 2 + Spacing.button-icon;
                 spacing: Spacing.sm;
 
-                Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Export to file…");
-                    variant: "secondary";
-                    outlined: true;
-                    horizontal-stretch: 1;
-                    disabled: root.message-backup-busy || root.message-backup-passphrase == "";
-                    clicked => {
-                        root.export-message-backup(root.message-backup-passphrase);
+                Text {
+                    text: @tr("File backup");
+                    font-size: Typography.label;
+                    font-weight: Typography.label-weight;
+                    color: Colors.text-primary;
+                    wrap: word-wrap;
+                }
+                SettingsInput {
+                    placeholder: @tr("File backup passphrase");
+                    password: true;
+                    disabled: root.message-backup-busy;
+                    text <=> root.message-backup-passphrase;
+                }
+
+                if root.message-backup-passphrase == "": Text {
+                    width: max(0px, parent.width - parent.padding-left - parent.padding-right);
+                    text: @tr("Enter a backup passphrase to enable file export and restore.");
+                    color: Colors.text-muted;
+                    font-size: Typography.xs;
+                    wrap: word-wrap;
+                }
+
+                VerticalLayout {
+                    spacing: Spacing.sm;
+
+                    Button {
+                        border-radius: Spacing.radius-control;
+                        touch: root.mobile-platform;
+                        text: @tr("Export to file…");
+                        variant: "secondary";
+                        outlined: true;
+                        horizontal-stretch: 1;
+                        disabled: root.message-backup-busy || root.message-backup-passphrase == "";
+                        clicked => {
+                            root.export-message-backup(root.message-backup-passphrase);
+                        }
+                    }
+
+                    Button {
+                        border-radius: Spacing.radius-control;
+                        touch: root.mobile-platform;
+                        text: @tr("Restore from file…");
+                        variant: "secondary";
+                        outlined: true;
+                        horizontal-stretch: 1;
+                        disabled: root.message-backup-busy || root.message-backup-passphrase == "";
+                        clicked => {
+                            root.import-message-backup(root.message-backup-passphrase);
+                        }
                     }
                 }
 
-                Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Restore from file…");
-                    variant: "secondary";
-                    outlined: true;
-                    horizontal-stretch: 1;
-                    disabled: root.message-backup-busy || root.message-backup-passphrase == "";
-                    clicked => {
-                        root.import-message-backup(root.message-backup-passphrase);
-                    }
+                Text {
+                    text: @tr("Server backup");
+                    font-size: Typography.label;
+                    font-weight: Typography.label-weight;
+                    color: Colors.text-primary;
+                    wrap: word-wrap;
                 }
-            }
-
-            Text {
-                text: @tr("Server backup");
-                font-size: Typography.label;
-                font-weight: Typography.label-weight;
-                color: Colors.text-primary;
-                wrap: word-wrap;
-            }
-            SettingsInput {
-                placeholder: @tr("PIN (for server backup)");
-                password: true;
-                disabled: root.message-backup-busy;
-                text <=> root.message-backup-pin;
-            }
-
-            if root.message-backup-pin == "": Text {
-                width: max(0px, parent.width - parent.padding * 2);
-                text: @tr("Enter your PIN to enable server backup and restore.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
-
-            VerticalLayout {
-                spacing: Spacing.sm;
-
-                Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Back up to server");
-                    variant: "secondary";
-                    outlined: true;
-                    horizontal-stretch: 1;
-                    disabled: root.message-backup-busy || root.message-backup-pin == "";
-                    clicked => {
-                        root.server-message-backup(root.message-backup-pin);
-                    }
+                SettingsInput {
+                    placeholder: @tr("PIN (for server backup)");
+                    password: true;
+                    disabled: root.message-backup-busy;
+                    text <=> root.message-backup-pin;
                 }
 
-                Button {
-                    border-radius: Spacing.radius-control;
-                    touch: root.mobile-platform;
-                    text: @tr("Restore from server");
-                    variant: "secondary";
-                    outlined: true;
-                    horizontal-stretch: 1;
-                    disabled: root.message-backup-busy || root.message-backup-pin == "";
-                    clicked => {
-                        root.restore-message-backup(root.message-backup-pin);
+                if root.message-backup-pin == "": Text {
+                    width: max(0px, parent.width - parent.padding-left - parent.padding-right);
+                    text: @tr("Enter your PIN to enable server backup and restore.");
+                    color: Colors.text-muted;
+                    font-size: Typography.xs;
+                    wrap: word-wrap;
+                }
+
+                VerticalLayout {
+                    spacing: Spacing.sm;
+
+                    Button {
+                        border-radius: Spacing.radius-control;
+                        touch: root.mobile-platform;
+                        text: @tr("Back up to server");
+                        variant: "secondary";
+                        outlined: true;
+                        horizontal-stretch: 1;
+                        disabled: root.message-backup-busy || root.message-backup-pin == "";
+                        clicked => {
+                            root.server-message-backup(root.message-backup-pin);
+                        }
+                    }
+
+                    Button {
+                        border-radius: Spacing.radius-control;
+                        touch: root.mobile-platform;
+                        text: @tr("Restore from server");
+                        variant: "secondary";
+                        outlined: true;
+                        horizontal-stretch: 1;
+                        disabled: root.message-backup-busy || root.message-backup-pin == "";
+                        clicked => {
+                            root.restore-message-backup(root.message-backup-pin);
+                        }
                     }
                 }
-            }
 
-            if root.message-backup-busy || root.message-backup-status != "": Text {
-                width: max(0px, parent.width - parent.padding * 2);
-                text: root.message-backup-busy ? @tr("Working on message backup…") : root.message-backup-status;
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
+                if root.message-backup-busy || root.message-backup-status != "": Text {
+                    width: max(0px, parent.width - parent.padding-left - parent.padding-right);
+                    text: root.message-backup-busy ? @tr("Working on message backup…") : root.message-backup-status;
+                    color: Colors.text-muted;
+                    font-size: Typography.xs;
+                    wrap: word-wrap;
+                }
             }
         }
     }

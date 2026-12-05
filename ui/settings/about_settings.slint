@@ -37,7 +37,8 @@ export component AboutSettings inherits VerticalLayout {
                 touch: root.mobile-platform;
                 text: UpdateGlobal.checking || UpdateGlobal.state == "checking" ? @tr("Checking…") : @tr("Check for updates");
                 disabled: UpdateGlobal.checking || UpdateGlobal.state == "checking";
-                variant: "primary";
+                variant: "secondary";
+                outlined: true;
                 clicked => { UpdateGlobal.check(); }
             }
             if UpdateGlobal.state == "available": Text {
