@@ -108,7 +108,6 @@ impl LogBackend for FakeBackend {
         &self,
         _: &str,
         from: u64,
-        _: &[u8],
     ) -> Result<pb::GetChannelChangesResponse, NetworkError> {
         let gate = self.changes_gate.lock().clone();
         if let Some(gate) = gate {
@@ -126,7 +125,7 @@ impl LogBackend for FakeBackend {
         &self,
         _: &str,
         revision: u64,
-        _: &[u8],
+        _: Option<pb::InviteHeadProof>,
     ) -> Result<pb::MembershipState, NetworkError> {
         let states = self.server.states.lock();
         let s = if revision == 0 {

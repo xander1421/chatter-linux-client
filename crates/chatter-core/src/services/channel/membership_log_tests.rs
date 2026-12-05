@@ -22,7 +22,7 @@ async fn author(
     log: &MembershipLog,
     server: &Arc<FakeServer>,
     ch: &ChannelId,
-    base: AuthorBase<'_>,
+    base: AuthorBase,
     acts: impl Fn(&IntentContext<'_>) -> Vec<pb::ChannelAction>,
 ) -> Result<u64, LogError> {
     log.author(
@@ -611,7 +611,7 @@ async fn link_and_password_joins_verify() {
     j_log
         .author(
             &ch,
-            AuthorBase::Server { invite_pub: &pub_ },
+            AuthorBase::Server,
             Some(&pw),
             |_| {
                 Ok(vec![act(Action::JoinViaInvite(pb::JoinViaInvite {

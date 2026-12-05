@@ -81,7 +81,7 @@ pub fn genesis(user: &TestUser, public: bool) -> (String, pb::ChannelChange) {
 /// The channel's current state, as the server presents it.
 pub async fn current_state(client: &mut ChannelClient, channel_id: &str) -> MembershipState {
     let p = client
-        .get_channel_state(channel_id, 0, &[])
+        .get_channel_state(channel_id, 0, None)
         .await
         .expect("GetChannelState");
     MembershipState::from_proto(&p).expect("valid state")

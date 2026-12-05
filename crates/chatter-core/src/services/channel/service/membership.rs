@@ -123,7 +123,7 @@ impl ChannelService {
         self.membership_log
             .author(
                 channel_id,
-                AuthorBase::Server { invite_pub: &invite_pub },
+                AuthorBase::Server,
                 invite_key,
                 |ctx| {
                     let a = match status_of(ctx, ctx.me) {

@@ -644,20 +644,17 @@ impl ChannelClient {
     }
 
     /// Up to `limit` changes from `from_revision` (inclusive), ascending.
-    /// `invite_pub` authorises a join-link holder who is not yet a member.
     pub async fn get_channel_changes(
         &mut self,
         channel_id: &str,
         from_revision: u64,
         limit: i32,
-        invite_pub: &[u8],
     ) -> Result<GetChannelChangesResponse, NetworkError> {
         self.inner
             .get_channel_changes(GetChannelChangesRequest {
                 channel_id: channel_id.to_string(),
                 from_revision,
                 limit,
-                invite_pub: invite_pub.to_vec(),
             })
             .await
             .map(|r| r.into_inner())
@@ -670,13 +667,13 @@ impl ChannelClient {
         &mut self,
         channel_id: &str,
         revision: u64,
-        invite_pub: &[u8],
+        invite_head_proof: Option<chatter_proto::chat_v1::InviteHeadProof>,
     ) -> Result<MembershipState, NetworkError> {
         self.inner
             .get_channel_state(GetChannelStateRequest {
                 channel_id: channel_id.to_string(),
                 revision,
-                invite_pub: invite_pub.to_vec(),
+                invite_head_proof,
             })
             .await
             .map(|r| r.into_inner())

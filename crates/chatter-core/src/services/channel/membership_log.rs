@@ -155,13 +155,12 @@ pub trait LogBackend: Send + Sync {
         &self,
         channel_id: &str,
         from_revision: u64,
-        invite_pub: &[u8],
     ) -> Result<pb::GetChannelChangesResponse, NetworkError>;
     async fn state(
         &self,
         channel_id: &str,
         revision: u64,
-        invite_pub: &[u8],
+        proof: Option<pb::InviteHeadProof>,
     ) -> Result<pb::MembershipState, NetworkError>;
     /// A verified change took someone out of the distribution set.
     async fn mark_for_rotation(&self, channel_id: &ChannelId);
@@ -204,16 +203,16 @@ pub struct OwnRemoval {
 
 /// The state an authored change builds on.
 #[derive(Clone, Copy)]
-pub enum AuthorBase<'a> {
+pub enum AuthorBase {
     /// Revision 1 of a new channel.
     Genesis,
     /// Our verified state (caught up from the server first if we have none).
     Verified,
     /// The server's current state, unverified: joining a channel we are not
-    /// in. `invite_pub` authorises the read for a join-link holder. The join
+    /// in. A capability proof authorizes the head read when needed. The join
     /// commits only to this state; peers' `(revision, state_hash)` stamps
     /// cross-check it later.
-    Server { invite_pub: &'a [u8] },
+    Server,
 }
 
 /// What [`MembershipLog::author`]'s `intent` sees.
@@ -312,8 +311,8 @@ impl MembershipLog {
     ) -> Result<(), LogError> {
         let lock = self.lock_for(channel_id);
         let _guard = lock.lock().await;
-        if let Step::Gap = self.step(channel_id, change, &[], false).await? {
-            self.catch_up_locked(channel_id, &[]).await?;
+        if let Step::Gap = self.step(channel_id, change, None, false).await? {
+            self.catch_up_locked(channel_id).await?;
         }
         Ok(())
     }
@@ -324,7 +323,7 @@ impl MembershipLog {
     pub async fn catch_up(&self, channel_id: &ChannelId) -> Result<(), LogError> {
         let lock = self.lock_for(channel_id);
         let _guard = lock.lock().await;
-        self.catch_up_locked(channel_id, &[]).await
+        self.catch_up_locked(channel_id).await
     }
 
     /// [`Self::catch_up`] for several channels at once, each still
@@ -341,21 +340,17 @@ impl MembershipLog {
             .await;
     }
 
-    async fn catch_up_locked(
-        &self,
-        channel_id: &ChannelId,
-        invite_pub: &[u8],
-    ) -> Result<(), LogError> {
+    async fn catch_up_locked(&self, channel_id: &ChannelId) -> Result<(), LogError> {
         let cid = channel_id.to_string();
         let backfill = self.repo.load(channel_id)?.is_none();
         for _ in 0..MAX_PAGES {
             let local = self.repo.load(channel_id)?.map_or(0, |v| v.state.revision);
-            let page = self.backend.changes(&cid, local + 1, invite_pub).await?;
+            let page = self.backend.changes(&cid, local + 1).await?;
             if page.changes.is_empty() {
                 return Ok(());
             }
             for change in &page.changes {
-                match self.step(channel_id, change, invite_pub, backfill).await? {
+                match self.step(channel_id, change, None, backfill).await? {
                     Step::Applied | Step::Duplicate => {}
                     Step::Gap => {
                         return Err(self.fail(
@@ -396,7 +391,7 @@ impl MembershipLog {
         &self,
         channel_id: &ChannelId,
         change: &pb::ChannelChange,
-        invite_pub: &[u8],
+        authored_head: Option<&pb::MembershipState>,
         backfill: bool,
     ) -> Result<Step, LogError> {
         let cid = channel_id.to_string();
@@ -417,11 +412,15 @@ impl MembershipLog {
                 if !names_me(&actions, &me) {
                     return Ok(Step::Gap);
                 }
-                let base = self
-                    .backend
-                    .state(&cid, actions.revision - 1, invite_pub)
-                    .await?;
-                match vs::bootstrap(&cid, Some(&base), change, self.kt.as_ref()).await {
+                let fetched;
+                let base = match authored_head {
+                    Some(head) if head.revision == actions.revision - 1 => head,
+                    _ => {
+                        fetched = self.backend.state(&cid, actions.revision - 1, None).await?;
+                        &fetched
+                    }
+                };
+                match vs::bootstrap(&cid, Some(base), change, self.kt.as_ref()).await {
                     Ok(ok) => ok,
                     Err(VerifyError::KtUnavailable(m)) => return Err(LogError::KtUnavailable(m)),
                     Err(e) => return Err(self.fail(channel_id, e)),
@@ -521,7 +520,7 @@ impl MembershipLog {
     pub async fn author<T, I, F, Fut>(
         &self,
         channel_id: &ChannelId,
-        base: AuthorBase<'_>,
+        base: AuthorBase,
         invite_key: Option<&PrivateKey>,
         intent: I,
         mut submit: F,
@@ -535,19 +534,15 @@ impl MembershipLog {
         let _guard = lock.lock().await;
         let cid = channel_id.to_string();
         let (me, my_key) = self.backend.me().await?;
-        let read_pub: Vec<u8> = match base {
-            AuthorBase::Server { invite_pub } => invite_pub.to_vec(),
-            _ => Vec::new(),
-        };
-
         for attempt in 1..=MAX_SUBMIT_ATTEMPTS {
+            let mut authored_head = None;
             let state: Option<MembershipState> = match base {
                 AuthorBase::Genesis => None,
                 AuthorBase::Verified => {
                     // Intent is judged against the newest state we can verify:
                     // a stale view would refuse (or sign) the wrong thing.
                     if attempt == 1 {
-                        self.catch_up_locked(channel_id, &[]).await?;
+                        self.catch_up_locked(channel_id).await?;
                     }
                     let state = self.repo.load(channel_id)?.map(|v| v.state);
                     if state.is_none() {
@@ -557,9 +552,14 @@ impl MembershipLog {
                     }
                     state
                 }
-                AuthorBase::Server { invite_pub } => {
-                    let p = self.backend.state(&cid, 0, invite_pub).await?;
-                    Some(MembershipState::from_proto(&p).map_err(LogError::Verify)?)
+                AuthorBase::Server => {
+                    let proof = invite_key
+                        .map(|key| invite_head_proof(channel_id, &me, key))
+                        .transpose()?;
+                    let head = self.backend.state(&cid, 0, proof).await?;
+                    let state = MembershipState::from_proto(&head).map_err(LogError::Verify)?;
+                    authored_head = Some(head);
+                    Some(state)
                 }
             };
             let actions = intent(&IntentContext {
@@ -613,8 +613,8 @@ impl MembershipLog {
                     // copy will be a duplicate). A failure here is logged, not
                     // returned: the server has it, and a later catch-up
                     // brings it.
-                    let committed = match self.step(channel_id, &change, &read_pub, false).await {
-                        Ok(Step::Gap) => self.catch_up_locked(channel_id, &read_pub).await,
+                    let committed = match self.step(channel_id, &change, authored_head.as_ref(), false).await {
+                        Ok(Step::Gap) => self.catch_up_locked(channel_id).await,
                         other => other.map(|_| ()),
                     };
                     if let Err(e) = committed {
@@ -625,7 +625,7 @@ impl MembershipLog {
                 Err(e) if is_change_conflict(&e) && attempt < MAX_SUBMIT_ATTEMPTS => {
                     tracing::info!(%channel_id, attempt, "Membership change conflicted; catching up and retrying");
                     if matches!(base, AuthorBase::Verified) {
-                        self.catch_up_locked(channel_id, &[]).await?;
+                        self.catch_up_locked(channel_id).await?;
                     }
                 }
                 Err(e) => return Err(LogError::Network(e)),
@@ -829,6 +829,28 @@ impl InviteLink {
     }
 }
 
+fn invite_head_proof(
+    channel_id: &ChannelId,
+    caller: &str,
+    key: &PrivateKey,
+) -> Result<pb::InviteHeadProof, LogError> {
+    let caller = uuid::Uuid::parse_str(caller)
+        .map_err(|e| LogError::Other(format!("invalid invite proof caller: {e}")))?;
+    let issued_at = now_nanos() / 1_000_000_000;
+    let mut payload = b"chatter-channel-invite-read-v1\0".to_vec();
+    payload.extend_from_slice(channel_id.as_bytes());
+    payload.extend_from_slice(caller.as_bytes());
+    payload.extend_from_slice(&issued_at.to_be_bytes());
+    let signature = key
+        .calculate_signature(&payload, &mut rand::rng())
+        .map_err(|e| LogError::Other(format!("invite head proof: {e}")))?;
+    Ok(pb::InviteHeadProof {
+        invite_pub: invite_pub_of(key).to_vec(),
+        issued_at,
+        signature: signature.to_vec(),
+    })
+}
+
 pub fn invite_pub_of(key: &PrivateKey) -> KeyBytes {
     key.public_key()
         .expect("a valid private key has a public key")
@@ -901,11 +923,10 @@ impl LogBackend for SignalLogBackend {
         &self,
         channel_id: &str,
         from_revision: u64,
-        invite_pub: &[u8],
     ) -> Result<pb::GetChannelChangesResponse, NetworkError> {
         self.grpc_pool
             .channel_client()
-            .get_channel_changes(channel_id, from_revision, PAGE, invite_pub)
+            .get_channel_changes(channel_id, from_revision, PAGE)
             .await
     }
 
@@ -913,11 +934,11 @@ impl LogBackend for SignalLogBackend {
         &self,
         channel_id: &str,
         revision: u64,
-        invite_pub: &[u8],
+        proof: Option<pb::InviteHeadProof>,
     ) -> Result<pb::MembershipState, NetworkError> {
         self.grpc_pool
             .channel_client()
-            .get_channel_state(channel_id, revision, invite_pub)
+            .get_channel_state(channel_id, revision, proof)
             .await
     }
 
