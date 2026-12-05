@@ -225,21 +225,12 @@ export component SidebarFooter inherits GlassSurface {
                     plain: true;
                     glyph: Spacing.header-glyph;
                     icon: Icons.bell;
-                    label: ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity");
+                    label: (ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity"))
+                        + (root.server-unreachable ? " · " + @tr("Server unreachable") : "");
                     clicked => { ActivityUi.open(); }
 
-                    if root.server-unreachable || ActivityGlobal.unread-count > 0: Rectangle {
-                        x: (parent.width + min(Spacing.header-glyph, parent.width)) / 2 - self.width;
-                        y: (parent.height - min(Spacing.header-glyph, parent.width)) / 2;
-                        width: 7px;
-                        height: self.width;
-                        border-radius: self.width / 2;
-                        border-width: 1px;
-                        border-color: Colors.surface;
-                        background: root.server-unreachable ? Colors.error : Colors.primary;
-                        accessible-role: text;
-                        accessible-label: root.server-unreachable ? @tr("Server unreachable") : @tr("New activity");
-                    }
+                    badge-color: root.server-unreachable ? Colors.error
+                        : ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
                 }
                 SidebarShieldToggle {
                     width: root.secondary-slot-width;
@@ -348,24 +339,21 @@ export component SidebarFooter inherits GlassSurface {
                 if root.touch: TooltipArea {
                     height: root.rail-icon-size; width: 44px; x: (parent.width - self.width) / 2;
                     tooltip-text: @tr("Activity"); tooltip-enabled: true; placement: "right";
-                    HorizontalLayout { alignment: center; Rectangle { width: root.rail-slot-size;
-                        accessible-role: button;
-                        accessible-label: ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity");
-                        accessible-action-default => { ActivityUi.open(); }
-                        border-width: rail-bell-keys.has-focus ? 2px : 0px; border-color: Colors.focus-ring;
-                        rail-bell-keys := FocusScope { width: 0px; height: 0px;
-                            key-pressed(event) => { if event.text == Key.Space || event.text == Key.Return { ActivityUi.open(); return accept; } return reject; }
+                    HorizontalLayout {
+                        alignment: center;
+                        HeaderButton {
+                            width: root.rail-slot-size;
+                            height: root.rail-slot-size;
+                            plain: true;
+                            control-radius: root.rail-slot-radius;
+                            control-fill: root.rail-slot-bg;
+                            icon: Icons.bell;
+                            glyph: DesktopChrome.macos ? DesktopChrome.rail-glyph : Spacing.header-glyph;
+                            badge-color: ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
+                            label: ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity");
+                            clicked => { ActivityUi.open(); }
                         }
-                        height: root.rail-slot-size; border-radius: root.rail-slot-radius; background: root.rail-slot-bg;
-                        Image { source: Icons.bell; width: DesktopChrome.macos ? DesktopChrome.rail-glyph : 20px; height: self.width; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; colorize: Colors.text-secondary; }
-                        if ActivityGlobal.unread-count > 0: Rectangle {
-                            x: parent.width - self.width - 4px; y: 4px;
-                            width: 8px; height: 8px; border-radius: 4px;
-                            border-width: 1px; border-color: Colors.surface;
-                            background: Colors.primary;
-                        }
-                        TouchArea { clicked => { ActivityUi.open(); } }
-                    } }
+                    }
                 }
 
                 // A visible seam between list destinations and the panel

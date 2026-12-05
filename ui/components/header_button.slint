@@ -21,6 +21,7 @@ import { Materials } from "../theme/materials.slint";
 // header draws its own icon button.
 
 import { Colors } from "../theme/colors.slint";
+import { Typography } from "../theme/typography.slint";
 import { Spacing } from "../theme/spacing.slint";
 
 export component HeaderButton inherits Rectangle {
@@ -50,6 +51,11 @@ export component HeaderButton inherits Rectangle {
         : root.active ? Colors.glass-accent
         : touch-area.pressed ? Colors.text-muted
         : (touch-area.has-hover ? Colors.text-primary : Colors.text-secondary);
+
+    in property <brush> badge-color: transparent;
+    in property <int> badge-count: 0;
+    in property <brush> status-color: transparent;
+    private property <brush> clear-badge: transparent;
 
     callback clicked();
 
@@ -121,13 +127,40 @@ export component HeaderButton inherits Rectangle {
             animate border-width { duration: Materials.motion-quick; easing: Materials.settle; }
         }
 
-        Image {
+        glyph-image := Image {
             source: root.icon;
             width: min(root.glyph, parent.width);
             height: self.width;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             colorize: root.icon-color;
+        }
+
+        if root.badge-color != root.clear-badge: Rectangle {
+            width: root.badge-count > 0 ? max(self.height, badge-label.preferred-width + 2 * Spacing.xs) : self.height;
+            height: root.badge-count > 0 ? Spacing.badge-sm : Spacing.sm;
+            x: clamp(glyph-image.x + glyph-image.width - self.width / 2, 0px, max(0px, parent.width - self.width));
+            y: max(0px, glyph-image.y - self.height / 3);
+            border-radius: Spacing.radius-full;
+            background: root.badge-color;
+            badge-label := Text {
+                visible: root.badge-count > 0;
+                accessible-role: none;
+                text: root.badge-count > 99 ? "99+" : "\{root.badge-count}";
+                color: Colors.on-action;
+                font-size: Typography.caption;
+                font-weight: Typography.semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.status-color != root.clear-badge: Rectangle {
+            width: Spacing.sm;
+            height: self.width;
+            x: max(0px, glyph-image.x - self.width / 2);
+            y: max(0px, glyph-image.y - self.height / 3);
+            border-radius: Spacing.radius-full;
+            background: root.status-color;
         }
 
         // Status marks drawn over the glyph (Shield's Tor dot), relative to
