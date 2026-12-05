@@ -6133,3 +6133,19 @@ msgstr "Il tuo account Chatter sarà ospitato su questo server."
 
 msgid "Attachments: {}"
 msgstr "Allegati: {}"
+
+#: ui/calls/call_history_screen.slint:178
+msgid "{n} call selected"
+msgid_plural "{n} calls selected"
+msgstr[0] "{n} chiamata selezionata"
+msgstr[1] "{n} chiamate selezionate"
+
+#: ui/calls/active_call_view.slint:632
+msgid "{n} participant"
+msgid_plural "{n} participants"
+msgstr[0] "{n} partecipante"
+msgstr[1] "{n} partecipanti"
+
+#: ui/mesh/mesh_compose_sheet.slint:141
+msgid "Seen nearby"
+msgstr "Rilevati nelle vicinanze"

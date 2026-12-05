@@ -5922,3 +5922,19 @@ msgstr ""
 
 msgid "Attachments: {}"
 msgstr ""
+
+#: ui/calls/call_history_screen.slint:178
+msgid "{n} call selected"
+msgid_plural "{n} calls selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/calls/active_call_view.slint:632
+msgid "{n} participant"
+msgid_plural "{n} participants"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/mesh/mesh_compose_sheet.slint:141
+msgid "Seen nearby"
+msgstr ""

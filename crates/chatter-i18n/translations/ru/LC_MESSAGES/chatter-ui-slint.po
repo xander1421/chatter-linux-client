@@ -6154,3 +6154,21 @@ msgstr "Ваш аккаунт Chatter будет размещён на этом 
 
 msgid "Attachments: {}"
 msgstr "Вложения: {}"
+
+#: ui/calls/call_history_screen.slint:178
+msgid "{n} call selected"
+msgid_plural "{n} calls selected"
+msgstr[0] "Выбран {n} звонок"
+msgstr[1] "Выбрано {n} звонка"
+msgstr[2] "Выбрано {n} звонков"
+
+#: ui/calls/active_call_view.slint:632
+msgid "{n} participant"
+msgid_plural "{n} participants"
+msgstr[0] "{n} участник"
+msgstr[1] "{n} участника"
+msgstr[2] "{n} участников"
+
+#: ui/mesh/mesh_compose_sheet.slint:141
+msgid "Seen nearby"
+msgstr "Найдены поблизости"
