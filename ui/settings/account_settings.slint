@@ -60,14 +60,6 @@ export component AccountSettings inherits VerticalLayout {
 
     spacing: Spacing.sm;
 
-    // Section header
-    Text {
-        text: @tr("Account");
-        color: Colors.text-primary;
-        font-size: Typography.headline;
-        font-weight: Typography.headline-weight;
-    }
-
     // Profile info row
     Rectangle {
         background: Colors.surface-card;
@@ -120,6 +112,7 @@ export component AccountSettings inherits VerticalLayout {
                     touch: root.mobile-platform;
                     text: @tr("Edit profile");
                     variant: "secondary";
+                    outlined: true;
                     icon: Icons.edit;
                     clicked => { root.edit-profile-clicked(); }
                 }
@@ -129,6 +122,7 @@ export component AccountSettings inherits VerticalLayout {
             if root.compact-mode: Button {
                 text: @tr("Edit profile");
                 variant: "secondary";
+                outlined: true;
                 touch: true;
                 icon: Icons.edit;
                 clicked => { root.edit-profile-clicked(); }
