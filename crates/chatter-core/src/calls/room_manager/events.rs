@@ -222,9 +222,14 @@ impl RoomManager {
                         v.source(),
                         TrackSource::Screenshare | TrackSource::ScreenshareAudio
                     );
-                    video_playback
-                        .read()
-                        .remove_track(&participant_id, is_screen_share);
+                    if !video_playback.read().remove_track_if_sid(
+                        &participant_id,
+                        is_screen_share,
+                        &track.sid().to_string(),
+                    ) {
+                        // The UI must keep the tile enabled for the replacement.
+                        return;
+                    }
                     tracing::info!(
                         "RoomManager: Removed video track from playback for {} (screen_share={})",
                         participant_id,
