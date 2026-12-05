@@ -101,19 +101,23 @@ export component JoinChannelTab inherits VerticalLayout {
             }
         }
 
-        // Error state
+        // Error state: directly under the fields it is about, like the
+        // initial guidance (centred, it floated mid-sheet on the tablet).
         if !root.join-searching && root.join-error != "": Rectangle {
             width: 100%;
             height: 100%;
 
-            Text {
-                text: root.join-error;
-                color: Colors.error;
-                font-size: Typography.sm;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                width: 100%;
-                height: 100%;
+            VerticalLayout {
+                padding-top: Spacing.sm;
+                alignment: start;
+
+                Text {
+                    text: root.join-error;
+                    color: Colors.error;
+                    font-size: Typography.sm;
+                    width: 100%;
+                    wrap: word-wrap;
+                }
             }
         }
 
@@ -124,21 +128,20 @@ export component JoinChannelTab inherits VerticalLayout {
             height: 100%;
 
             VerticalLayout {
-                spacing: Spacing.sm;
-                alignment: center;
+                spacing: Spacing.xs;
+                padding-top: Spacing.sm;
+                alignment: start;
 
                 Text {
                     text: @tr("Invite link");
                     color: Colors.text-primary;
                     font-size: Typography.sm;
-                    horizontal-alignment: center;
                 }
 
                 Text {
                     text: @tr("Press Join to use it. Anyone holding this link can join the channel.");
                     color: Colors.text-muted;
                     font-size: Typography.xs;
-                    horizontal-alignment: center;
                     width: 100%;
                     wrap: word-wrap;
                 }
@@ -150,21 +153,20 @@ export component JoinChannelTab inherits VerticalLayout {
             height: 100%;
 
             VerticalLayout {
-                spacing: Spacing.sm;
-                alignment: center;
+                spacing: Spacing.xs;
+                padding-top: Spacing.sm;
+                alignment: start;
 
                 Text {
                     text: @tr("No channels found");
                     color: Colors.text-muted;
                     font-size: Typography.sm;
-                    horizontal-alignment: center;
                 }
 
                 Text {
                     text: @tr("Try a different search or paste a channel ID");
                     color: Colors.text-muted;
                     font-size: Typography.xs;
-                    horizontal-alignment: center;
                     width: 100%;
                     wrap: word-wrap;
                 }
