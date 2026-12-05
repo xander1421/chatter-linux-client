@@ -140,6 +140,10 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                             .set_channel_settings_loading(false);
                         w.global::<crate::ModalHostState>()
                             .set_channel_settings_error("".into());
+                        // A join may have committed between the initial roster read and paint.
+                        crate::bin_ui::features::modals::refresh_members_if_open(
+                            w.as_weak(), ui_ctx, group_id.into(),
+                        );
                         tracing::debug!("Opened settings for private group {}", group_id);
                     });
                 });
