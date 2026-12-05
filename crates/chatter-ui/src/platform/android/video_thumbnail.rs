@@ -1,13 +1,13 @@
 //! Thumbnail decoder source is independent of the active playback source.
 use super::activity;
 use crate::platform::video_source::{ThumbnailSource, VideoSource};
-use std::cell::RefCell;
 use chatter_core::media::VideoMetadata;
 use chatter_core::media::{CbcRangeDecryptor, ImageDecodeResult, ThumbnailOwner};
 use jni::{
     objects::{Global, JByteArray, JClass, JObject, JValue},
     sys::{jint, jlong},
 };
+use std::cell::RefCell;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicI64, Ordering},
@@ -25,7 +25,9 @@ static HELPER: Mutex<Option<Arc<Global<JObject<'static>>>>> = Mutex::new(None);
 thread_local! { static READ_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) }; }
 
 fn video_helper(env: &mut jni::Env<'_>) -> jni::errors::Result<Arc<Global<JObject<'static>>>> {
-    let mut slot = HELPER.lock().map_err(|_| jni::errors::Error::NullPtr("video helper lock"))?;
+    let mut slot = HELPER
+        .lock()
+        .map_err(|_| jni::errors::Error::NullPtr("video helper lock"))?;
     if slot.is_none() {
         let loader = env
             .call_method(
@@ -75,7 +77,7 @@ fn extract_file(path: &std::path::Path) -> Result<VideoMetadata, String> {
                 return Err(jni::errors::Error::NullPtr("video metadata unavailable"));
             }
             let bytes = env.cast_local::<JByteArray>(bytes)?;
-            if bytes.len(env)? > 256 * 1024 + 24 {
+            if bytes.len(env)? > 256 * 1024 + 28 {
                 return Err(jni::errors::Error::NullPtr("video metadata budget"));
             }
             env.convert_byte_array(bytes)
@@ -83,12 +85,12 @@ fn extract_file(path: &std::path::Path) -> Result<VideoMetadata, String> {
         let _ = env.exception_clear();
         result.map_err(|e| e.to_string())
     })?;
-    if packed.len() < 24 {
+    if packed.len() < 28 {
         return Err("short video metadata".into());
     }
     let word = |offset: usize| u32::from_be_bytes(packed[offset..offset + 4].try_into().unwrap());
     let duration_ms = u64::from_be_bytes(packed[16..24].try_into().unwrap());
-    let thumbnail = packed[24..].to_vec();
+    let thumbnail = packed[28..].to_vec();
     if !thumbnail.is_empty() {
         let dimensions =
             chatter_core::media::ImageProcessor::get_dimensions_from_memory(&thumbnail)
@@ -104,6 +106,7 @@ fn extract_file(path: &std::path::Path) -> Result<VideoMetadata, String> {
         width: word(8),
         height: word(12),
         duration_ms,
+        rotation_degrees: word(24),
     })
 }
 fn extract(
@@ -221,7 +224,9 @@ pub extern "system" fn Java_com_chatter_client_VideoThumbnail_nativeRead(
                 bytes.resize((count as usize).min(1024 * 1024), 0);
                 let Some(len) = SOURCE.lock().ok().and_then(|mut slot| {
                     let s = slot.as_mut()?;
-                    if s.token != token { return None; }
+                    if s.token != token {
+                        return None;
+                    }
                     s.video.read_into(position, &mut bytes)
                 }) else {
                     return -1;
@@ -229,10 +234,13 @@ pub extern "system" fn Java_com_chatter_client_VideoThumbnail_nativeRead(
                 if len == 0 {
                     return if count == 0 { 0 } else { -1 };
                 }
-                let signed = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), len) };
+                let signed =
+                    unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), len) };
                 let result = buffer.set_region(env, offset, signed);
                 bytes[..len].zeroize();
-                if result.is_ok() { len as jint } else {
+                if result.is_ok() {
+                    len as jint
+                } else {
                     let _ = env.exception_clear();
                     -1
                 }

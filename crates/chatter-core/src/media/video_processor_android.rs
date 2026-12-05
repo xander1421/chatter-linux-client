@@ -14,6 +14,8 @@ pub struct VideoMetadata {
     pub width: u32,
     pub height: u32,
     pub duration_ms: u64,
+    /// Container display rotation, in degrees.
+    pub rotation_degrees: u32,
 }
 
 type Extractor = fn(&Path) -> Result<VideoMetadata, String>;
@@ -27,7 +29,7 @@ pub fn analyze_video(path: &Path) -> Result<VideoMetadata, MediaError> {
     let extractor = EXTRACTOR.get().ok_or_else(|| {
         MediaError::PlaybackError("Android video metadata extractor unavailable".into())
     })?;
-    let result = extractor(path).map_err(MediaError::PlaybackError)?;
+    let mut result = extractor(path).map_err(MediaError::PlaybackError)?;
     if result.thumbnail.len() > 256 * 1024
         || (!result.thumbnail.is_empty()
             && (result.thumbnail_width == 0 || result.thumbnail_height == 0))
@@ -41,6 +43,9 @@ pub fn analyze_video(path: &Path) -> Result<VideoMetadata, MediaError> {
         return Err(MediaError::InvalidFormat(
             "invalid Android video metadata".into(),
         ));
+    }
+    if matches!(result.rotation_degrees, 90 | 270) {
+        std::mem::swap(&mut result.width, &mut result.height);
     }
     Ok(result)
 }
