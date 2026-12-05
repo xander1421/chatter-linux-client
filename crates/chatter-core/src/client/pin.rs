@@ -78,6 +78,23 @@ impl ChatterClient {
         !gone.is_empty()
     }
 
+    /// The stored pins for the chat-style pinned page, oldest first.
+    pub fn pinned_timeline(
+        self: &std::sync::Arc<Self>,
+        conversation: crate::state::ActiveConversation,
+    ) -> Vec<crate::domain::Message> {
+        let handle = self.conversation(conversation);
+        let (Some(id), Ok(kind)) = (conversation.channel_id(), handle.storage_kind()) else {
+            return Vec::new();
+        };
+        let mut messages = match conversation {
+            crate::state::ActiveConversation::AnonDm(id) => self.list_anon_dm_pinned(&id),
+            _ => self.messages().get_pinned_messages_local(&id, &kind).unwrap_or_default(),
+        };
+        messages.sort_by_key(|message| message.sent_at);
+        messages
+    }
+
     /// Every stored pin, newest pin-added first, regardless of loaded history.
     pub async fn pinned_display_items(
         &self,
