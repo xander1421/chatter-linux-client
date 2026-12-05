@@ -145,7 +145,7 @@ export component VideoPlayer inherits Rectangle {
                 alignment: center;
                 Text { text: root.filename; overflow: elide; color: Colors.text-primary; font-size: Typography.sm; font-weight: Typography.semibold; }
             }
-            DismissButton { clicked => { root.close(); } }
+            DismissButton { touch: root.touch; clicked => { root.close(); } }
         }
     }
 
