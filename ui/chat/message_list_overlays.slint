@@ -13,6 +13,7 @@ export component MessageScrollPill inherits GlassSurface {
     in property <bool> hide-pill;
     in property <bool> scrolling;
     in property <int> unread-count;
+    in property <bool> jump-to-unread;
     callback clicked();
     elevation: 3;
     width: pill-content.preferred-width + Spacing.lg * 2;
@@ -21,19 +22,16 @@ export component MessageScrollPill inherits GlassSurface {
     material-level: 2;
     backdrop-paused: root.scrolling;
     accessible-role: button;
-    accessible-action-default => { root.clicked(); }
-    accessible-label: root.unread-count > 0
-        ? @tr("{n} new message, jump to newest" | "{n} new messages, jump to newest" % root.unread-count)
+    accessible-enabled: !root.hide-pill;
+    accessible-action-default => { if !root.hide-pill { root.clicked(); } }
+    accessible-label: root.jump-to-unread ? @tr("Unread messages")
+        : root.unread-count > 0 ? @tr("{n} new message, jump to newest" | "{n} new messages, jump to newest" % root.unread-count)
         : @tr("Scroll to bottom");
     KeyFocus { enabled: !root.hide-pill; border-radius: parent.border-radius; activate => { root.clicked(); } }
 
     opacity: self.hide-pill ? 0 : 1;
     visible: !self.hide-pill || self.opacity > 0;
-    transform-scale-x: self.hide-pill ? 72% : (scroll-btn.pressed ? 93% : 100%);
-    transform-scale-y: self.hide-pill ? 72% : (scroll-btn.pressed ? 93% : 100%);
-    animate opacity { duration: Materials.motion-standard; easing: Materials.glide; }
-    animate transform-scale-x { duration: scroll-btn.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
-    animate transform-scale-y { duration: scroll-btn.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
+    animate opacity { duration: Materials.motion-quick; easing: Materials.settle; }
 
     // Hover/press overlay, as on the FAB: the pill is already thick,
     // so retinting it to thick on hover showed nothing.
@@ -51,7 +49,7 @@ export component MessageScrollPill inherits GlassSurface {
             // The pill's own label says this; TalkBack read it twice.
             accessible-role: none;
             color: Colors.text-primary;
-            font-size: Typography.sm;
+            font-size: Typography.label;
             font-weight: Typography.medium;
             vertical-alignment: center;
         }

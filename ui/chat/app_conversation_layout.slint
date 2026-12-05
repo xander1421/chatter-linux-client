@@ -1,3 +1,4 @@
+import { DesktopChrome } from "../theme/desktop_chrome.slint";
 import { ChatLayout } from "chat_layout.slint";
 import { ChatPane } from "../app_chat_pane.slint";
 import { MessageItemData, PendingAttachmentData } from "../chat/chat_layout.slint";
@@ -204,6 +205,10 @@ export component AppConversationLayout inherits Rectangle {
     // Save/restore the message-list scroll offset while a thread panel covers it.
     covered: root.thread-panel-visible;
     page-active: !root.compact-layout || root.mobile-show-chat;
+    // Compact chat travels horizontally as one pane. Keep the normal layout
+    // and controls, but skip live glass sampling while the pane is displaced.
+    pane-in-motion: root.compact-layout
+        && root.absolute-position.x - DesktopChrome.frame-inset >= 1phx;
     hide-header: root.selection-mode;
     // No back button: the conversation list is always on
     // screen beside this, so there is nothing to go back to —

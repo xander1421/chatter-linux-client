@@ -1,3 +1,4 @@
+import { Appearance } from "../theme/appearance.slint";
 // Virtualized message list component
 //
 // Displays a scrollable list of messages with loading and empty states.
@@ -36,6 +37,8 @@ component ListView inherits Flickable {
 
 export component MessageList inherits Rectangle {
     in property <bool> page-active: true;
+    private property <length> reading-width: min(root.width, 840px * Appearance.text-grow);
+    private property <length> timeline-inset: Spacing.md + (root.width - root.reading-width) / 2;
     // Insets are part of the first/last virtual row, so the runtime includes
     // them in viewport-height and its bottom clamp. Chrome overlays the view.
     in property <length> top-inset: 0px;
@@ -972,8 +975,8 @@ export component MessageList inherits Rectangle {
                 }
                 width: root.width;
                 height: self.preferred-height;
-                padding-left: Spacing.md;
-                padding-right: Spacing.md;
+                padding-left: root.timeline-inset;
+                padding-right: root.timeline-inset;
                 padding-top: idx == 0 ? root.top-inset + Spacing.md : Spacing.none;
                 // Extra bottom clearance under the last row so the
                 // scroll-to-bottom FAB (44px, docked bottom-right) never
@@ -988,17 +991,17 @@ export component MessageList inherits Rectangle {
                 // per row, so no insert/prepend/delete path can leave it stale.
                 if item.date-separator-text != ""
                     && (idx == 0 || root.messages[idx - 1].date-separator-text != item.date-separator-text): DateSeparator {
-                    width: 100%;
+                    width: max(0px, root.width - 2 * root.timeline-inset);
                     label: item.date-separator-text;
                 }
 
                 // Unread divider — everything below this line arrived while
                 // the user was away. Under the day label, directly above the
                 // first unread message.
-                if idx == root.unread-index: UnreadDivider { width: 100%; }
+                if idx == root.unread-index: UnreadDivider { width: max(0px, root.width - 2 * root.timeline-inset); }
 
                 message-bubble := MessageItem {
-                    width: 100%;
+                    width: max(0px, root.width - 2 * root.timeline-inset);
                     viewport-left: list.absolute-position.x;
                     viewport-right: list.absolute-position.x + list.width;
                     cache-viewport-width: root.experimental-content-cache ? list.width : 0px;
@@ -1006,7 +1009,6 @@ export component MessageList inherits Rectangle {
                     chrome-bottom: root.absolute-position.y + root.top-inset;
                     swipe-engaged(on) => { root.bubble-swiping = on; }
                     animate-arrival: idx >= root.arrival-start-index && idx < root.arrival-end-index;
-                    arrival-stagger-index: idx - root.arrival-start-index;
                     message-id: item.message-id;
                     sender-id: item.sender-id;
                     sender-profile-requested(user-id) => { root.sender-profile-requested(user-id); }
@@ -1134,8 +1136,9 @@ export component MessageList inherits Rectangle {
                 || (root.seen-opening-tail && root.unread-count == 0));
             scrolling: root.scrolling;
             unread-count: root.unread-count;
-            x: root.width - self.width - 16px;
-            y: root.height - root.bottom-inset - 60px;
+            jump-to-unread: !root.history-has-newer && root.unread-index >= 0 && root.unread-above;
+            x: root.width - self.width - root.timeline-inset;
+            y: root.height - root.bottom-inset - self.height - Spacing.sm;
             clicked => {
                 root.opening-on-unread = false;
                 if root.history-has-newer {

@@ -26,13 +26,6 @@ export component ChatHeader inherits GlassSurface {
     darkening: Materials.chat-darkening;
     elevation: 3;
     border-radius: Spacing.radius-chrome;
-    property <int> typing-phase: 0;
-    Timer {
-        interval: 180ms / Appearance.animation-speed;
-        running: root.typing-indicator != "" && !Appearance.reduce-motion;
-        triggered => { root.typing-phase = root.typing-phase == 2 ? 0 : root.typing-phase + 1; }
-    }
-
     // Properties from ChatHeaderData
     in property <string> channel-id: "";
     in property <string> channel-name: "";
@@ -135,7 +128,7 @@ export component ChatHeader inherits GlassSurface {
     // Every button in this row is the shared HeaderButton (touch: mobile), so
     // back, call, pin and ⋯ are one box and one glyph on one axis.
     // Signal's ~20sp title; xl elided "Carol Sweep" to "Carol …" on a phone.
-    property <length> header-title-size: Typography.lg;
+    property <length> header-title-size: Typography.headline;
 
     // Leading clearance for the macOS traffic lights, from app.slint. Nonzero
     // only when the sidebar beside this is too narrow to cover them itself
@@ -204,7 +197,7 @@ export component ChatHeader inherits GlassSurface {
                 source: root.avatar-source;
                 // TalkBack read a bare "Avatar" in every DM header.
                 alt-name: root.channel-name;
-                anonymous: is-anon-dm || is-private-group;
+                anonymous: is-private-group;
                 y: (parent.height - self.height) / 2;
                 show-presence: root.is-dm;
                 presence-color: root.presence-dot;
@@ -263,7 +256,7 @@ export component ChatHeader inherits GlassSurface {
             if has-channel && !root.has-avatar && (is-anon-dm || is-private-group): Avatar {
                 size: root.header-avatar;
                 name: root.channel-name;
-                anonymous: true;
+                anonymous: is-private-group;
                 y: (parent.height - self.height) / 2;
             }
 
@@ -298,7 +291,7 @@ export component ChatHeader inherits GlassSurface {
                     width: 100%;
                     alignment: center;
                     Rectangle {
-                        height: root.header-title-size + Spacing.xs;
+                        height: Typography.headline-line;
                         min-width: 0px;
                         accessible-role: button;
                         accessible-label: root.channel-name;
@@ -311,7 +304,7 @@ export component ChatHeader inherits GlassSurface {
                             text: root.channel-name;
                             color: name-touch.has-hover ? Colors.primary : Colors.text-primary;
                             font-size: root.header-title-size;
-                            font-weight: Typography.medium;
+                            font-weight: Typography.semibold;
                             overflow: elide;
                             vertical-alignment: center;
                         }
@@ -326,44 +319,17 @@ export component ChatHeader inherits GlassSurface {
 
                     // Typing shares the title's bounded column, so long peer
                     // names yield to the call buttons instead of drawing over them.
-                    if root.typing-indicator != "" && !(JarvisGlobal.enabled && root.jarvis-thinking): HorizontalLayout {
-                        spacing: Spacing.xs;
+                    if root.typing-indicator != "" && !(JarvisGlobal.enabled && root.jarvis-thinking): Text {
+                        text: root.mobile && root.is-dm ? @tr("Typing") : root.typing-indicator;
+                        color: Colors.text-secondary;
+                        font-size: Typography.caption;
                         min-width: 0px;
-                        // The dots follow the words; a stretching label left
-                        // them floating at the far end, by the call button.
-                        alignment: start;
-                        Text {
-                            text: root.mobile && root.is-dm ? @tr("Typing") : root.typing-indicator;
-                            color: Colors.text-secondary;
-                            font-size: Typography.xs;
-                            min-width: 0px;
-                            horizontal-stretch: 0;
-                            overflow: elide;
-                            vertical-alignment: center;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 21px;
-                                height: 12px;
-                                for dot in [0, 1, 2]: Rectangle {
-                                    x: dot * 7px;
-                                    y: Appearance.reduce-motion ? 5px : (dot == root.typing-phase ? 2px : 6px);
-                                    width: 4px;
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: Colors.primary;
-                                    opacity: Appearance.reduce-motion || dot == root.typing-phase ? 1 : 0.45;
-                                    animate y { duration: Materials.motion-quick; easing: Materials.spring; }
-                                    animate opacity { duration: Materials.motion-quick; easing: Materials.settle; }
-                                }
-                            }
-                        }
+                        overflow: elide;
                     }
                     if root.typing-indicator == "" && has-channel && is-dm && root.last-seen != "": Text {
                         text: root.last-seen;
-                        color: root.presence-status == "online" ? Colors.primary : Colors.text-muted;
-                        font-size: Typography.xs;
+                        color: Colors.text-secondary;
+                        font-size: Typography.caption;
                         overflow: elide;
                         min-width: 0px;
                     }
@@ -379,13 +345,13 @@ export component ChatHeader inherits GlassSurface {
                                 source: Icons.lock;
                                 width: 11px;
                                 height: 11px;
-                                colorize: Colors.success;
+                                colorize: Colors.group-accent;
                             }
                         }
                         Text {
                             text: @tr("Secret chat");
-                            color: Colors.success;
-                            font-size: Typography.xs;
+                            color: Colors.text-secondary;
+                            font-size: Typography.caption;
                             overflow: elide;
                             min-width: 0px;
                         }
@@ -398,7 +364,7 @@ export component ChatHeader inherits GlassSurface {
                             + (root.is-private-group && root.invited-count > 0 ? " · " + @tr("{n} invited" | "{n} invited" % root.invited-count) : "")
                             + (root.is-channel && MembershipGlobal.public-badge != "" ? " \u{b7} " + MembershipGlobal.public-badge : "");
                         color: Colors.text-muted;
-                        font-size: Typography.xs;
+                        font-size: Typography.caption;
                         overflow: elide;
                     }
                 }
@@ -576,7 +542,7 @@ export component ChatHeader inherits GlassSurface {
                                 ? @tr("{n} relay" | "{n} relays" % MeshGlobal.relay-count)
                                 : @tr("{n} nearby" | "{n} nearby" % MeshGlobal.peer-count);
                         color: MeshGlobal.active-kind == "dm" && MeshGlobal.active-verified ? Colors.success : Colors.text-muted;
-                        font-size: Typography.xs;
+                        font-size: Typography.caption;
                         overflow: elide;
                         horizontal-alignment: left;
                         min-width: 0px;

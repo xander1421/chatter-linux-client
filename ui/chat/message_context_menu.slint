@@ -42,8 +42,6 @@ export global MessageMenuActions {
 // pointer path alone left every quick reaction invisible to TalkBack.
 component QuickReaction inherits Rectangle {
     in property <string> emoji;
-    in property <bool> shown: false;
-    in property <int> stagger-index: 0;
     // The emoji's spoken name; the glyph alone is not a name.
     in property <string> name;
     in property <int> nav-index: 0;
@@ -56,10 +54,6 @@ component QuickReaction inherits Rectangle {
 
     width: Spacing.touch-target-min;
     height: Spacing.touch-target-min;
-    transform-scale-x: root.shown ? 100% : 64%;
-    transform-scale-y: root.shown ? 100% : 64%;
-    animate transform-scale-x { duration: Materials.motion-standard; easing: Materials.spring; }
-    animate transform-scale-y { duration: Materials.motion-standard; easing: Materials.spring; }
     border-radius: Spacing.radius-control;
     background: touch.pressed ? Colors.surface-control-hover : touch.has-hover ? Colors.surface-control : transparent;
     border-width: keys.has-focus ? Spacing.stroke : 0px;
@@ -297,7 +291,7 @@ export component MessageContextMenu inherits Rectangle {
     accessible-role: groupbox;
     accessible-id: root.show ? "modal-overlay" : "";
     opacity: root.show ? 1 : 0;
-    animate opacity { duration: Materials.motion-standard; easing: Materials.glide; }
+    animate opacity { duration: Materials.menu-duration; easing: Materials.glide; }
 
     // Full screen backdrop, dimmed like every other modal surface so the menu
     // reads as a modal choice over the chat, not a stray card on top of it.
@@ -340,14 +334,9 @@ export component MessageContextMenu inherits Rectangle {
     // full card by the pointer, flipping above it near the window bottom.
     // Both paths clamp to the usable vertical band and scroll if needed.
     menu-container := PopupSurface {
-        enter-distance: self.flip-up ? -20px : 20px;
-        enter-duration: Materials.motion-standard;
+        enter-distance: self.flip-up ? -Spacing.sm : Spacing.sm;
+        enter-duration: Materials.menu-duration;
         shown: root.show;
-        transform-origin: { x: max(0px, min(root.position-x - self.x, self.width)), y: max(0px, min(root.position-y - self.y, self.height)) };
-        transform-scale-x: root.show ? 100% : 86%;
-        transform-scale-y: root.show ? 100% : 86%;
-        animate transform-scale-x { duration: Materials.motion-standard; easing: Materials.spring; }
-        animate transform-scale-y { duration: Materials.motion-standard; easing: Materials.spring; }
 
         // The layout carries its own padding; adding it again here left an
         // empty band under "Delete for Me".
@@ -420,10 +409,10 @@ export component MessageContextMenu inherits Rectangle {
                 // not bootstrap the first reaction either. The emojis scroll
                 // horizontally; the trailing button opens the full picker.
                 if MessageMenuActions.react: HorizontalLayout {
-                    spacing: Spacing.xs;
+                    spacing: Spacing.sm;
                     padding-bottom: Spacing.xs;
 
-                    Flickable {
+                    quick-strip := Flickable {
                         horizontal-stretch: 1;
                         height: Spacing.touch-target-min;
                         viewport-width: emoji-row.preferred-width;
@@ -431,17 +420,21 @@ export component MessageContextMenu inherits Rectangle {
                         interactive: emoji-row.preferred-width > self.width;
 
                         emoji-row := HorizontalLayout {
-                            spacing: Spacing.xs;
+                            spacing: Spacing.sm;
                             for emoji[index] in QuickReactions.emojis: QuickReaction {
                                 nav-index: index;
                                 focused-index: root.focus-index;
                                 keyboard-active: root.show && !root.mobile;
                                 initial-focus: root.show && !root.mobile && index == 0;
-                                focused(item-index, top, item-height) => { root.focus-index = item-index; }
+                                focused(item-index, top, item-height) => {
+                                    root.focus-index = item-index;
+                                    let left = item-index * (Spacing.touch-target-min + Spacing.sm);
+                                    let right = left + Spacing.touch-target-min;
+                                    quick-strip.viewport-x = clamp(quick-strip.viewport-x,
+                                        -left, max(-left, min(0px, quick-strip.width - right)));
+                                }
                                 navigate(from, direction) => { root.move-focus(from, direction); }
                                 emoji: emoji;
-                                shown: root.show;
-                                stagger-index: index;
                                 name: QuickReactions.names[index];
                                 clicked => {
                                     root.quick-react(root.sender-id, root.timestamp-ns, emoji);
