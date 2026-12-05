@@ -539,7 +539,7 @@ impl AnonGroupService {
     async fn prepare_invited_group_bound(
         &self,
         mut group: AnonGroup,
-        inviter: AnonGroupMember,
+        mut inviter: AnonGroupMember,
         create_mailbox: impl std::future::Future<Output = Result<AnonGroupMailbox, AnonGroupError>>,
         context: &InviteContext<'_>,
     ) -> Result<(AnonGroup, AnonGroupMailbox), AnonGroupError> {
@@ -547,7 +547,14 @@ impl AnonGroupService {
         let admission = context.admit().await?;
         context.check_pending(self)?;
 
-        if let Some(existing) = self.anon_group_repo.get_group(&group.id)? {
+        let rejoin = match context.pending {
+            Some(invite) => self.anon_group_repo.can_rejoin_from_invite(invite, &me)?,
+            None => false,
+        };
+        if rejoin {
+            // The owner is already authenticated by the retained group state.
+            inviter.role = AnonGroupRole::Owner;
+        } else if let Some(existing) = self.anon_group_repo.get_group(&group.id)? {
             if !existing.status.can_receive()
                 || existing.owner_id != group.owner_id
                 || inviter.user_id != group.owner_id

@@ -25,6 +25,30 @@ fn uninitialized(
     )?)
 }
 
+/// A new invitation from the recorded owner may supersede our removal.
+fn can_rejoin(
+    conn: &rusqlite::Connection,
+    invite: &PendingAnonGroupInvite,
+    me: &UserId,
+) -> Result<bool, StorageError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM anon_groups g
+            JOIN anon_group_member_order o ON o.group_id=g.id AND o.user_id=?2
+            WHERE g.id=?1 AND g.owner_id=?3 AND g.owner_id!=?2 AND g.status=?4
+              AND o.removed_at>0 AND o.removed_at>=o.admitted_at AND ?5>o.removed_at
+        )",
+        params![
+            invite.group_id.to_string(),
+            me.to_string(),
+            invite.inviter_id.to_string(),
+            AnonGroupStatus::Removed.to_i32(),
+            invite.invite_epoch,
+        ],
+        |row| row.get(0),
+    )?)
+}
+
 impl AnonGroupRepository {
     pub(crate) fn is_uninitialized_invited_group(
         &self,
@@ -33,6 +57,15 @@ impl AnonGroupRepository {
     ) -> Result<bool, StorageError> {
         let conn = self.db.connection()?;
         uninitialized(&conn, group, me)
+    }
+
+    pub(crate) fn can_rejoin_from_invite(
+        &self,
+        invite: &PendingAnonGroupInvite,
+        me: &UserId,
+    ) -> Result<bool, StorageError> {
+        let conn = self.db.read_connection()?;
+        can_rejoin(&conn, invite, me)
     }
 
     pub(crate) fn require_current_invite(
@@ -87,7 +120,18 @@ impl AnonGroupRepository {
             |row| row.get(0),
         )?;
         if exists {
-            if inviter.user_id != group.owner_id || !uninitialized(&tx, group, &own.user_id)? {
+            let rejoin = match pending {
+                Some(invite) => can_rejoin(&tx, invite, &own.user_id)?,
+                None => false,
+            };
+            if rejoin {
+                tx.execute(
+                    "UPDATE anon_groups SET name=?2,my_role=?3,bootstrap_complete=0,updated_at=?4,status=?5 WHERE id=?1",
+                    params![group.id.to_string(),group.name,group.my_role.to_i32(),group.updated_at.to_rfc3339(),group.status.to_i32()],
+                )?;
+                tx.execute("DELETE FROM anon_group_mailboxes WHERE group_id=?1", [group.id.to_string()])?;
+                tx.execute("UPDATE anon_group_members SET is_active=0,mailbox_pk=NULL,device_id=NULL WHERE group_id=?1", [group.id.to_string()])?;
+            } else if inviter.user_id != group.owner_id || !uninitialized(&tx, group, &own.user_id)? {
                 return Err(StorageError::InvalidData(
                     "Group acceptance state changed".into(),
                 ));
