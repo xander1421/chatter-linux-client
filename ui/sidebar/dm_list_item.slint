@@ -20,6 +20,7 @@ export component DMListItem inherits Rectangle {
     in property <image> avatar-source;
     in property <bool> anonymous: false;
     in property <string> initials: "";
+    in property <bool> secret-request: false;
     in property <string> presence-status: "offline"; // "online", "away", "dnd", "offline"
     in property <string> last-message: "";
     in property <string> draft-preview: "";
@@ -33,6 +34,9 @@ export component DMListItem inherits Rectangle {
     in property <bool> collapsed: false;
     in property <bool> mobile-mode: false;
     in property <bool> card-mode: false;
+
+    property <bool> presence-visible: !root.anonymous && (root.presence-status == "online"
+        || root.presence-status == "away" || root.presence-status == "dnd");
 
     // Callbacks
     callback clicked();
@@ -160,10 +164,9 @@ export component DMListItem inherits Rectangle {
                 Avatar {
                     size: root.avatar-size;
                     source: root.avatar-source;
-                    anonymous: root.anonymous;
                     fallback-text: root.initials;
                     alt-name: root.display-name;
-                    show-presence: true;
+                    show-presence: root.presence-visible;
                     presence-color: root.presence-status == "online" ? Colors.online
                                  : root.presence-status == "away" ? Colors.away
                                  : root.presence-status == "dnd" ? Colors.dnd
@@ -185,14 +188,14 @@ export component DMListItem inherits Rectangle {
                 // Secret chat (anon DM): a lock before the name, Telegram's
                 // mark for a device-bound conversation that is its own row
                 // beside the regular DM with the same person.
-                if root.anonymous: VerticalLayout {
+                if root.anonymous && !root.secret-request: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     Image {
                         source: Icons.lock;
                         width: 12px;
                         height: 12px;
-                        colorize: Colors.success;
+                        colorize: Colors.group-accent;
                         accessible-role: text;
                         accessible-label: @tr("Secret chat");
                     }
@@ -375,7 +378,7 @@ export component DMListItem inherits Rectangle {
                 anonymous: root.anonymous;
                 fallback-text: root.initials;
                     alt-name: root.display-name;
-                show-presence: true;
+                show-presence: root.presence-visible;
                 presence-color: root.presence-status == "online" ? Colors.online
                              : root.presence-status == "away" ? Colors.away
                              : root.presence-status == "dnd" ? Colors.dnd

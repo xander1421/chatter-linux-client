@@ -21,6 +21,7 @@ export struct ChatRowData {
     conversation-type: ConversationKind,
     user-id: string,             // DM rows: the peer
     display-name: string,
+    secret-request: bool,
     accessible-label-text: string,
     avatar-source: image,
     has-avatar: bool,
@@ -186,6 +187,7 @@ export component ChatRow inherits Rectangle {
         width: parent.width;
         display-name: root.data.display-name;
         anonymous: root.data.conversation-type == ConversationKind.anon-dm;
+        secret-request: root.data.secret-request;
         avatar-source: root.data.avatar-source;
         initials: root.data.initials;
         presence-status: root.data.presence-status;

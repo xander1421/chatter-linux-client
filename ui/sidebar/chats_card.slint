@@ -76,6 +76,8 @@ export component ChatsCard inherits GlassSurface {
             }
         }
 
+        @children
+
         if !root.card.collapsed && root.card.pinned.length > 0: PinnedStrip {
             rows: root.card.pinned;
             touch: root.touch;

@@ -84,7 +84,7 @@ component RailItem inherits Rectangle {
             name: root.label;
             fallback-text: root.initials;
             accessible-role: none;
-            show-presence: root.online;
+            show-presence: root.online && !root.locked;
             presence-color: Colors.online;
         }
         if root.locked: Rectangle {

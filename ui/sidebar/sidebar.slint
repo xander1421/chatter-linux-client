@@ -45,10 +45,13 @@ component SidebarUtilityLink inherits Rectangle {
     in property <image> icon;
     in property <int> count;
     in property <length> text-size;
+    in property <bool> attention: false;
     callback opened();
 
     border-radius: Spacing.radius-control;
-    background: link-touch.has-hover ? Colors.surface-hover : transparent;
+    background: link-touch.pressed ? Colors.surface-control-hover
+        : link-touch.has-hover ? Colors.surface-hover : transparent;
+    animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
     accessible-role: button;
     accessible-label: root.count > 0 ? root.label + " · " + root.count : root.label;
     accessible-action-default => { root.opened(); }
@@ -73,11 +76,22 @@ component SidebarUtilityLink inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if root.count > 0: Text {
-            text: root.count;
-            color: Colors.text-muted;
-            font-size: Typography.xs;
-            vertical-alignment: center;
+        if root.count > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(self.height, count-label.preferred-width + 2 * Spacing.xs);
+                height: Spacing.badge-md;
+                border-radius: Spacing.radius-full;
+                background: root.attention ? Colors.action-fill : transparent;
+                count-label := Text {
+                    text: root.count;
+                    color: root.attention ? Colors.on-action : Colors.text-muted;
+                    font-size: Typography.caption;
+                    font-weight: Typography.semibold;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
     KeyFocus {
@@ -786,7 +800,7 @@ export component Sidebar inherits Rectangle {
                 if entry.kind == "requests" && !root.desktop-rail && root.total-pending-requests > 0: Rectangle {
                     height: root.quick-link-height;
                     accessible-role: list-item;
-                    accessible-label: root.total-pending-requests == 1 ? "1 request" : root.total-pending-requests + " requests";
+                    accessible-label: @tr("Requests") + " · " + root.total-pending-requests;
                     accessible-action-default => {
                         root.message-requests-clicked();
                         root.group-invites-clicked();
@@ -1058,6 +1072,20 @@ export component Sidebar inherits Rectangle {
                             empty-text: root.chat-rows-loading || !card.show-empty-hint ? "" : @tr("Friends you add appear here.");
                             header-highlight: card-slot.highlighted && (root.focused-card-row < 0 || card.collapsed);
                             highlighted-row: card-slot.highlighted ? root.focused-card-row : -1;
+                            if root.total-pending-requests > 0: SidebarUtilityLink {
+                                height: root.quick-link-height;
+                                label: @tr("Requests");
+                                icon: Icons.user-plus;
+                                count: root.total-pending-requests;
+                                text-size: Typography.label;
+                                attention: true;
+                                opened => {
+                                    root.message-requests-clicked();
+                                    root.group-invites-clicked();
+                                    root.channel-invites-clicked();
+                                    root.friend-requests-clicked();
+                                }
+                            }
                             pin-requested(id, pinned) => { root.set-conversation-pinned(id, pinned); }
                             row-context-menu-requested(row, x, y, row-y) => {
                                 root.card-row-menu(row, card.id, x, y, row-y);
@@ -1091,19 +1119,6 @@ export component Sidebar inherits Rectangle {
                     count: root.archived-rows.length;
                     text-size: root.quick-link-text-size;
                     opened => { root.archive-view-changed(true); }
-                }
-                if root.total-pending-requests > 0: SidebarUtilityLink {
-                    height: root.quick-link-height;
-                    label: @tr("Requests");
-                    icon: Icons.user-plus;
-                    count: root.total-pending-requests;
-                    text-size: root.quick-link-text-size;
-                    opened => {
-                        root.message-requests-clicked();
-                        root.group-invites-clicked();
-                        root.channel-invites-clicked();
-                        root.friend-requests-clicked();
-                    }
                 }
                 if SidebarCards.dragging: SidebarNewSectionDropZone {}
             }

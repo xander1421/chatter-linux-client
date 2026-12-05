@@ -167,24 +167,19 @@ export component ChannelListItem inherits Rectangle {
                 }
             }
 
-            // Type glyph. A private (invite-only) channel is sender-key
-            // encrypted — core refuses to send it in cleartext
-            // (message/core.rs, F14a) — so its glyph is the lock; a public
-            // channel is plaintext by design and gets '#'. It used to be an
-            // 8px dot, which read as presence/unread, plus a second green
-            // lock at the row's far right.
-            // On a phone the glyph sits in an avatar-sized disc so the
-            // row lines up with DM rows' avatars.
+            // The fallback identifies the conversation type. Access rules
+            // belong with the channel details.
             if !root.has-avatar: Rectangle {
                 width: root.icon-box;
                 height: root.icon-box;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 border-radius: self.width / 2;
-                background: root.mobile-mode ? Colors.surface-control : transparent;
+                background: Colors.surface-card;
+                border-width: Spacing.stroke;
+                border-color: Colors.border;
                 Image {
-                    source: root.channel-type == "public" ? Icons.hash
-                          : root.channel-type == "private" ? Icons.lock : Icons.users;
+                    source: root.channel-type == "dm" ? Icons.users : Icons.hash;
                     width: root.glyph-size;
                     height: root.glyph-size;
                     colorize: root.selected ? Colors.primary : Colors.text-secondary;
@@ -388,8 +383,7 @@ export component ChannelListItem inherits Rectangle {
 
             // Collapsed view: the same type glyph as the expanded row.
             if !root.has-avatar: Image {
-                source: root.channel-type == "public" ? Icons.hash
-                      : root.channel-type == "private" ? Icons.lock : Icons.users;
+                source: root.channel-type == "dm" ? Icons.users : Icons.hash;
                 width: root.slot-glyph;
                 height: root.slot-glyph;
                 x: (parent.width - self.width) / 2;

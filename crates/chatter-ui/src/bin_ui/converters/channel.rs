@@ -2,7 +2,7 @@
 
 use chatter_core::ui::message_row::initials_from_name;
 
-use chatter_core::ui::sidebar_data::{ChatRowSendData, chat_row_accessible_label};
+use chatter_core::ui::sidebar_data::{ChatRowLabel, ChatRowSendData, chat_row_accessible_label};
 
 use super::utils::avatar_bytes_to_image;
 
@@ -42,6 +42,7 @@ impl ChatRowExt for ChatRowSendData {
             conversation_type: super::conversation_kind(&self.kind),
             user_id: self.user_id.into(),
             display_name: display_name.into(),
+            secret_request: !matches!(self.label, ChatRowLabel::Plain),
             accessible_label_text: accessible_label_text.into(),
             avatar_source,
             has_avatar,
