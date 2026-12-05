@@ -21,6 +21,83 @@ import { ScrollView } from "std-widgets.slint";
 
 import { ChannelMemberData, BannedMemberData, ChannelRosterRowData } from "channel_member_types.slint";
 
+component ChannelSettingsTabs inherits Rectangle {
+    in-out property <string> section;
+    in property <bool> has-access;
+    private property <length> tab-height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm);
+    private property <bool> scrollable: row.min-width > scroll.width;
+
+    height: root.tab-height + 2 * Spacing.sm + (root.scrollable ? Spacing.sm : 0px);
+
+    function reveal-active() {
+        let left = root.section == "members" ? members.x : root.section == "access" ? access.x
+            : root.section == "notifications" ? alerts.x : overview.x;
+        let width = root.section == "members" ? members.width : root.section == "access" ? access.width
+            : root.section == "notifications" ? alerts.width : overview.width;
+        let offset = -scroll.viewport-x;
+        let next = left < offset ? left : max(offset, left + width - scroll.width);
+        scroll.viewport-x = -clamp(next, 0px, max(0px, scroll.viewport-width - scroll.width));
+    }
+
+    init => { root.reveal-active(); }
+    changed section => { root.reveal-active(); }
+
+    GlassSurface {
+        x: Spacing.md;
+        y: Spacing.sm;
+        width: parent.width - 2 * Spacing.md;
+        height: parent.height - 2 * Spacing.sm;
+        border-radius: Spacing.radius-panel;
+        elevation: 0;
+
+        scroll := Flickable {
+            height: root.tab-height;
+            viewport-width: max(self.width, row.min-width);
+            viewport-height: self.height;
+            interactive: root.scrollable;
+            changed viewport-width => { root.reveal-active(); }
+            changed width => { root.reveal-active(); }
+
+            row := HorizontalLayout {
+                width: scroll.viewport-width;
+                height: scroll.height;
+                spacing: Spacing.sm;
+
+                overview := StripTab {
+                    text: @tr("Info");
+                    selected: root.section == "overview";
+                    clicked => { root.section = "overview"; }
+                }
+                members := StripTab {
+                    text: @tr("Members");
+                    selected: root.section == "members";
+                    clicked => { root.section = "members"; }
+                }
+                access := StripTab {
+                    visible: root.has-access;
+                    min-width: root.has-access ? self.intrinsic-width : 0px;
+                    max-width: root.has-access ? 10000px : 0px;
+                    text: @tr("Access");
+                    selected: root.section == "access";
+                    clicked => { root.section = "access"; }
+                }
+                alerts := StripTab {
+                    text: @tr("Alerts");
+                    selected: root.section == "notifications";
+                    clicked => { root.section = "notifications"; }
+                }
+            }
+        }
+        TabScrollIndicator {
+            width: parent.width;
+            y: root.tab-height + Spacing.xs;
+            visible-width: scroll.width;
+            content-width: scroll.viewport-width;
+            scroll-offset: -scroll.viewport-x;
+        }
+    }
+}
+
 export component ChannelSettingsModal inherits Rectangle {
     in property <bool> show-modal: false;
     in property <string> channel-id: "";
@@ -168,51 +245,10 @@ export component ChannelSettingsModal inherits Rectangle {
             spacing: 0;
             alignment: stretch;
 
-            if root.active-section != "general" && root.active-section != "destructive": Rectangle {
-                height: max(Spacing.touch-target-min, Typography.label-line + 2 * Spacing.sm) + 2 * Spacing.sm;
+            if root.active-section != "general" && root.active-section != "destructive": ChannelSettingsTabs {
                 vertical-stretch: 0;
-                settings-tabs := GlassSurface {
-                    elevation: 0;
-                    x: Spacing.md;
-                    y: Spacing.sm;
-                    width: parent.width - 2 * Spacing.md;
-                    height: parent.height - 2 * Spacing.sm;
-                    border-radius: Spacing.radius-panel;
-
-                    tab-scroll := Flickable {
-                        viewport-width: max(self.width, tab-row.min-width);
-                        viewport-height: self.height;
-                        interactive: self.viewport-width > self.width;
-
-                        tab-row := HorizontalLayout {
-                            width: parent.width;
-                            height: parent.height;
-                            spacing: Spacing.sm;
-
-                            for tab in root.has-access-pane ? [
-                                { id: "overview", text: @tr("Info") },
-                                { id: "members", text: @tr("Members") },
-                                { id: "access", text: @tr("Access") },
-                                { id: "notifications", text: @tr("Alerts") }
-                            ] : [
-                                { id: "overview", text: @tr("Info") },
-                                { id: "members", text: @tr("Members") },
-                                { id: "notifications", text: @tr("Alerts") }
-                            ]: StripTab {
-                                text: tab.text;
-                                selected: root.active-section == tab.id;
-                                clicked => { root.active-section = tab.id; }
-                            }
-                        }
-                    }
-                    TabScrollIndicator {
-                        width: parent.width;
-                        y: parent.height - self.height;
-                        visible-width: tab-scroll.width;
-                        content-width: tab-scroll.viewport-width;
-                        scroll-offset: -tab-scroll.viewport-x;
-                    }
-                }
+                section <=> root.active-section;
+                has-access: root.has-access-pane;
             }
 
             // Right content area

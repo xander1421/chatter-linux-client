@@ -24,7 +24,9 @@ component DeviceItem inherits Rectangle {
                 touch.pressed ? Materials.pressed : touch.has-hover ? Colors.surface-control : transparent;
     border-radius: Spacing.radius-control;
     accessible-role: button;
-    accessible-label: name + (is-selected ? ", selected" : "");
+    accessible-label: root.name;
+    accessible-description: root.subtitle;
+    accessible-item-selected: root.is-selected;
     accessible-action-default => { root.clicked(); }
     KeyFocus { border-radius: parent.border-radius; activate => { root.clicked(); } }
     transform-scale-x: touch.pressed ? 98% : 100%;
@@ -58,7 +60,7 @@ component DeviceItem inherits Rectangle {
 
             Text {
                 text: name;
-                font-size: 13px * Appearance.text-scale;
+                font-size: Typography.label;
                 font-weight: Typography.semibold;
                 color: Colors.text-primary;
                 overflow: elide;
@@ -66,7 +68,7 @@ component DeviceItem inherits Rectangle {
 
             if subtitle != "": Text {
                 text: subtitle;
-                font-size: Typography.xs;
+                font-size: Typography.caption;
                 color: Colors.text-secondary;
                 overflow: elide;
             }
@@ -110,10 +112,11 @@ export component DevicePicker inherits Rectangle {
     callback audio-output-selected(string);
     callback screen-selected(string);
     callback closed();
+    property <length> picker-header-height: max(Spacing.touch-target-min, Typography.headline-line + Spacing.sm);
     property <float> card-arrival: 0;
     init => { root.card-arrival = root.show ? 1 : 0; }
     changed show => { root.card-arrival = root.show ? 1 : 0; }
-    animate card-arrival { duration: Materials.motion-standard; easing: Materials.spring; }
+    animate card-arrival { duration: Materials.menu-duration; easing: Materials.settle; }
 
     // Logical close is immediate; the card settles back and the scrim fades
     // before the host unmounts it. Nothing is a live target meanwhile.
@@ -136,7 +139,8 @@ export component DevicePicker inherits Rectangle {
                 : (parent.height - self.height) / 2) + (1 - root.card-arrival) * 28px,
             parent.height - self.height - Spacing.sm));
         width: min(420px, parent.width - 24px);
-        height: min(520px, min(parent.height - 32px, device-list.preferred-height + Spacing.header-action-box + 3 * Spacing.panel-gutter));
+        height: min(520px, min(parent.height - 2 * Spacing.lg, device-list.preferred-height
+            + root.picker-header-height + 3 * Spacing.panel-gutter));
 
         // Prevent clicks from closing
         TouchArea {}
@@ -154,12 +158,13 @@ export component DevicePicker inherits Rectangle {
                 // shared header geometry (was a bespoke 16px glyph in a 32px
                 // circle, below the 44px touch floor).
                 HorizontalLayout {
-                    height: Spacing.header-action-box;
+                    height: root.picker-header-height;
 
                     Text {
                         text: title;
-                        font-size: Typography.sm;
-                        font-weight: Typography.semibold;
+                        font-size: Typography.headline;
+                        font-weight: Typography.headline-weight;
+                        wrap: word-wrap;
                         color: Colors.text-primary;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -167,6 +172,7 @@ export component DevicePicker inherits Rectangle {
 
                     DismissButton {
                         back: false;
+                        touch: true;
                         enabled: root.show;
                         clicked => { root.closed(); }
                     }
@@ -263,7 +269,7 @@ export component DevicePicker inherits Rectangle {
 
                                     // Section: Monitors
                                     if screen-monitors.length > 0: Text {
-                                        text: @tr("Screens").to-uppercase();
+                                        text: @tr("Screens");
                                         font-size: 11px * Appearance.text-scale;
                                         letter-spacing: self.font-size * 0.06;
                                         font-weight: Typography.semibold;
@@ -282,7 +288,7 @@ export component DevicePicker inherits Rectangle {
 
                                     // Section: Windows
                                     if screen-windows.length > 0: Text {
-                                        text: @tr("Windows").to-uppercase();
+                                        text: @tr("Windows");
                                         font-size: 11px * Appearance.text-scale;
                                         letter-spacing: self.font-size * 0.06;
                                         font-weight: Typography.semibold;
