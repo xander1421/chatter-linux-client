@@ -1,6 +1,6 @@
 import { Colors } from "../theme/colors.slint";
 import { Materials } from "../theme/materials.slint";
-import { Appearance } from "../theme/appearance.slint";
+import { Spacing } from "../theme/spacing.slint";
 
 // Presentation state only; capture, duration limits and attachment preparation
 // are owned by chatter-core's recording session.
@@ -25,8 +25,8 @@ export global VoiceRecording {
 // The bars arrive from the capture worker at 25 Hz. There is no idle timer.
 export component LiveVoiceWaveform inherits Rectangle {
     background: transparent;
-    min-width: 96px;
-    height: 30px;
+    min-width: Spacing.touch-target-min;
+    height: Spacing.xl;
     horizontal-stretch: 1;
     clip: true;
 
@@ -41,6 +41,6 @@ export component LiveVoiceWaveform inherits Rectangle {
         width: 3px;
         border-radius: 1px;
         background: level < 2 ? Colors.text-muted : Colors.primary;
-        animate height { duration: Appearance.reduce-motion ? 0ms : Materials.motion-quick; easing: Materials.settle; }
+        animate height { duration: Materials.feedback-duration; easing: Materials.settle; }
     }
 }

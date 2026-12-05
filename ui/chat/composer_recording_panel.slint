@@ -1,19 +1,19 @@
+import { IconAction } from "../components/icon_action.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 import { Materials } from "../theme/materials.slint";
 import { VoiceRecording, LiveVoiceWaveform } from "voice_recording.slint";
-import { HeaderButton } from "../components/header_button.slint";
 import { Colors } from "../theme/colors.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 
 export component ComposerRecordingPanel inherits Rectangle {
-in property <bool> recording-here: false;
-in property <float> recording-reveal;
-in property <length> row-padding;
-in property <int> surface-material-level;
-in property <int> surface-elevation;
-in property <bool> surface-backdrop-paused;
+    in property <bool> recording-here: false;
+    in property <float> recording-reveal;
+    in property <length> row-padding;
+    in property <int> surface-material-level;
+    in property <int> surface-elevation;
+    in property <bool> surface-backdrop-paused;
     visible: root.recording-here;
     opacity: min(1, max(0, root.recording-reveal));
     background: transparent;
@@ -33,13 +33,13 @@ in property <bool> surface-backdrop-paused;
             HorizontalLayout {
                 width: parent.width;
                 height: parent.height;
-                spacing: Spacing.xs;
-                HeaderButton {
-                    backdrop-paused: root.surface-backdrop-paused;
+                spacing: Spacing.sm;
+                IconAction {
+                    size: Spacing.touch-target-min;
+                    visual-size: Spacing.avatar-sm;
                     icon: Icons.trash;
                     label: @tr("Cancel voice message");
-                    touch: true;
-                    plain: true;
+                    outlined: true;
                     destructive: true;
                     clicked => { VoiceRecording.cancel(); }
                 }
@@ -50,19 +50,20 @@ in property <bool> surface-backdrop-paused;
                     Text {
                         text: VoiceRecording.elapsed;
                         color: Colors.text-primary;
-                        font-size: Typography.sm;
+                        font-size: Typography.caption;
+                        font-weight: Typography.label-weight;
                         horizontal-alignment: center;
                     }
                     LiveVoiceWaveform {
-                        height: 30px;
+                        height: max(0px, Spacing.touch-target-min - Typography.caption-line);
                     }
                 }
-                HeaderButton {
-                    backdrop-paused: root.surface-backdrop-paused;
+                IconAction {
+                    size: Spacing.touch-target-min;
+                    visual-size: Spacing.avatar-sm;
                     icon: Icons.send;
                     label: @tr("Send voice message");
-                    touch: true;
-                    plain: true;
+                    active: true;
                     enabled: !VoiceRecording.busy;
                     clicked => { VoiceRecording.finish(); }
                 }

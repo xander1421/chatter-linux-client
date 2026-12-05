@@ -80,7 +80,7 @@ export component VideoPlayer inherits Rectangle {
         opacity: root.arrival;
     }
 
-    // The frame owns the layout, as in the image viewer.
+    // Touch playback reserves the same safe-area geometry as image viewing.
     viewer-area := Rectangle {
         x: root.touch && root.compact-layout ? Spacing.sm : 2 * Spacing.panel-gutter;
         y: root.touch ? root.header-height + 2 * MediaControlBand.inset : 2 * Spacing.panel-gutter;
@@ -101,16 +101,15 @@ export component VideoPlayer inherits Rectangle {
             // Tapping the video plays or pauses it.
             TouchArea { clicked => { root.toggle-play-pause(); } }
             if !root.is-playing: Rectangle {
-                width: 80px;
-                height: 80px;
+                width: Spacing.fab-size;
+                height: self.width;
                 border-radius: Spacing.radius-full;
                 background: Colors.media-chrome;
-                Text {
-                    text: "\u{25B6}";  // Play triangle
-                    color: Colors.on-media;
-                    font-size: 32px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                Image {
+                    source: Icons.play;
+                    width: Spacing.xl;
+                    height: self.width;
+                    colorize: Colors.on-media;
                 }
             }
         }
@@ -162,6 +161,8 @@ export component VideoPlayer inherits Rectangle {
         opacity: root.arrival;
         TouchArea { width: 100%; height: 100%; }
         VerticalLayout {
+            alignment: center;
+            spacing: root.touch ? Spacing.sm : 0px;
             HorizontalLayout {
                 height: root.action-size;
                 spacing: Spacing.xs;
@@ -183,7 +184,7 @@ export component VideoPlayer inherits Rectangle {
                         border-radius: Spacing.radius-full;
                         accessible-role: slider;
                         accessible-label: @tr("Video position");
-                        accessible-value: Math.round(root.progress * 100) + " percent";
+                        accessible-value: Math.round(root.progress * 100) + "%";
                         seek-keys := FocusScope {
                             width: 0px;
                             height: 0px;
@@ -247,6 +248,7 @@ export component VideoPlayer inherits Rectangle {
                 }
             }
             MediaActions {
+                height: root.action-size;
                 action-size: root.action-size;
                 position-label: root.position-label;
                 has-previous: root.has-previous;

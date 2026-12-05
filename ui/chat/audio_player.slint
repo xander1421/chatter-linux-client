@@ -39,50 +39,57 @@ export component AudioPlayer inherits HorizontalLayout {
     callback more-clicked(length, length);  // absolute x, y for the context menu
 
     property <bool> is-this-playing: root.attachment-id != "" && root.attachment-id == root.current-playing-attachment-id;
-    property <length> button-size: root.compact ? 28px : 40px;
+    property <length> button-size: root.mobile ? Spacing.touch-target-min : root.compact ? 28px : Spacing.avatar-md;
+    property <length> disc-size: root.compact ? 28px : Spacing.avatar-md;
     property <length> icon-size: root.compact ? 12px : 16px;
     property <length> track-width: min(root.compact ? 160px : 180px,
         max(0px, root.content-max-width - root.button-size - root.spacing));
     property <float> displayed-progress: root.is-this-playing ? clamp(root.audio-progress, 0.0, 1.0) : 0.0;
     animate displayed-progress { duration: Materials.motion-quick; easing: Materials.settle; }
 
-    spacing: root.compact ? Spacing.xs : Spacing.sm;
+    spacing: !root.mobile && root.compact ? Spacing.xs : Spacing.sm;
 
-    // Play / pause button
-    Rectangle {
-        width: root.button-size;
-        height: root.button-size;
-        border-radius: root.button-size / 2;
-        // TalkBack had no node for it: a voice message could not be played.
-        accessible-role: button;
-        accessible-label: root.is-download-failed ? @tr("Retry download")
-            : (root.is-this-playing && root.is-media-playing) ? @tr("Pause voice message") : @tr("Play voice message");
-        accessible-action-default => { root.play-clicked(root.attachment-id); }
-        KeyFocus { border-radius: parent.border-radius; activate => { root.play-clicked(root.attachment-id); } }
-        background: play-touch.has-hover ? Colors.primary.darker(0.1) : Colors.primary;
-        opacity: play-touch.pressed ? 0.82 : 1.0;
-        animate opacity { duration: Materials.motion-quick; easing: Materials.spring; }
+    VerticalLayout {
+        alignment: center;
+        // Play / pause button
+        Rectangle {
+            width: root.button-size;
+            height: root.button-size;
+            border-radius: root.button-size / 2;
+            // TalkBack had no node for it: a voice message could not be played.
+            accessible-role: button;
+            accessible-label: root.is-download-failed ? @tr("Retry download")
+                : (root.is-this-playing && root.is-media-playing) ? @tr("Pause voice message") : @tr("Play voice message");
+            accessible-action-default => { root.play-clicked(root.attachment-id); }
+            KeyFocus { border-radius: parent.border-radius; activate => { root.play-clicked(root.attachment-id); } }
+            Rectangle {
+                width: root.disc-size;
+                height: self.width;
+                border-radius: Spacing.radius-full;
+                background: play-touch.pressed ? Colors.action-active
+                    : play-touch.has-hover ? Colors.action-hover : Colors.action-fill;
+                animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
 
-        Image {
-            width: root.icon-size;
-            height: root.icon-size;
-            source: root.is-download-failed ? Icons.download : ((root.is-this-playing && root.is-media-playing) ? Icons.pause : Icons.play);
-            colorize: Colors.text-primary;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-        }
-
-        play-touch := HoldArea {
-            mouse-cursor: pointer;
-            enabled-for-touch: root.mobile;
-            // `hold-fired` guard: the release that ends a hold also raises
-            // `clicked`, and a hold that both opens the menu and starts
-            // playback is worse than no menu at all.
-            clicked => {
-                if (self.hold-fired) { return; }
-                root.play-clicked(root.attachment-id);
+                Image {
+                    width: root.icon-size;
+                    height: self.width;
+                    source: root.is-download-failed ? Icons.download : ((root.is-this-playing && root.is-media-playing) ? Icons.pause : Icons.play);
+                    colorize: Colors.on-action;
+                }
             }
-            held => { root.more-clicked(self.anchor-x, self.anchor-y); }
+
+            play-touch := HoldArea {
+                mouse-cursor: pointer;
+                enabled-for-touch: root.mobile;
+                // `hold-fired` guard: the release that ends a hold also raises
+                // `clicked`, and a hold that both opens the menu and starts
+                // playback is worse than no menu at all.
+                clicked => {
+                    if (self.hold-fired) { return; }
+                    root.play-clicked(root.attachment-id);
+                }
+                held => { root.more-clicked(self.anchor-x, self.anchor-y); }
+            }
         }
     }
 
@@ -94,43 +101,48 @@ export component AudioPlayer inherits HorizontalLayout {
         Text {
             text: root.filename;
             color: Colors.text-primary;
-            font-size: Typography.xs;
+            font-size: Typography.caption;
             overflow: elide;
         }
 
-        waveform := Rectangle {
-            height: 16px;
+        Rectangle {
+            height: root.mobile ? Spacing.touch-target-min : Spacing.lg;
 
-            HorizontalLayout {
-                spacing: min(Spacing.xs, waveform.width / max(1, root.waveform.length * 2));
+            waveform := Rectangle {
+                width: parent.width;
+                height: Spacing.lg;
 
-                for bar[idx] in root.waveform: VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Rectangle {
-                        property <float> bar-position: (idx + 1) / max(1.0, root.waveform.length);
-                        property <bool> is-played: root.is-this-playing && bar-position <= root.displayed-progress;
+                HorizontalLayout {
+                    spacing: min(Spacing.xs, waveform.width / max(1, root.waveform.length * 2));
 
-                        height: 3px + clamp(bar / 100.0, 0.0, 1.0) * (waveform.height - 3px);
-                        background: is-played ? Colors.primary : Colors.text-muted;
-                        border-radius: 1px;
-                        animate background { duration: Materials.motion-quick; easing: Materials.settle; }
+                    for bar[idx] in root.waveform: VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Rectangle {
+                            property <float> bar-position: (idx + 1) / max(1.0, root.waveform.length);
+                            property <bool> is-played: root.is-this-playing && bar-position <= root.displayed-progress;
+
+                            height: 3px + clamp(bar / 100.0, 0.0, 1.0) * (waveform.height - 3px);
+                            background: is-played ? Colors.primary : Colors.text-muted;
+                            border-radius: 1px;
+                            animate background { duration: Materials.motion-quick; easing: Materials.settle; }
+                        }
                     }
                 }
-            }
 
-            Rectangle {
-                x: max(0px, min(parent.width - self.width, parent.width * root.displayed-progress - self.width / 2));
-                y: (parent.height - self.height) / 2;
-                width: min(parent.width, waveform-touch.pressed ? 10px : 6px);
-                height: waveform-touch.pressed ? 10px : 6px;
-                border-radius: self.width / 2;
-                background: Colors.primary;
-                visible: root.is-this-playing || waveform-touch.pressed;
-                animate width { duration: Materials.motion-quick; easing: Materials.spring; }
-                animate height { duration: Materials.motion-quick; easing: Materials.spring; }
-            }
+                Rectangle {
+                    x: max(0px, min(parent.width - self.width, parent.width * root.displayed-progress - self.width / 2));
+                    y: (parent.height - self.height) / 2;
+                    width: min(parent.width, waveform-touch.pressed ? 10px : 6px);
+                    height: waveform-touch.pressed ? 10px : 6px;
+                    border-radius: self.width / 2;
+                    background: Colors.primary;
+                    visible: root.is-this-playing || waveform-touch.pressed;
+                    animate width { duration: Materials.motion-quick; easing: Materials.spring; }
+                    animate height { duration: Materials.motion-quick; easing: Materials.spring; }
+                }
 
+            }
             waveform-touch := HoldArea {
                 property <float> seek-pos: clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
                 mouse-cursor: pointer;
@@ -148,7 +160,7 @@ export component AudioPlayer inherits HorizontalLayout {
             overflow: elide;
             text: root.is-download-failed ? @tr("Download failed · tap to retry") : (root.is-this-playing ? @tr("{0} / {1}", root.audio-elapsed, root.duration-display) : root.duration-display);
             color: root.is-download-failed ? Colors.primary : Colors.text-muted;
-            font-size: Typography.xs;
+            font-size: Typography.caption;
         }
     }
 }
