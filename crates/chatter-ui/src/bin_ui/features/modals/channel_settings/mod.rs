@@ -35,6 +35,7 @@ thread_local! {
     static ICON_STATE: std::cell::RefCell<IconState> = Default::default();
     static SAVE_REQUEST: std::cell::RefCell<Option<IconRequest>> = const { std::cell::RefCell::new(None) };
     static SETTINGS_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static PRIVATE_ROSTER_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn icon_draft_current(w: &MainWindow, ctx: &ChatterClient, request: &IconRequest) -> bool {
@@ -721,13 +722,25 @@ pub fn refresh_members_if_open(
         let Ok(group_id) = id.parse::<AnonGroupId>() else {
             return;
         };
-        let weak = weak.clone();
+        let settings_epoch = SETTINGS_EPOCH.with(|epoch| epoch.get());
+        let request = PRIVATE_ROSTER_EPOCH.with(|epoch| {
+            let next = epoch.get().wrapping_add(1);
+            epoch.set(next);
+            next
+        });
+        let session = ui_ctx.session_guard();
         std::thread::spawn(move || {
             let Some(roster) = ui_ctx.private_group_settings_roster(group_id) else {
                 return;
             };
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(w) = weak.upgrade() else { return };
+                if !session.is_current()
+                    || !SETTINGS_EPOCH.with(|epoch| epoch.get() == settings_epoch)
+                    || !PRIVATE_ROSTER_EPOCH.with(|epoch| epoch.get() == request)
+                {
+                    return;
+                }
                 let current_id = w
                     .global::<crate::ModalHostState>()
                     .get_channel_settings_id();

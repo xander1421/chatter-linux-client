@@ -84,10 +84,7 @@ impl ConversationHandle {
                     self.active_channel_id().as_deref(),
                 );
                 self.dispatch_content(content).await?;
-                let _ = self
-                    .client
-                    .messages()
-                    .set_message_pinned(&msg.id, new_pinned);
+                self.client.messages().set_message_pinned(&msg.id, new_pinned)?;
                 Ok(())
             }
         }

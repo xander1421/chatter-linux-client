@@ -41,7 +41,6 @@ async fn stale_absence_hint_merges_current_row_without_overwriting_local_changes
     current.edited_at = Some(chrono::Utc::now());
     current.is_read = true;
     current.is_deleted = false;
-    current.is_pinned = true;
     current.attachments = vec![AttachmentId::new()];
     current.mentioned_integrations = vec![crate::domain::ids::IntegrationId::new()];
     current.targets_ai_bot = true;
@@ -49,6 +48,7 @@ async fn stale_absence_hint_merges_current_row_without_overwriting_local_changes
     current.failure_reason = Some("retained".into());
     repo.update(&current).unwrap();
     let author = original.sender_id.unwrap();
+    assert!(repo.set_pinned_scoped(&ReactionScope::of(&original), &author, original.sent_at, true).unwrap());
     let owner = client.messages().settings_repo.current_user_id().unwrap();
     repo.add_reaction(
         &ReactionScope::of(&original),

@@ -1210,13 +1210,13 @@ fn test_pin_message_via_signal_style_lookup() {
     message_repo.insert(&msg).unwrap();
 
     // Simulate pin action: lookup by (sender_id, sent_at) and pin
-    let mut found = message_repo
+    let found = message_repo
         .get_by_sender_timestamp(&sender, sent_at)
         .unwrap()
         .unwrap();
     assert!(!found.is_pinned);
-    found.is_pinned = true;
-    message_repo.update(&found).unwrap();
+    let scope = chatter_core::domain::reaction::ReactionScope::of(&found);
+    assert!(message_repo.set_pinned_scoped(&scope, &sender, sent_at, true).unwrap());
 
     // Verify pin persisted
     let reloaded = message_repo
@@ -1226,12 +1226,7 @@ fn test_pin_message_via_signal_style_lookup() {
     assert!(reloaded.is_pinned);
 
     // Unpin
-    let mut found = message_repo
-        .get_by_sender_timestamp(&sender, sent_at)
-        .unwrap()
-        .unwrap();
-    found.is_pinned = false;
-    message_repo.update(&found).unwrap();
+    assert!(message_repo.set_pinned_scoped(&scope, &sender, sent_at, false).unwrap());
 
     let reloaded = message_repo
         .get_by_sender_timestamp(&sender, sent_at)

@@ -18,6 +18,7 @@ impl AnonGroupService {
         display_name: Option<String>,
         avatar: Option<Vec<u8>>,
         timestamp: u64,
+        on_joined: impl FnOnce(),
     ) -> Result<bool, AnonGroupError> {
         // 1. Verify the group exists and we're the owner/admin
         let group = self
@@ -49,6 +50,15 @@ impl AnonGroupService {
             return Ok(false);
         }
 
+        self.store_system_message(
+            &group_id,
+            Some(joiner_id),
+            crate::domain::message::SystemMessage::UserJoined(joiner_id),
+            timestamp,
+        )?;
+
+        on_joined();
+
         // The joiner starts with no timer and cannot tell "off" from "not yet
         // heard", so tell it the group's timer ahead of anything else we hold
         // for it: queued here, it rides the drain below and survives restarts.
@@ -79,13 +89,6 @@ impl AnonGroupService {
                 "Failed to drain pending anon group messages after JoinAck"
             );
         }
-
-        self.store_system_message(
-            &group_id,
-            Some(joiner_id),
-            crate::domain::message::SystemMessage::UserJoined(joiner_id),
-            timestamp,
-        )?;
 
         // 5. Broadcast updated member list to all confirmed members
         if group.is_owner() {

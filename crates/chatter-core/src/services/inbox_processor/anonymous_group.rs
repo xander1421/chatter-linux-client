@@ -474,13 +474,7 @@ impl InboxEventProcessor {
                     display_name,
                     avatar,
                     timestamp,
-                )
-                .await
-            {
-                // The joiner is in our roster now: their posts that beat
-                // this ack in are delivered.
-                Ok(joined) => {
-                    if joined {
+                    || {
                         event_bus.emit_domain(DomainEvent::AnonGroupMemberJoined {
                             group_id: anon_group_id,
                             user_id: peer_id_clone,
@@ -488,7 +482,11 @@ impl InboxEventProcessor {
                             display_name: None,
                             avatar: None,
                         });
-                    }
+                    },
+                )
+                .await
+            {
+                Ok(_) => {
                     for event in anon_service.release_held_posts(&anon_group_id) {
                         event_bus.emit_domain(event);
                     }

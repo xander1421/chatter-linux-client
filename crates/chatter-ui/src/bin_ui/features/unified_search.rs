@@ -1056,7 +1056,7 @@ fn wire_channel_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak.clone();
             let ui_ctx = ui_ctx.clone();
             tokio::spawn(async move {
-                match ui_ctx.join_channel_from_input(&id_str).await {
+                match ui_ctx.join_channel_from_input(&id_str, None).await {
                     Ok(channel) => {
                         let cid = channel.id;
                         let cid_str = cid.to_string();

@@ -458,10 +458,10 @@ fn update_with_a_stale_row_keeps_the_reaction_projection() {
 
     // Drifted the other way too: a caller holding inflated counts.
     stale.reaction_counts = vec![ReactionCount::new("👍".into(), 7)];
-    stale.is_pinned = true;
+    stale.is_edited = true;
     repo.update(&stale).unwrap();
     let stored = repo.get(&msg.id).unwrap().unwrap();
-    assert!(stored.is_pinned, "the update itself applied");
+    assert!(stored.is_edited, "the update itself applied");
     assert_eq!(
         stored.reaction_counts,
         vec![ReactionCount::new("👍".into(), 2)]

@@ -6,7 +6,7 @@
 use crate::domain::UserId;
 use crate::domain::anon_group::{
     AnonGroup, AnonGroupId, AnonGroupMailbox, AnonGroupMember, AnonGroupPending, AnonGroupRole,
-    PendingActionType,
+    AnonGroupStatus, PendingActionType,
 };
 use crate::error::StorageError;
 use crate::storage::Database;

@@ -334,16 +334,11 @@ pub(crate) fn open_pinned_panel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
     }
     // A thread that was open gives the panel up first, as closing it would.
     window.global::<crate::ChatPane>().invoke_close_thread_clicked();
-    let ids = ui_ctx.chat_snapshot().pinned.pinned_message_ids;
-    let mut messages: Vec<Message> = ids
-        .iter()
-        .filter_map(|id| ui_ctx.get_message_local(id))
-        .collect();
-    messages.sort_by_key(|message| message.sent_at);
     let owner = HistoryOwner::capture(ui_ctx, conversation);
     let weak = window.as_weak();
     let ui_ctx = ui_ctx.clone();
     tokio::spawn(async move {
+        let messages = ui_ctx.pinned_timeline(conversation);
         let generation = crate::bin_ui::decode_cache::thumbnail_generation();
         let display =
             crate::bin_ui::converters::prepare_rows(ui_ctx.message_rows(&messages), true, generation)

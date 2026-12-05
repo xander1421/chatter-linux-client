@@ -105,10 +105,18 @@ impl MessageService {
         message_id: &crate::domain::ids::MessageId,
         is_pinned: bool,
     ) -> Result<(), MessageError> {
-        if let Some(mut message) = self.message_repo.get(message_id)? {
-            message.is_pinned = is_pinned;
-            message.updated_at = chrono::Utc::now();
-            self.message_repo.update(&message)?;
+        let Some(message) = self.message_repo.get(message_id)? else {
+            return Err(crate::error::StorageError::NotFound(format!("Message {message_id}")).into());
+        };
+        let scope = crate::domain::reaction::ReactionScope::new(
+            message.conversation_id,
+            message.conversation_type,
+        );
+        let author = message.sender_id.ok_or_else(|| {
+            MessageError::InvalidContent("Pin target has no author".into())
+        })?;
+        if !self.message_repo.set_pinned_scoped(&scope, &author, message.sent_at, is_pinned)? {
+            return Err(crate::error::StorageError::NotFound(format!("Message {message_id}")).into());
         }
         Ok(())
     }

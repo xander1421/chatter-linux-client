@@ -79,8 +79,9 @@ impl AnonGroupRepository {
         let tx = conn.transaction()?;
         require_pending_invite(&tx, invite)?;
         let accepted: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM anon_group_mailboxes WHERE group_id=?1)",
-            [invite.group_id.to_string()],
+            "SELECT EXISTS(SELECT 1 FROM anon_group_mailboxes m JOIN anon_groups g ON g.id=m.group_id
+             WHERE m.group_id=?1 AND g.status!=?2)",
+            params![invite.group_id.to_string(), AnonGroupStatus::Removed.to_i32()],
             |row| row.get(0),
         )?;
         if accepted {

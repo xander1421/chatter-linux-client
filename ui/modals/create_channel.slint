@@ -106,7 +106,7 @@ export component CreateChannelModal inherits Rectangle {
     in-out property <string> join-selected-id: "";
     in property <bool> join-joining: false;
     callback join-search(string);
-    callback join-channel(string);
+    callback join-channel(string, string);
 
     callback close();
     // name, description, template, config, ai_provider, ai_model
@@ -805,7 +805,7 @@ export component CreateChannelModal inherits Rectangle {
                 join-selected-id <=> root.join-selected-id;
                 join-joining: root.join-joining;
                 join-search(query) => { root.join-search(query); }
-                join-channel(id) => { root.join-channel(id); }
+                join-channel(id, password) => { root.join-channel(id, password); }
                 close => { root.close(); }
             }
         }

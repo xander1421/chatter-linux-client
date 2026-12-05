@@ -150,8 +150,9 @@ fn set_stack(w: &MainWindow, stack: Vec<SharedString>) {
     // the stack", which it cannot compute from an array itself.
     w.global::<crate::ModalHostState>()
         .set_settings_open(stack.iter().any(|x| x.as_str() == "settings"));
-    w.global::<crate::ModalHostState>()
-        .set_modal_stack(ModelRc::new(VecModel::from(stack)));
+    let host = w.global::<crate::ModalHostState>();
+    host.set_modal_generation(host.get_modal_generation().wrapping_add(1));
+    host.set_modal_stack(ModelRc::new(VecModel::from(stack)));
 }
 
 /// Push `screen` over whatever is showing. A screen already on the stack is

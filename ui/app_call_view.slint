@@ -65,6 +65,7 @@ export global CallView {
         if !call-route-saved { return; }
         SidebarPane.active-tab = call-return-tab;
         SidebarPane.mobile-show-chat = call-return-show-chat;
+        ModalHostState.modal-generation += 1;
         ModalHostState.modal-stack = call-return-modal-stack;
         ModalHostState.settings-open = call-return-settings-open;
         call-raised-pane = false;

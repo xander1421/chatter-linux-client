@@ -393,7 +393,7 @@ export component MainWindow inherits Window {
             ChatPane.composer-gif-picker-visible = false;
             ChatPane.composer-emoji-picker-visible = false;
             VoiceRecording.cancel();
-            root.chat-pane-closed();
+            if root.compact-layout { root.chat-pane-closed(); }
         }
     }
     // ========== Toast notification properties ==========
@@ -610,7 +610,6 @@ export component MainWindow inherits Window {
             SidebarPane.section-context-menu-open = false;
         }
         root.refresh-screen-protection();
-        ModalHostState.modal-generation += 1;
         ModalHostState.sessions-generation += 1;
         // Modal changes invalidate the loader even when Settings stays mounted.
         // Reissue it so an approval dialog closing cannot strand loading=true.

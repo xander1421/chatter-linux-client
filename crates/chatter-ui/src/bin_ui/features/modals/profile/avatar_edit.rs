@@ -445,8 +445,7 @@ pub(super) fn wire(window: &MainWindow, ctx: &Arc<ChatterClient>) {
                         request.alive.clone(),
                         bytes,
                         name,
-                        (!bio.is_empty())
-                            .then(|| chatter_core::domain::user::StatusMessage::new(bio)),
+                        Some(chatter_core::domain::user::StatusMessage::new(bio)),
                     )
                     .await
                     .map_err(|e| e.user_message());
