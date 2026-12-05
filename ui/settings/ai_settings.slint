@@ -44,28 +44,13 @@ export component AISettings inherits VerticalLayout {
             cloud-ai-row := ToggleRow {
                 border-radius: Spacing.radius-control;
                 row-spacing: Spacing.md;
-                label-spacing: Spacing.sm;
-                accessible-text: @tr("Use cloud AI");
+                label-spacing: Spacing.xxs;
+                title: @tr("Use cloud AI");
+                detail: @tr("Send prompts and permitted remote conversation history to the selected provider. Existing local AI history stays on this device. Direct and secret messages are never sent to a cloud provider.");
                 checked <=> root.ai-prefer-cloud;
                 toggled(value) => {
                     root.ai-prefer-cloud = value;
                     root.ai-prefer-cloud-changed(value);
-                }
-
-                Text {
-                    width: cloud-ai-row.label-width;
-                    text: @tr("Use cloud AI");
-                    color: Colors.text-primary;
-                    font-size: 13px * Appearance.text-scale;
-                    font-weight: Typography.semibold;
-                    wrap: word-wrap;
-                }
-                Text {
-                    width: cloud-ai-row.label-width;
-                    text: @tr("Send prompts and permitted remote conversation history to the selected provider. Existing local AI history stays on this device. Direct and secret messages are never sent to a cloud provider.");
-                    color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    wrap: word-wrap;
                 }
             }
 

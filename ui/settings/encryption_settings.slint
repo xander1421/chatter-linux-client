@@ -142,28 +142,13 @@ export component EncryptionSettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Allow sealed sender from anyone");
+            label-spacing: Spacing.xxs;
+            title: @tr("Allow sealed sender from anyone");
+            detail: @tr("Let people who aren't your contacts send you sealed messages. The server still can't see who sent them.");
             checked <=> root.sealed-sender-unrestricted;
             toggled(value) => {
                 root.sealed-sender-unrestricted = value;
                 root.sealed-sender-changed(value);
-            }
-
-            Text {
-                width: sealed-sender-row.label-width;
-                text: @tr("Allow sealed sender from anyone");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: sealed-sender-row.label-width;
-                text: @tr("Let people who aren't your contacts send you sealed messages. The server still can't see who sent them.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
             }
         }
     }

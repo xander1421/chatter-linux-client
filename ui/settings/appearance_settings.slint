@@ -249,26 +249,11 @@ export component AppearanceSettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Glass effects");
+            label-spacing: Spacing.xxs;
+            title: @tr("Glass effects");
+            detail: @tr("Translucent navigation and controls. Turn off for a simpler appearance and better performance.");
             checked <=> Appearance.prefer-glass-effects;
             toggled(value) => { Appearance.glass-effects-changed(value); }
-
-            Text {
-                width: glass-effects-row.label-width;
-                text: @tr("Glass effects");
-                color: Colors.text-primary;
-                font-size: Typography.label;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: glass-effects-row.label-width;
-                text: @tr("Translucent navigation and controls. Turn off for a simpler appearance and better performance.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
         }
     }
 
@@ -281,26 +266,11 @@ export component AppearanceSettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Reduce animations");
+            label-spacing: Spacing.xxs;
+            title: @tr("Reduce animations");
+            detail: @tr("Menus, sheets and switches change without motion; loading shimmer, typing dots and the ringing pulse hold still.");
             checked <=> Appearance.prefer-reduce-motion;
             toggled(value) => { Appearance.reduce-motion-changed(value); }
-
-            Text {
-                width: reduce-motion-row.label-width;
-                text: @tr("Reduce animations");
-                color: Colors.text-primary;
-                font-size: Typography.label;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: reduce-motion-row.label-width;
-                text: @tr("Menus, sheets and switches change without motion; loading shimmer, typing dots and the ringing pulse hold still.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
         }
     }
 

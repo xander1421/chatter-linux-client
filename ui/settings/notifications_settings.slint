@@ -40,27 +40,12 @@ export component NotificationsSettings inherits VerticalLayout {
 
         push-row := ToggleRow {
             border-radius: Spacing.radius-control;
-            accessible-text: @tr("Account push notifications");
-            label-spacing: Spacing.sm;
+            title: @tr("Account push notifications");
+            detail: @tr("Allow server push notifications for all devices on this account. Device notification settings still apply.");
+            label-spacing: Spacing.xxs;
             checked <=> NotificationDelivery.push-enabled;
             disabled: NotificationDelivery.busy || !NotificationDelivery.loaded;
             toggled(value) => { NotificationDelivery.push-enabled-changed(value); }
-
-            Text {
-                width: push-row.label-width;
-                text: @tr("Account push notifications");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: push-row.label-width;
-                text: @tr("Allow server push notifications for all devices on this account. Device notification settings still apply.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
         }
         if NotificationDelivery.busy: Text {
             text: @tr("Saving or loading notification preferences…");
@@ -296,26 +281,11 @@ export component NotificationsSettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Notification sound");
+            label-spacing: Spacing.xxs;
+            title: @tr("Notification sound");
+            detail: @tr("Play a sound when a message notification arrives");
             checked <=> NotificationSound.enabled;
             toggled(value) => { NotificationSound.enabled-changed(value); }
-
-            Text {
-                width: sound-row.label-width;
-                text: @tr("Notification sound");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: sound-row.label-width;
-                text: @tr("Play a sound when a message notification arrives");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
-            }
         }
     }
 }

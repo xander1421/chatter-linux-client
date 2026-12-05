@@ -216,30 +216,15 @@ export component PrivacySettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Shield");
+            label-spacing: Spacing.xxs;
+            title: @tr("Shield");
+            detail: AnonMode.onion-built
+                    ? @tr("Hide channels and Saved messages, send DMs through anonymous mailboxes, and route traffic over Tor. Turning it on asks for your PIN.")
+                    : @tr("Hide channels and Saved messages and send DMs through anonymous mailboxes. Turning it on asks for your PIN.");
             checked <=> root.shield-switch;
             toggled(value) => {
                 root.shield-switch = AnonMode.enabled;
                 root.shield-toggled();
-            }
-
-            Text {
-                width: shield-row.label-width;
-                text: @tr("Shield");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: shield-row.label-width;
-                text: AnonMode.onion-built
-                    ? @tr("Hide channels and Saved messages, send DMs through anonymous mailboxes, and route traffic over Tor. Turning it on asks for your PIN.")
-                    : @tr("Hide channels and Saved messages and send DMs through anonymous mailboxes. Turning it on asks for your PIN.");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
             }
         }
     }
@@ -365,28 +350,13 @@ export component PrivacySettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Read receipts");
+            label-spacing: Spacing.xxs;
+            title: @tr("Read receipts");
+            detail: @tr("Let others know when you've read their messages");
             checked <=> root.read-receipts-enabled;
             toggled(value) => {
                 root.read-receipts-enabled = value;
                 root.read-receipts-changed(value);
-            }
-
-            Text {
-                width: read-receipts-row.label-width;
-                text: @tr("Read receipts");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: read-receipts-row.label-width;
-                text: @tr("Let others know when you've read their messages");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
             }
         }
     }
@@ -406,28 +376,13 @@ export component PrivacySettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Delivery receipts");
+            label-spacing: Spacing.xxs;
+            title: @tr("Delivery receipts");
+            detail: @tr("Let others know when their messages reach you. When off, you won't see theirs either");
             checked <=> root.delivery-receipts-enabled;
             toggled(value) => {
                 root.delivery-receipts-enabled = value;
                 root.delivery-receipts-changed(value);
-            }
-
-            Text {
-                width: delivery-receipts-row.label-width;
-                text: @tr("Delivery receipts");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: delivery-receipts-row.label-width;
-                text: @tr("Let others know when their messages reach you. When off, you won't see theirs either");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
             }
         }
     }
@@ -447,28 +402,13 @@ export component PrivacySettings inherits VerticalLayout {
             border-radius: Spacing.radius-control;
             row-padding: Spacing.sm;
             row-spacing: Spacing.md;
-            label-spacing: Spacing.sm;
-            accessible-text: @tr("Typing indicators");
+            label-spacing: Spacing.xxs;
+            title: @tr("Typing indicators");
+            detail: @tr("Show when you're typing a message");
             checked <=> root.typing-indicators-enabled;
             toggled(value) => {
                 root.typing-indicators-enabled = value;
                 root.typing-indicators-changed(value);
-            }
-
-            Text {
-                width: typing-indicators-row.label-width;
-                text: @tr("Typing indicators");
-                color: Colors.text-primary;
-                font-size: 13px * Appearance.text-scale;
-                font-weight: Typography.semibold;
-                wrap: word-wrap;
-            }
-            Text {
-                width: typing-indicators-row.label-width;
-                text: @tr("Show when you're typing a message");
-                color: Colors.text-muted;
-                font-size: Typography.xs;
-                wrap: word-wrap;
             }
         }
     }

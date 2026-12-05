@@ -8,6 +8,8 @@
 // Bind `checked` two-way (`checked <=> root.some-state`): both the row and the
 // switch write it, and a one-way binding would be dropped on the first tap.
 
+import { Colors } from "../theme/colors.slint";
+import { Typography } from "../theme/typography.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Toggle } from "toggle.slint";
 import { NeoActionToggle } from "neo_action_toggle.slint";
@@ -16,13 +18,17 @@ import { Materials } from "../theme/materials.slint";
 export component ToggleRow inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> disabled: false;
-    in property <string> accessible-text: "";
+    in property <string> title: "";
+    in property <string> detail: "";
+    in property <image> icon;
+    in property <string> accessible-text: root.title;
+    private property <length> icon-width: root.icon.width > 0 ? Spacing.button-icon + root.row-spacing : 0px;
     // "cyan" selects the teal NeoActionToggle.
     in property <string> glow-mode: "";
     in property <length> row-padding: Spacing.none;
     in property <length> row-spacing: Spacing.sm;
     in property <length> label-spacing: Spacing.none;
-    out property <length> label-width: max(0px, root.width - root.row-padding * 2 - root.row-spacing - Spacing.touch-target-min);
+    out property <length> label-width: max(0px, root.width - root.row-padding * 2 - root.row-spacing - Spacing.touch-target-min - root.icon-width);
 
     callback toggled(bool);
     // Keep wrapped labels from being compressed below the height the row asks for.
@@ -48,18 +54,46 @@ export component ToggleRow inherits Rectangle {
         padding: root.row-padding;
         spacing: root.row-spacing;
 
+        if root.icon.width > 0: VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: Spacing.button-icon;
+                height: Spacing.button-icon;
+                colorize: Colors.text-secondary;
+            }
+        }
+
         VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             alignment: center;
             spacing: root.label-spacing;
 
+            if root.title != "": Text {
+                width: root.label-width;
+                text: root.title;
+                color: Colors.text-primary;
+                font-size: Typography.label;
+                font-weight: Typography.label-weight;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.detail != "": Text {
+                width: root.label-width;
+                text: root.detail;
+                color: Colors.text-secondary;
+                font-size: Typography.caption;
+                wrap: word-wrap;
+            }
             @children
         }
 
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
+            min-width: Spacing.touch-target-min;
             if root.glow-mode != "cyan": Toggle {
                 checked <=> root.checked;
                 disabled: root.disabled;
