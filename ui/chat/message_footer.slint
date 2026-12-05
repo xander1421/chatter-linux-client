@@ -21,6 +21,7 @@ export component MessageFooter inherits HorizontalLayout {
     in property <bool> is-pinned;
     in property <bool> mesh-delivery;
     in property <bool> show-meta: true;
+    in property <bool> align-meta-leading: false;
     in property <bool> overlay-media: false;
     in property <string> message-id;
     in property <bool> mobile;
@@ -101,7 +102,7 @@ export component MessageFooter inherits HorizontalLayout {
         }
     }
 
-    Rectangle { horizontal-stretch: 1; }
+    if !root.align-meta-leading || root.has-reactions: Rectangle { horizontal-stretch: 1; }
 
     // Clock and status sit on the row's bottom line beside a taller reaction pill.
     if root.show-meta: VerticalLayout {
