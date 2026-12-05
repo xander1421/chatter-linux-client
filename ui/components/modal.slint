@@ -26,12 +26,12 @@ component ModalHeader inherits GlassSurface {
 
     z: 1;
     private property <bool> page-title: root.full-screen && root.root-screen;
-    material-enabled: !root.plain-header && !root.page-title;
+    private property <bool> sheet-title: !root.full-screen;
+    private property <bool> use-glass: root.full-screen && !root.plain-header && !root.page-title;
+    material-enabled: root.use-glass;
     background: root.page-title ? Materials.ambient : transparent;
-    border-width: root.full-screen || root.plain-header ? 0px : Spacing.stroke;
-    border-color: Colors.border;
-    border-radius: root.full-screen && !root.plain-header && !root.page-title ? self.height / 2 : root.full-screen ? 0px : Spacing.radius-panel;
-    height: root.full-screen ? Spacing.header-action-box-touch : Spacing.header-action-box;
+    border-radius: root.use-glass ? self.height / 2 : 0px;
+    height: Spacing.header-action-box-touch;
     HorizontalLayout {
         spacing: Spacing.header-action-gap;
         padding-left: root.full-screen ? (root.root-screen ? Spacing.sm : Spacing.none) : root.padding-title ? Spacing.sm : Spacing.none;
@@ -48,16 +48,16 @@ component ModalHeader inherits GlassSurface {
         Text {
             text: root.title;
             color: Colors.text-primary;
-            font-size: root.page-title ? Typography.title : root.full-screen ? Typography.headline : Typography.label;
-            font-weight: root.page-title ? Typography.title-weight : Typography.semibold;
+            font-size: root.page-title || root.sheet-title ? Typography.title : Typography.headline;
+            font-weight: root.page-title || root.sheet-title ? Typography.title-weight : Typography.headline-weight;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
         }
 
         if root.show-more: HeaderButton {
-            touch: root.full-screen;
-            plain: root.page-title;
+            touch: true;
+            plain: !root.use-glass;
             icon: Icons.more-vertical;
             label: @tr("More options");
             clicked => { root.more-clicked(); }
@@ -65,6 +65,8 @@ component ModalHeader inherits GlassSurface {
 
         if !root.full-screen && root.show-close: DismissButton {
             back: false;
+            touch: true;
+            plain: true;
             clicked => { root.close(); }
         }
     }
@@ -94,7 +96,7 @@ export component Modal inherits Rectangle {
     // Full-screen content starts below this fixed header geometry. Consumers
     // must not measure a layout child's position to size that same layout.
     out property <length> content-top-inset: Spacing.lg
-        + (root.full-screen ? Spacing.header-action-box-touch : Spacing.header-action-box)
+        + Spacing.header-action-box-touch
         + Spacing.md;
 
     callback close();
