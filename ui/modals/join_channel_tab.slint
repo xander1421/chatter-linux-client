@@ -177,21 +177,22 @@ export component JoinChannelTab inherits VerticalLayout {
             height: 100%;
 
             VerticalLayout {
-                spacing: Spacing.sm;
-                alignment: center;
+                spacing: Spacing.xs;
+                padding-top: Spacing.sm;
+                alignment: start;
 
                 Text {
                     text: @tr("Search for public channels");
-                    color: Colors.text-muted;
-                    font-size: Typography.sm;
-                    horizontal-alignment: center;
+                    color: Colors.text-secondary;
+                    font-size: Typography.label;
+                    font-weight: Typography.label-weight;
+                    wrap: word-wrap;
                 }
 
                 Text {
                     text: @tr("Enter a channel name or paste a channel ID to join directly");
                     color: Colors.text-muted;
-                    font-size: Typography.xs;
-                    horizontal-alignment: center;
+                    font-size: Typography.caption;
                     width: 100%;
                     wrap: word-wrap;
                 }

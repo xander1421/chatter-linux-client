@@ -57,7 +57,7 @@ export component IconAction inherits Rectangle {
             ? (touch.pressed || touch.has-hover ? Colors.error-hover : Colors.error)
             : root.active
             ? (touch.pressed ? Colors.action-active : touch.has-hover ? Colors.action-hover : Colors.action-fill)
-            : (touch.pressed ? Materials.pressed : touch.has-hover ? Materials.hover : Colors.fill-secondary);
+            : (touch.pressed ? Materials.pressed : touch.has-hover ? Materials.hover : transparent);
         animate background { duration: Materials.feedback-duration; easing: Materials.settle; }
         Rectangle {
             border-radius: parent.border-radius;
