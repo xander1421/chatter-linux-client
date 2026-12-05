@@ -1,4 +1,4 @@
-import { Typography } from "../theme/typography.slint";
+import { SettingsRow } from "../components/settings_row.slint";
 import { Button } from "../components/button.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Icons } from "../theme/icons.slint";
@@ -28,36 +28,36 @@ export component ProfileActionTiles inherits VerticalLayout {
         clicked => { root.send-message(); }
     }
 
-    HorizontalLayout {
+    if root.can-call || !root.scoped-member: HorizontalLayout {
         spacing: Spacing.sm;
 
-        for action in [
-            { id: "mute", shown: true, label: root.is-muted ? @tr("Unmute") : @tr("Mute"),
-              icon: root.is-muted ? Icons.bell-off : Icons.bell },
-            { id: "call", shown: root.can-call, label: @tr("action" => "Call"), icon: Icons.phone },
-            { id: "more", shown: !root.scoped-member, label: @tr("More"), icon: Icons.more-horizontal },
-        ]: VerticalLayout {
-            visible: action.shown;
-            min-width: 0px;
-            horizontal-stretch: action.shown ? 1 : 0;
-            if action.shown: Button {
-                min-width: 0px;
-                height: max(Spacing.touch-target-min, Spacing.button-icon + Typography.label-line + 2 * Spacing.sm);
-                touch: root.mobile-mode;
-                border-radius: Spacing.radius-control;
-                variant: "ghost";
-                text: action.label;
-                label: action.id == "mute" && root.scoped-member
-                    ? (root.is-muted ? @tr("Unmute conversation") : @tr("Mute conversation"))
-                    : action.label;
-                icon: action.icon;
-                icon-above-text: true;
-                clicked => {
-                    if action.id == "mute" { root.toggle-mute(); }
-                    else if action.id == "call" { root.start-call(false); }
-                    else { root.open-more(); }
-                }
-            }
+        if root.can-call: Button {
+            horizontal-stretch: 1;
+            touch: root.mobile-mode;
+            border-radius: Spacing.radius-control;
+            variant: "ghost";
+            text: @tr("action" => "Call");
+            icon: Icons.phone;
+            clicked => { root.start-call(false); }
         }
+        if !root.scoped-member: Button {
+            horizontal-stretch: 1;
+            touch: root.mobile-mode;
+            border-radius: Spacing.radius-control;
+            variant: "ghost";
+            text: @tr("More");
+            icon: Icons.more-horizontal;
+            clicked => { root.open-more(); }
+        }
+    }
+
+    SettingsRow {
+        touch: root.mobile-mode;
+        icon: root.is-muted ? Icons.bell-off : Icons.bell;
+        title: root.scoped-member
+            ? (root.is-muted ? @tr("Unmute conversation") : @tr("Mute conversation"))
+            : (root.is-muted ? @tr("Unmute") : @tr("Mute"));
+        show-chevron: false;
+        clicked => { root.toggle-mute(); }
     }
 }
