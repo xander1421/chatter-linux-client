@@ -466,6 +466,7 @@ impl MessageService {
         if !members.contains(&me) {
             return Err(MessageError::NotAuthor);
         }
+        super::channel_send::check_prepared_channel_epoch(&verified.state_hash)?;
         let token = self.group_send_tokens
             .get(&channel_id, &verified.state_hash, now_secs())
             .ok_or(MessageError::PrivateChannelEndorsementsPending)?;
@@ -643,7 +644,15 @@ impl MessageService {
                 .seal_group_message(&channel_id, contents.clone(), &recipients)
                 .await
                 .map_err(|e| MessageError::from_signal_send(e, "group seal"))?;
+            let current = self.group_gate().for_distribution(&channel_id)?;
+            if !current.state.active_members().any(|(member, _)| member == &me) {
+                return Err(MessageError::NotAuthor);
+            }
+            if current.state_hash != verified.state_hash {
+                return Err(MessageError::ChannelSendEpochChanged);
+            }
             crate::services::gateway::submission::mark_submission_started()?;
+            super::channel_send::mark_channel_deposit_started()?;
             let resp = self
                 .grpc_pool
                 .private_post_client(channel_id)

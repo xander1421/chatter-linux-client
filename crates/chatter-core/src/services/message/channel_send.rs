@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 const PREFIX: &str = "send.channel.predeposit.v1:";
 const LEASE_SECONDS: i64 = 60;
+const MAX_EPOCH_REPREPARATIONS: usize = 3;
 /// Live journals per account (queued through deleting). A full queue refuses
 /// a new compose before it is bound, so the composer keeps the draft.
 const MAX_PENDING: i64 = 64;
@@ -227,10 +228,62 @@ pub(super) fn retain_channel_request(
         };
         let raw = serde_json::to_string(&prepared).map_err(|_|invalid("Cannot retain channel request"))?;
         let conn = deposit.db.connection()?;
-        let changed = conn.execute("UPDATE settings SET value=json_set(value,'$.phase','submitted','$.prepared',json(?3)) WHERE key=?1 AND json_extract(value,'$.generation')=?2 AND json_extract(value,'$.phase')='preparing' AND EXISTS(SELECT 1 FROM messages WHERE id=json_extract(settings.value,'$.entry.row.id') AND is_deleted=0) AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=json_extract(settings.value,'$.entry.row.id'))", params![deposit.key, deposit.generation,raw])?;
+        let changed = conn.execute("UPDATE settings SET value=json_set(value,'$.submitted_once',0,'$.prepared',json(?3)) WHERE key=?1 AND json_extract(value,'$.generation')=?2 AND json_extract(value,'$.phase')='preparing' AND json_extract(value,'$.prepared') IS NULL AND EXISTS(SELECT 1 FROM messages WHERE id=json_extract(settings.value,'$.entry.row.id') AND is_deleted=0) AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=json_extract(settings.value,'$.entry.row.id'))", params![deposit.key, deposit.generation,raw])?;
         if changed != 1 { return Err(invalid("Channel send lease expired or message deleted")); }
         Ok(request.clone())
     }).unwrap_or_else(|_|Ok(request))
+}
+
+/// Fence the exact durable request at the post RPC boundary. The flag stays
+/// set even when recovery claims the row and changes its phase to preparing.
+pub(super) fn mark_channel_deposit_started() -> Result<(), MessageError> {
+    CHANNEL_DEPOSIT.try_with(|deposit| {
+        let changed = deposit.db.connection()?.execute(
+            "UPDATE settings SET value=json_set(value,'$.phase','submitted','$.submitted_once',1)
+             WHERE key=?1 AND json_extract(value,'$.generation')=?2
+               AND json_extract(value,'$.phase') IN ('preparing','submitted')
+               AND json_extract(value,'$.prepared') IS NOT NULL
+               AND EXISTS(SELECT 1 FROM messages WHERE id=?3 AND is_deleted=0)
+               AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?3)",
+            params![deposit.key, deposit.generation, deposit.id.to_string()],
+        )?;
+        if changed != 1 {
+            return Err(invalid("Channel send lease expired or message deleted").into());
+        }
+        Ok(())
+    }).unwrap_or(Ok(()))
+}
+
+fn discard_unsubmitted_preparation(
+    db: &Database,
+    key: &str,
+    generation: &str,
+) -> Result<bool, StorageError> {
+    // Legacy preparations have no flag: they may already have reached the server.
+    Ok(db.connection()?.execute(
+        "UPDATE settings SET value=json_remove(value,'$.prepared','$.submitted_once')
+         WHERE key=?1 AND json_extract(value,'$.generation')=?2
+           AND json_extract(value,'$.phase')='preparing'
+           AND json_extract(value,'$.submitted_once')=0
+           AND json_extract(value,'$.response') IS NULL",
+        params![key, generation],
+    )? == 1)
+}
+
+pub(super) fn check_prepared_channel_epoch(hash: &[u8]) -> Result<(), MessageError> {
+    CHANNEL_DEPOSIT.try_with(|deposit| {
+        let stored: String = deposit.db.read_connection()?.query_row(
+            "SELECT json_extract(value,'$.prepared.state_hash') FROM settings
+             WHERE key=?1 AND json_extract(value,'$.generation')=?2",
+            params![deposit.key, deposit.generation], |row| row.get(0),
+        ).optional()?.ok_or_else(|| invalid("Channel send lease expired"))?;
+        let prepared_hash: Vec<u8> = serde_json::from_str(&stored)
+            .map_err(|_| invalid("Invalid prepared channel epoch"))?;
+        if prepared_hash != hash {
+            return Err(MessageError::ChannelSendEpochChanged);
+        }
+        Ok(())
+    }).unwrap_or(Ok(()))
 }
 
 pub(super) fn has_channel_queue() -> bool {
@@ -595,12 +648,11 @@ impl MessageService {
         if let Some(hash) = prepared.state_hash.as_ref() {
             self.sync_channel_state_if_behind(&row.conversation_id);
             let verified = self.group_gate().for_distribution(&row.conversation_id)?;
-            if verified.state_hash.as_slice() != hash.as_slice()
-                || !self.group_gate().admits(&row.conversation_id, &owner)
-            {
-                return Err(MessageError::InvalidContent(
-                    "Channel membership changed since request preparation".into(),
-                ));
+            if !self.group_gate().admits(&row.conversation_id, &owner) {
+                return Err(MessageError::NotAuthor);
+            }
+            if verified.state_hash.as_slice() != hash.as_slice() {
+                return Err(MessageError::ChannelSendEpochChanged);
             }
         }
         let request = SendMessageRequest::decode(prepared.request.as_slice())
@@ -618,11 +670,6 @@ impl MessageService {
         {
             return Err(MessageError::NotLoggedIn);
         }
-        let changed = self.database.connection()?.execute("UPDATE settings SET value=json_set(value,'$.phase','submitted') WHERE key=?1 AND json_extract(value,'$.generation')=?2 AND json_extract(value,'$.phase')='preparing' AND EXISTS(SELECT 1 FROM messages WHERE id=?3 AND is_deleted=0) AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?3)",params![journal_key,generation,row.id.to_string()])?;
-        if changed != 1 {
-            return Err(invalid("Channel send lease expired or message deleted").into());
-        }
-        crate::services::gateway::submission::mark_submission_started()?;
         let proto = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             // Only a private channel goes out anonymously; an encrypted
             // public channel also carries a state hash but posts to the server.
@@ -633,6 +680,8 @@ impl MessageService {
                     .map_err(|_| invalid("Invalid retained sender key"))?;
                 self.submit_group_request(&request, &distribution).await
             } else {
+                crate::services::gateway::submission::mark_submission_started()?;
+                mark_channel_deposit_started()?;
                 Ok(self.message_client().send_prepared_message(request).await?)
             }
         })
@@ -713,33 +762,44 @@ impl MessageService {
                 if self.settings_repo.get::<u32>(keys::CURRENT_DEVICE_ID)? != Some(entry.device) {
                     return Err(MessageError::InvalidContent("Sending device changed".into()));
                 }
-                let prepared: Option<String> = self.database.read_connection()?.query_row(
-                    "SELECT json_extract(value,'$.prepared') FROM settings WHERE key=?1 AND json_extract(value,'$.generation')=?2",
-                    params![journal_key,generation], |r|r.get(0)).optional()?.flatten();
-                if let Some(raw) = prepared {
-                    let prepared: Prepared = serde_json::from_str(&raw).map_err(|_|invalid("Invalid prepared channel request"))?;
-                    return self.replay_channel_request(journal_key,generation,entry,&prepared).await;
-                }
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(30),
-                    self.send_message(
-                        &mut self.message_client(),
-                        &mut self.auth_client(),
-                        &mut self.channel_client(),
-                        None,
-                        &row.conversation_id,
-                        row.as_text().unwrap_or(""),
-                        vec![],
-                        vec![],
-                        row.thread_id.as_ref(),
-                        row.mentioned_integrations.clone(),
-                        row.targets_ai_bot,
-                        quote.as_ref(),
-                        row.sent_at,
-                    ),
-                )
-                .await
-                .unwrap_or(Err(MessageError::Network(NetworkError::Timeout)))
+                tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                    for attempt in 0..=MAX_EPOCH_REPREPARATIONS {
+                        let prepared: Option<String> = self.database.read_connection()?.query_row(
+                            "SELECT json_extract(value,'$.prepared') FROM settings WHERE key=?1 AND json_extract(value,'$.generation')=?2",
+                            params![journal_key,generation], |r|r.get(0),
+                        ).optional()?.flatten();
+                        let result = if let Some(raw) = prepared {
+                            let prepared: Prepared = serde_json::from_str(&raw)
+                                .map_err(|_| invalid("Invalid prepared channel request"))?;
+                            self.replay_channel_request(journal_key, generation, entry, &prepared).await
+                        } else {
+                            self.send_message(
+                                &mut self.message_client(),
+                                &mut self.auth_client(),
+                                &mut self.channel_client(),
+                                None,
+                                &row.conversation_id,
+                                row.as_text().unwrap_or(""),
+                                vec![],
+                                vec![],
+                                row.thread_id.as_ref(),
+                                row.mentioned_integrations.clone(),
+                                row.targets_ai_bot,
+                                quote.as_ref(),
+                                row.sent_at,
+                            ).await
+                        };
+                        if !matches!(&result, Err(MessageError::ChannelSendEpochChanged)) {
+                            return result;
+                        }
+                        if !discard_unsubmitted_preparation(&self.database, journal_key, generation)?
+                            || attempt == MAX_EPOCH_REPREPARATIONS
+                        {
+                            return result;
+                        }
+                    }
+                    unreachable!("bounded retries return on the last attempt")
+                }).await.unwrap_or(Err(MessageError::Network(NetworkError::Timeout)))
             })
             .await;
         match result {
@@ -882,6 +942,7 @@ impl MessageService {
                 let endorsements_pending = matches!(error, MessageError::PrivateChannelEndorsementsPending);
                 let transient = identity_wait.is_some()
                     || endorsements_pending
+                    || matches!(error, MessageError::ChannelSendEpochChanged)
                     || crate::state::send_session::check_send_session().is_err()
                     || if request_not_sent {
                         !first_attempt
@@ -1268,6 +1329,33 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_preparation_is_discarded_only_before_first_deposit() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("epoch-channel.db"), "fixture").unwrap());
+        db.run_migrations().unwrap();
+        let settings = crate::storage::SettingsRepository::new(db.clone());
+        let key = key(UserId::new(), MessageId::new());
+        let mut journal = serde_json::json!({
+            "phase":"preparing", "generation":"lease", "entry":{"body":"original"},
+            "prepared":{"request":[1,2,3]}, "submitted_once":0
+        });
+        settings.set(&key, &journal).unwrap();
+        assert!(!discard_unsubmitted_preparation(&db, &key, "retired").unwrap());
+        assert!(discard_unsubmitted_preparation(&db, &key, "lease").unwrap());
+        let retained: serde_json::Value = settings.get(&key).unwrap().unwrap();
+        assert_eq!(retained["entry"], journal["entry"]);
+        assert!(retained.get("prepared").is_none());
+
+        for started in [serde_json::json!(1), serde_json::Value::Null] {
+            journal["submitted_once"] = started;
+            settings.set(&key, &journal).unwrap();
+            assert!(!discard_unsubmitted_preparation(&db, &key, "lease").unwrap());
+            let retained: serde_json::Value = settings.get(&key).unwrap().unwrap();
+            assert_eq!(retained["prepared"], journal["prepared"]);
+        }
+    }
 
     #[test]
     fn a_private_post_waiting_on_a_member_keeps_its_prepared_post_for_replay() {

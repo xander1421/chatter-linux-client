@@ -159,6 +159,10 @@ pub enum MessageError {
     #[error("waiting for private-channel endorsements")]
     PrivateChannelEndorsementsPending,
 
+    /// The verified head advanced before a prepared post could be deposited.
+    #[error("private-channel membership changed during send preparation")]
+    ChannelSendEpochChanged,
+
     /// No prefetched token for a Shield bootstrap. User posts are parked for
     /// the independent retry schedule; this error never triggers a refill.
     #[error("Shield is getting ready — will send automatically")]

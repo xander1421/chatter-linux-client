@@ -94,7 +94,7 @@ impl MessageError {
                 Some(KEY_CHANGED_NOT_DELIVERED)
             }
             Self::RecipientIdentityChanged { .. } => Some(IDENTITY_CHANGED),
-            Self::RecipientKeyVerifying { .. } | Self::PrivateChannelEndorsementsPending => None,
+            Self::RecipientKeyVerifying { .. } | Self::PrivateChannelEndorsementsPending | Self::ChannelSendEpochChanged => None,
             Self::RecipientKeyUnverified { .. } => Some("Key not verified"),
             Self::MembershipNotVerified { .. } => Some("Membership not verified"),
             Self::ChannelNotFound(_) | Self::Network(NetworkError::NotFound(_)) => {
@@ -182,6 +182,9 @@ impl MessageService {
         let group_state = if require_encryption {
             self.sync_channel_state_if_behind(channel_id);
             let verified = self.group_gate().for_distribution(channel_id)?;
+            if !self.group_gate().admits(channel_id, &sender_id) {
+                return Err(MessageError::NotAuthor);
+            }
             // A just-joined channel may still be waiting for the independently
             // refreshed endorsement. Wait before encrypting and binding the
             // durable request to this epoch. If a link is revoked while it
@@ -306,7 +309,6 @@ impl MessageService {
             ),
             None => (false, None),
         };
-        crate::services::gateway::submission::mark_submission_started()?;
         let request = chat_v1::SendMessageRequest {
             channel_id: channel_id.to_string(),
             content: Some(content_to_send.clone()),
@@ -333,6 +335,8 @@ impl MessageService {
         let proto_message = if let Some(distribution) = private_distribution.as_ref() {
             self.submit_group_request(&request, distribution).await?
         } else {
+            crate::services::gateway::submission::mark_submission_started()?;
+            super::channel_send::mark_channel_deposit_started()?;
             message_client.send_prepared_message(request).await?
         };
         super::channel_send::retain_channel_response(&proto_message)?;
