@@ -6091,7 +6091,9 @@ msgstr "Aggiungi il tuo primo amico"
 
 #: ui/pages/first_friend.slint:66
 msgid "Chatter has no phone-number lookup. Swap codes with someone you know."
-msgstr "Chatter non permette di cercare per numero di telefono. Scambia i codici con una persona che conosci."
+msgstr ""
+"Chatter non permette di cercare per numero di telefono. Scambia i codici con "
+"una persona che conosci."
 
 #: ui/sidebar/card_drag.slint:109
 msgid "Drop here for a new section"
@@ -6145,6 +6147,7 @@ msgstr "Backup su file"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Backup sul server"
+
 #: ui/sidebar/chat_list.slint
 msgid "Message request"
 msgstr "Richiesta di messaggio"
@@ -6152,6 +6155,7 @@ msgstr "Richiesta di messaggio"
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
 msgstr "In attesa di risposta..."
+
 #: ui/calls/call_history_screen.slint:178
 msgid "{n} call selected"
 msgid_plural "{n} calls selected"

@@ -6111,7 +6111,9 @@ msgstr "Добавьте первого друга"
 
 #: ui/pages/first_friend.slint:66
 msgid "Chatter has no phone-number lookup. Swap codes with someone you know."
-msgstr "В Chatter нет поиска по номеру телефона. Обменяйтесь кодами с тем, кого знаете."
+msgstr ""
+"В Chatter нет поиска по номеру телефона. Обменяйтесь кодами с тем, кого "
+"знаете."
 
 #: ui/sidebar/card_drag.slint:109
 msgid "Drop here for a new section"
@@ -6166,6 +6168,7 @@ msgstr "Резервная копия в файле"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Резервная копия на сервере"
+
 #: ui/sidebar/chat_list.slint
 msgid "Message request"
 msgstr "Запрос на переписку"
@@ -6173,6 +6176,7 @@ msgstr "Запрос на переписку"
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
 msgstr "Ожидание ответа..."
+
 #: ui/calls/call_history_screen.slint:178
 msgid "{n} call selected"
 msgid_plural "{n} calls selected"

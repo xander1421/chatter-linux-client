@@ -5929,6 +5929,8 @@ msgstr ""
 
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
+msgstr ""
+
 #: ui/calls/call_history_screen.slint:178
 msgid "{n} call selected"
 msgid_plural "{n} calls selected"

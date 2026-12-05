@@ -6118,7 +6118,9 @@ msgstr "Adaugă primul tău prieten"
 
 #: ui/pages/first_friend.slint:66
 msgid "Chatter has no phone-number lookup. Swap codes with someone you know."
-msgstr "În Chatter nu poți căuta după numărul de telefon. Fă schimb de coduri cu o persoană pe care o cunoști."
+msgstr ""
+"În Chatter nu poți căuta după numărul de telefon. Fă schimb de coduri cu o "
+"persoană pe care o cunoști."
 
 #: ui/sidebar/card_drag.slint:109
 msgid "Drop here for a new section"
@@ -6173,6 +6175,7 @@ msgstr "Copie de rezervă în fișier"
 #: ui/settings/account_settings.slint
 msgid "Server backup"
 msgstr "Copie de rezervă pe server"
+
 #: ui/sidebar/chat_list.slint
 msgid "Message request"
 msgstr "Cerere de mesaj"
@@ -6180,6 +6183,7 @@ msgstr "Cerere de mesaj"
 #: ui/sidebar/chat_list.slint
 msgid "Waiting for response..."
 msgstr "Se așteaptă răspunsul..."
+
 #: ui/calls/call_history_screen.slint:178
 msgid "{n} call selected"
 msgid_plural "{n} calls selected"
