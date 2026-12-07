@@ -756,9 +756,13 @@ impl VideoCapture {
         let pipeline = gst::Pipeline::new();
 
         // src -> capsfilter -> videoconvert -> appsink(I420)
-        let capsfilter = gst::ElementFactory::make("capsfilter")
-            .build()
-            .expect("capsfilter");
+        let capsfilter = match gst::ElementFactory::make("capsfilter").build() {
+            Ok(element) => element,
+            Err(e) => {
+                tracing::error!("Failed to create capsfilter: {}", e);
+                return;
+            }
+        };
         let caps = gst_video::VideoCapsBuilder::new()
             .width(width as i32)
             .height(height as i32)
@@ -766,9 +770,13 @@ impl VideoCapture {
             .build();
         capsfilter.set_property("caps", &caps);
 
-        let videoconvert = gst::ElementFactory::make("videoconvert")
-            .build()
-            .expect("videoconvert");
+        let videoconvert = match gst::ElementFactory::make("videoconvert").build() {
+            Ok(element) => element,
+            Err(e) => {
+                tracing::error!("Failed to create videoconvert: {}", e);
+                return;
+            }
+        };
 
         let appsink = gst_app::AppSink::builder()
             .caps(
@@ -782,11 +790,21 @@ impl VideoCapture {
             .sync(false)
             .build();
 
-        pipeline
-            .add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
-            .expect("add elements");
-        gst::Element::link_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
-            .expect("link elements");
+        // A dropped `ready_tx` is how the caller learns the camera is
+        // unavailable, so these return instead of panicking the capture thread.
+        if let Err(e) =
+            pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        {
+            tracing::error!("Failed to add video capture elements: {}", e);
+            return;
+        }
+        if let Err(e) =
+            gst::Element::link_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        {
+            tracing::error!("Failed to link video capture elements: {}", e);
+            let _ = pipeline.set_state(gst::State::Null);
+            return;
+        }
 
         if pipeline.set_state(gst::State::Playing).is_err() {
             tracing::error!("Failed to start Windows video capture pipeline");
@@ -922,9 +940,13 @@ impl VideoCapture {
 
         let pipeline = gst::Pipeline::new();
 
-        let capsfilter = gst::ElementFactory::make("capsfilter")
-            .build()
-            .expect("capsfilter");
+        let capsfilter = match gst::ElementFactory::make("capsfilter").build() {
+            Ok(element) => element,
+            Err(e) => {
+                tracing::error!("Failed to create capsfilter: {}", e);
+                return;
+            }
+        };
         let caps = gst_video::VideoCapsBuilder::new()
             .width(width as i32)
             .height(height as i32)
@@ -932,9 +954,13 @@ impl VideoCapture {
             .build();
         capsfilter.set_property("caps", &caps);
 
-        let videoconvert = gst::ElementFactory::make("videoconvert")
-            .build()
-            .expect("videoconvert");
+        let videoconvert = match gst::ElementFactory::make("videoconvert").build() {
+            Ok(element) => element,
+            Err(e) => {
+                tracing::error!("Failed to create videoconvert: {}", e);
+                return;
+            }
+        };
 
         let appsink = gst_app::AppSink::builder()
             .caps(
@@ -948,11 +974,21 @@ impl VideoCapture {
             .sync(false)
             .build();
 
-        pipeline
-            .add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
-            .expect("add elements");
-        gst::Element::link_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
-            .expect("link elements");
+        // A dropped `ready_tx` is how the caller learns the camera is
+        // unavailable, so these return instead of panicking the capture thread.
+        if let Err(e) =
+            pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        {
+            tracing::error!("Failed to add video capture elements: {}", e);
+            return;
+        }
+        if let Err(e) =
+            gst::Element::link_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        {
+            tracing::error!("Failed to link video capture elements: {}", e);
+            let _ = pipeline.set_state(gst::State::Null);
+            return;
+        }
 
         if pipeline.set_state(gst::State::Playing).is_err() {
             tracing::error!("Failed to start macOS video capture pipeline");

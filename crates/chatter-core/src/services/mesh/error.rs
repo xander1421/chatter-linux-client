@@ -111,6 +111,10 @@ pub enum MeshError {
     #[error("mesh transfer {transfer} was re-announced with different chunking")]
     TransferManifestChanged { transfer: String },
 
+    /// The inbound spool refused a new transfer because a hard cap is reached.
+    #[error("mesh transfer spool full: {0}")]
+    TransferSpoolFull(&'static str),
+
     /// An operation named a transfer the spool does not have.
     #[error("no mesh transfer {transfer} in progress")]
     UnknownTransfer { transfer: String },

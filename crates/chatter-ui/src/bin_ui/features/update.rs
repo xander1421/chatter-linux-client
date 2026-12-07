@@ -279,7 +279,7 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
             }
             return;
         }
-        if global.get_state() == "downloading" {
+        if matches!(global.get_state().as_str(), "downloading" | "installing") {
             return;
         }
         let Some(manifest_before_download) = client.available_update() else {
@@ -334,11 +334,19 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                 });
                 return;
             }
-            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<u64>();
+            // Latest-value channel: a fast download overwrites instead of
+            // queueing, and the UI is only touched when the whole percent moves.
+            let (sender, mut receiver) = tokio::sync::watch::channel(0u64);
             let progress_window = weak.clone();
             let progress_task = tokio::spawn(async move {
-                while let Some(bytes) = receiver.recv().await {
-                    let percent = bytes.saturating_mul(100) / size;
+                let mut last_percent = None;
+                while receiver.changed().await.is_ok() {
+                    let bytes = *receiver.borrow_and_update();
+                    let percent = bytes.saturating_mul(100) / size.max(1);
+                    if last_percent == Some(percent) {
+                        continue;
+                    }
+                    last_percent = Some(percent);
                     let label = chatter_i18n::trf("Downloading {}%", &[&percent]);
                     let weak = progress_window.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -350,7 +358,7 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
             });
             let result = client
                 .download_available_update_with_progress(&|bytes| {
-                    let _ = sender.send(bytes);
+                    sender.send_replace(bytes);
                 })
                 .await;
             drop(sender);

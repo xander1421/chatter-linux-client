@@ -36,6 +36,10 @@ impl BleRuntime {
             return;
         };
 
+        if self.events.peer_blocked(claimed) {
+            return;
+        }
+
         let sender = claimed.clone();
         // A file we sent ourselves, recovered from a peer's gossip archive. The
         // ingress guard admits a self-authored TTL-0 sync response on purpose, so
@@ -214,6 +218,9 @@ impl BleRuntime {
         // is nothing to recover and nothing to attribute: the local copy was
         // stored when the transfer started.
         if claimed == &self.identity.peer_id() {
+            return None;
+        }
+        if self.events.peer_blocked(claimed) {
             return None;
         }
 

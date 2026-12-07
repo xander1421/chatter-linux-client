@@ -781,3 +781,125 @@ fn the_request_cap_bounds_what_one_round_asks_for() {
     }
     assert!(map.missing(MAX_REQUESTED_CHUNKS).is_empty());
 }
+
+// -- spool caps --------------------------------------------------------
+
+use super::inbound::{
+    MAX_ACTIVE_DECLARED_BYTES, MAX_ACTIVE_TRANSFERS, MAX_ACTIVE_TRANSFERS_PER_SENDER,
+    MAX_STALLED_PER_TICK,
+};
+
+fn manifest_with_id(n: u8, total: u64) -> FileManifest {
+    FileManifest::new(
+        [n; 8],
+        None,
+        None,
+        total,
+        1_024,
+        [n; 32],
+    )
+    .expect("valid manifest")
+}
+
+#[test]
+fn the_spool_refuses_more_than_the_total_active_transfer_cap() {
+    let (mut spool, _dir) = spool();
+    for n in 0..MAX_ACTIVE_TRANSFERS as u8 {
+        // One sender per transfer so only the total cap can trigger.
+        let sender = peer(&format!("{n:016x}"));
+        spool
+            .begin(manifest_with_id(n, 1_024), sender, "W".into(), 0, 10)
+            .expect("under the cap");
+    }
+    let over = spool.begin(
+        manifest_with_id(200, 1_024),
+        peer("ffffffffffffffff"),
+        "W".into(),
+        0,
+        10,
+    );
+    assert!(matches!(over, Err(MeshError::TransferSpoolFull(_))));
+    assert_eq!(spool.len(), MAX_ACTIVE_TRANSFERS);
+}
+
+#[test]
+fn the_spool_refuses_more_than_the_per_sender_cap() {
+    let (mut spool, _dir) = spool();
+    let sender = peer("aaaaaaaaaaaaaaaa");
+    for n in 0..MAX_ACTIVE_TRANSFERS_PER_SENDER as u8 {
+        spool
+            .begin(manifest_with_id(n, 1_024), sender.clone(), "W".into(), 0, 10)
+            .expect("under the cap");
+    }
+    let over = spool.begin(manifest_with_id(100, 1_024), sender, "W".into(), 0, 10);
+    assert!(matches!(over, Err(MeshError::TransferSpoolFull(_))));
+    // Another peer is unaffected.
+    spool
+        .begin(
+            manifest_with_id(101, 1_024),
+            peer("bbbbbbbbbbbbbbbb"),
+            "W".into(),
+            0,
+            10,
+        )
+        .expect("a different sender still gets a slot");
+}
+
+#[test]
+fn the_spool_refuses_past_the_declared_byte_budget() {
+    let (mut spool, _dir) = spool();
+    let half = MAX_ACTIVE_DECLARED_BYTES / 2;
+    spool
+        .begin(manifest_with_id(1, half), peer("aaaaaaaaaaaaaaaa"), "W".into(), 0, 10)
+        .expect("first half");
+    spool
+        .begin(manifest_with_id(2, half), peer("bbbbbbbbbbbbbbbb"), "W".into(), 0, 10)
+        .expect("second half fills the budget exactly");
+    let over = spool.begin(
+        manifest_with_id(3, 1_024),
+        peer("cccccccccccccccc"),
+        "W".into(),
+        0,
+        10,
+    );
+    assert!(matches!(over, Err(MeshError::TransferSpoolFull(_))));
+}
+
+#[test]
+fn a_repeat_manifest_is_not_counted_against_the_caps() {
+    let (mut spool, _dir) = spool();
+    let sender = peer("aaaaaaaaaaaaaaaa");
+    let m = manifest_with_id(1, 1_024);
+    spool.begin(m.clone(), sender.clone(), "W".into(), 0, 10).expect("begin");
+    spool
+        .begin(manifest_with_id(2, 1_024), sender.clone(), "W".into(), 0, 10)
+        .expect("second");
+    assert!(matches!(
+        spool.begin(m, sender, "W".into(), 0, 11),
+        Ok(ManifestOutcome::Unchanged { .. })
+    ));
+}
+
+#[test]
+fn stalled_asks_about_at_most_the_per_tick_cap_and_the_rest_get_the_next_tick() {
+    let (mut spool, _dir) = spool();
+    for n in 0..4u8 {
+        spool
+            .begin(
+                manifest_with_id(n, 4_096),
+                peer(&format!("{n:016x}")),
+                "W".into(),
+                0,
+                0,
+            )
+            .expect("begin");
+    }
+    let now = CHUNK_REQUEST_MIN_QUIET_SECS;
+    let first = spool.stalled(now, CHUNK_REQUEST_QUIET_SECS, 8);
+    assert_eq!(first.len(), MAX_STALLED_PER_TICK);
+    let second = spool.stalled(now, CHUNK_REQUEST_QUIET_SECS, 8);
+    assert_eq!(second.len(), 2, "the transfers not asked yet go next");
+    for (id, _) in &second {
+        assert!(first.iter().all(|(f, _)| f != id), "no transfer asked twice");
+    }
+}
