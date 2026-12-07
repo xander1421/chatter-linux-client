@@ -432,7 +432,7 @@ impl AnonGroupService {
                     &group_id.to_string(),
                     &inner_content,
                 )? {
-                    tracing::info!(%message_id, group_id = %group_id, reason, "group post held");
+                    tracing::info!(%message_id, reason, "group post held");
                     if reason == TIMER_UNKNOWN {
                         let id = message_id.parse().map_err(|_| {
                             AnonGroupError::InvalidData("Invalid held group message ID".into())
@@ -504,7 +504,7 @@ impl AnonGroupService {
             .map(|id| id.to_string())
             .collect();
         if releasing_held {
-            tracing::info!(group_id = %group_id, original_sent_at,
+            tracing::info!(original_sent_at,
                 admission_cutoff = owner_admission_cutoff.unwrap_or(sent_at),
                 recipient_count = recipients.len(), "held group post recipient snapshot selected");
             if recipients.is_empty() {
@@ -618,7 +618,7 @@ impl AnonGroupService {
                     &content_blob,
                 )?;
                 queued_count += 1;
-                tracing::info!(group_id = %group_id, recipient = %member.user_id,
+                tracing::info!(
                     sent_at, "Queued group content for invited member on poster device");
             }
         }
@@ -670,7 +670,6 @@ impl AnonGroupService {
         }
 
         tracing::info!(
-            recipient = %recipient_user_id,
             count = pending.len(),
             "Draining pending anon group messages after mailbox learned"
         );
@@ -686,7 +685,7 @@ impl AnonGroupService {
                     );
                     // Undecodable row is poison — remove it to avoid re-trying forever.
                     let _ = self.anon_group_repo.delete_pending_message(row_id);
-                    tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                    tracing::info!(row_id,
                         outcome = "invalid payload dropped", "Pending anon group delivery resolved");
                     continue;
                 }
@@ -710,13 +709,13 @@ impl AnonGroupService {
                     // queue row. A deletion failure cannot trigger re-encryption.
                     self.record_group_delivery(group_id, &content, recipient_user_id, "confirmed")?;
                     self.anon_group_repo.delete_pending_message(row_id)?;
-                    tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                    tracing::info!(row_id,
                         outcome = "confirmed", "Pending anon group delivery resolved");
                 }
                 Err(AnonGroupError::DeliveryUnconfirmed) => {
                     // Keep the row and exact encrypted submission. Do not
                     // increment a failure ceiling or claim it was undelivered.
-                    tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                    tracing::info!(row_id,
                         outcome = "unconfirmed", "Pending anon group delivery retained");
                     break;
                 }
@@ -741,18 +740,17 @@ impl AnonGroupService {
                         // A missed roster can hold a joiner's posts forever.
                         // Keep its durable row until a deposit is confirmed or
                         // a newer roster replaces it.
-                        tracing::warn!(row_id, recipient = %recipient_user_id, error = %e,
+                        tracing::warn!(row_id, error = %e,
                             "Owner roster remains queued for retry");
-                        tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                        tracing::info!(row_id,
                             outcome = "roster retry", "Pending anon group delivery retained");
                         break;
                     }
                     if attempts + 1 < MAX_PARKED_ATTEMPTS {
-                        tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                        tracing::info!(row_id,
                             outcome = "retry", reason = %e, "Pending anon group delivery retained");
                         tracing::warn!(
                             row_id,
-                            recipient = %recipient_user_id,
                             error = %e,
                             "Failed to drain pending anon group message; leaving for retry"
                         );
@@ -763,13 +761,12 @@ impl AnonGroupService {
                     }
                     tracing::warn!(
                         row_id,
-                        recipient = %recipient_user_id,
                         error = %e,
                         "Giving up on pending anon group message"
                     );
                     self.record_group_delivery(group_id, &content, recipient_user_id, "failed")?;
                     self.anon_group_repo.delete_pending_message(row_id)?;
-                    tracing::info!(row_id, group_id = %group_id, recipient = %recipient_user_id,
+                    tracing::info!(row_id,
                         outcome = "failed", reason = %e, "Pending anon group delivery resolved");
                     // A timer update is no post the user wrote: the next post
                     // states the timer again, so nothing is reported.
@@ -806,7 +803,7 @@ impl AnonGroupService {
                 .get_pending_messages_for_member(group_id, &member.user_id)?
                 .is_empty()
             {
-                tracing::info!(group_id = %group_id, recipient = %member.user_id,
+                tracing::info!(
                     "Owner roster supplied mailbox for queued group posts");
                 self.drain_pending_messages(group_id, &member.user_id, &key)
                     .await?;
@@ -890,7 +887,7 @@ impl AnonGroupService {
         let posts =
             super::send_ledger::held_posts(&self.message_service.database, &group_id.to_string())?;
         if posts.is_empty() {
-            tracing::info!(group_id = %group_id, reason = "no uninitialized held ledger rows", "held group post scan complete");
+            tracing::info!(reason = "no uninitialized held ledger rows", "held group post scan complete");
             return Ok(());
         }
         let current = self.current_user_id()?;
@@ -905,7 +902,7 @@ impl AnonGroupService {
         };
         if let Some(reason) = reason {
             for (id, _) in posts {
-                tracing::info!(message_id = %id, group_id = %group_id, reason, "held post still waiting");
+                tracing::info!(message_id = %id, reason, "held post still waiting");
             }
             return Ok(());
         }
@@ -929,13 +926,13 @@ impl AnonGroupService {
                     self.message_service
                         .finish_retry_row(&message_id, "sent", None)
                         .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
-                    tracing::info!(message_id = %id, group_id = %group_id, reason = "all original recipients confirmed", "held group post released");
+                    tracing::info!(message_id = %id, reason = "all original recipients confirmed", "held group post released");
                 }
                 Err(AnonGroupError::DeliveryUnconfirmed) => {
-                    tracing::info!(message_id = %id, group_id = %group_id, reason = "recipient delivery pending or unconfirmed", "held post still waiting");
+                    tracing::info!(message_id = %id, reason = "recipient delivery pending or unconfirmed", "held post still waiting");
                 }
                 Err(error) => {
-                    tracing::info!(message_id = %id, group_id = %group_id, reason = %error, "held post still waiting");
+                    tracing::info!(message_id = %id, reason = %error, "held post still waiting");
                     break;
                 }
             }
@@ -1196,7 +1193,7 @@ where
             .unwrap_or_else(|| AnonGroupError::MessageError("Reaction delivery failed".into())));
     }
     if failed > 0 {
-        tracing::warn!(%group_id, delivered, failed, "Reaction partially delivered; retaining original action without automatic retry");
+        tracing::warn!(delivered, failed, "Reaction partially delivered; retaining original action without automatic retry");
     }
     Ok(())
 }

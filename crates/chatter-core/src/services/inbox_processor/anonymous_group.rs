@@ -58,8 +58,6 @@ impl InboxEventProcessor {
                 timestamp,
             } => {
                 tracing::info!(
-                    peer_id = %peer_id,
-                    group_id = ?group_id,
                     member_count = members.len(),
                     timestamp = timestamp,
                     "Received anonymous group member list"
@@ -118,7 +116,6 @@ impl InboxEventProcessor {
                         }
                         Ok(Ok(false)) => {}
                         Ok(Err(e)) => tracing::error!(
-                            group_id = ?anon_group_id,
                             error = %e,
                             "Failed to handle member list"
                         ),
@@ -133,8 +130,6 @@ impl InboxEventProcessor {
                 timestamp,
             } => {
                 tracing::info!(
-                    peer_id = %peer_id,
-                    group_id = ?group_id,
                     timestamp = timestamp,
                     "Received anonymous group leave notification"
                 );
@@ -156,8 +151,6 @@ impl InboxEventProcessor {
                         anon_service.handle_leave_ordered(anon_group_id, peer_id_clone, timestamp)
                     {
                         tracing::error!(
-                            group_id = ?anon_group_id,
-                            peer_id = %peer_id_clone,
                             error = %e,
                             "Failed to handle leave"
                         );
@@ -173,9 +166,6 @@ impl InboxEventProcessor {
                 timestamp,
             } => {
                 tracing::info!(
-                    peer_id = %peer_id,
-                    group_id = ?group_id,
-                    kicked_user_id = ?kicked_user_id,
                     timestamp = timestamp,
                     "Received anonymous group kick notification"
                 );
@@ -210,7 +200,6 @@ impl InboxEventProcessor {
                         timestamp,
                     ) {
                         tracing::error!(
-                            group_id = ?anon_group_id,
                             error = %e,
                             "Failed to handle kick"
                         );
@@ -234,8 +223,6 @@ impl InboxEventProcessor {
                     };
 
                 tracing::info!(
-                    peer_id = %peer_id,
-                    group_id = %anon_group_id,
                     timestamp = timestamp,
                     "Received anonymous group update"
                 );
@@ -248,7 +235,6 @@ impl InboxEventProcessor {
                         anon_service.handle_update(anon_group_id, peer_id_clone, &update_clone)
                     {
                         tracing::error!(
-                            group_id = %anon_group_id,
                             error = %e,
                             "Failed to handle update"
                         );
@@ -527,8 +513,6 @@ impl InboxEventProcessor {
         }
 
         tracing::debug!(
-            peer_id = %peer_id,
-            group_id = %anon_group_id,
             "Received anonymous group message"
         );
 
@@ -602,7 +586,6 @@ impl InboxEventProcessor {
                 }
                 Err(e) => {
                     tracing::error!(
-                        group_id = %anon_group_id,
                         error = %e,
                         "[ANON_GROUP] Failed to process incoming message"
                     );

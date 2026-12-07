@@ -1051,6 +1051,7 @@ impl DeviceInboxProvider {
                     let current_user_id = current_user_id.clone();
                     let domain_tx = domain_tx.clone();
                     let content_handoff = content_handoff.clone();
+                    let anon_dm_retry_budget = retry_budget.clone();
                     anon_polls.spawn(async move {
                         let mut found_messages = false;
                         if let Some(handoff) = &content_handoff {
@@ -1157,6 +1158,13 @@ impl DeviceInboxProvider {
                                                 .flatten()
                                                 .and_then(|dm| dm.peer_device_id)
                                         };
+                                        let conversation_peer = |conv: &crate::domain::anon_dm::AnonDmId| {
+                                            anon_repo
+                                                .get_conversation(conv)
+                                                .ok()
+                                                .flatten()
+                                                .map(|dm| dm.peer_id)
+                                        };
                                         // Capture exact current-envelope binding before processing and
                                         // retain it until the actual upstream ACK result is known.
                                         let ack_bindings:std::collections::HashMap<_,_>=results.iter().flat_map(|result|result.messages.iter().filter_map(|message|{
@@ -1171,6 +1179,8 @@ impl DeviceInboxProvider {
                                             current_user_id.as_ref(),
                                             &is_blocked,
                                             &bound_device,
+                                            &conversation_peer,
+                                            &anon_dm_retry_budget,
                                             &message_repo,
                                             &crate::storage::repositories::AnonGroupRepository::new(database.clone()),
                                             domain_tx.as_ref(),

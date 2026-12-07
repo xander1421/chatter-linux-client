@@ -206,10 +206,8 @@ impl AnonDmService {
                 );
                 return Ok(vec![]);
             }
-            Err(e) => {
-                tracing::warn!(conversation_id = %conversation_id, error = %e, "[ANON_DM] Dropped message: failed to check conversation");
-                return Ok(vec![]);
-            }
+            // Retained for a retry: a storage error is no reason to drop it.
+            Err(e) => return Err(e),
         }
 
         let mut timer_events = Vec::new();

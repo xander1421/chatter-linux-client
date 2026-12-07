@@ -547,8 +547,6 @@ async fn process_sealed_sender_group_message(
                 return AckDecision::Ack;
             }
             tracing::info!(
-                sender_id = %sender_id,
-                group_id_hex = %hex::encode(&anon_group_id),
                 "Received anonymous group message, emitting UI event"
             );
 

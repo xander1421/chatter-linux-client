@@ -187,24 +187,22 @@ impl AnonGroupService {
     ) -> Result<Vec<DomainEvent>, AnonGroupError> {
         use chatter_proto::content_v1::content::Content as ContentType;
 
-        // Block lists, fail closed: a store error counts as blocked.
+        // Block lists. A store error fails the call, so the caller retains
+        // the envelope for a retry instead of dropping it as blocked.
         // A blocked group is ignored entirely. A member blocked in this group
         // is muted — posts, reactions, typing, calls, profile shares dropped —
         // but the group's structure (leave, kick, member list, update) still
         // applies, so the roster stays true and we never keep sending to
         // someone who left.
-        let group_blocked = match self.anon_group_repo.get_group(group_id) {
-            Ok(group) => group.is_some_and(|g| !g.status.can_receive()),
-            Err(_) => true,
-        };
+        let group_blocked = self
+            .anon_group_repo
+            .get_group(group_id)?
+            .is_some_and(|g| !g.status.can_receive());
         if group_blocked {
             tracing::debug!("Dropped content for blocked group");
             return Ok(vec![]);
         }
-        let sender_blocked = self
-            .anon_group_repo
-            .is_user_blocked(group_id, peer_id)
-            .unwrap_or(true);
+        let sender_blocked = self.anon_group_repo.is_user_blocked(group_id, peer_id)?;
         let structural = matches!(
             inner_content.content,
             Some(ContentType::AnonGroupLeave(_))

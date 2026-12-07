@@ -941,3 +941,54 @@ fn a_desync_naming_a_channel_is_marked_in_that_channel_only_for_its_member() {
         assert_eq!(target.conversation_id, ChannelId::from(sender));
     }
 }
+
+/// An anon-DM sealed-sender decrypt failure can depend on local state, so it
+/// is not "malformed": a missing session or identity is retained for retry,
+/// and a changed identity drains only after an IdentityChanged marker that
+/// names the conversation's peer (not an anonymous DeliveryIssue).
+#[test]
+fn anon_dm_decrypt_failure_retains_transient_and_marks_identity_change() {
+    let (_d, repo) = repo();
+    let conversation = AnonDmId::new();
+    let peer = UserId::new();
+    let budget = crate::inbox::ack_policy::RetryBudget::new();
+    let ts = 1_777_000_000_000_000_000;
+    for transient in [
+        CryptoError::SessionNotFound("peer.1".into()),
+        CryptoError::NoIdentity,
+        CryptoError::KeyNotFound("signed prekey".into()),
+    ] {
+        assert_eq!(
+            super::anon_dm::anon_dm_decrypt_failure_decision(
+                &ServiceError::Crypto(transient),
+                conversation,
+                Some(peer),
+                ts,
+                "envelope-1",
+                &budget,
+                &repo,
+                None,
+            ),
+            AckDecision::Retain,
+            "a decrypt that a later poll can complete must not be deleted"
+        );
+    }
+    assert!(markers(&repo, &conversation.into(), ConversationType::AnonDm).is_empty());
+
+    let changed = ServiceError::Crypto(CryptoError::UntrustedIdentity {
+        peer_id: peer.to_string(),
+        device_id: 1,
+        new_identity_key: Some(vec![5; 33]),
+        attribution: IdentityChangeSource::SenderCertificate,
+    });
+    assert_eq!(
+        super::anon_dm::anon_dm_decrypt_failure_decision(
+            &changed, conversation, Some(peer), ts, "envelope-2", &budget, &repo, None,
+        ),
+        AckDecision::Ack
+    );
+    assert_eq!(
+        markers(&repo, &conversation.into(), ConversationType::AnonDm),
+        vec![SystemMessage::IdentityChanged { attributed: true }]
+    );
+}

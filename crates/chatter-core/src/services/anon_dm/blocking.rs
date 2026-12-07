@@ -129,7 +129,9 @@ impl AnonDmService {
                 continue;
             }
             if let Some(path) = self.attachment_repo.get_file_path(id)? {
-                if let Err(e) = std::fs::remove_file(&path) {
+                if let Err(e) = crate::storage::repositories::attachment_repo::remove_owned_attachment_file(
+                    std::path::Path::new(&path),
+                ) {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         tracing::warn!(error = %e, "anon DM delete: attachment file not removed");
                     }

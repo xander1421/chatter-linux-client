@@ -472,7 +472,7 @@ impl AttachmentRepository {
             return Ok(());
         }
         for path in [file_path, thumbnail_path].into_iter().flatten() {
-            if let Err(error) = std::fs::remove_file(&path) {
+            if let Err(error) = remove_owned_attachment_file(std::path::Path::new(&path)) {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     return Err(StorageError::InvalidData(format!(
                         "Attachment file cleanup failed: {error}"
@@ -692,6 +692,27 @@ fn row_to_thumbnail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Thumbnai
         height,
         created_at: parse_datetime(&created_at_str),
     }))
+}
+
+/// Remove a file this device stored under its attachments directory. A path
+/// anywhere else (an imported backup row, a tampered database) is refused and
+/// reported as `NotFound`, so callers drop the row and never touch the file.
+pub(crate) fn remove_owned_attachment_file(path: &std::path::Path) -> std::io::Result<()> {
+    remove_file_within(&crate::services::attachment::attachments_dir(), path)
+}
+
+fn remove_file_within(dir: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    // canonicalize resolves `..` and symlinks, so neither can step outside.
+    let parent = path.parent().map(std::path::Path::canonicalize);
+    let inside = match (dir.canonicalize(), parent, path.file_name()) {
+        (Ok(dir), Some(Ok(parent)), Some(_)) => parent.starts_with(&dir),
+        _ => false,
+    };
+    if !inside {
+        tracing::warn!("attachment cleanup refused a path outside the attachments directory");
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    std::fs::remove_file(path)
 }
 
 #[cfg(test)]
@@ -1009,5 +1030,33 @@ mod tests {
 
         let result: Result<FileMetadata, _> = db_deserialize(&blob);
         assert!(result.is_err());
+    }
+
+    /// Cleanup deletes only inside the attachments directory: an absolute
+    /// path elsewhere, a `..` escape and a symlinked parent are all refused.
+    #[test]
+    fn cleanup_refuses_paths_outside_the_attachments_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("attachments");
+        std::fs::create_dir(&dir).unwrap();
+        let victim = root.path().join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let owned = dir.join("a.enc");
+        std::fs::write(&owned, b"x").unwrap();
+
+        let refused = |path: &std::path::Path| {
+            remove_file_within(&dir, path).map_err(|e| e.kind()) == Err(std::io::ErrorKind::NotFound)
+        };
+        assert!(refused(&victim));
+        assert!(refused(&dir.join("..").join("victim.txt")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path(), dir.join("up")).unwrap();
+            assert!(refused(&dir.join("up").join("victim.txt")));
+        }
+        assert!(victim.exists(), "a file outside the directory survives");
+
+        remove_file_within(&dir, &owned).unwrap();
+        assert!(!owned.exists(), "an owned attachment is removed");
     }
 }
