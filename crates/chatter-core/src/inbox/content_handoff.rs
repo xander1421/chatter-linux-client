@@ -716,7 +716,7 @@ impl ContentHandoff {
                             .awaiting_join_roster(&id, &me)
                             .map_err(|e| e.to_string())?
                         {
-                            tracing::info!(group_id = %id, sender = %sender,
+                            tracing::info!(
                                 sent_at = inner.timestamp,
                                 "Retaining group post until owner admission roster arrives");
                             return Err("owner admission roster pending".into());
@@ -728,7 +728,7 @@ impl ContentHandoff {
                             .map_err(|e| e.to_string())?
                             .ok_or("owner admission unavailable")?;
                         if inner.timestamp < admission {
-                            tracing::info!(group_id = %id, sender = %sender,
+                            tracing::info!(
                                 sent_at = inner.timestamp, admission,
                                 "Dropping group post sent before local invitation");
                             return Self::retire_dropped(
@@ -738,7 +738,7 @@ impl ContentHandoff {
                                 finish,
                             );
                         }
-                        tracing::info!(group_id = %id, sender = %sender,
+                        tracing::info!(
                             sent_at = inner.timestamp, admission,
                             "Admitting group post sent after invitation");
                     }

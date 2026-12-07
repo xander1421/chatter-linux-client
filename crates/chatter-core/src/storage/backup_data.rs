@@ -580,6 +580,20 @@ fn dump_attachments(
     )
 }
 
+/// An imported attachment row never names a local file or carries content:
+/// those belong to the device that made the backup, and a crafted backup
+/// could otherwise point `file_path` at any file, which attachment cleanup
+/// later deletes. Mirrors what `dump_attachments` exports.
+fn sanitize_imported_attachment(columns: &[String], values: &mut [SqlValue]) {
+    for (column, value) in columns.iter().zip(values.iter_mut()) {
+        match column.as_str() {
+            "local_path" | "file_path" | "encrypted_content" => *value = SqlValue::Null,
+            "status" | "content_location" => *value = SqlValue::Integer(0),
+            _ => {}
+        }
+    }
+}
+
 fn read_frame(buf: &mut &[u8]) -> Result<Frame, StorageError> {
     Frame::decode_length_delimited(buf)
         .map_err(|error| StorageError::InvalidData(format!("backup frame undecodable: {error}")))
@@ -851,10 +865,14 @@ pub fn import_frames(conn: &mut Connection, payload: &[u8]) -> Result<ImportSumm
                         } else {
                             "root_message_id"
                         };
-                        if let Some(id) = text_value(get(parent)) {
+                        if let Some(id) = text_value(get(parent)).map(str::to_owned) {
+                            let mut params = params;
+                            if state.table == "attachments" {
+                                sanitize_imported_attachment(&state.columns, &mut params);
+                            }
                             attachments_and_threads.push((
                                 state.table == "attachments",
-                                id.to_owned(),
+                                id,
                                 state.insert_sql.clone(),
                                 params,
                             ));
@@ -1828,6 +1846,86 @@ mod tests {
             repo.get(&anon_id).unwrap().is_none(),
             "an attachment only an anon conversation references must stay out"
         );
+    }
+
+    /// A crafted backup cannot plant a local file reference: every imported
+    /// attachment row loses `file_path`/`encrypted_content` and
+    /// reads "not downloaded", so cleanup can never be aimed at another file.
+    /// MUTATION: dropping `sanitize_imported_attachment` fails every assertion.
+    #[test]
+    fn import_strips_local_file_fields_from_crafted_attachment_rows() {
+        use crate::domain::attachment::{Attachment, FileMetadata};
+        use crate::domain::ids::{AttachmentId, ChannelId, UserId};
+        use crate::domain::message::{ConversationType, Message};
+        use crate::storage::repositories::attachment_repo::AttachmentRepository;
+        use crate::storage::repositories::unified_message_repo::UnifiedMessageRepository;
+        use std::sync::Arc;
+
+        let src_dir = tempfile::tempdir().unwrap();
+        let dst_dir = tempfile::tempdir().unwrap();
+        let src = Arc::new(test_db(src_dir.path()));
+        let dst = Arc::new(test_db(dst_dir.path()));
+        let id = AttachmentId::from_cdn_key("cdn/evil-1");
+        AttachmentRepository::new(src.clone())
+            .insert(&Attachment::new(
+                id,
+                FileMetadata::new("a.png".into(), "image/png".into(), 1),
+            ))
+            .unwrap();
+        let mut msg = Message::new_text(
+            ChannelId::new(),
+            ConversationType::Channel,
+            Some(UserId::new()),
+            String::new(),
+            1_000,
+        );
+        msg.attachments = vec![id];
+        UnifiedMessageRepository::new(src.clone()).insert(&msg).unwrap();
+        let (payload, _) = dump_frames(&src.connection().unwrap(), "user-a").unwrap();
+
+        // Rewrite the exported attachment row the way an attacker would.
+        let mut buf = payload.as_slice();
+        let mut crafted = Vec::new();
+        let mut columns: Option<Vec<String>> = None;
+        while !buf.is_empty() {
+            let payload = read_frame(&mut buf).unwrap().payload.unwrap();
+            let payload = match payload {
+                frame::Payload::Table(header) => {
+                    columns = (header.table == "attachments").then(|| header.columns.clone());
+                    frame::Payload::Table(header)
+                }
+                frame::Payload::Row(mut row) if columns.is_some() => {
+                    for (column, value) in columns.iter().flatten().zip(row.values.iter_mut()) {
+                        let kind = match column.as_str() {
+                            "file_path" | "local_path" => {
+                                column_value::Kind::Text("/home/victim/.ssh/id_ed25519".into())
+                            }
+                            "encrypted_content" => column_value::Kind::Blob(vec![1; 8]),
+                            "status" | "content_location" => column_value::Kind::Integer(2),
+                            _ => continue,
+                        };
+                        value.kind = Some(kind);
+                    }
+                    frame::Payload::Row(row)
+                }
+                other => other,
+            };
+            push_frame(&mut crafted, payload);
+        }
+        import_frames(&mut dst.connection().unwrap(), &crafted).unwrap();
+
+        let row: (Option<String>, Option<Vec<u8>>, i64, i64) = dst
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT file_path, encrypted_content, status, content_location
+                 FROM attachments WHERE id = ?1",
+                [id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, None, 0, 0));
+        assert_eq!(AttachmentRepository::new(dst).get_file_path(&id).unwrap(), None);
     }
 
     /// Garbage and truncated payloads are rejected, never partially applied.

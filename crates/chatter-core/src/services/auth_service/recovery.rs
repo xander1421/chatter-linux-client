@@ -75,11 +75,21 @@ impl AuthService {
             ))
         })?;
 
-        let keypair = crate::crypto::svr::SvrKeypair::new_from_pin(new_pin, username)?;
+        // Both are Argon2id: run them off the async worker threads.
+        let (keypair, mut registration_lock) = {
+            let pin = zeroize::Zeroizing::new(new_pin.to_owned());
+            let username = username.to_owned();
+            tokio::task::spawn_blocking(move || {
+                let keypair = crate::crypto::svr::SvrKeypair::new_from_pin(&pin, &username)?;
+                let lock = crate::crypto::svr::derive_registration_lock(&pin, &username)?;
+                Ok::<_, crate::error::CryptoError>((keypair, lock))
+            })
+            .await
+            .map_err(|_| {
+                crate::error::CryptoError::KeyDerivationFailed("PIN key derivation task failed".into())
+            })??
+        };
         let svr_public_key = keypair.public_key_bytes();
-
-        let mut registration_lock =
-            crate::crypto::svr::derive_registration_lock(new_pin, username)?;
 
         // The server finds the account by the code itself. The new password is
         // a fresh OPAQUE registration; the login identifier stays as it was.

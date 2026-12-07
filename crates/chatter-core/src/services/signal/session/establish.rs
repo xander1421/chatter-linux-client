@@ -246,6 +246,10 @@ impl SignalService {
         };
 
         let bundle = Self::convert_prekey_bundle(proto_bundle)?;
-        self.actor.for_anonymous_route().establish_session(address, bundle).await
+        self.actor
+            .for_anonymous_route()
+            .establish_session(address, bundle)
+            .await
+            .inspect_err(|error| self.note_identity_change(error))
     }
 }

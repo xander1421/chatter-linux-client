@@ -399,7 +399,9 @@ async fn delete_anon_dm_removes_messages_and_files_and_keeps_blocked_name() {
     let attachments = client.attachments().attachment_repo();
     let stored = |name: &str| {
         let id = AttachmentId::new();
-        let path = dir.path().join(format!("{id}.enc"));
+        // Where downloads land: cleanup deletes nothing outside it.
+        let path = crate::services::attachment::attachment_file_path(&id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"ciphertext").unwrap();
         let att = Attachment::new(id, FileMetadata::new(name.into(), "image/jpeg".into(), 10));
         attachments.insert_with_file_path(&att, &path).unwrap();
@@ -485,7 +487,9 @@ async fn delete_friend_dm_removes_messages_and_own_files() {
     let attachments = client.attachments().attachment_repo();
     let stored = |name: &str| {
         let id = AttachmentId::new();
-        let path = dir.path().join(format!("{id}.enc"));
+        // Where downloads land: cleanup deletes nothing outside it.
+        let path = crate::services::attachment::attachment_file_path(&id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"ciphertext").unwrap();
         let att = Attachment::new(id, FileMetadata::new(name.into(), "image/jpeg".into(), 10));
         attachments.insert_with_file_path(&att, &path).unwrap();

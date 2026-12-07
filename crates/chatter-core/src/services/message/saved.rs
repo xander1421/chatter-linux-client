@@ -1017,7 +1017,9 @@ mod tests {
             AttachmentId::new(),
             FileMetadata::new("photo.jpg".into(), "image/jpeg".into(), 4),
         );
-        let path = dir.path().join("photo.enc");
+        // Where downloads land: cleanup deletes nothing outside it.
+        let path = crate::services::attachment::attachment_file_path(&attachment.id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"file").unwrap();
         attachments.insert_with_file_path(&attachment, &path).unwrap();
 

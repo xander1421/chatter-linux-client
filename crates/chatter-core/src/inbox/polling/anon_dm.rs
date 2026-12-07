@@ -65,6 +65,37 @@ pub(crate) fn anon_dm_failure_decision(
     )
 }
 
+/// Decide what to do with an anonymous-DM envelope whose sealed-sender
+/// decrypt failed. Unlike a decode failure this can depend on local state
+/// (a session, our identity, a key not yet stored), so it goes through the
+/// bounded failure policy instead of [`anon_dm_failure_decision`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn anon_dm_decrypt_failure_decision(
+    error: &crate::error::ServiceError,
+    conversation_id: AnonDmId,
+    peer_id: Option<UserId>,
+    envelope_ts_ns: u64,
+    envelope_id: &str,
+    budget: &ack_policy::RetryBudget,
+    message_repo: &Arc<MessageRepository>,
+    domain_tx: Option<&tokio::sync::broadcast::Sender<DomainEvent>>,
+) -> AckDecision {
+    ack_policy::decide_after_failure_bounded(
+        error,
+        MarkerTarget {
+            conversation_id: ChannelId::from(conversation_id),
+            conversation_type: ConversationType::AnonDm,
+            peer_id,
+            envelope_ts_ns,
+        },
+        message_repo,
+        domain_tx,
+        envelope_id,
+        budget,
+        ack_policy::now_ns(),
+    )
+}
+
 /// What the loop must do with a decrypted, decoded anon-DM `Content`.
 ///
 /// Extracted from the routing match so the decision is testable without a
@@ -288,6 +319,9 @@ pub async fn process_anon_dm_results(
     is_blocked: &(dyn Fn(&UserId, &AnonDmId) -> bool + Send + Sync),
     // The peer device the conversation is bound to (v103), if any.
     bound_device: &(dyn Fn(&AnonDmId) -> Option<u32> + Send + Sync),
+    // The conversation's peer, so a failure marker can name who it concerns.
+    conversation_peer: &(dyn Fn(&AnonDmId) -> Option<UserId> + Send + Sync),
+    retry_budget: &ack_policy::RetryBudget,
     message_repo: &Arc<MessageRepository>,
     anon_group_repo: &crate::storage::repositories::AnonGroupRepository,
     domain_tx: Option<&tokio::sync::broadcast::Sender<DomainEvent>>,
@@ -339,6 +373,7 @@ pub async fn process_anon_dm_results(
                 .await
             {
                 Ok(received) => {
+                    retry_budget.forget(&message_id);
                     if let Some(artifact) = received.artifact {
                         if artifact.kind.is_content() {
                             let Some(handoff) = content_handoff else {
@@ -400,12 +435,17 @@ pub async fn process_anon_dm_results(
                         error = %e,
                         "Failed to decrypt anonymous DM message"
                     );
-                    // Was: `continue` with no ack, so an old-build peer on the
-                    // v2 envelope format redelivered this forever.
-                    if anon_dm_failure_decision(
+                    // Transient causes (no session or identity yet, a missing
+                    // key) are retained within the retry budget; a permanent
+                    // one, such as a changed identity, writes its marker
+                    // against the conversation's peer, then drains.
+                    if anon_dm_decrypt_failure_decision(
+                        &e,
                         conversation_id,
+                        conversation_peer(&conversation_id),
                         msg.server_timestamp,
-                        &format!("sealed sender decrypt failed: {e}"),
+                        &message_id,
+                        retry_budget,
                         message_repo,
                         domain_tx,
                     )

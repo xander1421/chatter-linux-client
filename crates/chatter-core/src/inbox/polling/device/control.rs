@@ -287,11 +287,6 @@ pub fn dispatch_control_content(
                 .as_ref()
                 .map(|dm| (dm.body.clone(), dm.timestamp))
                 .unwrap_or_default();
-            let new_body_preview = if new_body.len() > 50 {
-                format!("{}...", &new_body[..47])
-            } else {
-                new_body.clone()
-            };
 
             if channel_id_str.is_empty() {
                 // Empty channel_id => channel-free DM (ServerDm) edit.
@@ -307,7 +302,7 @@ pub fn dispatch_control_content(
                     sender_id = %sender_id,
                     channel_id = %channel_id,
                     target_ts = edit.target_sent_timestamp,
-                    preview = %new_body_preview,
+                    body_len = new_body.len(),
                     "Channel edit received"
                 );
                 let _ = event_tx.send(InboxEvent::ChannelEdit {
@@ -712,6 +707,40 @@ mod call_control_tests {
         match event_rx.try_recv().expect("an event") {
             InboxEvent::DmPin { timestamp, .. } => assert_eq!(timestamp, 77),
             other => panic!("expected DmPin, got {other:?}"),
+        }
+    }
+
+    /// A remote edit whose body has a multi-byte character spanning byte 47
+    /// must not panic the inbox loop (it once sliced `&body[..47]` for a log
+    /// preview, before the envelope was acknowledged).
+    #[test]
+    fn multibyte_edit_body_does_not_panic() {
+        use chatter_proto::content_v1::EditMessage;
+        let (event_tx, mut event_rx) = broadcast::channel(8);
+        let stats = Arc::new(RwLock::new(InboxStats::default()));
+        let peer = UserId::new();
+        let channel = ChannelId::new();
+        // 46 ASCII bytes, then 4-byte emoji / 3-byte CJK / 2-byte Cyrillic
+        // characters, so byte 47 falls inside a character.
+        let body = format!("{}😀漢字привет and more text", "a".repeat(46));
+        assert!(body.len() > 50 && !body.is_char_boundary(47));
+        for channel_id in [String::new(), channel.to_string()] {
+            let edit = content::Content::Edit(EditMessage {
+                target_sent_timestamp: 100,
+                data_message: Some(DataMessage {
+                    body: body.clone(),
+                    timestamp: 150,
+                    channel_id,
+                    ..Default::default()
+                }),
+            });
+            dispatch_control_content(edit, &peer, 1, "g", 42, &event_tx, &stats);
+            match event_rx.try_recv().expect("an event") {
+                InboxEvent::DmEdit { new_body, .. } | InboxEvent::ChannelEdit { new_body, .. } => {
+                    assert_eq!(new_body, body)
+                }
+                other => panic!("expected an edit event, got {other:?}"),
+            }
         }
     }
 }

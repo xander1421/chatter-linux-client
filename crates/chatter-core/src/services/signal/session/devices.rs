@@ -230,7 +230,10 @@ impl SignalService {
                             let result = if strict_discovery {
                                 self.establish_private_post_device(address, bundle).await
                             } else {
-                                self.actor.establish_session(address, bundle).await
+                                self.actor
+                                    .establish_session(address, bundle)
+                                    .await
+                                    .inspect_err(|error| self.note_identity_change(error))
                             };
                             match result {
                                 Ok(_) => established_device_ids.push(device_id),
@@ -241,7 +244,7 @@ impl SignalService {
                                         error = %e,
                                         "Failed to establish session with device"
                                     );
-                                    if strict_discovery {
+                                    if device_setup_failure_is_fatal(strict_discovery, &e) {
                                         return Err(e);
                                     }
                                     if last_error.is_none() || matches!(e, ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })) {
@@ -557,9 +560,37 @@ fn without_device(
     bundles
 }
 
+/// Whether a device whose session could not be built fails the whole
+/// recipient. A changed identity always does: sending to the recipient's
+/// other devices would carry on past a key the user has not accepted, and the
+/// caller must surface the change (Signal-Desktop fails the recipient on
+/// `UntrustedIdentityKeyError`). Strict discovery fails on anything.
+fn device_setup_failure_is_fatal(strict_discovery: bool, error: &ServiceError) -> bool {
+    strict_discovery
+        || matches!(error, ServiceError::Crypto(CryptoError::UntrustedIdentity { .. }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::without_device;
+
+    /// A changed identity on one device fails the recipient even when other
+    /// devices already have sessions; other per-device failures are skipped.
+    #[test]
+    fn untrusted_identity_on_any_device_fails_the_recipient() {
+        use super::{CryptoError, ServiceError, device_setup_failure_is_fatal};
+        let changed = ServiceError::Crypto(CryptoError::UntrustedIdentity {
+            peer_id: "peer".into(),
+            device_id: 2,
+            new_identity_key: Some(vec![5; 33]),
+            attribution: crate::error::IdentityChangeSource::ServerClaimed,
+        });
+        assert!(device_setup_failure_is_fatal(false, &changed));
+        assert!(device_setup_failure_is_fatal(true, &changed));
+        let transient = ServiceError::Validation("Invalid bundle".into());
+        assert!(!device_setup_failure_is_fatal(false, &transient));
+        assert!(device_setup_failure_is_fatal(true, &transient));
+    }
     use chatter_proto::chat_v1::SignalPreKeyBundle;
 
     fn bundles(ids: &[u32]) -> Vec<SignalPreKeyBundle> {

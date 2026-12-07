@@ -342,7 +342,6 @@ impl SvrBackupService {
         pin: &str,
         username: &str,
     ) -> Result<(), SvrBackupError> {
-        use crate::crypto::svr::derive_svr_secret;
         use crate::storage::repositories::settings_repo::keys;
         use zeroize::Zeroize;
 
@@ -387,11 +386,14 @@ impl SvrBackupService {
         identity_keypair[32..].copy_from_slice(&public_bytes_33[1..]);
         private_bytes.zeroize();
 
-        let mut svr_secret = derive_svr_secret(pin, username).map_err(|e| {
-            profile_key.zeroize();
-            identity_keypair.zeroize();
-            SvrBackupError::Crypto(e)
-        })?;
+        // Off the async worker: Argon2id is deliberately slow.
+        let mut svr_secret = crate::crypto::svr::derive_svr_secret_async(pin, username)
+            .await
+            .map_err(|e| {
+                profile_key.zeroize();
+                identity_keypair.zeroize();
+                SvrBackupError::Crypto(e)
+            })?;
 
         let result = match self.local_full_username() {
             Ok(full_username) => {

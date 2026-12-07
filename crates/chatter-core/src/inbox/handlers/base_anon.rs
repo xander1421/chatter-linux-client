@@ -492,6 +492,11 @@ pub fn dispatch_common_content<B: AnonInboxBackend>(
                         label = backend.label(),
                         "Failed to store data message"
                     );
+                    // Retain the envelope (and its receive journal row): a
+                    // transient storage error must not lose the message.
+                    return CommonDispatchOutcome::Failed(
+                        crate::error::StorageError::InvalidData(e),
+                    );
                 }
             }
             CommonDispatchOutcome::Handled(events)
@@ -661,7 +666,8 @@ mod tests {
     use super::*;
     use crate::domain::anon_group::AnonGroupId;
 
-    /// Backend whose delete reports whether a row matched.
+    /// Backend whose delete reports whether a row matched; storing a post
+    /// always fails, as a locked or full database would.
     struct DeleteOnly {
         row_matched: bool,
     }
@@ -689,7 +695,7 @@ mod tests {
             _: u64,
             _: Option<QuoteContext>,
         ) -> Result<String, String> {
-            unreachable!()
+            Err("database is locked".into())
         }
         fn delete_message(&self, _: &AnonGroupId, _: &UserId, _: u64) -> Result<bool, String> {
             Ok(self.row_matched)
@@ -766,6 +772,31 @@ mod tests {
                 .count(),
             _ => panic!("delete must be handled"),
         }
+    }
+
+    /// A post that could not be stored fails the dispatch, so the caller
+    /// retains the envelope and its receive journal row for a retry.
+    #[test]
+    fn a_post_that_fails_to_store_is_retained_not_handled() {
+        let content = Content {
+            content: Some(content_v1::content::Content::DataMessage(
+                content_v1::DataMessage {
+                    body: "hello".into(),
+                    ..Default::default()
+                },
+            )),
+            timestamp: 42,
+            ..Default::default()
+        };
+        assert!(matches!(
+            dispatch_common_content(
+                &AnonGroupId::new(),
+                &UserId::new(),
+                &content,
+                &DeleteOnly { row_matched: false }
+            ),
+            CommonDispatchOutcome::Failed(_)
+        ));
     }
 
     #[test]

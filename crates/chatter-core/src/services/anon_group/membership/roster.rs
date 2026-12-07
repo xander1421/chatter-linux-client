@@ -247,7 +247,8 @@ impl AnonGroupService {
                 .drain_pending_messages(group_id, &member.user_id, &mailbox_pk)
                 .await
             {
-                tracing::error!("Failed to drain member list to {}: {}", member.user_id, e);
+                // A secret group: no member identity in the log.
+                tracing::error!(error = %e, "Failed to drain member list to a member");
             }
         }
 
