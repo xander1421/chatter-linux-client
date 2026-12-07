@@ -626,9 +626,6 @@ pub fn stage_linux_archive(
     let versions = data_dir.join("updates").join("versions");
     std::fs::create_dir_all(&versions).map_err(|_| "cannot create update versions directory")?;
     let final_dir = versions.join(manifest.version_code.to_string());
-    if final_dir.exists() {
-        return Err("update version is already staged".into());
-    }
     let stage = versions.join(format!("{}.staging", manifest.version_code));
     if stage.exists() {
         std::fs::remove_dir_all(&stage).map_err(|_| "stale update staging cannot be removed")?;
@@ -744,7 +741,25 @@ pub fn stage_linux_archive(
         if !status.success() {
             return Err("update runtime requirements are missing".into());
         }
-        std::fs::rename(&stage, &final_dir).map_err(|_| "cannot commit update version")?;
+        // A retry after an interrupted install finds this version already
+        // staged. The archive was just verified, so it replaces the old copy;
+        // the old one is parked and put back if the swap fails.
+        let parked = versions.join(format!("{}.old", manifest.version_code));
+        let swapped = final_dir.exists();
+        if swapped {
+            let _ = std::fs::remove_dir_all(&parked);
+            std::fs::rename(&final_dir, &parked)
+                .map_err(|_| "cannot replace the already staged update version")?;
+        }
+        if std::fs::rename(&stage, &final_dir).is_err() {
+            if swapped {
+                let _ = std::fs::rename(&parked, &final_dir);
+            }
+            return Err("cannot commit update version".into());
+        }
+        if swapped {
+            let _ = std::fs::remove_dir_all(&parked);
+        }
         Ok(final_dir.join("bin/chatter-ui"))
     })();
     if outcome.is_err() {
@@ -1143,7 +1158,18 @@ mod tests {
         std::fs::create_dir_all(&previous).unwrap();
         std::fs::write(previous.join("chatter-ui"), b"old executable").unwrap();
         let staged = stage_linux_archive(&archive_path, &manifest, temp.path()).unwrap();
-        assert_eq!(std::fs::read(staged).unwrap(), bytes);
+        assert_eq!(std::fs::read(&staged).unwrap(), bytes);
+        assert_eq!(
+            std::fs::read(previous.join("chatter-ui")).unwrap(),
+            b"old executable"
+        );
+        // Staging the same version again (a retry) succeeds and leaves one
+        // clean directory, with the older version untouched.
+        let again = stage_linux_archive(&archive_path, &manifest, temp.path()).unwrap();
+        assert_eq!(again, staged);
+        assert_eq!(std::fs::read(&again).unwrap(), bytes);
+        assert!(!temp.path().join("updates/versions/122.old").exists());
+        assert!(!temp.path().join("updates/versions/122.staging").exists());
         assert_eq!(
             std::fs::read(previous.join("chatter-ui")).unwrap(),
             b"old executable"

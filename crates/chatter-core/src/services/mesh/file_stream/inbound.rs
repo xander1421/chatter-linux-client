@@ -96,6 +96,18 @@ pub struct FileStreamSpool {
 /// manifest repeats for every file in a burst, small enough to be free.
 const MAX_REMEMBERED_COMPLETIONS: usize = 64;
 
+/// Hard caps on live inbound transfers. A manifest is signed by whoever
+/// announced a key, so without these any peer in range could open unbounded
+/// sparse files and state files, and make us ask for all of them.
+pub const MAX_ACTIVE_TRANSFERS: usize = 8;
+pub const MAX_ACTIVE_TRANSFERS_PER_SENDER: usize = 2;
+/// Total declared bytes across live transfers (sparse files, but the declared
+/// size is what a sender can make us write).
+pub const MAX_ACTIVE_DECLARED_BYTES: u64 = 32 * 1024 * 1024;
+/// Stalled transfers asked about per tick; the rest wait their turn, because
+/// asking stamps `last_request_secs`.
+pub const MAX_STALLED_PER_TICK: usize = 2;
+
 impl FileStreamSpool {
     /// Transfer ids finished recently, so a re-broadcast manifest is not
     /// mistaken for a new transfer.
@@ -231,6 +243,31 @@ impl FileStreamSpool {
                 present: existing.received.present(),
                 total: existing.received.count(),
             });
+        }
+
+        if self.transfers.len() >= MAX_ACTIVE_TRANSFERS {
+            return Err(MeshError::TransferSpoolFull("too many active transfers"));
+        }
+        if self
+            .transfers
+            .values()
+            .filter(|t| t.sender == sender)
+            .count()
+            >= MAX_ACTIVE_TRANSFERS_PER_SENDER
+        {
+            return Err(MeshError::TransferSpoolFull(
+                "too many active transfers from this peer",
+            ));
+        }
+        let declared: u64 = self
+            .transfers
+            .values()
+            .map(|t| t.manifest.total_size)
+            .sum();
+        if declared.saturating_add(manifest.total_size) > MAX_ACTIVE_DECLARED_BYTES {
+            return Err(MeshError::TransferSpoolFull(
+                "declared bytes of active transfers exceed the budget",
+            ));
         }
 
         ensure_transfers_dir().map_err(|source| MeshError::FileIo {
@@ -483,6 +520,9 @@ impl FileStreamSpool {
             transfer.last_request_secs = now_secs;
             transfer.present_at_last_request = transfer.received.present();
             asking.push((transfer.manifest.transfer_id, missing));
+            if asking.len() >= MAX_STALLED_PER_TICK {
+                break;
+            }
         }
         asking
     }

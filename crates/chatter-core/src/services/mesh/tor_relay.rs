@@ -47,6 +47,17 @@ const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long one relay dial may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// Dropping a `JoinHandle` detaches its task, so a timed-out or cancelled dial
+/// would keep building a circuit nobody awaits. Same guard as the gRPC onion
+/// connector's (private to that module).
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn relay_error(message: impl Into<String>) -> NostrError {
     NostrError::Relay(message.into())
 }
@@ -82,15 +93,15 @@ impl TorRelayConnector {
                 // init or the two paths fight over which runtime owns Arti.
                 let config = crate::network::grpc::onion_transport::tor_client_config()
                     .map_err(relay_error)?;
-                let started = tor_runtime().spawn(async {
+                let mut started = AbortOnDrop(tor_runtime().spawn(async {
                     // Arti's rustls runtime needs a process-wide default
                     // provider. Idempotent: an error means someone installed one
                     // already.
                     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
                         .install_default();
                     TorClient::create_bootstrapped(config).await
-                });
-                match tokio::time::timeout(BOOTSTRAP_TIMEOUT, started).await {
+                }));
+                match tokio::time::timeout(BOOTSTRAP_TIMEOUT, &mut started.0).await {
                     Err(_) => Err(relay_error("Tor bootstrap timed out after 120s")),
                     Ok(Err(join)) => Err(relay_error(format!("Tor bootstrap panicked: {join}"))),
                     Ok(Ok(Err(error))) => {
@@ -115,9 +126,11 @@ impl TorRelayConnector {
         // Dialled on the Tor runtime too, and bounded: Arti's `connect` has no
         // internal deadline, so a stuck rendezvous would otherwise hang a relay
         // slot forever.
-        let started = tor_runtime()
-            .spawn(async move { client.connect((dial_host.as_str(), dial_port)).await });
-        match tokio::time::timeout(CONNECT_TIMEOUT, started).await {
+        let mut started = AbortOnDrop(
+            tor_runtime()
+                .spawn(async move { client.connect((dial_host.as_str(), dial_port)).await }),
+        );
+        match tokio::time::timeout(CONNECT_TIMEOUT, &mut started.0).await {
             Err(_) => Err(relay_error(format!(
                 "Tor connect to {host}:{port} timed out"
             ))),
@@ -192,6 +205,68 @@ fn tls_config() -> Result<ClientConfig, NostrError> {
     .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
 }
 
+/// TLS (for `wss://`) and the WebSocket upgrade over an already-dialled
+/// stream, each bounded by `limit`: a relay that accepts the connection and
+/// then says nothing must not hold a relay slot forever.
+async fn upgrade<S>(
+    stream: S,
+    target: &RelayTarget,
+    limit: Duration,
+) -> Result<RelayConnection, NostrError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // Plain `ws://` over Tor: the exit node sees the traffic. Every relay in
+    // the default set is `wss://`, so this only happens for an operator-supplied
+    // URL, and it is their call to make.
+    if !target.secure {
+        let (sink, source) = timeout_ws(stream, target, limit).await?;
+        return Ok((
+            Box::new(sink) as Box<dyn RelaySink>,
+            Box::new(source) as Box<dyn RelayStream>,
+        ));
+    }
+
+    let server_name = ServerName::try_from(target.host.clone())
+        .map_err(|_| relay_error(format!("not a valid TLS server name: {}", target.host)))?;
+    let tls = tokio::time::timeout(
+        limit,
+        TlsConnector::from(Arc::new(tls_config()?)).connect(server_name, stream),
+    )
+    .await
+    .map_err(|_| relay_error(format!("TLS handshake with {} timed out", target.host)))?
+    .map_err(|error| {
+        relay_error(format!(
+            "TLS handshake with {} failed: {error}",
+            target.host
+        ))
+    })?;
+
+    let (sink, source) = timeout_ws(tls, target, limit).await?;
+    Ok((
+        Box::new(sink) as Box<dyn RelaySink>,
+        Box::new(source) as Box<dyn RelayStream>,
+    ))
+}
+
+async fn timeout_ws<S>(
+    stream: S,
+    target: &RelayTarget,
+    limit: Duration,
+) -> Result<(ws::WsSink<S>, ws::WsStream<S>), NostrError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::time::timeout(limit, ws::handshake(stream, &target.authority, &target.path))
+        .await
+        .map_err(|_| {
+            relay_error(format!(
+                "websocket upgrade with {} timed out",
+                target.host
+            ))
+        })?
+}
+
 impl RelayConnector for TorRelayConnector {
     fn isolated_for_pool(&self) -> Option<Arc<dyn RelayConnector>> {
         Some(Arc::new(Self::new(self.shared.clone())))
@@ -202,35 +277,7 @@ impl RelayConnector for TorRelayConnector {
             let target = parse_relay_url(url)?;
             let stream = self.dial(&target.host, target.port).await?;
 
-            if !target.secure {
-                // Plain `ws://` over Tor: the exit node sees the traffic. Every
-                // relay in the default set is `wss://`, so this only happens for
-                // an operator-supplied URL, and it is their call to make.
-                let (sink, source) = ws::handshake(stream, &target.authority, &target.path).await?;
-                return Ok((
-                    Box::new(sink) as Box<dyn RelaySink>,
-                    Box::new(source) as Box<dyn RelayStream>,
-                ));
-            }
-
-            let server_name = ServerName::try_from(target.host.clone()).map_err(|_| {
-                relay_error(format!("not a valid TLS server name: {}", target.host))
-            })?;
-            let tls = TlsConnector::from(Arc::new(tls_config()?))
-                .connect(server_name, stream)
-                .await
-                .map_err(|error| {
-                    relay_error(format!(
-                        "TLS handshake with {} failed: {error}",
-                        target.host
-                    ))
-                })?;
-
-            let (sink, source) = ws::handshake(tls, &target.authority, &target.path).await?;
-            Ok((
-                Box::new(sink) as Box<dyn RelaySink>,
-                Box::new(source) as Box<dyn RelayStream>,
-            ))
+            upgrade(stream, &target, CONNECT_TIMEOUT).await
         })
     }
 }
@@ -263,6 +310,23 @@ mod tests {
         assert!(parse_relay_url("https://relay.example").is_err());
         assert!(parse_relay_url("relay.example").is_err());
         assert!(parse_relay_url("").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_accepts_then_stalls_times_out_in_both_phases() {
+        // The far end of the duplex never reads or writes, like a relay that
+        // takes the TCP connection and goes silent.
+        for url in ["wss://relay.example", "ws://relay.example"] {
+            let target = parse_relay_url(url).expect("parsed");
+            let (client, _silent_peer) = tokio::io::duplex(1024);
+            let started = std::time::Instant::now();
+            let result = upgrade(client, &target, Duration::from_millis(100)).await;
+            let Err(error) = result else {
+                panic!("{url}: a stalled peer must not connect");
+            };
+            assert!(error.to_string().contains("timed out"), "{url}: {error}");
+            assert!(started.elapsed() < Duration::from_secs(5), "{url}");
+        }
     }
 
     #[test]

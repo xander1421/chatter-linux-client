@@ -762,3 +762,40 @@ async fn a_transfer_that_completed_but_was_never_stored_is_finished_on_the_next_
     );
     assert!(restarted.files_in.is_empty());
 }
+
+#[tokio::test]
+async fn a_blocked_peers_manifest_and_chunks_are_dropped() {
+    let (mut runtime, _radio, state, _timeline) = runtime_parts();
+    isolate_spool(&mut runtime);
+    let identity = MeshIdentity::generate(&mut os_rng());
+    let sender = register_verified_peer(&state, &identity, "blocked");
+    let bytes = body(2_048);
+    let manifest = test_manifest([0x15; 8], &bytes);
+
+    // Opened before the block, so the chunk path is exercised too.
+    runtime.on_file_manifest(
+        &manifest_packet(&sender, &identity, &manifest, true),
+        &sender,
+    );
+    assert_eq!(runtime.files_in.len(), 1);
+    runtime.events.set_peer_blocked(&sender, true);
+    runtime.on_file_chunk(
+        &chunk_packet(&sender, &identity, &manifest, &bytes, 0, true),
+        &sender,
+    );
+    assert_eq!(
+        runtime
+            .files_in
+            .get(&manifest.transfer_id)
+            .expect("still open")
+            .received
+            .present(),
+        0,
+        "a chunk from a blocked peer is not written"
+    );
+
+    // A new manifest from the blocked peer never opens a transfer.
+    let other = test_manifest([0x16; 8], &bytes);
+    runtime.on_file_manifest(&manifest_packet(&sender, &identity, &other, true), &sender);
+    assert!(runtime.files_in.get(&other.transfer_id).is_none());
+}
