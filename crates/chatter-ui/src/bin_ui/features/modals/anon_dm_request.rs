@@ -29,16 +29,19 @@ use chatter_core::client::events::AnonDmRequestEvent;
 ///    helpers, plus the active-conversation read-receipt dispatch triggered
 ///    by `MessageReceived`.
 ///
-/// Returns a handle to the second (longer-lived) background task.
+/// Returns handles for both background subscriber tasks so the session task
+/// registry can abort both loops on logout or re-login.
 pub fn spawn_anon_dm_request_handler(
     weak_window: Weak<MainWindow>,
     ui_ctx: &Arc<ChatterClient>,
-) -> tokio::task::JoinHandle<()> {
+) -> [tokio::task::JoinHandle<()>; 2] {
     // ── Typed request stream: adds/updates the pending requests list. ───
-    spawn_request_stream(weak_window.clone(), ui_ctx.clone());
+    let request_handle = spawn_request_stream(weak_window.clone(), ui_ctx.clone());
 
     // ── Broad action stream: keeps unified_actions + read receipt behaviour. ─
-    spawn_action_stream(weak_window, ui_ctx.clone())
+    let action_handle = spawn_action_stream(weak_window, ui_ctx.clone());
+
+    [request_handle, action_handle]
 }
 
 /// Subscribe to the narrow [`AnonDmRequestEvent`] stream and update the

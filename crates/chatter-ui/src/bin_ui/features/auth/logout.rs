@@ -38,6 +38,7 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     if !state.session_ended {
                         return;
                     }
+                    super::session_tasks::abort_session_event_subscribers();
                     w.global::<crate::AuthFlow>().set_is_signed_in(false);
                     w.set_current_view("login".into());
                     crate::bin_ui::features::back::reset_to_chats(&w);
@@ -73,6 +74,8 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     });
                     return;
                 }
+                // Abort session-scoped UI EventBus subscribers before leaving the session.
+                super::session_tasks::abort_session_event_subscribers();
                 // The next account must not be shown this one's avatars and media.
                 crate::bin_ui::decode_cache::on_logout();
 

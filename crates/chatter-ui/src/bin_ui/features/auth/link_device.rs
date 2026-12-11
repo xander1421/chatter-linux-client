@@ -229,31 +229,7 @@ async fn finish_linked(weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<ChatterClien
         return;
     }
 
-    crate::bin_ui::features::modals::spawn_anon_group_invite_handler(weak.clone(), ui_ctx);
-    crate::bin_ui::features::modals::spawn_anon_dm_request_handler(weak.clone(), ui_ctx);
-    crate::bin_ui::features::modals::load_channel_invites(weak.clone(), ui_ctx);
-
-    {
-        let mut domain_rx = ui_ctx.subscribe_events();
-        let weak_for_domain = weak.clone();
-        let ui_ctx_for_domain = ui_ctx.clone();
-        crate::rt_handle().spawn(async move {
-            loop {
-                match domain_rx.recv().await {
-                    Ok(event) => {
-                        super::inbox::domain_handler::handle_domain_event(
-                            event,
-                            &weak_for_domain,
-                            &ui_ctx_for_domain,
-                        )
-                        .await;
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
-    }
+    super::session_tasks::restart_session_event_subscribers(weak.clone(), ui_ctx, None);
 
     let weak_for_view = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {

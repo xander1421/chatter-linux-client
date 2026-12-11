@@ -1021,33 +1021,11 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
         }
 
         let weak_window = window.as_weak();
-        bin_ui::features::modals::spawn_anon_dm_request_handler(weak_window.clone(), &ui_ctx);
-        bin_ui::features::modals::spawn_anon_group_invite_handler(weak_window.clone(), &ui_ctx);
-        bin_ui::features::modals::load_channel_invites(weak_window.clone(), &ui_ctx);
-
-        {
-            let mut domain_rx = domain_rx;
-            let weak_for_domain = weak_window.clone();
-            let ui_ctx_for_domain = ui_ctx.clone();
-            tokio::spawn(async move {
-                loop {
-                    match domain_rx.recv().await {
-                        Ok(event) => {
-                            bin_ui::features::auth::inbox::domain_handler::handle_domain_event(
-                                event,
-                                &weak_for_domain,
-                                &ui_ctx_for_domain,
-                            )
-                            .await;
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                            tracing::warn!(dropped_count = n, "Domain event receiver lagged");
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            });
-        }
+        bin_ui::features::auth::session_tasks::restart_session_event_subscribers(
+            weak_window.clone(),
+            &ui_ctx,
+            Some(domain_rx),
+        );
 
         {
             let ui_ctx_for_events = ui_ctx.clone();
@@ -1332,6 +1310,7 @@ fn app_run(state: AppState) {
     tracing::info!("Window closed, signaling shutdown...");
     // Whatever the composer still holds outlives this exit.
     bin_ui::features::composer::flush_drafts(&state.window, &state.ui_ctx);
+    bin_ui::features::auth::session_tasks::abort_session_event_subscribers();
     state.shutdown_token.cancel();
     tracing::info!("Shutting down services...");
 

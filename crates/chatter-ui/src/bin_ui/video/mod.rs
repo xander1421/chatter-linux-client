@@ -118,6 +118,39 @@ pub fn start_hw_video_range(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use gl_linux::PreparedGlVideo;
+
+/// Build and preroll a Linux GL video pipeline from memory on a background thread.
+#[cfg(target_os = "linux")]
+pub fn prepare_hw_video(
+    data: Vec<u8>,
+    still_current: impl Fn() -> bool,
+) -> Option<PreparedGlVideo> {
+    gl_linux::prepare_gl_video(data, still_current)
+}
+
+/// Build and preroll a Linux GL video pipeline from a range decryptor on a background thread.
+#[cfg(target_os = "linux")]
+pub fn prepare_hw_video_range(
+    dec: std::sync::Arc<chatter_core::media::CbcRangeDecryptor>,
+    still_current: impl Fn() -> bool,
+) -> Option<PreparedGlVideo> {
+    gl_linux::prepare_gl_video_range(dec, still_current)
+}
+
+/// Commit a prerolled Linux GL video pipeline on the Slint UI thread (non-blocking).
+#[cfg(target_os = "linux")]
+pub fn commit_hw_video(prepared: PreparedGlVideo) -> Option<f64> {
+    gl_linux::commit_prepared_gl_video(prepared)
+}
+
+/// Discard an uncommitted Linux GL video pipeline without affecting active playback.
+#[cfg(target_os = "linux")]
+pub fn discard_prepared_hw_video(prepared: PreparedGlVideo) {
+    gl_linux::discard_prepared_gl_video(prepared);
+}
+
 /// Stop hardware video playback.
 pub fn stop_hw_video() {
     #[cfg(target_os = "linux")]

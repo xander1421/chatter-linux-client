@@ -217,44 +217,7 @@ pub fn start_video_from_memory_guarded_async<G, F>(
     G: Fn() -> bool + Send + Sync + 'static,
     F: FnOnce(Result<(f64, String), String>) + Send + 'static,
 {
-    let Some(request) = begin_request(Arc::new(still_current)) else {
-        return;
-    };
-    if hw_video::is_hw_available() {
-        let _ = slint::invoke_from_event_loop(move || {
-            let Ok(generation) = LOAD_GENERATION.lock() else {
-                return;
-            };
-            if !request.matches(*generation) {
-                return;
-            }
-            hw_video::stop_hw_video();
-            let duration = hw_video::is_hw_connected()
-                .then(|| hw_video::start_hw_video(data.clone()))
-                .flatten();
-            if let Some(duration) = duration {
-                // External selection can change while the backend starts.
-                if !request.matches(*generation) {
-                    hw_video::stop_hw_video();
-                    return;
-                }
-                USING_GL_VIDEO.store(true, Ordering::SeqCst);
-                update_loaded_state(filename, duration);
-                drop(generation);
-                if request.is_current() {
-                    on_ready(Ok((
-                        duration,
-                        chatter_core::media::format_duration(duration),
-                    )));
-                }
-            } else {
-                drop(generation);
-                start_video_software(data, filename, request, on_ready);
-            }
-        });
-    } else {
-        start_video_software(data, filename, request, on_ready);
-    }
+    start_video_source_guarded_async(SoftwareSource::Memory(data), filename, still_current, on_ready);
 }
 
 pub fn start_video_from_range_async<F>(
@@ -276,66 +239,168 @@ pub fn start_video_from_range_guarded_async<G, F>(
     G: Fn() -> bool + Send + Sync + 'static,
     F: FnOnce(Result<(f64, String), String>) + Send + 'static,
 {
+    start_video_source_guarded_async(SoftwareSource::Range(dec), filename, still_current, on_ready);
+}
+
+/// Result of attempting to commit a background-prepared hardware video on the UI thread.
+enum HwCommitOutcome<F> {
+    /// Pipeline committed and `on_ready` was invoked (or request already invalidated).
+    Handled,
+    /// Commit failed while the request is still current; caller should fall back to software.
+    FallbackToSoftware { filename: String, on_ready: F },
+}
+
+fn commit_prepared_hw_for_request<P, C, D, F>(
+    request: &LoadRequest,
+    filename: String,
+    prepared: P,
+    commit: C,
+    discard: D,
+    on_ready: F,
+) -> HwCommitOutcome<F>
+where
+    C: FnOnce(P) -> Option<f64>,
+    D: FnOnce(P),
+    F: FnOnce(Result<(f64, String), String>),
+{
+    let Ok(generation) = LOAD_GENERATION.lock() else {
+        discard(prepared);
+        return HwCommitOutcome::Handled;
+    };
+    if !request.matches(*generation) {
+        drop(generation);
+        discard(prepared);
+        return HwCommitOutcome::Handled;
+    }
+    if let Some(duration) = commit(prepared) {
+        USING_GL_VIDEO.store(true, Ordering::SeqCst);
+        update_loaded_state(filename, duration);
+        drop(generation);
+        if request.is_current() {
+            on_ready(Ok((
+                duration,
+                chatter_core::media::format_duration(duration),
+            )));
+        }
+        HwCommitOutcome::Handled
+    } else {
+        drop(generation);
+        if request.is_current() {
+            HwCommitOutcome::FallbackToSoftware { filename, on_ready }
+        } else {
+            HwCommitOutcome::Handled
+        }
+    }
+}
+
+fn start_video_source_guarded_async<G, F>(
+    source: SoftwareSource,
+    filename: String,
+    still_current: G,
+    on_ready: F,
+) where
+    G: Fn() -> bool + Send + Sync + 'static,
+    F: FnOnce(Result<(f64, String), String>) + Send + 'static,
+{
     let Some(request) = begin_request(Arc::new(still_current)) else {
         return;
     };
     if hw_video::is_hw_available() {
-        let _ = slint::invoke_from_event_loop(move || {
-            let Ok(generation) = LOAD_GENERATION.lock() else {
-                return;
-            };
-            if !request.matches(*generation) {
-                return;
-            }
-            hw_video::stop_hw_video();
-            let duration = hw_video::is_hw_connected()
-                .then(|| hw_video::start_hw_video_range(dec.clone()))
-                .flatten();
-            if let Some(duration) = duration {
-                if !request.matches(*generation) {
-                    hw_video::stop_hw_video();
+        #[cfg(target_os = "linux")]
+        {
+            // Never run blocking GStreamer preroll/pad-wait/duration polling on
+            // the Slint UI thread or while holding `LOAD_GENERATION`.
+            std::thread::spawn(move || {
+                if !request.is_current() {
                     return;
                 }
-                USING_GL_VIDEO.store(true, Ordering::SeqCst);
-                update_loaded_state(filename, duration);
-                drop(generation);
-                if request.is_current() {
-                    on_ready(Ok((
-                        duration,
-                        chatter_core::media::format_duration(duration),
-                    )));
-                }
-            } else {
-                drop(generation);
-                start_software_range(dec, filename, request, on_ready);
-            }
-        });
-    } else {
-        start_software_range(dec, filename, request, on_ready);
-    }
-}
+                let prepared = if hw_video::is_hw_connected() {
+                    let check = request.clone();
+                    match &source {
+                        SoftwareSource::Memory(data) => {
+                            hw_video::prepare_hw_video(data.clone(), move || check.is_current())
+                        }
+                        SoftwareSource::Range(dec) => {
+                            hw_video::prepare_hw_video_range(dec.clone(), move || check.is_current())
+                        }
+                    }
+                } else {
+                    None
+                };
 
-fn start_software_range<F>(
-    dec: Arc<chatter_core::media::CbcRangeDecryptor>,
-    filename: String,
-    request: LoadRequest,
-    on_ready: F,
-) where
-    F: FnOnce(Result<(f64, String), String>) + Send + 'static,
-{
-    start_video_software_source(SoftwareSource::Range(dec), filename, request, on_ready);
+                match prepared {
+                    Some(prepared) => {
+                        if !request.is_current() {
+                            hw_video::discard_prepared_hw_video(prepared);
+                            return;
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let HwCommitOutcome::FallbackToSoftware { filename, on_ready } =
+                                commit_prepared_hw_for_request(
+                                    &request,
+                                    filename,
+                                    prepared,
+                                    hw_video::commit_hw_video,
+                                    hw_video::discard_prepared_hw_video,
+                                    on_ready,
+                                )
+                            {
+                                start_video_software_source(source, filename, request, on_ready);
+                            }
+                        });
+                    }
+                    None => {
+                        if request.is_current() {
+                            start_video_software_source(source, filename, request, on_ready);
+                        }
+                    }
+                }
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = slint::invoke_from_event_loop(move || {
+                let Ok(generation) = LOAD_GENERATION.lock() else {
+                    return;
+                };
+                if !request.matches(*generation) {
+                    return;
+                }
+                hw_video::stop_hw_video();
+                let duration = hw_video::is_hw_connected()
+                    .then(|| match &source {
+                        SoftwareSource::Memory(data) => hw_video::start_hw_video(data.clone()),
+                        SoftwareSource::Range(dec) => hw_video::start_hw_video_range(dec.clone()),
+                    })
+                    .flatten();
+                if let Some(duration) = duration {
+                    if !request.matches(*generation) {
+                        hw_video::stop_hw_video();
+                        return;
+                    }
+                    USING_GL_VIDEO.store(true, Ordering::SeqCst);
+                    update_loaded_state(filename, duration);
+                    drop(generation);
+                    if request.is_current() {
+                        on_ready(Ok((
+                            duration,
+                            chatter_core::media::format_duration(duration),
+                        )));
+                    }
+                } else {
+                    drop(generation);
+                    start_video_software_source(source, filename, request, on_ready);
+                }
+            });
+        }
+    } else {
+        start_video_software_source(source, filename, request, on_ready);
+    }
 }
 
 enum SoftwareSource {
     Memory(Vec<u8>),
     Range(Arc<chatter_core::media::CbcRangeDecryptor>),
-}
-
-fn start_video_software<F>(data: Vec<u8>, filename: String, request: LoadRequest, on_ready: F)
-where
-    F: FnOnce(Result<(f64, String), String>) + Send + 'static,
-{
-    start_video_software_source(SoftwareSource::Memory(data), filename, request, on_ready);
 }
 
 fn start_video_software_source<F>(
@@ -587,6 +652,83 @@ mod loader_tests {
         assert_eq!(*LOAD_GENERATION.lock().unwrap(), 44);
         assert_eq!(VIDEO_STATE.lock().unwrap().filename, "keep new player");
         assert_eq!(take_frame().unwrap().pixels.as_bytes(), &[1, 2, 3]);
+        *VIDEO_STATE.lock().unwrap() = VideoState::default();
+    }
+
+    #[test]
+    fn superseded_hw_prepare_discards_without_committing_or_touching_active_video() {
+        let _serial = TEST_GATE.lock().unwrap();
+        *LOAD_GENERATION.lock().unwrap() = 50;
+        USING_GL_VIDEO.store(false, Ordering::SeqCst);
+        VIDEO_STATE.lock().unwrap().filename = "active video".into();
+
+        let stale = LoadRequest {
+            generation: 49,
+            still_current: Arc::new(|| true),
+        };
+        let committed = Arc::new(AtomicBool::new(false));
+        let discarded = Arc::new(AtomicBool::new(false));
+        let ready_called = Arc::new(AtomicBool::new(false));
+
+        let committed_flag = committed.clone();
+        let discarded_flag = discarded.clone();
+        let ready_flag = ready_called.clone();
+        let outcome = commit_prepared_hw_for_request(
+            &stale,
+            "stale video".into(),
+            (),
+            move |_| {
+                committed_flag.store(true, Ordering::SeqCst);
+                Some(12.0)
+            },
+            move |_| {
+                discarded_flag.store(true, Ordering::SeqCst);
+            },
+            move |_| {
+                ready_flag.store(true, Ordering::SeqCst);
+            },
+        );
+
+        assert!(matches!(outcome, HwCommitOutcome::Handled));
+        assert!(!committed.load(Ordering::SeqCst));
+        assert!(discarded.load(Ordering::SeqCst));
+        assert!(!ready_called.load(Ordering::SeqCst));
+        assert!(!USING_GL_VIDEO.load(Ordering::SeqCst));
+        assert_eq!(VIDEO_STATE.lock().unwrap().filename, "active video");
+        *VIDEO_STATE.lock().unwrap() = VideoState::default();
+    }
+
+    #[test]
+    fn matching_hw_prepare_commits_and_releases_generation_lock_before_on_ready() {
+        let _serial = TEST_GATE.lock().unwrap();
+        *LOAD_GENERATION.lock().unwrap() = 51;
+        USING_GL_VIDEO.store(false, Ordering::SeqCst);
+        *VIDEO_STATE.lock().unwrap() = VideoState::default();
+
+        let current = LoadRequest {
+            generation: 51,
+            still_current: Arc::new(|| true),
+        };
+        let lock_was_free = Arc::new(AtomicBool::new(false));
+        let lock_flag = lock_was_free.clone();
+
+        let outcome = commit_prepared_hw_for_request(
+            &current,
+            "ready.mp4".into(),
+            (),
+            |_| Some(42.5),
+            |_| panic!("current request must not be discarded"),
+            move |res| {
+                assert!(res.is_ok());
+                lock_flag.store(LOAD_GENERATION.try_lock().is_ok(), Ordering::SeqCst);
+            },
+        );
+
+        assert!(matches!(outcome, HwCommitOutcome::Handled));
+        assert!(lock_was_free.load(Ordering::SeqCst));
+        assert!(USING_GL_VIDEO.load(Ordering::SeqCst));
+        assert_eq!(VIDEO_STATE.lock().unwrap().filename, "ready.mp4");
+        USING_GL_VIDEO.store(false, Ordering::SeqCst);
         *VIDEO_STATE.lock().unwrap() = VideoState::default();
     }
 }

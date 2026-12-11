@@ -238,30 +238,12 @@ fn wire_password_login(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             verifying.abort();
             match outcome {
                 Ok(_result) => {
-                    // Spawn UI-only event handlers (need slint::Weak<MainWindow>)
-                    crate::bin_ui::features::modals::spawn_anon_group_invite_handler(weak.clone(), &ui_ctx);
-                    crate::bin_ui::features::modals::spawn_anon_dm_request_handler(weak.clone(), &ui_ctx);
-                    crate::bin_ui::features::modals::load_channel_invites(weak.clone(), &ui_ctx);
-
-                    // Subscribe to domain events for UI updates via the SDK facade.
-                    {
-                        let mut domain_rx = ui_ctx.subscribe_events();
-                        let weak_for_domain = weak.clone();
-                        let ui_ctx_for_domain = ui_ctx.clone();
-                        tokio::spawn(async move {
-                            loop {
-                                match domain_rx.recv().await {
-                                    Ok(event) => {
-                                        super::inbox::domain_handler::handle_domain_event(event, &weak_for_domain, &ui_ctx_for_domain).await;
-                                    }
-                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                                        tracing::warn!(dropped_count = n, "Domain event receiver lagged");
-                                    }
-                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                                }
-                            }
-                        });
-                    }
+                    // Abort any stale session subscribers and spawn the fresh UI event loops.
+                    super::session_tasks::restart_session_event_subscribers(
+                        weak.clone(),
+                        &ui_ctx,
+                        None,
+                    );
 
                     // Switch to main view
                     let weak_for_view = weak.clone();
