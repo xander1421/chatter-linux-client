@@ -9,6 +9,7 @@ mod login;
 mod logout;
 mod recovery;
 mod register;
+pub(crate) mod session_tasks;
 mod shield;
 
 pub use initial_data::load_initial_data;

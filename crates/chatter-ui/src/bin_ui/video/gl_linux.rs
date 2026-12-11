@@ -13,7 +13,6 @@ use gstreamer_gl as gst_gl;
 use gstreamer_gl::prelude::*;
 use gstreamer_gl_egl as gst_gl_egl;
 use gstreamer_video as gst_video;
-use gst_video::prelude::*;
 
 use chatter_core::media::CbcRangeDecryptor;
 use slint::ComponentHandle;
@@ -26,14 +25,15 @@ thread_local! {
     static GL_VIDEO_STATE: RefCell<Option<GLVideoState>> = const { RefCell::new(None) };
 }
 
-/// State for GL video playback.
+/// Snapshot of the wrapped GStreamer GL context so background pipeline
+/// preparation can inspect GL readiness and pass the context to `NeedContext`
+/// without blocking or touching `GL_VIDEO_STATE` on the Slint UI thread.
+static SHARED_GL_CONTEXT: Mutex<Option<gst_gl::GLContext>> = Mutex::new(None);
+
+/// State for GL video playback (UI/render thread only).
 struct GLVideoState {
-    /// AppSink for receiving GL memory samples.
-    appsink: gst_app::AppSink,
-    /// GL upload element (uploads system memory to GL textures).
-    glupload: gst::Element,
-    /// GL colorspace converter (YUV -> RGBA on GPU).
-    glcolorconvert: gst::Element,
+    /// Active pipeline's AppSink for updating output caps on window resize.
+    appsink: Option<gst_app::AppSink>,
     /// Pipeline for playback.
     pipeline: Option<gst::Pipeline>,
     /// Next frame ready for rendering.
@@ -53,8 +53,31 @@ struct GLVideoState {
     pending_volume: Option<f64>,
     /// Reused only when GStreamer supplies padded rows.
     staging: Vec<u8>,
-    native_size: Arc<Mutex<(u32,u32)>>,
-    output_size: (u32,u32),
+    native_size: Arc<Mutex<(u32, u32)>>,
+    output_size: (u32, u32),
+}
+
+struct PreparedGlVideoInner {
+    pipeline: gst::Pipeline,
+    appsink: gst_app::AppSink,
+    next_frame: Arc<Mutex<Option<(gst_video::VideoInfo, gst::Buffer)>>>,
+    audio_elements: Arc<Mutex<Vec<gst::Element>>>,
+    native_size: Arc<Mutex<(u32, u32)>>,
+    duration: f64,
+}
+
+/// A prerolled GStreamer pipeline built on a background thread and ready to be
+/// committed on the Slint UI thread without blocking.
+pub struct PreparedGlVideo {
+    inner: Option<PreparedGlVideoInner>,
+}
+
+impl Drop for PreparedGlVideo {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
+        }
+    }
 }
 
 /// Check if GL video is available.
@@ -63,10 +86,12 @@ pub fn is_gl_available() -> bool {
         && gst::ElementFactory::find("glcolorconvert").is_some()
 }
 
-/// Check if GL context is connected (ready to play video).
+/// Check if GL context is connected (ready to play video). Safe from any thread.
 pub fn is_gl_connected() -> bool {
-    let connected =
-        GL_VIDEO_STATE.with(|cell| cell.borrow().as_ref().map(|s| s.connected).unwrap_or(false));
+    let connected = SHARED_GL_CONTEXT
+        .lock()
+        .map(|ctx| ctx.is_some())
+        .unwrap_or(false);
     tracing::debug!("is_gl_connected() = {}", connected);
     connected
 }
@@ -77,52 +102,13 @@ pub fn is_gl_connected() -> bool {
 /// Returns true if GL video was successfully initialized.
 pub fn init_gl_video(window: &MainWindow) -> bool {
     // Check for required GL elements
-    if gst::ElementFactory::find("glupload").is_none() {
-        tracing::info!("GL video not available (glupload not found)");
+    if !is_gl_available() {
+        tracing::info!("GL video not available (glupload/glcolorconvert not found)");
         return false;
     }
 
-    // The appsink delivers CPU-side RGBA system memory. videoconvert does the
-    // YUV->RGBA conversion (correct colorimetry for every stream), and we hand
-    // the bytes to the proven manual GL uploader in `gl_call` (glTexImage2D on
-    // the render thread, in Slint's own context) instead of GStreamer's
-    // glupload/glcolorconvert.
-    //
-    // The old GPU path (glupload -> glcolorconvert -> GLMemory) rendered solid
-    // green for software-decoded AVI: glupload mishandles the padded buffers
-    // such decoders emit (see gstreamer bug 729896), so glcolorconvert sampled
-    // an empty texture -> YUV(0,0,0) = green. mp4's buffers happen to be tight
-    // so the same path worked. The manual uploader is reliable for all formats.
-    let appsink = gst_app::AppSink::builder()
-        .caps(
-            &gst_video::VideoCapsBuilder::new()
-                .format(gst_video::VideoFormat::Rgba)
-                .build(),
-        )
-        .enable_last_sample(false)
-        .max_buffers(1)
-        .build();
-
-    let glupload = match gst::ElementFactory::make("glupload").build() {
-        Ok(element) => element,
-        Err(e) => {
-            tracing::error!("Failed to create glupload: {}", e);
-            return false;
-        }
-    };
-
-    let glcolorconvert = match gst::ElementFactory::make("glcolorconvert").build() {
-        Ok(element) => element,
-        Err(e) => {
-            tracing::error!("Failed to create glcolorconvert: {}", e);
-            return false;
-        }
-    };
-
     let state = GLVideoState {
-        appsink,
-        glupload,
-        glcolorconvert,
+        appsink: None,
         pipeline: None,
         next_frame: Arc::new(Mutex::new(None)),
         gst_gl_context: None,
@@ -132,8 +118,8 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
         audio_elements: Arc::new(Mutex::new(Vec::new())),
         pending_volume: None,
         staging: Vec::new(),
-        native_size: Arc::new(Mutex::new((0,0))),
-        output_size: (0,0),
+        native_size: Arc::new(Mutex::new((0, 0))),
+        output_size: (0, 0),
     };
 
     GL_VIDEO_STATE.with(|cell| {
@@ -167,15 +153,34 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
                     // Fetch next frame and update video player
                     GL_VIDEO_STATE.with(|cell| {
                         if let Some(ref mut video_state) = *cell.borrow_mut() {
-                            if let Some(w) = weak.upgrade() {
-                                let size = w.window().size();
-                                let native = video_state.native_size.lock().map(|size| *size).unwrap_or((0,0));
-                                let output = chatter_core::media::display_frame::fit_dimensions(native.0,native.1,size.width,size.height,true);
-                                if output.0 > 0 && output.1 > 0 && output != video_state.output_size {
-                                    video_state.appsink.set_caps(Some(&gst_video::VideoCapsBuilder::new()
-                                        .format(gst_video::VideoFormat::Rgba)
-                                        .width(output.0 as i32).height(output.1 as i32).build()));
-                                    video_state.output_size = output;
+                            if let Some(ref appsink) = video_state.appsink {
+                                if let Some(w) = weak.upgrade() {
+                                    let size = w.window().size();
+                                    let native = video_state
+                                        .native_size
+                                        .lock()
+                                        .map(|size| *size)
+                                        .unwrap_or((0, 0));
+                                    let output = chatter_core::media::display_frame::fit_dimensions(
+                                        native.0,
+                                        native.1,
+                                        size.width,
+                                        size.height,
+                                        true,
+                                    );
+                                    if output.0 > 0
+                                        && output.1 > 0
+                                        && output != video_state.output_size
+                                    {
+                                        appsink.set_caps(Some(
+                                            &gst_video::VideoCapsBuilder::new()
+                                                .format(gst_video::VideoFormat::Rgba)
+                                                .width(output.0 as i32)
+                                                .height(output.1 as i32)
+                                                .build(),
+                                        ));
+                                        video_state.output_size = output;
+                                    }
                                 }
                             }
                             if video_state.is_playing {
@@ -212,12 +217,16 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
                 }
                 slint::RenderingState::RenderingTeardown => {
                     // Clean up GL resources
+                    if let Ok(mut shared) = SHARED_GL_CONTEXT.lock() {
+                        *shared = None;
+                    }
                     GL_VIDEO_STATE.with(|cell| {
                         if let Some(ref mut video_state) = *cell.borrow_mut() {
+                            video_state.connected = false;
                             if let Ok(mut next) = video_state.next_frame.lock() {
                                 *next = None;
                             }
-                            if let Some(ref ctx) = video_state.gst_gl_context {
+                            if let Some(ctx) = video_state.gst_gl_context.take() {
                                 let _ = ctx.activate(false);
                             }
                         }
@@ -260,7 +269,8 @@ fn connect_gl_context(
         slint::GraphicsAPI::NativeOpenGL { get_proc_address } => {
             tracing::info!("Graphics API is NativeOpenGL - loading EGL functions");
             glutin_egl_sys::egl::Egl::load_with(|symbol| {
-                get_proc_address(&std::ffi::CString::new(symbol).unwrap())
+                std::ffi::CString::new(symbol)
+                    .map_or(std::ptr::null(), |name| get_proc_address(&name))
             })
         }
         _ => {
@@ -313,44 +323,10 @@ fn connect_gl_context(
 
     state.gst_gl_context = Some(gst_gl_context.clone());
     state.connected = true;
+    if let Ok(mut shared) = SHARED_GL_CONTEXT.lock() {
+        *shared = Some(gst_gl_context);
+    }
     tracing::info!("GL context connected successfully - hardware video ready");
-
-    // Set up frame arrival callback
-    // Track frame count for debugging
-    let frame_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let frame_count_clone = frame_count.clone();
-    let next_frame = state.next_frame.clone();
-    state.appsink.set_callbacks(
-        gst_app::AppSinkCallbacks::builder()
-            .new_sample(move |appsink| {
-                let sample = appsink
-                    .pull_sample()
-                    .map_err(|_| gst::FlowError::Flushing)?;
-                let buffer = sample.buffer_owned().unwrap();
-
-                // Increment frame count and log occasionally
-                let count = frame_count_clone.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if count == 0 {
-                    tracing::info!("GL video: first frame received from appsink");
-                } else if count % 300 == 0 {
-                    tracing::debug!("GL video: {} frames received", count);
-                }
-
-                // System-memory RGBA. The actual GPU upload happens on the
-                // render thread in fetch_next_frame (gl_call manual uploader).
-                let info = sample
-                    .caps()
-                    .and_then(|caps| gst_video::VideoInfo::from_caps(caps).ok())
-                    .ok_or(gst::FlowError::NotNegotiated)?;
-
-                *next_frame.lock().unwrap() = Some((info, buffer));
-
-                Ok(gst::FlowSuccess::Ok)
-            })
-            .build(),
-    );
-
-    tracing::info!("GL context connected for video rendering");
     Ok(())
 }
 
@@ -437,463 +413,158 @@ impl VideoSource {
     }
 }
 
-/// Start GL video from a fully-decrypted in-memory buffer.
+/// Start GL video from a fully-decrypted in-memory buffer (sync convenience wrapper).
 pub fn start_gl_video(data: Vec<u8>) -> Option<f64> {
-    start_gl_video_source(VideoSource::Memory(Arc::new(data)))
+    prepare_gl_video(data, || true).and_then(commit_prepared_gl_video)
 }
 
-/// Start GL video from an authenticated random-access CBC decryptor (streaming).
+/// Start GL video from an authenticated random-access CBC decryptor (sync convenience wrapper).
 pub fn start_gl_video_range(dec: Arc<CbcRangeDecryptor>) -> Option<f64> {
-    start_gl_video_source(VideoSource::Range(dec))
+    prepare_gl_video_range(dec, || true).and_then(commit_prepared_gl_video)
 }
 
-fn start_gl_video_source(source: VideoSource) -> Option<f64> {
+/// Build and preroll a GL video pipeline from memory on a background thread.
+///
+/// Must NOT be called on the Slint UI thread. Checks `still_current` across
+/// blocking waits and tears down the pipeline immediately if superseded.
+pub fn prepare_gl_video(data: Vec<u8>, still_current: impl Fn() -> bool) -> Option<PreparedGlVideo> {
+    prepare_gl_video_source(VideoSource::Memory(Arc::new(data)), still_current)
+}
+
+/// Build and preroll a GL video pipeline from a range decryptor on a background thread.
+pub fn prepare_gl_video_range(
+    dec: Arc<CbcRangeDecryptor>,
+    still_current: impl Fn() -> bool,
+) -> Option<PreparedGlVideo> {
+    prepare_gl_video_source(VideoSource::Range(dec), still_current)
+}
+
+/// Stream-selection policy for `decodebin3`'s `select-stream` C signal.
+///
+/// Returns `1` (select) for audio/video streams, `0` (ignore) for other stream
+/// types, and `-1` (let decodebin decide) if signal arguments are malformed so
+/// we never panic across a C FFI boundary.
+fn select_stream_decision(args: &[gst::glib::Value]) -> i32 {
+    let Some(Ok(stream)) = args.get(2).map(|arg| arg.get::<gst::Stream>()) else {
+        tracing::warn!("decodebin3 select-stream: missing or unexpected stream argument");
+        return -1;
+    };
+    let stream_type = stream.stream_type();
+
+    let dominated = stream_type.contains(gst::StreamType::AUDIO)
+        || stream_type.contains(gst::StreamType::VIDEO);
+
+    if dominated {
+        tracing::debug!(
+            "decodebin3: selecting stream {:?} (type: {:?})",
+            stream.stream_id(),
+            stream_type
+        );
+        1
+    } else {
+        0
+    }
+}
+
+fn teardown_pipeline(pipeline: gst::Pipeline, audio_elements: Arc<Mutex<Vec<gst::Element>>>) {
+    let _ = pipeline.set_state(gst::State::Null);
+    let _ = pipeline.state(gst::ClockTime::from_seconds(2));
+
+    for element in pipeline.iterate_elements().into_iter().flatten() {
+        let _ = element.set_state(gst::State::Null);
+    }
+
+    if let Ok(mut audio_elements) = audio_elements.lock() {
+        tracing::debug!(
+            "GL video teardown: cleaning up {} audio elements",
+            audio_elements.len()
+        );
+        for element in audio_elements.drain(..) {
+            let name = element.name().to_string();
+            let _ = pipeline.remove(&element);
+            let _ = element.set_state(gst::State::Null);
+            tracing::debug!("GL video teardown: removed audio element '{}'", name);
+        }
+    }
+}
+
+fn spawn_pipeline_teardown(
+    pipeline: gst::Pipeline,
+    audio_elements: Arc<Mutex<Vec<gst::Element>>>,
+) {
+    // Silence audio immediately on the calling thread while async teardown completes.
+    if let Some(volume_element) = pipeline.by_name("audio-volume") {
+        volume_element.set_property("volume", 0.0f64);
+    }
+    let thread_pipeline = pipeline.clone();
+    let thread_audio = audio_elements.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name("gl-video-teardown".into())
+        .spawn(move || teardown_pipeline(thread_pipeline, thread_audio))
+    {
+        tracing::warn!(%err, "GL video: failed to spawn teardown thread; stopping inline");
+        teardown_pipeline(pipeline, audio_elements);
+    }
+}
+
+/// Discard an uncommitted prepared pipeline without touching active playback.
+pub fn discard_prepared_gl_video(mut prepared: PreparedGlVideo) {
+    if let Some(inner) = prepared.inner.take() {
+        spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
+    }
+}
+
+/// Commit a prerolled pipeline on the Slint UI thread without blocking.
+///
+/// Replaces any active pipeline (tearing down the previous one on a background
+/// thread) and transitions the new pipeline to `Playing`.
+pub fn commit_prepared_gl_video(mut prepared: PreparedGlVideo) -> Option<f64> {
+    let inner = prepared.inner.take()?;
     GL_VIDEO_STATE.with(|cell| {
         let mut state_ref = cell.borrow_mut();
-        let state = state_ref.as_mut()?;
-
+        let Some(state) = state_ref.as_mut() else {
+            spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
+            return None;
+        };
         if !state.connected {
-            tracing::warn!("GL context not connected yet");
+            tracing::warn!("GL context disconnected before prepared video could be committed");
+            spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
             return None;
         }
 
-        // Stop any existing pipeline - full cleanup to prevent multiple audio sources
-        if let Some(pipeline) = state.pipeline.take() {
-            tracing::info!("GL video: stopping previous pipeline before starting new one");
+        // Stop any existing pipeline off the UI thread.
+        if let Some(old_pipeline) = state.pipeline.take() {
+            let old_audio = std::mem::replace(
+                &mut state.audio_elements,
+                Arc::new(Mutex::new(Vec::new())),
+            );
+            spawn_pipeline_teardown(old_pipeline, old_audio);
+        }
 
-            // First set pipeline to NULL
-            let _ = pipeline.set_state(gst::State::Null);
-            // Wait for cleanup to complete
-            let _ = pipeline.state(gst::ClockTime::from_seconds(1));
-
-            // Explicitly stop all elements
-            for element in pipeline.iterate_elements().into_iter().flatten() {
-                let _ = element.set_state(gst::State::Null);
-            }
-
-            // CRITICAL: Remove GL elements so they can be reused in new pipeline
-            let _ = pipeline.remove(&state.glupload);
-            let _ = pipeline.remove(&state.glcolorconvert);
-            let _ = pipeline.remove(&state.appsink);
-            let _ = state.glupload.set_state(gst::State::Null);
-            let _ = state.glcolorconvert.set_state(gst::State::Null);
-            let _ = state.appsink.set_state(gst::State::Null);
-
-            // CRITICAL: Explicitly clean up audio elements to prevent multiple PipeWire streams
-            if let Ok(mut audio_elements) = state.audio_elements.lock() {
-                tracing::info!("GL video: cleaning up {} audio elements", audio_elements.len());
-                for element in audio_elements.drain(..) {
-                    let name = element.name().to_string();
-                    let _ = pipeline.remove(&element);
-                    let _ = element.set_state(gst::State::Null);
-                    tracing::debug!("GL video: removed audio element '{}'", name);
-                }
-            }
-
-            tracing::info!("GL video: previous pipeline cleaned up");
-        } else {
-            // No previous pipeline, but still clear any stale audio element refs
-            if let Ok(mut audio_elements) = state.audio_elements.lock() {
-                audio_elements.clear();
+        if let Some(pending_vol) = state.pending_volume {
+            if let Some(volume_element) = inner.pipeline.by_name("audio-volume") {
+                volume_element.set_property("volume", pending_vol);
+                state.pending_volume = None;
             }
         }
 
-        // Create new pipeline
-        let pipeline = gst::Pipeline::new();
-
-        // Create appsrc backed by `source` (in-memory buffer or on-demand range
-        // decryptor). RandomAccess so decodebin can seek (e.g. AVI index at the
-        // file tail) without reading the whole stream.
-        let total_len = source.total_len();
-        let appsrc = gst_app::AppSrc::builder()
-            .stream_type(gst_app::AppStreamType::RandomAccess)
-            .size(total_len as i64)
-            .format(gst::Format::Bytes)
-            .build();
-
-        // Set up data feeding
-        let source = Arc::new(source);
-        let source_need = source.clone();
-        let source_seek = source.clone();
-        let read_pos = Arc::new(Mutex::new(0usize));
-        let read_pos_need = read_pos.clone();
-        let read_pos_seek = read_pos.clone();
-
-        appsrc.set_callbacks(
-            gst_app::AppSrcCallbacks::builder()
-                .need_data(move |appsrc, hint| {
-                    let mut pos = read_pos_need.lock().unwrap();
-
-                    if *pos >= total_len {
-                        let _ = appsrc.end_of_stream();
-                        return;
-                    }
-
-                    let want = if hint > 0 {
-                        std::cmp::min(hint as usize, total_len - *pos)
-                    } else {
-                        std::cmp::min(65536, total_len - *pos)
-                    };
-
-                    let offset = *pos as u64;
-                    let chunk = source_need.read(*pos, want);
-                    let n = chunk.len();
-                    if n == 0 {
-                        let _ = appsrc.end_of_stream();
-                        return;
-                    }
-
-                    let mut buffer = gst::Buffer::from_slice(chunk);
-                    {
-                        let buffer_ref = buffer.get_mut().unwrap();
-                        buffer_ref.set_offset(offset);
-                        buffer_ref.set_offset_end(offset + n as u64);
-                    }
-
-                    if appsrc.push_buffer(buffer).is_err() {
-                        return;
-                    }
-
-                    *pos += n;
-                })
-                .seek_data(move |_appsrc, offset| {
-                    let offset_usize = offset as usize;
-                    if offset_usize > source_seek.total_len() {
-                        return false;
-                    }
-                    *read_pos_seek.lock().unwrap() = offset_usize;
-                    true
-                })
-                .build()
-        );
-
-        // Create decodebin3 with proper stream selection
-        // decodebin3 requires us to select which streams to decode
-        let decodebin = gst::ElementFactory::make("decodebin3")
-            .build()
-            .ok()?;
-
-        // Handle stream selection - select ALL audio and video streams
-        // Signal signature: (element, collection, stream) -> gint
-        // Return values: 1 = select, 0 = don't select, -1 = let decodebin decide
-        decodebin.connect("select-stream", false, |args| {
-            let _decodebin = args[0].get::<gst::Element>().unwrap();
-            let _collection = args[1].get::<gst::StreamCollection>().unwrap();
-            let stream = args[2].get::<gst::Stream>().unwrap();
-            let stream_type = stream.stream_type();
-
-            // Select both audio and video streams
-            let dominated = stream_type.contains(gst::StreamType::AUDIO)
-                || stream_type.contains(gst::StreamType::VIDEO);
-
-            if dominated {
-                tracing::debug!("decodebin3: selecting stream {:?} (type: {:?})",
-                    stream.stream_id(), stream_type);
-            }
-
-            // Return gint: 1 = select, 0 = don't select, -1 = let decodebin decide
-            Some((if dominated { 1i32 } else { 0i32 }).to_value())
-        });
-
-        // Add elements to pipeline
-        pipeline.add_many([appsrc.upcast_ref(), &decodebin]).ok()?;
-        appsrc.link(&decodebin).ok()?;
-
-        // Track when video sink is linked (for waiting)
-        let video_linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let video_linked_clone = video_linked.clone();
-
-        // Handle decodebin pad-added - connect both video AND audio
-        let appsink_clone = state.appsink.clone();
-        let pipeline_weak = pipeline.downgrade();
-        let audio_elements_arc = state.audio_elements.clone();
-        let native_size = state.native_size.clone();
-        state.output_size = (0,0);
-        if let Ok(mut size) = state.native_size.lock() { *size = (0,0); }
-        state.appsink.set_caps(Some(&gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Rgba).build()));
-        decodebin.connect_pad_added(move |_decodebin, src_pad| {
-            let caps = src_pad.current_caps().or_else(|| Some(src_pad.query_caps(None)));
-            if let Some(caps) = caps {
-                let structure = caps.structure(0);
-                if let Some(s) = structure {
-                    let name = s.name().as_str();
-                    tracing::info!("Decodebin pad-added: {} (caps: {})", name, caps.to_string());
-
-                    if name.starts_with("video/") {
-                        if let Ok(mut size) = native_size.lock() {
-                            *size = (s.get::<i32>("width").unwrap_or(0).max(0) as u32,
-                                     s.get::<i32>("height").unwrap_or(0).max(0) as u32);
-                        }
-                        if let Some(pipeline) = pipeline_weak.upgrade() {
-                            // Add queue + videoconvert before GL elements.
-                            // videoconvert is CRITICAL: AVI codecs (MPEG-4 Part 2, DivX, etc.)
-                            // often decode to formats like YV12/BGR that glupload can't accept
-                            // directly, while MKV's H.264 decodes to NV12/I420 which glupload
-                            // handles natively. videoconvert bridges the gap for all formats.
-                            // queue decouples the decoder thread from the GL sink thread.
-                            let queue = match gst::ElementFactory::make("queue")
-                                .property("max-size-buffers", 10u32)
-                                .property("max-size-time", 500_000_000u64)
-                                .build()
-                            {
-                                Ok(e) => e,
-                                Err(e) => {
-                                    tracing::error!("GL video: failed to create video queue: {}", e);
-                                    return;
-                                }
-                            };
-                            let videoconvert = match gst::ElementFactory::make("videoconvert").build() {
-                                Ok(e) => e,
-                                Err(e) => {
-                                    tracing::error!("GL video: failed to create videoconvert: {}", e);
-                                    return;
-                                }
-                            };
-
-                            // Force videoconvert to emit tightly-packed system-memory RGBA.
-                            // The appsink delivers these bytes to the render thread, where
-                            // gl_call uploads them to a GL texture manually (reliable for the
-                            // padded software-decoded buffers that broke glupload).
-                            let rgba_filter = match gst::ElementFactory::make("capsfilter")
-                                .property(
-                                    "caps",
-                                    gst_video::VideoCapsBuilder::new()
-                                        .format(gst_video::VideoFormat::Rgba)
-                                        .build(),
-                                )
-                                .build()
-                            {
-                                Ok(e) => e,
-                                Err(e) => {
-                                    tracing::error!("GL video: failed to create rgba capsfilter: {}", e);
-                                    return;
-                                }
-                            };
-
-                            let videoscale = match gst::ElementFactory::make("videoscale").build() {
-                                Ok(scale) => scale,
-                                Err(error) => { tracing::error!(%error, "GL video: videoscale unavailable"); return; }
-                            };
-                            let appsink_element: &gst::Element = appsink_clone.upcast_ref();
-                            let elements: &[&gst::Element] = &[
-                                &queue,
-                                &videoconvert,
-                                &videoscale,
-                                &rgba_filter,
-                                appsink_element,
-                            ];
-
-                            if let Err(e) = pipeline.add_many(elements) {
-                                tracing::error!("GL video: failed to add video elements: {:?}", e);
-                                return;
-                            }
-
-                            if let Err(e) = gst::Element::link_many(elements) {
-                                tracing::error!("GL video: failed to link video elements: {:?}", e);
-                                return;
-                            }
-
-                            // Sync state with parent before linking to decodebin
-                            for e in elements {
-                                e.sync_state_with_parent().ok();
-                            }
-
-                            // Link decodebin output to queue input
-                            if let Some(sink_pad) = queue.static_pad("sink") {
-                                if let Err(e) = src_pad.link(&sink_pad) {
-                                    tracing::error!("GL video: failed to link decodebin to queue: {:?}", e);
-                                    return;
-                                }
-                                video_linked_clone.store(true, std::sync::atomic::Ordering::SeqCst);
-                                tracing::info!("GL video pipeline linked: decodebin -> queue -> videoconvert -> RGBA -> appsink (manual GL upload)");
-                            }
-                        }
-                    } else if name.starts_with("audio/") {
-                        // Create audio pipeline: queue -> audioconvert -> audioresample -> volume -> autoaudiosink
-                        // Queue decouples streaming thread from audio sink (allows async state transitions)
-                        if let Some(pipeline) = pipeline_weak.upgrade() {
-                            let audio_elements_clone = audio_elements_arc.clone();
-                            let create_audio = || -> Result<(), String> {
-                                tracing::info!("GL video: creating audio pipeline for caps: {}", caps.to_string());
-
-                                // Queue provides buffering and thread decoupling (critical for dynamic pipelines)
-                                let queue = gst::ElementFactory::make("queue")
-                                    .name("audio-queue")
-                                    .property("max-size-time", 1_000_000_000u64) // 1 second buffer
-                                    .build()
-                                    .map_err(|e| format!("queue: {}", e))?;
-
-                                // audioconvert handles planar->interleaved conversion automatically
-                                let convert = gst::ElementFactory::make("audioconvert")
-                                    .build()
-                                    .map_err(|e| format!("audioconvert: {}", e))?;
-                                let resample = gst::ElementFactory::make("audioresample")
-                                    .build()
-                                    .map_err(|e| format!("audioresample: {}", e))?;
-                                let volume = gst::ElementFactory::make("volume")
-                                    .name("audio-volume")
-                                    .property("volume", 1.0f64)
-                                    .build()
-                                    .map_err(|e| format!("volume: {}", e))?;
-
-                                // Use autoaudiosink - more robust than pulsesink for dynamic pipelines
-                                let sink = if chatter_core::system::null_audio() {
-                                    "fakesink"
-                                } else {
-                                    "autoaudiosink"
-                                };
-                                let audiosink = gst::ElementFactory::make(sink)
-                                    .name("audio-sink")
-                                    .build()
-                                    .map_err(|e| format!("{sink}: {e}"))?;
-
-                                let elements: &[&gst::Element] = &[&queue, &convert, &resample, &volume, &audiosink];
-                                pipeline.add_many(elements)
-                                    .map_err(|e| format!("add_many: {}", e))?;
-                                gst::Element::link_many(elements)
-                                    .map_err(|e| format!("link_many: {}", e))?;
-
-                                // Sync state with parent BEFORE linking to decodebin
-                                // (same pattern as software decoder)
-                                for e in elements {
-                                    e.sync_state_with_parent()
-                                        .map_err(|e| format!("sync_state: {}", e))?;
-                                }
-
-                                // Link decodebin pad to queue's sink
-                                let sink_pad = queue.static_pad("sink")
-                                    .ok_or_else(|| "No sink pad on queue".to_string())?;
-
-                                let link_result = src_pad.link(&sink_pad);
-                                tracing::info!("GL video: audio pad link result: {:?}", link_result);
-                                link_result.map_err(|e| format!("link: {:?}", e))?;
-
-                                // CRITICAL: Track audio elements for cleanup to prevent multiple PipeWire streams
-                                if let Ok(mut audio_vec) = audio_elements_clone.lock() {
-                                    audio_vec.push(queue.clone());
-                                    audio_vec.push(convert.clone());
-                                    audio_vec.push(resample.clone());
-                                    audio_vec.push(volume.clone());
-                                    audio_vec.push(audiosink.clone());
-                                    tracing::info!("GL video: tracking {} audio elements for cleanup", audio_vec.len());
-                                }
-
-                                // Log element states for debugging
-                                tracing::info!(
-                                    "GL video audio: pipeline_state={:?}, convert={:?}, sink={:?}",
-                                    pipeline.current_state(),
-                                    convert.current_state(),
-                                    audiosink.current_state()
-                                );
-
-                                tracing::info!("GL video audio pipeline linked successfully");
-                                Ok(())
-                            };
-
-                            if let Err(e) = create_audio() {
-                                tracing::warn!("Failed to create audio pipeline: {}", e);
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        // Set up bus handler for GL context messages
-        // GL elements (glupload, glcolorconvert) need both the GL context and the GL display
-        if let Some(bus) = pipeline.bus() {
-            let gst_gl_context = state.gst_gl_context.clone();
-            bus.set_sync_handler(move |_, msg| {
-                if let gst::MessageView::NeedContext(ctx) = msg.view() {
-                    let ctx_type = ctx.context_type();
-
-                    if let Some(element) = msg.src().and_then(|s| s.downcast_ref::<gst::Element>()) {
-                        if let Some(ref gl_ctx) = gst_gl_context {
-                            if ctx_type == "gst.gl.app_context" {
-                                // Provide the GL context wrapper
-                                let mut gst_context = gst::Context::new(ctx_type, true);
-                                {
-                                    let gst_context = gst_context.get_mut().unwrap();
-                                    let structure = gst_context.structure_mut();
-                                    structure.set("context", gl_ctx);
-                                }
-                                element.set_context(&gst_context);
-                                tracing::debug!("Provided gst.gl.app_context to {}", element.name());
-                            } else if ctx_type == "gst.gl.GLDisplay" {
-                                // Provide the GL display from our context
-                                let display = gl_ctx.display();
-                                let mut gst_context = gst::Context::new(ctx_type, true);
-                                {
-                                    let gst_context = gst_context.get_mut().unwrap();
-                                    let structure = gst_context.structure_mut();
-                                    structure.set("gst.gl.GLDisplay", &display);
-                                }
-                                element.set_context(&gst_context);
-                                tracing::debug!("Provided gst.gl.GLDisplay to {}", element.name());
-                            }
-                        }
-                    }
-                    // Drop handled GL context messages
-                    return gst::BusSyncReply::Drop;
-                }
-                // Pass through all other messages (errors, warnings, state changes)
-                // so the error-checking loop can see them
-                gst::BusSyncReply::Pass
-            });
-        }
-
-        // Start pipeline in PAUSED first to allow preroll
-        pipeline.set_state(gst::State::Paused).ok()?;
-
-        // Wait for video sink to be linked (decodebin pad-added runs asynchronously)
-        let timeout = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < timeout {
-            if video_linked.load(std::sync::atomic::Ordering::SeqCst) {
-                // Give more time for audio pad to be added (demuxer processes streams sequentially)
-                // Audio pad typically comes shortly after video pad
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                break;
-            }
-
-            // Check for pipeline errors while waiting
-            if let Some(bus) = pipeline.bus() {
-                while let Some(msg) = bus.pop() {
-                    if let gst::MessageView::Error(err) = msg.view() {
-                        tracing::error!("GL video pipeline error: {} ({:?})", err.error(), err.debug());
-                        pipeline.set_state(gst::State::Null).ok();
-                        return None;
-                    }
-                }
-            }
-
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-
-        if !video_linked.load(std::sync::atomic::Ordering::SeqCst) {
-            tracing::error!("GL video: timeout waiting for video sink to link");
-            pipeline.set_state(gst::State::Null).ok();
+        // Async transition to Playing returns immediately (no UI-thread wait).
+        if let Err(err) = inner.pipeline.set_state(gst::State::Playing) {
+            tracing::error!("GL video: failed to transition prepared pipeline to Playing: {:?}", err);
+            spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
+            state.appsink = None;
+            state.is_playing = false;
+            state.duration_ms = 0;
             return None;
         }
 
-        // Now set to PLAYING - this also triggers audio to start
-        pipeline.set_state(gst::State::Playing).ok()?;
-
-        // Wait for state change and query duration
-        let _ = pipeline.state(gst::ClockTime::from_seconds(5));
-
-        // Query duration - may need to retry as demuxer parses
-        let mut duration = 0.0;
-        for _ in 0..10 {
-            if let Some(dur) = pipeline.query_duration::<gst::ClockTime>() {
-                duration = dur.mseconds() as f64 / 1000.0;
-                if duration > 0.0 {
-                    break;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-
-        state.pipeline = Some(pipeline);
+        let duration = inner.duration;
+        state.appsink = Some(inner.appsink);
+        state.pipeline = Some(inner.pipeline);
+        state.next_frame = inner.next_frame;
+        state.audio_elements = inner.audio_elements;
+        state.native_size = inner.native_size;
+        state.output_size = (0, 0);
         state.duration_ms = (duration * 1000.0) as u64;
         state.is_playing = true;
 
@@ -902,56 +573,508 @@ fn start_gl_video_source(source: VideoSource) -> Option<f64> {
     })
 }
 
-/// Stop GL video playback.
+fn prepare_gl_video_source(
+    source: VideoSource,
+    still_current: impl Fn() -> bool,
+) -> Option<PreparedGlVideo> {
+    if !still_current() {
+        return None;
+    }
+
+    let gst_gl_context = SHARED_GL_CONTEXT.lock().ok()?.clone()?;
+
+    // Per-pipeline appsink delivering CPU-side RGBA system memory. videoconvert
+    // does the YUV->RGBA conversion (correct colorimetry for every stream), and
+    // we hand the bytes to the manual GL uploader in `gl_call` on the render
+    // thread. Owning a fresh appsink per pipeline also lets overlapping loads
+    // preroll independently without GStreamer parent-bin conflicts.
+    let appsink = gst_app::AppSink::builder()
+        .caps(
+            &gst_video::VideoCapsBuilder::new()
+                .format(gst_video::VideoFormat::Rgba)
+                .build(),
+        )
+        .enable_last_sample(false)
+        .max_buffers(1)
+        .build();
+
+    let next_frame: Arc<Mutex<Option<(gst_video::VideoInfo, gst::Buffer)>>> =
+        Arc::new(Mutex::new(None));
+    let audio_elements: Arc<Mutex<Vec<gst::Element>>> = Arc::new(Mutex::new(Vec::new()));
+    let native_size: Arc<Mutex<(u32, u32)>> = Arc::new(Mutex::new((0, 0)));
+
+    let frame_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let next_frame_cb = next_frame.clone();
+    appsink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |appsink| {
+                let sample = appsink
+                    .pull_sample()
+                    .map_err(|_| gst::FlowError::Flushing)?;
+                let Some(buffer) = sample.buffer_owned() else {
+                    tracing::debug!("GL video: appsink received sample without buffer");
+                    return Ok(gst::FlowSuccess::Ok);
+                };
+
+                let count = frame_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if count == 0 {
+                    tracing::info!("GL video: first frame received from appsink");
+                } else if count % 300 == 0 {
+                    tracing::debug!("GL video: {} frames received", count);
+                }
+
+                // System-memory RGBA. The actual GPU upload happens on the
+                // render thread in fetch_next_frame (gl_call manual uploader).
+                let info = sample
+                    .caps()
+                    .and_then(|caps| gst_video::VideoInfo::from_caps(caps).ok())
+                    .ok_or(gst::FlowError::NotNegotiated)?;
+
+                if let Ok(mut guard) = next_frame_cb.lock() {
+                    *guard = Some((info, buffer));
+                }
+
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+
+    // Create new pipeline
+    let pipeline = gst::Pipeline::new();
+
+    // Create appsrc backed by `source` (in-memory buffer or on-demand range
+    // decryptor). RandomAccess so decodebin can seek (e.g. AVI index at the
+    // file tail) without reading the whole stream.
+    let total_len = source.total_len();
+    let appsrc = gst_app::AppSrc::builder()
+        .stream_type(gst_app::AppStreamType::RandomAccess)
+        .size(total_len as i64)
+        .format(gst::Format::Bytes)
+        .build();
+
+    // Set up data feeding
+    let source = Arc::new(source);
+    let source_need = source.clone();
+    let source_seek = source.clone();
+    let read_pos = Arc::new(Mutex::new(0usize));
+    let read_pos_need = read_pos.clone();
+    let read_pos_seek = read_pos.clone();
+
+    appsrc.set_callbacks(
+        gst_app::AppSrcCallbacks::builder()
+            .need_data(move |appsrc, hint| {
+                let Ok(mut pos) = read_pos_need.lock() else {
+                    let _ = appsrc.end_of_stream();
+                    return;
+                };
+
+                if *pos >= total_len {
+                    let _ = appsrc.end_of_stream();
+                    return;
+                }
+
+                let want = if hint > 0 {
+                    std::cmp::min(hint as usize, total_len - *pos)
+                } else {
+                    std::cmp::min(65536, total_len - *pos)
+                };
+
+                let offset = *pos as u64;
+                let chunk = source_need.read(*pos, want);
+                let n = chunk.len();
+                if n == 0 {
+                    let _ = appsrc.end_of_stream();
+                    return;
+                }
+
+                let mut buffer = gst::Buffer::from_slice(chunk);
+                if let Some(buffer_ref) = buffer.get_mut() {
+                    buffer_ref.set_offset(offset);
+                    buffer_ref.set_offset_end(offset + n as u64);
+                }
+
+                if appsrc.push_buffer(buffer).is_err() {
+                    return;
+                }
+
+                *pos += n;
+            })
+            .seek_data(move |_appsrc, offset| {
+                let offset_usize = offset as usize;
+                if offset_usize > source_seek.total_len() {
+                    return false;
+                }
+                let Ok(mut pos) = read_pos_seek.lock() else {
+                    return false;
+                };
+                *pos = offset_usize;
+                true
+            })
+            .build(),
+    );
+
+    // Create decodebin3 with proper stream selection
+    // decodebin3 requires us to select which streams to decode
+    let decodebin = gst::ElementFactory::make("decodebin3").build().ok()?;
+
+    // Handle stream selection - select ALL audio and video streams
+    // Signal signature: (element, collection, stream) -> gint
+    // Return values: 1 = select, 0 = don't select, -1 = let decodebin decide
+    decodebin.connect("select-stream", false, |args| {
+        Some(select_stream_decision(args).to_value())
+    });
+
+    // Add elements to pipeline
+    pipeline.add_many([appsrc.upcast_ref(), &decodebin]).ok()?;
+    appsrc.link(&decodebin).ok()?;
+
+    // Track when video sink is linked (for waiting)
+    let video_linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let video_linked_clone = video_linked.clone();
+
+    // Handle decodebin pad-added - connect both video AND audio
+    let appsink_clone = appsink.clone();
+    let pipeline_weak = pipeline.downgrade();
+    let audio_elements_arc = audio_elements.clone();
+    let native_size_cb = native_size.clone();
+    decodebin.connect_pad_added(move |_decodebin, src_pad| {
+        let caps = src_pad.current_caps().or_else(|| Some(src_pad.query_caps(None)));
+        if let Some(caps) = caps {
+            let structure = caps.structure(0);
+            if let Some(s) = structure {
+                let name = s.name().as_str();
+                tracing::info!("Decodebin pad-added: {} (caps: {})", name, caps.to_string());
+
+                if name.starts_with("video/") {
+                    if let Ok(mut size) = native_size_cb.lock() {
+                        *size = (
+                            s.get::<i32>("width").unwrap_or(0).max(0) as u32,
+                            s.get::<i32>("height").unwrap_or(0).max(0) as u32,
+                        );
+                    }
+                    if let Some(pipeline) = pipeline_weak.upgrade() {
+                        let queue = match gst::ElementFactory::make("queue")
+                            .property("max-size-buffers", 10u32)
+                            .property("max-size-time", 500_000_000u64)
+                            .build()
+                        {
+                            Ok(e) => e,
+                            Err(e) => {
+                                tracing::error!("GL video: failed to create video queue: {}", e);
+                                return;
+                            }
+                        };
+                        let videoconvert = match gst::ElementFactory::make("videoconvert").build() {
+                            Ok(e) => e,
+                            Err(e) => {
+                                tracing::error!("GL video: failed to create videoconvert: {}", e);
+                                return;
+                            }
+                        };
+                        let rgba_filter = match gst::ElementFactory::make("capsfilter")
+                            .property(
+                                "caps",
+                                gst_video::VideoCapsBuilder::new()
+                                    .format(gst_video::VideoFormat::Rgba)
+                                    .build(),
+                            )
+                            .build()
+                        {
+                            Ok(e) => e,
+                            Err(e) => {
+                                tracing::error!(
+                                    "GL video: failed to create rgba capsfilter: {}",
+                                    e
+                                );
+                                return;
+                            }
+                        };
+                        let videoscale = match gst::ElementFactory::make("videoscale").build() {
+                            Ok(scale) => scale,
+                            Err(error) => {
+                                tracing::error!(%error, "GL video: videoscale unavailable");
+                                return;
+                            }
+                        };
+                        let appsink_element: &gst::Element = appsink_clone.upcast_ref();
+                        let elements: &[&gst::Element] = &[
+                            &queue,
+                            &videoconvert,
+                            &videoscale,
+                            &rgba_filter,
+                            appsink_element,
+                        ];
+
+                        if let Err(e) = pipeline.add_many(elements) {
+                            tracing::error!("GL video: failed to add video elements: {:?}", e);
+                            return;
+                        }
+
+                        if let Err(e) = gst::Element::link_many(elements) {
+                            tracing::error!("GL video: failed to link video elements: {:?}", e);
+                            return;
+                        }
+
+                        for e in elements {
+                            e.sync_state_with_parent().ok();
+                        }
+
+                        if let Some(sink_pad) = queue.static_pad("sink") {
+                            if let Err(e) = src_pad.link(&sink_pad) {
+                                tracing::error!(
+                                    "GL video: failed to link decodebin to queue: {:?}",
+                                    e
+                                );
+                                return;
+                            }
+                            video_linked_clone
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            tracing::info!("GL video pipeline linked: decodebin -> queue -> videoconvert -> RGBA -> appsink (manual GL upload)");
+                        }
+                    }
+                } else if name.starts_with("audio/") {
+                    if let Some(pipeline) = pipeline_weak.upgrade() {
+                        let audio_elements_clone = audio_elements_arc.clone();
+                        let create_audio = || -> Result<(), String> {
+                            tracing::info!(
+                                "GL video: creating audio pipeline for caps: {}",
+                                caps.to_string()
+                            );
+
+                            let queue = gst::ElementFactory::make("queue")
+                                .name("audio-queue")
+                                .property("max-size-time", 1_000_000_000u64)
+                                .build()
+                                .map_err(|e| format!("queue: {}", e))?;
+
+                            let convert = gst::ElementFactory::make("audioconvert")
+                                .build()
+                                .map_err(|e| format!("audioconvert: {}", e))?;
+                            let resample = gst::ElementFactory::make("audioresample")
+                                .build()
+                                .map_err(|e| format!("audioresample: {}", e))?;
+                            let volume = gst::ElementFactory::make("volume")
+                                .name("audio-volume")
+                                .property("volume", 1.0f64)
+                                .build()
+                                .map_err(|e| format!("volume: {}", e))?;
+
+                            let sink = if chatter_core::system::null_audio() {
+                                "fakesink"
+                            } else {
+                                "autoaudiosink"
+                            };
+                            let audiosink = gst::ElementFactory::make(sink)
+                                .name("audio-sink")
+                                .build()
+                                .map_err(|e| format!("{sink}: {e}"))?;
+
+                            let elements: &[&gst::Element] =
+                                &[&queue, &convert, &resample, &volume, &audiosink];
+                            pipeline
+                                .add_many(elements)
+                                .map_err(|e| format!("add_many: {}", e))?;
+                            gst::Element::link_many(elements)
+                                .map_err(|e| format!("link_many: {}", e))?;
+
+                            for e in elements {
+                                e.sync_state_with_parent()
+                                    .map_err(|e| format!("sync_state: {}", e))?;
+                            }
+
+                            let sink_pad = queue
+                                .static_pad("sink")
+                                .ok_or_else(|| "No sink pad on queue".to_string())?;
+
+                            let link_result = src_pad.link(&sink_pad);
+                            tracing::info!("GL video: audio pad link result: {:?}", link_result);
+                            link_result.map_err(|e| format!("link: {:?}", e))?;
+
+                            if let Ok(mut audio_vec) = audio_elements_clone.lock() {
+                                audio_vec.push(queue.clone());
+                                audio_vec.push(convert.clone());
+                                audio_vec.push(resample.clone());
+                                audio_vec.push(volume.clone());
+                                audio_vec.push(audiosink.clone());
+                                tracing::info!(
+                                    "GL video: tracking {} audio elements for cleanup",
+                                    audio_vec.len()
+                                );
+                            }
+
+                            tracing::info!(
+                                "GL video audio: pipeline_state={:?}, convert={:?}, sink={:?}",
+                                pipeline.current_state(),
+                                convert.current_state(),
+                                audiosink.current_state()
+                            );
+
+                            tracing::info!("GL video audio pipeline linked successfully");
+                            Ok(())
+                        };
+
+                        if let Err(e) = create_audio() {
+                            tracing::warn!("Failed to create audio pipeline: {}", e);
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // Set up bus handler for GL context messages
+    if let Some(bus) = pipeline.bus() {
+        bus.set_sync_handler(move |_, msg| {
+            if let gst::MessageView::NeedContext(ctx) = msg.view() {
+                let ctx_type = ctx.context_type();
+
+                if let Some(element) = msg.src().and_then(|s| s.downcast_ref::<gst::Element>()) {
+                    if ctx_type == "gst.gl.app_context" {
+                        let mut gst_context = gst::Context::new(ctx_type, true);
+                        if let Some(gst_context) = gst_context.get_mut() {
+                            gst_context.structure_mut().set("context", &gst_gl_context);
+                        }
+                        element.set_context(&gst_context);
+                        tracing::debug!("Provided gst.gl.app_context to {}", element.name());
+                    } else if ctx_type == "gst.gl.GLDisplay" {
+                        let display = gst_gl_context.display();
+                        let mut gst_context = gst::Context::new(ctx_type, true);
+                        if let Some(gst_context) = gst_context.get_mut() {
+                            gst_context
+                                .structure_mut()
+                                .set("gst.gl.GLDisplay", &display);
+                        }
+                        element.set_context(&gst_context);
+                        tracing::debug!("Provided gst.gl.GLDisplay to {}", element.name());
+                    }
+                }
+                return gst::BusSyncReply::Drop;
+            }
+            gst::BusSyncReply::Pass
+        });
+    }
+
+    // Start pipeline in PAUSED to allow preroll off the UI thread.
+    if pipeline.set_state(gst::State::Paused).is_err() {
+        teardown_pipeline(pipeline, audio_elements);
+        return None;
+    }
+
+    // Wait for video sink to be linked (decodebin pad-added runs asynchronously)
+    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < timeout {
+        if !still_current() {
+            teardown_pipeline(pipeline, audio_elements);
+            return None;
+        }
+        if video_linked.load(std::sync::atomic::Ordering::SeqCst) {
+            // Give the demuxer up to 500ms to expose an audio pad, polling
+            // `still_current` so cancellation responds quickly.
+            for _ in 0..10 {
+                if !still_current() {
+                    teardown_pipeline(pipeline, audio_elements);
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            break;
+        }
+
+        if let Some(bus) = pipeline.bus() {
+            while let Some(msg) = bus.pop() {
+                if let gst::MessageView::Error(err) = msg.view() {
+                    tracing::error!(
+                        "GL video pipeline error: {} ({:?})",
+                        err.error(),
+                        err.debug()
+                    );
+                    teardown_pipeline(pipeline, audio_elements);
+                    return None;
+                }
+            }
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    if !still_current() || !video_linked.load(std::sync::atomic::Ordering::SeqCst) {
+        if still_current() {
+            tracing::error!("GL video: timeout waiting for video sink to link");
+        }
+        teardown_pipeline(pipeline, audio_elements);
+        return None;
+    }
+
+    // Wait for PAUSED preroll to settle in short chunks so cancellation is prompt.
+    let preroll_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < preroll_deadline {
+        if !still_current() {
+            teardown_pipeline(pipeline, audio_elements);
+            return None;
+        }
+        match pipeline.state(gst::ClockTime::from_mseconds(100)).0 {
+            Ok(gst::StateChangeSuccess::Success | gst::StateChangeSuccess::NoPreroll) => break,
+            Ok(gst::StateChangeSuccess::Async) => continue,
+            Err(err) => {
+                tracing::error!("GL video: pipeline preroll failed: {:?}", err);
+                teardown_pipeline(pipeline, audio_elements);
+                return None;
+            }
+        }
+    }
+
+    // Query duration - may need to retry as demuxer finishes parsing headers.
+    let mut duration = 0.0;
+    for _ in 0..10 {
+        if !still_current() {
+            teardown_pipeline(pipeline, audio_elements);
+            return None;
+        }
+        if let Some(dur) = pipeline.query_duration::<gst::ClockTime>() {
+            duration = dur.mseconds() as f64 / 1000.0;
+            if duration > 0.0 {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    if !still_current() {
+        teardown_pipeline(pipeline, audio_elements);
+        return None;
+    }
+
+    Some(PreparedGlVideo {
+        inner: Some(PreparedGlVideoInner {
+            pipeline,
+            appsink,
+            next_frame,
+            audio_elements,
+            native_size,
+            duration,
+        }),
+    })
+}
+
+/// Stop GL video playback without blocking the Slint UI thread.
 pub fn stop_gl_video() {
     GL_VIDEO_STATE.with(|cell| {
         if let Some(ref mut state) = *cell.borrow_mut() {
-            // Take ownership of pipeline to ensure proper cleanup
             if let Some(pipeline) = state.pipeline.take() {
-                tracing::debug!("GL video: stopping pipeline...");
-
-                // First set pipeline to NULL - this propagates to all children
-                let _ = pipeline.set_state(gst::State::Null);
-
-                // Wait for state change to complete (prevents "disposing in PLAYING" warnings)
-                let _ = pipeline.state(gst::ClockTime::from_seconds(2));
-
-                // Explicitly stop all elements to be safe (per GStreamer cleanup best practices)
-                for element in pipeline.iterate_elements().into_iter().flatten() {
-                    let _ = element.set_state(gst::State::Null);
-                }
-
-                // CRITICAL: Remove GL elements from pipeline so they can be reused in next playback
-                // Without this, adding them to a new pipeline will silently fail
-                let _ = pipeline.remove(&state.glupload);
-                let _ = pipeline.remove(&state.glcolorconvert);
-                let _ = pipeline.remove(&state.appsink);
-                let _ = state.glupload.set_state(gst::State::Null);
-                let _ = state.glcolorconvert.set_state(gst::State::Null);
-                let _ = state.appsink.set_state(gst::State::Null);
-
-                // CRITICAL: Explicitly clean up audio elements to prevent multiple PipeWire streams
-                if let Ok(mut audio_elements) = state.audio_elements.lock() {
-                    tracing::info!(
-                        "GL video stop: cleaning up {} audio elements",
-                        audio_elements.len()
-                    );
-                    for element in audio_elements.drain(..) {
-                        let name = element.name().to_string();
-                        let _ = pipeline.remove(&element);
-                        let _ = element.set_state(gst::State::Null);
-                        tracing::debug!("GL video stop: removed audio element '{}'", name);
-                    }
-                }
-
-                tracing::debug!("GL video: pipeline stopped and cleaned up");
+                tracing::debug!("GL video: stopping pipeline asynchronously...");
+                let audio_elements = std::mem::replace(
+                    &mut state.audio_elements,
+                    Arc::new(Mutex::new(Vec::new())),
+                );
+                spawn_pipeline_teardown(pipeline, audio_elements);
             }
+            state.appsink = None;
             state.is_playing = false;
             state.duration_ms = 0;
             state.pending_volume = None;
-            if let Ok(mut next) = state.next_frame.lock() {
-                *next = None;
-            }
+            state.output_size = (0, 0);
+            state.next_frame = Arc::new(Mutex::new(None));
+            state.native_size = Arc::new(Mutex::new((0, 0)));
         }
     });
 }
@@ -1091,9 +1214,37 @@ pub fn is_gl_video_active() -> bool {
 /// Get GL video duration in seconds.
 pub fn get_gl_video_duration() -> Option<f64> {
     GL_VIDEO_STATE.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .filter(|s| s.duration_ms > 0)
-            .map(|s| s.duration_ms as f64 / 1000.0)
+        let mut state_ref = cell.borrow_mut();
+        let state = state_ref.as_mut()?;
+        if state.duration_ms > 0 {
+            return Some(state.duration_ms as f64 / 1000.0);
+        }
+        let dur = state.pipeline.as_ref()?.query_duration::<gst::ClockTime>()?;
+        let ms = dur.mseconds();
+        if ms > 0 {
+            state.duration_ms = ms;
+            Some(ms as f64 / 1000.0)
+        } else {
+            None
+        }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_stream_decision_handles_malformed_signal_args_without_panicking() {
+        assert_eq!(select_stream_decision(&[]), -1);
+        assert_eq!(
+            select_stream_decision(&[0i32.to_value(), 0i32.to_value(), "not-a-stream".to_value()]),
+            -1
+        );
+    }
+
+    #[test]
+    fn prepare_gl_video_aborts_immediately_when_cancelled() {
+        assert!(prepare_gl_video(vec![0u8; 16], || false).is_none());
+    }
 }

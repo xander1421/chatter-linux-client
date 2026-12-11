@@ -292,39 +292,20 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         tracing::info!("Registration successful!");
                         if let Ok(mut g) = selected_avatar().lock() { *g = None; }
 
-                        // Subscribe to domain events for UI updates via the SDK facade.
-                        {
-                            let mut domain_rx = ui_ctx.subscribe_events();
-                            let weak_for_domain = weak.clone();
-                            let ui_ctx_for_domain = ui_ctx.clone();
-                            crate::rt_handle().spawn(async move {
-                                loop {
-                                    match domain_rx.recv().await {
-                                        Ok(event) => {
-                                            super::inbox::domain_handler::handle_domain_event(event, &weak_for_domain, &ui_ctx_for_domain).await;
-                                        }
-                                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                                    }
-                                }
-                            });
-                        }
-
-                        let has_recovery_codes = result.recovery_codes
-                            .as_ref()
-                            .is_some_and(|codes| !codes.is_empty());
+                        // Abort any previous session subscribers and spawn the fresh UI event loops.
+                        super::session_tasks::restart_session_event_subscribers(
+                            weak.clone(),
+                            &ui_ctx,
+                            None,
+                        );
 
                         let weak_for_ui = weak.clone();
-                        let ui_ctx_for_handlers = ui_ctx.clone();
-                        if has_recovery_codes {
-                            let codes = result.recovery_codes.unwrap();
+                        if let Some(codes) = result
+                            .recovery_codes
+                            .filter(|codes| !codes.is_empty())
+                        {
                             let welcome_name = display_name.clone();
                             let _ = slint::invoke_from_event_loop(move || {
-                                // Spawn UI event handlers (must be on UI thread)
-                                crate::bin_ui::features::modals::spawn_anon_group_invite_handler(weak_for_ui.clone(), &ui_ctx_for_handlers);
-                                crate::bin_ui::features::modals::spawn_anon_dm_request_handler(weak_for_ui.clone(), &ui_ctx_for_handlers);
-                                crate::bin_ui::features::modals::load_channel_invites(weak_for_ui.clone(), &ui_ctx_for_handlers);
-
                                 if let Some(w) = weak_for_ui.upgrade() {
                                     clear_registration_secrets(&w);
                                     let model: Vec<slint::SharedString> = codes.iter()
@@ -349,10 +330,6 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         } else {
                             let welcome_name = display_name.clone();
                             let _ = slint::invoke_from_event_loop(move || {
-                                crate::bin_ui::features::modals::spawn_anon_group_invite_handler(weak_for_ui.clone(), &ui_ctx_for_handlers);
-                                crate::bin_ui::features::modals::spawn_anon_dm_request_handler(weak_for_ui.clone(), &ui_ctx_for_handlers);
-                                crate::bin_ui::features::modals::load_channel_invites(weak_for_ui.clone(), &ui_ctx_for_handlers);
-
                                 if let Some(w) = weak_for_ui.upgrade() {
                                     clear_registration_secrets(&w);
                                     w.global::<crate::AuthFlow>().set_register_loading(false);
