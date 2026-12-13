@@ -9,39 +9,66 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : (n==0 || (n%100 > 0 && n%100 < "
 "20)) ? 1 : 2);\n"
 
-#: crates/chatter-core/src/client/activity.rs:23
+#: crates/chatter-core/src/client/activity.rs:27
+msgid "Unavailable on iPhone"
+msgstr "Indisponibil pe iPhone"
+
+#: crates/chatter-core/src/client/activity.rs:30
+#: crates/chatter-core/src/domain/disappearing.rs:28
 msgid "Off"
 msgstr "Oprite"
 
-#: crates/chatter-core/src/client/activity.rs:25
+#: crates/chatter-core/src/client/activity.rs:32
 msgid "Paused in Shield"
 msgstr "Suspendate în Shield"
 
-#: crates/chatter-core/src/client/activity.rs:30
+#: crates/chatter-core/src/client/activity.rs:34
+msgid "Registered"
+msgstr "Înregistrat"
+
+#: crates/chatter-core/src/client/activity.rs:36
 msgid "Configured, not registered"
 msgstr "Configurate, neînregistrate"
 
-#: crates/chatter-core/src/client/auth.rs:20
+#: crates/chatter-core/src/client/auth.rs:1467
+msgid "Current PIN is incorrect. {n} attempt remaining."
+msgid_plural "Current PIN is incorrect. {n} attempts remaining."
+msgstr[0] "PIN-ul actual este incorect. Mai ai {n} încercare."
+msgstr[1] "PIN-ul actual este incorect. Mai ai {n} încercări."
+msgstr[2] "PIN-ul actual este incorect. Mai ai {n} de încercări."
+
+#: crates/chatter-core/src/client/auth.rs:1475
+msgid "Current PIN is incorrect"
+msgstr "PIN-ul actual este incorect"
+
+#: crates/chatter-core/src/client/auth.rs:1536
+msgid "The server published an unexpected encryption key for your account."
+msgstr "Serverul a publicat o cheie de criptare neașteptată pentru contul tău."
+
+#: crates/chatter-core/src/client/auth.rs:25
 msgid "Wrong password."
 msgstr "Parolă greșită."
 
-#: crates/chatter-core/src/client/auth.rs:23
-#: crates/chatter-core/src/services/channel/error.rs:89
+#: crates/chatter-core/src/client/auth.rs:28
+#: crates/chatter-core/src/services/channel/error.rs:96
 #: crates/chatter-core/src/services/link_device_service/types.rs:40
 #: crates/chatter-core/src/services/session_service.rs:91
-#: crates/chatter-core/src/services/user/mod.rs:237
+#: crates/chatter-core/src/services/user/mod.rs:250
 msgid "Couldn't reach the server. Try again."
 msgstr "Serverul nu a putut fi contactat. Încearcă din nou."
 
-#: crates/chatter-core/src/client/auth.rs:25
-#: crates/chatter-core/src/services/channel/error.rs:84
+#: crates/chatter-core/src/client/auth.rs:30
+#: crates/chatter-core/src/client/auth.rs:574
+#: crates/chatter-core/src/client/auth.rs:1484
+#: crates/chatter-core/src/client/auth.rs:1531
 #: crates/chatter-core/src/services/channel/error.rs:91
+#: crates/chatter-core/src/services/channel/error.rs:98
 #: crates/chatter-core/src/services/session_service.rs:93
-#: crates/chatter-core/src/services/user/mod.rs:239
+#: crates/chatter-core/src/services/user/mod.rs:258
 msgid "Something went wrong. Try again."
 msgstr "Ceva nu a mers bine. Încearcă din nou."
 
-#: crates/chatter-core/src/client/auth.rs:338
+#: crates/chatter-core/src/client/auth.rs:444
 msgid ""
 "refusing to mint a new identity while the original may still be recoverable: "
 "{}"
@@ -49,9 +76,58 @@ msgstr ""
 "nu se creează o identitate nouă cât timp cea originală mai poate fi "
 "recuperată: {}"
 
-#: crates/chatter-core/src/client/auth.rs:827
-msgid "Current PIN is incorrect"
-msgstr "PIN-ul actual este incorect"
+#: crates/chatter-core/src/client/auth.rs:508
+#: crates/chatter-core/src/client/auth.rs:725
+#: crates/chatter-core/src/client/auth.rs:1441
+#: crates/chatter-core/src/client/auth.rs:1458
+#: crates/chatter-core/src/client/startup.rs:313
+msgid "Sign in again to finish publishing your encryption keys."
+msgstr ""
+"Autentifică-te din nou pentru a finaliza publicarea cheilor tale de criptare."
+
+#: crates/chatter-core/src/client/channels.rs:67
+msgid "You were banned from this channel: {}"
+msgstr "Ai fost blocat pe acest canal: {}"
+
+#: crates/chatter-core/src/client/channels.rs:69
+msgid "You were banned from this channel."
+msgstr "Ai fost blocat pe acest canal."
+
+#: crates/chatter-core/src/client/channels.rs:71
+msgid "You were removed from this channel: {}"
+msgstr "Ai fost eliminat din acest canal: {}"
+
+#: crates/chatter-core/src/client/channels.rs:73
+msgid "You were removed from this channel."
+msgstr "Ai fost eliminat din acest canal."
+
+#: crates/chatter-core/src/client/channels.rs:74
+msgid "You were muted in this channel."
+msgstr "Ai fost redus la tăcere pe acest canal."
+
+#: crates/chatter-core/src/client/channels.rs:75
+msgid "You were unmuted in this channel."
+msgstr "Poți scrie din nou pe acest canal."
+
+#: crates/chatter-core/src/client/channels.rs:76
+msgid "Your ban was lifted."
+msgstr "Blocarea ta a fost ridicată."
+
+#: crates/chatter-core/src/client/channels.rs:77
+msgid "A moderation action was applied to your account."
+msgstr "Contului tău i s-a aplicat o măsură de moderare."
+
+#: crates/chatter-core/src/client/channels.rs:81
+msgid "Channel operation failed ({})."
+msgstr "Operațiunea pe canal a eșuat ({})."
+
+#: crates/chatter-core/src/client/channels.rs:83
+msgid "Channel operation failed: {}"
+msgstr "Operațiunea pe canal a eșuat: {}"
+
+#: crates/chatter-core/src/client/composer/mod.rs:29
+msgid "The quoted message is unavailable."
+msgstr "Mesajul citat nu este disponibil."
 
 #: crates/chatter-core/src/client/membership.rs:161
 msgid "Verified revision {}, state code {}."
@@ -75,7 +151,7 @@ msgstr ""
 msgid "Membership could not be verified — sending is paused"
 msgstr "Lista de membri nu a putut fi verificată — trimiterea este suspendată"
 
-#: crates/chatter-core/src/client/membership.rs:182
+#: crates/chatter-core/src/client/membership.rs:180
 msgid ""
 "A change to this channel's member list was not signed by someone allowed to "
 "make it, or did not match the list this device holds. It was not applied, "
@@ -88,11 +164,11 @@ msgstr ""
 "mesajele tale. Trimiterea se reia când o modificare ulterioară este "
 "verificată. {}"
 
-#: crates/chatter-core/src/client/membership.rs:190
+#: crates/chatter-core/src/client/membership.rs:188
 msgid "The server is showing members different member lists"
 msgstr "Serverul le arată membrilor liste de membri diferite"
 
-#: crates/chatter-core/src/client/membership.rs:191
+#: crates/chatter-core/src/client/membership.rs:189
 msgid ""
 "Another member, or the server's log, has a different member list at a "
 "revision this device already verified. Sending stays paused for this channel "
@@ -107,123 +183,138 @@ msgstr ""
 "trimite doar membrilor verificați de acest dispozitiv, iar o nepotrivire "
 "nouă suspendă trimiterea din nou. {}"
 
-#: crates/chatter-core/src/client/membership.rs:211
+#: crates/chatter-core/src/client/membership.rs:209
 msgid "Public — anyone can join and read"
 msgstr "Public — oricine poate intra și citi"
 
-#: crates/chatter-core/src/client/membership.rs:237
+#: crates/chatter-core/src/client/membership.rs:235
 msgid "Invite only — people join through an invitation or a join link."
 msgstr "Doar cu invitație — se intră cu o invitație sau un link de intrare."
 
-#: crates/chatter-core/src/client/membership.rs:244
+#: crates/chatter-core/src/client/membership.rs:242
 msgid "Only the owner creates and revokes join links."
 msgstr "Doar proprietarul creează și revocă linkuri de intrare."
 
-#: crates/chatter-core/src/client/membership.rs:247
+#: crates/chatter-core/src/client/membership.rs:245
 msgid "Owners and admins create and revoke join links."
 msgstr "Proprietarii și adminii creează și revocă linkuri de intrare."
 
-#: crates/chatter-core/src/client/membership.rs:250
+#: crates/chatter-core/src/client/membership.rs:248
 msgid "Owners, admins and moderators create and revoke join links."
 msgstr ""
 "Proprietarii, adminii și moderatorii creează și revocă linkuri de intrare."
 
-#: crates/chatter-core/src/client/membership.rs:252
+#: crates/chatter-core/src/client/membership.rs:250
 msgid "Members create and revoke join links."
 msgstr "Membrii creează și revocă linkuri de intrare."
 
-#: crates/chatter-core/src/client/membership.rs:283
+#: crates/chatter-core/src/client/membership.rs:281
 msgid "Owner"
 msgstr "Proprietar"
 
-#: crates/chatter-core/src/client/membership.rs:284
+#: crates/chatter-core/src/client/membership.rs:282
 msgid "Admin"
 msgstr "Admin"
 
-#: crates/chatter-core/src/client/membership.rs:285
+#: crates/chatter-core/src/client/membership.rs:283
 msgid "Moderator"
 msgstr "Moderator"
 
-#: crates/chatter-core/src/client/membership.rs:286
+#: crates/chatter-core/src/client/membership.rs:284
 msgid "Member"
 msgstr "Membru"
 
-#: crates/chatter-core/src/client/membership.rs:300
+#: crates/chatter-core/src/client/membership.rs:298
 msgid "{} link"
 msgstr "Link de {}"
 
-#: crates/chatter-core/src/client/membership.rs:302
+#: crates/chatter-core/src/client/membership.rs:300
 msgid "no expiry"
 msgstr "fără expirare"
 
-#: crates/chatter-core/src/client/membership.rs:306
+#: crates/chatter-core/src/client/membership.rs:304
 msgid "{} {}, {} {}"
 msgstr "{} {}, {} {}"
 
-#: crates/chatter-core/src/client/membership.rs:315
+#: crates/chatter-core/src/client/membership.rs:313
 msgid "expires {}"
 msgstr "expiră {}"
 
-#: crates/chatter-core/src/client/membership.rs:318
+#: crates/chatter-core/src/client/membership.rs:316
 msgid "{} used"
 msgstr "folosit de {} ori"
 
-#: crates/chatter-core/src/client/membership.rs:320
+#: crates/chatter-core/src/client/membership.rs:318
 msgid "{} of {} uses"
 msgstr "{} din {} utilizări"
 
-#: crates/chatter-core/src/client/membership.rs:323
+#: crates/chatter-core/src/client/membership.rs:321
 msgid "needs approval"
 msgstr "cere aprobare"
 
-#: crates/chatter-core/src/client/membership.rs:501
+#: crates/chatter-core/src/client/membership.rs:499
 msgid "Server-operated member: can read"
 msgstr "Membru operat de server: poate citi"
 
-#: crates/chatter-core/src/client/messaging/sidebar.rs:339
-#: crates/chatter-core/src/client/messaging/sidebar.rs:684
-msgid "Waiting for response..."
-msgstr "Se așteaptă răspunsul..."
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:613
-msgid "{} started a new secret chat — Accept / Decline"
-msgstr "{} a început o conversație secretă nouă — Acceptă / Refuză"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:679
-#: crates/chatter-core/src/client/outgoing.rs:94
-#: crates/chatter-core/src/domain/message/entity.rs:421
-msgid "You: {}"
-msgstr "Tu: {}"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:681
-msgid "Message request sent"
-msgstr "Cerere de mesaj trimisă"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:761
-msgid "Draft: {}"
-msgstr "Ciornă: {}"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:928
+#: crates/chatter-core/src/client/messaging/sidebar.rs:1147
 msgid "{} +{}"
 msgstr "{} +{}"
 
-#: crates/chatter-core/src/client/mod.rs:370
+#: crates/chatter-core/src/client/messaging/sidebar.rs:421
+#: crates/chatter-core/src/client/messaging/sidebar.rs:841
+msgid "Waiting for response..."
+msgstr "Se așteaptă răspunsul..."
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:759
+msgid "{} started a new secret chat — Accept / Decline"
+msgstr "{} a început o conversație secretă nouă — Acceptă / Refuză"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:835
+#: crates/chatter-core/src/client/outgoing.rs:98
+#: crates/chatter-core/src/domain/message/entity.rs:424
+msgid "You: {}"
+msgstr "Tu: {}"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:837
+msgid "Message request sent"
+msgstr "Cerere de mesaj trimisă"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:941
+msgid "Draft: {}"
+msgstr "Ciornă: {}"
+
+#: crates/chatter-core/src/client/mod.rs:335
+#: crates/chatter-core/src/network/grpc/client_pool/configuration.rs:262
+#: crates/chatter-core/src/services/call_worker/lifecycle.rs:16
+msgid "Call media connects directly and can reveal your IP address."
+msgstr ""
+"Fluxul audio și video al apelului folosește o conexiune directă și poate "
+"dezvălui adresa ta IP."
+
+#: crates/chatter-core/src/client/mod.rs:346
+msgid ""
+"This device was replaced. Local data was cleared. Sign in again to continue."
+msgstr ""
+"Acest dispozitiv a fost înlocuit. Datele locale au fost șterse. Autentifică-"
+"te din nou pentru a continua."
+
+#: crates/chatter-core/src/client/mod.rs:383
 msgid "Chatter could not open its local data."
 msgstr "Chatter nu a putut deschide datele locale."
 
-#: crates/chatter-core/src/client/mod.rs:372
+#: crates/chatter-core/src/client/mod.rs:385
 msgid "Chatter could not unlock its local data."
 msgstr "Chatter nu a putut debloca datele locale."
 
-#: crates/chatter-core/src/client/mod.rs:375
+#: crates/chatter-core/src/client/mod.rs:388
 msgid "Chatter could not set up its network connection."
 msgstr "Chatter nu a putut configura conexiunea la rețea."
 
-#: crates/chatter-core/src/client/mod.rs:377
+#: crates/chatter-core/src/client/mod.rs:390
 msgid "Chatter could not finish starting."
 msgstr "Chatter nu a putut termina pornirea."
 
-#: crates/chatter-core/src/client/mod.rs:383
+#: crates/chatter-core/src/client/mod.rs:396
 msgid ""
 "Local storage initialization failed. Check available space and access to the "
 "app data folder, then retry."
@@ -231,7 +322,7 @@ msgstr ""
 "Inițializarea stocării locale a eșuat. Verifică spațiul disponibil și "
 "accesul la dosarul de date al aplicației, apoi reîncearcă."
 
-#: crates/chatter-core/src/client/mod.rs:386
+#: crates/chatter-core/src/client/mod.rs:399
 msgid ""
 "The system credential store did not provide the database key. Unlock the "
 "credential store, then retry."
@@ -239,14 +330,14 @@ msgstr ""
 "Depozitul de credențiale al sistemului nu a furnizat cheia bazei de date. "
 "Deblochează depozitul de credențiale, apoi reîncearcă."
 
-#: crates/chatter-core/src/client/mod.rs:389
+#: crates/chatter-core/src/client/mod.rs:402
 msgid ""
 "Network setup failed. Check your connection and server settings, then retry."
 msgstr ""
 "Configurarea rețelei a eșuat. Verifică conexiunea și setările serverului, "
 "apoi reîncearcă."
 
-#: crates/chatter-core/src/client/mod.rs:392
+#: crates/chatter-core/src/client/mod.rs:405
 msgid ""
 "An initialization step failed. Retry, or restart the app if the problem "
 "continues."
@@ -254,11 +345,11 @@ msgstr ""
 "Un pas de inițializare a eșuat. Reîncearcă sau repornește aplicația dacă "
 "problema continuă."
 
-#: crates/chatter-core/src/client/mod.rs:486
+#: crates/chatter-core/src/client/mod.rs:515
 msgid "Your safety number with {} has changed"
 msgstr "Numărul tău de siguranță cu {} s-a schimbat"
 
-#: crates/chatter-core/src/client/mod.rs:490
+#: crates/chatter-core/src/client/mod.rs:519
 msgid ""
 "They most likely reinstalled the app or switched devices. It can also mean "
 "someone is intercepting this conversation. Messages are blocked in both "
@@ -270,11 +361,21 @@ msgstr ""
 "în ambele sensuri până accepți noul număr de siguranță — compară-l mai întâi "
 "cu persoana, într-un apel sau față în față."
 
-#: crates/chatter-core/src/client/mod.rs:499
+#: crates/chatter-core/src/client/mod.rs:522
+#: crates/chatter-core/src/client/mod.rs:534
+msgid "Accept new safety number"
+msgstr "Acceptă noul număr de siguranță"
+
+#: crates/chatter-core/src/client/mod.rs:523
+#: crates/chatter-core/src/client/mod.rs:535
+msgid "New safety number accepted — you can message again"
+msgstr "Noul număr de siguranță a fost acceptat — poți trimite mesaje din nou"
+
+#: crates/chatter-core/src/client/mod.rs:530
 msgid "A safety number in this conversation has changed"
 msgstr "Un număr de siguranță din această conversație s-a schimbat"
 
-#: crates/chatter-core/src/client/mod.rs:500
+#: crates/chatter-core/src/client/mod.rs:531
 msgid ""
 "The server says this came from your contact, but nothing proved that, so it "
 "may not be them at all. Messages are blocked in both directions until you "
@@ -286,17 +387,64 @@ msgstr ""
 "în ambele sensuri până accepți noul număr de siguranță — confirmă-l cu "
 "persoana respectivă, într-un apel sau față în față, înainte să continui."
 
-#: crates/chatter-core/src/client/notification.rs:735
+#: crates/chatter-core/src/client/mod.rs:544
+msgid "The server showed you and this contact different key directories"
+msgstr ""
+"Serverul ți-a arătat ție și acestui contact directoare de chei diferite"
+
+#: crates/chatter-core/src/client/mod.rs:547
+msgid ""
+"Either of you may be talking to someone intercepting this conversation. "
+"Sending is blocked until you trust this conversation — compare safety "
+"numbers with them over a call or in person first."
+msgstr ""
+"Unul dintre voi poate vorbi cu cineva care interceptează conversația. "
+"Trimiterea este blocată până ai încredere în această conversație — compară "
+"mai întâi numerele de siguranță cu persoana, într-un apel sau față în față."
+
+#: crates/chatter-core/src/client/mod.rs:550
+msgid "Trust this conversation"
+msgstr "Ai încredere în această conversație"
+
+#: crates/chatter-core/src/client/mod.rs:551
+msgid "Conversation trusted"
+msgstr "Conversație marcată ca de încredere"
+
+#: crates/chatter-core/src/client/mod.rs:560
+msgid "The key directory for this contact could not be verified"
+msgstr "Directorul de chei al acestui contact nu a putut fi verificat"
+
+#: crates/chatter-core/src/client/mod.rs:561
+msgid ""
+"The server answered other key checks but not the one that compares your view "
+"with this contact's, which can hide an intercepted conversation. Sending is "
+"blocked — compare safety numbers with them over a call or in person, or send "
+"anyway once."
+msgstr ""
+"Serverul a răspuns la celelalte verificări de chei, dar nu la cea care "
+"compară ce vezi tu cu ce vede acest contact, iar asta poate ascunde o "
+"conversație interceptată. Trimiterea este blocată — compară numerele de "
+"siguranță cu persoana, într-un apel sau față în față, sau trimite totuși o "
+"dată."
+
+#: crates/chatter-core/src/client/mod.rs:564
+msgid "Send anyway once"
+msgstr "Trimite totuși o dată"
+
+#: crates/chatter-core/src/client/mod.rs:565
+msgid "You can send one message"
+msgstr "Poți trimite un mesaj"
+
+#: crates/chatter-core/src/client/notification.rs:756
 msgid "Reacted {}"
 msgstr "A reacționat cu {}"
 
-#: crates/chatter-core/src/client/notification.rs:781
-#: crates/chatter-core/src/client/notification.rs:789
+#: crates/chatter-core/src/client/notification.rs:799
 msgid "A new device was just linked to your account."
 msgstr "Un dispozitiv nou tocmai a fost asociat contului tău."
 
-#: crates/chatter-core/src/client/notification.rs:792
-#: crates/chatter-core/src/services/activity_service.rs:348
+#: crates/chatter-core/src/client/notification.rs:801
+#: crates/chatter-core/src/services/activity_service.rs:499
 msgid "New device linked"
 msgstr "Dispozitiv nou asociat"
 
@@ -309,12 +457,12 @@ msgid "Message"
 msgstr "Mesaj"
 
 #: crates/chatter-core/src/client/preview.rs:60
-#: crates/chatter-core/src/domain/attachment.rs:503
+#: crates/chatter-core/src/domain/attachment.rs:507
 msgid "Photo"
 msgstr "Poză"
 
 #: crates/chatter-core/src/client/preview.rs:61
-#: crates/chatter-core/src/domain/attachment.rs:504
+#: crates/chatter-core/src/domain/attachment.rs:508
 msgid "Video"
 msgstr "Video"
 
@@ -323,7 +471,7 @@ msgid "Audio file"
 msgstr "Fișier audio"
 
 #: crates/chatter-core/src/client/preview.rs:64
-#: crates/chatter-core/src/domain/attachment.rs:505
+#: crates/chatter-core/src/domain/attachment.rs:509
 msgid "File"
 msgstr "Fișier"
 
@@ -359,7 +507,7 @@ msgstr "📷 Poze: {}"
 msgid "This code isn't valid."
 msgstr "Acest cod nu este valid."
 
-#: crates/chatter-core/src/client/profile/mod.rs:49
+#: crates/chatter-core/src/client/profile/mod.rs:50
 msgid "That's a username — ask for a friend code or username link."
 msgstr ""
 "Acesta este un nume de utilizator — cere un cod de prieten sau linkul "
@@ -385,7 +533,7 @@ msgstr "Nota este prea lungă. Scurteaz-o și încearcă din nou."
 msgid "Couldn't start the secret chat. Try again."
 msgstr "Conversația secretă nu a putut fi pornită. Încearcă din nou."
 
-#: crates/chatter-core/src/client/profile_visibility.rs:137
+#: crates/chatter-core/src/client/profile_visibility.rs:146
 msgid ""
 "This account has no key backup to check the PIN against. Set up your PIN "
 "again."
@@ -393,112 +541,156 @@ msgstr ""
 "Acest cont nu are o copie de rezervă a cheilor cu care să verifici PIN-ul. "
 "Setează din nou PIN-ul."
 
-#: crates/chatter-core/src/client/search_visible.rs:205
-#: crates/chatter-core/src/client/server_records.rs:75
+#: crates/chatter-core/src/client/search_visible.rs:211
+#: crates/chatter-core/src/client/server_records.rs:124
 #: crates/chatter-core/src/ui/format.rs:92
-#: crates/chatter-core/src/ui/format.rs:134
+#: crates/chatter-core/src/ui/format.rs:133
 msgid "{} · {}"
 msgstr "{} · {}"
 
-#: crates/chatter-core/src/client/secret_chat.rs:89
+#: crates/chatter-core/src/client/secret_chat.rs:88
 msgid "Secret chat request. Accept it to reply."
 msgstr "Cerere de conversație secretă. Accept-o ca să răspunzi."
 
-#: crates/chatter-core/src/client/secret_chat.rs:92
+#: crates/chatter-core/src/client/secret_chat.rs:90
 msgid "Waiting for them to accept your secret chat request."
 msgstr "Se așteaptă ca persoana să accepte cererea de conversație secretă."
 
-#: crates/chatter-core/src/client/secret_chat.rs:94
+#: crates/chatter-core/src/client/secret_chat.rs:92
 msgid "This secret chat request was declined."
 msgstr "Această cerere de conversație secretă a fost refuzată."
 
-#: crates/chatter-core/src/client/secret_chat.rs:96
+#: crates/chatter-core/src/client/secret_chat.rs:94
 msgid "This secret chat ended when a new request arrived."
 msgstr "Această conversație secretă s-a încheiat când a sosit o cerere nouă."
 
-#: crates/chatter-core/src/client/secret_chat.rs:98
+#: crates/chatter-core/src/client/secret_chat.rs:96
 msgid "You blocked this secret chat."
 msgstr "Ai blocat această conversație secretă."
 
-#: crates/chatter-core/src/client/server_records.rs:42
-#: crates/chatter-core/src/client/server_records.rs:139
-#: crates/chatter-core/src/services/server_records.rs:120
-msgid "{} was linked to your account."
-msgstr "{} a fost asociat contului tău."
-
-#: crates/chatter-core/src/client/server_records.rs:89
+#: crates/chatter-core/src/client/server_records.rs:141
 msgid "Sent you a friend request"
 msgstr "Ți-a trimis o cerere de prietenie"
 
-#: crates/chatter-core/src/client/server_records.rs:90
+#: crates/chatter-core/src/client/server_records.rs:142
 msgid "You accepted this request"
 msgstr "Ai acceptat această cerere"
 
-#: crates/chatter-core/src/client/server_records.rs:91
+#: crates/chatter-core/src/client/server_records.rs:143
 msgid "You declined this request"
 msgstr "Ai refuzat această cerere"
 
-#: crates/chatter-core/src/client/server_records.rs:92
+#: crates/chatter-core/src/client/server_records.rs:144
 msgid "This request is blocked"
 msgstr "Această cerere este blocată"
 
-#: crates/chatter-core/src/client/server_records.rs:94
+#: crates/chatter-core/src/client/server_records.rs:146
 msgid "This request is no longer active"
 msgstr "Această cerere nu mai este activă"
 
-#: crates/chatter-core/src/client/server_records.rs:96
+#: crates/chatter-core/src/client/server_records.rs:148
 msgid "Friend request"
 msgstr "Cerere de prietenie"
 
-#: crates/chatter-core/src/client/trust.rs:144
-msgid "no identity change is pending for this peer"
-msgstr "nu există o schimbare de identitate în așteptare pentru acest contact"
+#: crates/chatter-core/src/client/server_records.rs:71
+#: crates/chatter-core/src/client/server_records.rs:195
+#: crates/chatter-core/src/services/server_records.rs:126
+msgid "{} was linked to your account."
+msgstr "{} a fost asociat contului tău."
 
-#: crates/chatter-core/src/client/trust.rs:20
-#: crates/chatter-core/src/services/gateway/shared.rs:231
+#: crates/chatter-core/src/client/sidebar.rs:136
+msgid "Chats"
+msgstr "Conversații"
+
+#: crates/chatter-core/src/client/trust.rs:175
+#: crates/chatter-core/src/services/gateway/shared.rs:234
 msgid "Not logged in"
 msgstr "Neconectat"
 
-#: crates/chatter-core/src/domain/attachment.rs:478
+#: crates/chatter-core/src/client/trust.rs:378
+msgid "no identity change is pending for this peer"
+msgstr "nu există o schimbare de identitate în așteptare pentru acest contact"
+
+#: crates/chatter-core/src/client/trust.rs:43
+msgid "Your account’s key directory looks inconsistent."
+msgstr "Directorul de chei al contului tău pare inconsecvent."
+
+#: crates/chatter-core/src/client/trust.rs:44
+msgid "Your other devices may be seeing different keys."
+msgstr "Celelalte dispozitive ale tale pot vedea chei diferite."
+
+#: crates/chatter-core/src/client/trust.rs:45
+#: crates/chatter-core/src/client/trust.rs:75
+msgid "View your safety number"
+msgstr "Vezi numărul tău de siguranță"
+
+#: crates/chatter-core/src/client/trust.rs:53
+msgid "Your account’s identity key changed in the transparency log"
+msgstr ""
+"Cheia de identitate a contului tău s-a schimbat în jurnalul de transparență"
+
+#: crates/chatter-core/src/client/trust.rs:56
+msgid ""
+"An unexpected key was published for your account. Check your safety number "
+"with your contacts."
+msgstr ""
+"A fost publicată o cheie neașteptată pentru contul tău. Verifică numărul tău "
+"de siguranță cu contactele tale."
+
+#: crates/chatter-core/src/client/trust.rs:71
+msgid "Key directory checks for some contacts keep failing."
+msgstr ""
+"Verificările directorului de chei pentru unele contacte eșuează în "
+"continuare."
+
+#: crates/chatter-core/src/client/trust.rs:72
+msgid ""
+"Your messages still send. Compare safety numbers with your contacts before "
+"you trust a new key."
+msgstr ""
+"Mesajele tale se trimit în continuare. Compară numerele de siguranță cu "
+"contactele tale înainte să ai încredere într-o cheie nouă."
+
+#: crates/chatter-core/src/domain/attachment.rs:482
 msgid "🎬 GIF"
 msgstr "🎬 GIF"
 
-#: crates/chatter-core/src/domain/attachment.rs:479
+#: crates/chatter-core/src/domain/attachment.rs:483
 msgid "{} Audio"
 msgstr "{} audio"
 
-#: crates/chatter-core/src/domain/attachment.rs:481
+#: crates/chatter-core/src/domain/attachment.rs:485
 msgid "{} Photo"
 msgstr "{} poză"
 
-#: crates/chatter-core/src/domain/attachment.rs:482
+#: crates/chatter-core/src/domain/attachment.rs:486
 msgid "{} Video"
 msgstr "{} video"
 
-#: crates/chatter-core/src/domain/attachment.rs:483
+#: crates/chatter-core/src/domain/attachment.rs:487
 msgid "{} File"
 msgstr "{} fișier"
 
-#: crates/chatter-core/src/domain/attachment.rs:502
+#: crates/chatter-core/src/domain/attachment.rs:506
 msgid "Audio"
 msgstr "Audio"
 
-#: crates/chatter-core/src/domain/attachment.rs:598
-#: crates/chatter-core/src/ui/format.rs:166
+#: crates/chatter-core/src/domain/attachment.rs:602
+#: crates/chatter-core/src/ui/format.rs:165
 msgid "{} GB"
 msgstr "{} GB"
 
-#: crates/chatter-core/src/domain/attachment.rs:601
-#: crates/chatter-core/src/ui/format.rs:169
+#: crates/chatter-core/src/domain/attachment.rs:605
+#: crates/chatter-core/src/ui/format.rs:168
 msgid "{} MB"
 msgstr "{} MB"
 
-#: crates/chatter-core/src/domain/attachment.rs:604
-#: crates/chatter-core/src/ui/format.rs:172
+#: crates/chatter-core/src/domain/attachment.rs:608
+#: crates/chatter-core/src/ui/format.rs:171
 msgid "{} KB"
 msgstr "{} KB"
 
-#: crates/chatter-core/src/domain/attachment.rs:606
+#: crates/chatter-core/src/domain/attachment.rs:610
 msgid "{} bytes"
 msgstr "Octeți: {}"
 
@@ -531,35 +723,35 @@ msgstr "Nu mai ești membru al acestui canal"
 msgid "This channel was deleted"
 msgstr "Acest canal a fost șters"
 
-#: crates/chatter-core/src/domain/disappearing.rs:45
+#: crates/chatter-core/src/domain/disappearing.rs:44
 msgid "{n} week"
 msgid_plural "{n} weeks"
 msgstr[0] "{n} săptămână"
 msgstr[1] "{n} săptămâni"
 msgstr[2] "{n} de săptămâni"
 
-#: crates/chatter-core/src/domain/disappearing.rs:46
+#: crates/chatter-core/src/domain/disappearing.rs:45
 msgid "{n} day"
 msgid_plural "{n} days"
 msgstr[0] "{n} zi"
 msgstr[1] "{n} zile"
 msgstr[2] "{n} de zile"
 
-#: crates/chatter-core/src/domain/disappearing.rs:47
+#: crates/chatter-core/src/domain/disappearing.rs:46
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] "{n} oră"
 msgstr[1] "{n} ore"
 msgstr[2] "{n} de ore"
 
-#: crates/chatter-core/src/domain/disappearing.rs:48
+#: crates/chatter-core/src/domain/disappearing.rs:47
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} minut"
 msgstr[1] "{n} minute"
 msgstr[2] "{n} de minute"
 
-#: crates/chatter-core/src/domain/disappearing.rs:49
+#: crates/chatter-core/src/domain/disappearing.rs:48
 msgid "{n} second"
 msgid_plural "{n} seconds"
 msgstr[0] "{n} secundă"
@@ -579,176 +771,178 @@ msgstr "{}min {}s"
 msgid "{}h {}m"
 msgstr "{}h {}min"
 
-#: crates/chatter-core/src/domain/message/entity.rs:369
+#: crates/chatter-core/src/domain/message/entity.rs:374
 msgid "Missed video call"
 msgstr "Apel video pierdut"
 
-#: crates/chatter-core/src/domain/message/entity.rs:371
+#: crates/chatter-core/src/domain/message/entity.rs:375
+#: crates/chatter-core/src/services/activity_service.rs:494
+msgid "Missed call"
+msgstr "Apel pierdut"
+
+#: crates/chatter-core/src/domain/message/entity.rs:376
 msgid "Declined video call"
 msgstr "Apel video refuzat"
 
-#: crates/chatter-core/src/domain/message/entity.rs:372
+#: crates/chatter-core/src/domain/message/entity.rs:377
 msgid "Declined call"
 msgstr "Apel refuzat"
 
-#: crates/chatter-core/src/domain/message/entity.rs:374
+#: crates/chatter-core/src/domain/message/entity.rs:379
 msgid "Video call started"
 msgstr "Apel video început"
 
-#: crates/chatter-core/src/domain/message/entity.rs:376
+#: crates/chatter-core/src/domain/message/entity.rs:381
 msgid "Call started"
 msgstr "Apel început"
 
-#: crates/chatter-core/src/domain/message/entity.rs:378
+#: crates/chatter-core/src/domain/message/entity.rs:383
 msgid "Video call ended"
 msgstr "Apel video încheiat"
 
-#: crates/chatter-core/src/domain/message/entity.rs:382
+#: crates/chatter-core/src/domain/message/entity.rs:387
 msgid "Outgoing video call"
 msgstr "Apel video efectuat"
 
-#: crates/chatter-core/src/domain/message/entity.rs:385
+#: crates/chatter-core/src/domain/message/entity.rs:390
 msgid "Outgoing call"
 msgstr "Apel efectuat"
 
-#: crates/chatter-core/src/domain/message/entity.rs:387
-#: crates/chatter-core/src/domain/message/entity.rs:388
+#: crates/chatter-core/src/domain/message/entity.rs:392
 msgid "Incoming video call"
 msgstr "Apel video primit"
 
-#: crates/chatter-core/src/domain/message/entity.rs:414
+#: crates/chatter-core/src/domain/message/entity.rs:419
 msgid "[Message]"
 msgstr "[Mesaj]"
 
-#: crates/chatter-core/src/domain/message/entity.rs:433
+#: crates/chatter-core/src/domain/message/entity.rs:435
 msgid "{}: {}"
 msgstr "{}: {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:123
+#: crates/chatter-core/src/domain/message/system.rs:127
 msgid "joined the group"
 msgstr "a intrat în grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:124
-#: crates/chatter-core/src/domain/message/system.rs:237
+#: crates/chatter-core/src/domain/message/system.rs:128
+#: crates/chatter-core/src/domain/message/system.rs:244
 msgid "left the group"
 msgstr "a ieșit din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:125
+#: crates/chatter-core/src/domain/message/system.rs:129
 msgid "removed you from the group"
 msgstr "te-a scos din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:127
+#: crates/chatter-core/src/domain/message/system.rs:131
 msgid "removed {} from the group"
 msgstr "a scos persoana {} din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:128
+#: crates/chatter-core/src/domain/message/system.rs:132
 msgid "removed a member from the group"
 msgstr "a scos un membru din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:143
+#: crates/chatter-core/src/domain/message/system.rs:147
 msgid "{} joined the group"
 msgstr "{} a intrat în grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:146
-#: crates/chatter-core/src/domain/message/system.rs:165
+#: crates/chatter-core/src/domain/message/system.rs:150
+#: crates/chatter-core/src/domain/message/system.rs:169
 msgid "{} left the group"
 msgstr "{} a ieșit din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:149
+#: crates/chatter-core/src/domain/message/system.rs:153
 msgid "{} removed you from the group"
 msgstr "{} te-a scos din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:154
+#: crates/chatter-core/src/domain/message/system.rs:158
 msgid "{} removed {} from the group"
 msgstr "{} a scos persoana {} din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:156
+#: crates/chatter-core/src/domain/message/system.rs:160
 msgid "{} removed a member from the group"
 msgstr "{} a scos un membru din grup"
 
-#: crates/chatter-core/src/domain/message/system.rs:163
+#: crates/chatter-core/src/domain/message/system.rs:167
 msgid "{} joined the channel"
 msgstr "{} a intrat pe canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:164
+#: crates/chatter-core/src/domain/message/system.rs:168
 msgid "{} left the channel"
 msgstr "{} a ieșit de pe canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:166
+#: crates/chatter-core/src/domain/message/system.rs:170
 msgid "{} is no longer a member"
 msgstr "{} nu mai este membru"
 
+#: crates/chatter-core/src/domain/message/system.rs:172
 msgid "Not delivered to {}: no registered device"
 msgstr "Nelivrat către {}: niciun dispozitiv înregistrat"
 
-msgid "has no registered device"
-msgstr "nu are niciun dispozitiv înregistrat"
-
-#: crates/chatter-core/src/domain/message/system.rs:167
+#: crates/chatter-core/src/domain/message/system.rs:174
 msgid "{} created the channel"
 msgstr "{} a creat canalul"
 
-#: crates/chatter-core/src/domain/message/system.rs:169
+#: crates/chatter-core/src/domain/message/system.rs:176
 msgid "{} changed the channel photo"
 msgstr "{} a schimbat poza canalului"
 
-#: crates/chatter-core/src/domain/message/system.rs:171
+#: crates/chatter-core/src/domain/message/system.rs:178
 msgid "{} renamed the channel from \"{}\" to \"{}\""
 msgstr "{} a redenumit canalul din „{}” în „{}”"
 
-#: crates/chatter-core/src/domain/message/system.rs:176
+#: crates/chatter-core/src/domain/message/system.rs:183
 msgid "{} added {}"
 msgstr "{} a adăugat persoana {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:177
+#: crates/chatter-core/src/domain/message/system.rs:184
 msgid "{} added a member"
 msgstr "{} a adăugat un membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:180
+#: crates/chatter-core/src/domain/message/system.rs:187
 msgid "{} removed {}"
 msgstr "{} a eliminat persoana {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:181
+#: crates/chatter-core/src/domain/message/system.rs:188
 msgid "{} removed a member"
 msgstr "{} a eliminat un membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:184
+#: crates/chatter-core/src/domain/message/system.rs:191
 msgid "{} banned {}"
 msgstr "{} a interzis accesul pentru {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:185
+#: crates/chatter-core/src/domain/message/system.rs:192
 msgid "{} banned a member"
 msgstr "{} a interzis accesul unui membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:188
+#: crates/chatter-core/src/domain/message/system.rs:195
 msgid "{} made {} the owner"
 msgstr "{} a transferat proprietatea către {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:189
+#: crates/chatter-core/src/domain/message/system.rs:196
 msgid "{} made a member the owner"
 msgstr "{} a făcut un membru proprietar"
 
-#: crates/chatter-core/src/domain/message/system.rs:191
+#: crates/chatter-core/src/domain/message/system.rs:198
 msgid "{} made you the owner"
 msgstr "{} te-a făcut proprietar"
 
-#: crates/chatter-core/src/domain/message/system.rs:192
+#: crates/chatter-core/src/domain/message/system.rs:199
 msgid "{} removed you"
 msgstr "{} te-a eliminat"
 
-#: crates/chatter-core/src/domain/message/system.rs:193
+#: crates/chatter-core/src/domain/message/system.rs:200
 msgid "{} banned you"
 msgstr "{} ți-a interzis accesul"
 
-#: crates/chatter-core/src/domain/message/system.rs:195
+#: crates/chatter-core/src/domain/message/system.rs:202
 msgid "{} are no longer a member of this channel"
 msgstr "{} nu mai ești membru al acestui canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:197
+#: crates/chatter-core/src/domain/message/system.rs:204
 msgid "{} deleted the channel"
 msgstr "{} a șters canalul"
 
-#: crates/chatter-core/src/domain/message/system.rs:198
+#: crates/chatter-core/src/domain/message/system.rs:205
 msgid ""
 "{} sent a message that couldn't be delivered. The secure session has been "
 "reset — ask them to send it again."
@@ -756,7 +950,7 @@ msgstr ""
 "{} a trimis un mesaj care nu a putut fi livrat. Sesiunea securizată a fost "
 "resetată — roagă persoana să îl trimită din nou."
 
-#: crates/chatter-core/src/domain/message/system.rs:203
+#: crates/chatter-core/src/domain/message/system.rs:210
 msgid ""
 "{} changed their safety number, so their message could not be read. Usually "
 "this means they reinstalled the app, but it can also mean someone is "
@@ -768,7 +962,7 @@ msgstr ""
 "cineva interceptează conversația. Mesajele rămân blocate până accepți noul "
 "număr de siguranță."
 
-#: crates/chatter-core/src/domain/message/system.rs:210
+#: crates/chatter-core/src/domain/message/system.rs:217
 msgid ""
 "{} may have changed their safety number, so the message could not be read. "
 "The server says it came from them, but nothing proved that. Compare safety "
@@ -779,7 +973,7 @@ msgstr ""
 "lucru nu a fost dovedit. Compară numerele de siguranță pe alt canal înainte "
 "să accepți."
 
-#: crates/chatter-core/src/domain/message/system.rs:216
+#: crates/chatter-core/src/domain/message/system.rs:223
 msgid ""
 "{} did not get your message \"{}\" — it could not be sent after several "
 "tries. Send it again if it mattered."
@@ -787,92 +981,96 @@ msgstr ""
 "{} nu a primit mesajul tău „{}” — nu a putut fi trimis după mai multe "
 "încercări. Trimite-l din nou dacă era important."
 
-#: crates/chatter-core/src/domain/message/system.rs:222
-#: crates/chatter-core/src/ui/message_row.rs:270
+#: crates/chatter-core/src/domain/message/system.rs:229
+#: crates/chatter-core/src/ui/message_row.rs:274
 msgid "{} turned off disappearing messages"
 msgstr "{} a oprit mesajele care dispar"
 
-#: crates/chatter-core/src/domain/message/system.rs:224
+#: crates/chatter-core/src/domain/message/system.rs:231
 msgid "{} set disappearing messages to {}"
 msgstr "{} a setat dispariția mesajelor după {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:235
+#: crates/chatter-core/src/domain/message/system.rs:242
 msgid "joined the channel"
 msgstr "a intrat pe canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:236
+#: crates/chatter-core/src/domain/message/system.rs:243
 msgid "left the channel"
 msgstr "a ieșit de pe canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:238
+#: crates/chatter-core/src/domain/message/system.rs:245
 msgid "is no longer a member"
 msgstr "nu mai este membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:239
+#: crates/chatter-core/src/domain/message/system.rs:246
+msgid "has no registered device"
+msgstr "nu are niciun dispozitiv înregistrat"
+
+#: crates/chatter-core/src/domain/message/system.rs:247
 msgid "created the channel"
 msgstr "a creat canalul"
 
-#: crates/chatter-core/src/domain/message/system.rs:240
+#: crates/chatter-core/src/domain/message/system.rs:248
 msgid "changed the channel photo"
 msgstr "a schimbat poza canalului"
 
-#: crates/chatter-core/src/domain/message/system.rs:241
+#: crates/chatter-core/src/domain/message/system.rs:249
 msgid "renamed the channel from \"{}\" to \"{}\""
 msgstr "a redenumit canalul din „{}” în „{}”"
 
-#: crates/chatter-core/src/domain/message/system.rs:246
+#: crates/chatter-core/src/domain/message/system.rs:254
 msgid "added {}"
 msgstr "a adăugat persoana {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:247
+#: crates/chatter-core/src/domain/message/system.rs:255
 msgid "added a member"
 msgstr "a adăugat un membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:250
+#: crates/chatter-core/src/domain/message/system.rs:258
 msgid "removed {}"
 msgstr "a eliminat persoana {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:251
+#: crates/chatter-core/src/domain/message/system.rs:259
 msgid "removed a member"
 msgstr "a eliminat un membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:254
+#: crates/chatter-core/src/domain/message/system.rs:262
 msgid "banned {}"
 msgstr "a interzis accesul pentru {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:255
+#: crates/chatter-core/src/domain/message/system.rs:263
 msgid "banned a member"
 msgstr "a interzis accesul unui membru"
 
-#: crates/chatter-core/src/domain/message/system.rs:258
+#: crates/chatter-core/src/domain/message/system.rs:266
 msgid "made {} the owner"
 msgstr "a transferat proprietatea către {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:259
+#: crates/chatter-core/src/domain/message/system.rs:267
 msgid "made a member the owner"
 msgstr "a făcut un membru proprietar"
 
-#: crates/chatter-core/src/domain/message/system.rs:261
+#: crates/chatter-core/src/domain/message/system.rs:269
 msgid "made you the owner"
 msgstr "te-a făcut proprietar"
 
-#: crates/chatter-core/src/domain/message/system.rs:262
+#: crates/chatter-core/src/domain/message/system.rs:270
 msgid "removed you"
 msgstr "te-a eliminat"
 
-#: crates/chatter-core/src/domain/message/system.rs:263
+#: crates/chatter-core/src/domain/message/system.rs:271
 msgid "banned you"
 msgstr "ți-a interzis accesul"
 
-#: crates/chatter-core/src/domain/message/system.rs:264
+#: crates/chatter-core/src/domain/message/system.rs:272
 msgid "are no longer a member of this channel"
 msgstr "nu mai ești membru al acestui canal"
 
-#: crates/chatter-core/src/domain/message/system.rs:265
+#: crates/chatter-core/src/domain/message/system.rs:273
 msgid "deleted the channel"
 msgstr "a șters canalul"
 
-#: crates/chatter-core/src/domain/message/system.rs:268
+#: crates/chatter-core/src/domain/message/system.rs:276
 msgid ""
 "sent a message that couldn't be delivered. The secure session has been reset "
 "— ask them to send it again."
@@ -880,7 +1078,7 @@ msgstr ""
 "a trimis un mesaj care nu a putut fi livrat. Sesiunea securizată a fost "
 "resetată — roagă persoana să îl trimită din nou."
 
-#: crates/chatter-core/src/domain/message/system.rs:275
+#: crates/chatter-core/src/domain/message/system.rs:283
 msgid ""
 "changed their safety number, so their message could not be read. Usually "
 "this means they reinstalled the app, but it can also mean someone is "
@@ -892,7 +1090,7 @@ msgstr ""
 "interceptează conversația. Mesajele rămân blocate până accepți noul număr de "
 "siguranță."
 
-#: crates/chatter-core/src/domain/message/system.rs:281
+#: crates/chatter-core/src/domain/message/system.rs:289
 msgid ""
 "may have changed their safety number, so the message could not be read. The "
 "server says it came from them, but nothing proved that. Compare safety "
@@ -903,7 +1101,7 @@ msgstr ""
 "nu a fost dovedit. Compară numerele de siguranță pe alt canal înainte să "
 "accepți."
 
-#: crates/chatter-core/src/domain/message/system.rs:287
+#: crates/chatter-core/src/domain/message/system.rs:295
 msgid ""
 "did not get your message \"{}\" — it could not be sent after several tries. "
 "Send it again if it mattered."
@@ -911,108 +1109,116 @@ msgstr ""
 "nu a primit mesajul tău „{}” — nu a putut fi trimis după mai multe "
 "încercări. Trimite-l din nou dacă era important."
 
-#: crates/chatter-core/src/domain/message/system.rs:294
+#: crates/chatter-core/src/domain/message/system.rs:302
 msgid "turned off disappearing messages"
 msgstr "a oprit mesajele care dispar"
 
-#: crates/chatter-core/src/domain/message/system.rs:296
+#: crates/chatter-core/src/domain/message/system.rs:304
 msgid "set disappearing messages to {}"
 msgstr "a setat dispariția mesajelor după {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:120
+#: crates/chatter-core/src/media/file_picker.rs:174
+msgid ""
+"The desktop file picker is unavailable. Check that a file chooser portal is "
+"installed and running."
+msgstr ""
+"Selectorul de fișiere nu este disponibil. Verifică dacă portalul de "
+"selectare a fișierelor este instalat și rulează."
+
+#: crates/chatter-core/src/services/activity_service.rs:144
 msgid "now"
 msgstr "acum"
 
-#: crates/chatter-core/src/services/activity_service.rs:122
+#: crates/chatter-core/src/services/activity_service.rs:146
 #: crates/chatter-core/src/services/disappearing.rs:79
 #: crates/chatter-core/src/services/server_records.rs:59
 msgid "{}m"
 msgstr "{}min"
 
-#: crates/chatter-core/src/services/activity_service.rs:126
+#: crates/chatter-core/src/services/activity_service.rs:150
 #: crates/chatter-core/src/services/server_records.rs:71
 #: crates/chatter-core/src/ui/format.rs:55
-#: crates/chatter-core/src/util/time.rs:93
-#: crates/chatter-core/src/util/time.rs:110
+#: crates/chatter-core/src/util/time.rs:115
+#: crates/chatter-core/src/util/time.rs:132
 msgid "Yesterday"
 msgstr "Ieri"
 
-#: crates/chatter-core/src/services/activity_service.rs:139
+#: crates/chatter-core/src/services/activity_service.rs:177
 #: crates/chatter-core/src/ui/format.rs:53
-#: crates/chatter-core/src/util/time.rs:92
-#: crates/chatter-core/src/util/time.rs:108
+#: crates/chatter-core/src/util/time.rs:114
+#: crates/chatter-core/src/util/time.rs:130
 msgid "Today"
 msgstr "Azi"
 
-#: crates/chatter-core/src/services/activity_service.rs:139
+#: crates/chatter-core/src/services/activity_service.rs:179
 msgid "Earlier"
 msgstr "Mai devreme"
 
-#: crates/chatter-core/src/services/activity_service.rs:318
-#: crates/chatter-core/src/services/notification_service/mod.rs:199
+#: crates/chatter-core/src/services/activity_service.rs:462
+#: crates/chatter-core/src/services/notification_service/mod.rs:292
 msgid "Someone"
 msgstr "Cineva"
 
-#: crates/chatter-core/src/services/activity_service.rs:336
+#: crates/chatter-core/src/services/activity_service.rs:487
 msgid "{} reacted to your message"
 msgstr "{} a reacționat la mesajul tău"
 
-#: crates/chatter-core/src/services/activity_service.rs:337
+#: crates/chatter-core/src/services/activity_service.rs:488
 msgid "{} sent you a contact request"
 msgstr "{} ți-a trimis o cerere de contact"
 
-#: crates/chatter-core/src/services/activity_service.rs:338
+#: crates/chatter-core/src/services/activity_service.rs:489
 msgid "{} invited you to {}"
 msgstr "{} te-a invitat în {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:341
+#: crates/chatter-core/src/services/activity_service.rs:492
 msgid "Missed call from {}"
 msgstr "Apel pierdut de la {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:350
+#: crates/chatter-core/src/services/activity_service.rs:501
 msgid "New device linked: {}"
 msgstr "Dispozitiv nou asociat: {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:355
+#: crates/chatter-core/src/services/activity_service.rs:506
 msgid "Can't reach the server"
 msgstr "Serverul nu poate fi contactat"
 
-#: crates/chatter-core/src/services/activity_service.rs:372
+#: crates/chatter-core/src/services/activity_service.rs:523
 msgid "{} mentioned you in #{}"
 msgstr "{} te-a menționat în #{}"
 
-#: crates/chatter-core/src/services/activity_service.rs:375
+#: crates/chatter-core/src/services/activity_service.rs:526
 msgid "{} replied to you in #{}"
 msgstr "{} ți-a răspuns în #{}"
 
-#: crates/chatter-core/src/services/activity_service.rs:378
+#: crates/chatter-core/src/services/activity_service.rs:529
 msgid "{} replied in a thread in #{}"
 msgstr "{} a răspuns într-un fir de discuție în #{}"
 
-#: crates/chatter-core/src/services/activity_service.rs:384
+#: crates/chatter-core/src/services/activity_service.rs:535
 msgid "{} mentioned you"
 msgstr "{} te-a menționat"
 
-#: crates/chatter-core/src/services/activity_service.rs:385
+#: crates/chatter-core/src/services/activity_service.rs:536
 msgid "{} replied to you"
 msgstr "{} ți-a răspuns"
 
-#: crates/chatter-core/src/services/activity_service.rs:386
+#: crates/chatter-core/src/services/activity_service.rs:537
 msgid "{} replied in a thread"
 msgstr "{} a răspuns într-un fir de discuție"
 
-#: crates/chatter-core/src/services/activity_service.rs:403
+#: crates/chatter-core/src/services/activity_service.rs:557
 msgid "Back online after {n} s"
 msgid_plural "Back online after {n} s"
 msgstr[0] "Din nou online după {n} s"
 msgstr[1] "Din nou online după {n} s"
 msgstr[2] "Din nou online după {n} s"
 
-#: crates/chatter-core/src/services/activity_service.rs:410
+#: crates/chatter-core/src/services/activity_service.rs:564
 msgid "Back online after {} min"
 msgstr "Din nou online după {} min"
 
-#: crates/chatter-core/src/services/activity_service.rs:412
+#: crates/chatter-core/src/services/activity_service.rs:566
 msgid "Back online after {}"
 msgstr "Din nou online după {}"
 
@@ -1050,22 +1256,26 @@ msgstr ""
 "este suspendată deocamdată. Conectează-te cu un cod de recuperare sau "
 "asociază acest dispozitiv de pe unul deja conectat."
 
-#: crates/chatter-core/src/services/channel/error.rs:74
+#: crates/chatter-core/src/services/channel/error.rs:78
 #: crates/chatter-core/src/services/link_device_service/types.rs:32
 #: crates/chatter-core/src/services/session_service.rs:84
-#: crates/chatter-core/src/services/user/mod.rs:214
+#: crates/chatter-core/src/services/user/mod.rs:227
 msgid "You're signed out."
 msgstr "Ești deconectat."
 
-#: crates/chatter-core/src/services/channel/error.rs:76
+#: crates/chatter-core/src/services/channel/error.rs:80
 msgid "You don't have permission to do that."
 msgstr "Nu ai permisiunea să faci asta."
 
-#: crates/chatter-core/src/services/channel/error.rs:78
+#: crates/chatter-core/src/services/channel/error.rs:83
+msgid "Wrong password, or this channel does not accept it"
+msgstr "Parolă greșită sau acest canal nu o acceptă"
+
+#: crates/chatter-core/src/services/channel/error.rs:85
 msgid "Channel not found."
 msgstr "Canalul nu a fost găsit."
 
-#: crates/chatter-core/src/services/channel/error.rs:87
+#: crates/chatter-core/src/services/channel/error.rs:94
 msgid "Too many requests. Try again later."
 msgstr "Prea multe cereri. Încearcă din nou mai târziu."
 
@@ -1095,17 +1305,17 @@ msgstr "{}h"
 msgid "Shield is getting ready — will send automatically"
 msgstr "Shield se pregătește — se va trimite automat"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:223
-#: crates/chatter-core/src/services/gateway/shared.rs:226
+#: crates/chatter-core/src/services/gateway/shared.rs:225
+#: crates/chatter-core/src/services/gateway/shared.rs:229
 #: crates/chatter-core/src/ui/message_row.rs:202
 msgid "Message too long"
 msgstr "Mesaj prea lung"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:233
+#: crates/chatter-core/src/services/gateway/shared.rs:236
 msgid "Delivery is unconfirmed."
 msgstr "Livrarea nu este confirmată."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:234
+#: crates/chatter-core/src/services/gateway/shared.rs:237
 msgid ""
 "An earlier message has unconfirmed delivery. This new draft has not been "
 "sent."
@@ -1113,60 +1323,56 @@ msgstr ""
 "Un mesaj anterior are livrarea neconfirmată. Această ciornă nouă nu a fost "
 "trimisă."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:238
+#: crates/chatter-core/src/services/gateway/shared.rs:241
 msgid "This send attempt was already confirmed. It was not sent again."
 msgstr ""
 "Această încercare de trimitere era deja confirmată. Mesajul nu a fost trimis "
 "din nou."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:241
+#: crates/chatter-core/src/services/gateway/shared.rs:244
 msgid "Action not supported for this channel type"
 msgstr "Acțiunea nu este acceptată pentru acest tip de canal"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:244
+#: crates/chatter-core/src/services/gateway/shared.rs:247
 msgid "Encryption failed — try again"
 msgstr "Criptarea a eșuat — încearcă din nou"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:252
+#: crates/chatter-core/src/services/gateway/shared.rs:261
 msgid "Their safety number changed — accept it above to send"
 msgstr "Numărul de siguranță s-a schimbat — acceptă-l mai sus ca să trimiți"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:257
+#: crates/chatter-core/src/services/gateway/shared.rs:266
 msgid "Can't verify this contact's security key — not sent"
 msgstr ""
 "Cheia de securitate a acestui contact nu poate fi verificată — netrimis"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:260
+#: crates/chatter-core/src/services/gateway/shared.rs:269
 msgid "Conversation is blocked"
 msgstr "Conversația este blocată"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:265
+#: crates/chatter-core/src/services/gateway/shared.rs:273
 msgid "Slow down — {} messages per minute limit"
 msgstr "Mai încet — limita de mesaje pe minut: {}"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:267
+#: crates/chatter-core/src/services/gateway/shared.rs:275
 msgid "You can't send messages here"
 msgstr "Nu poți trimite mesaje aici"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:268
+#: crates/chatter-core/src/services/gateway/shared.rs:276
 msgid "Failed to send: {}"
 msgstr "Trimiterea a eșuat: {}"
 
-#: crates/chatter-core/src/services/key_recovery.rs:82
-msgid ""
-"This device has no encryption keys. Enter your PIN to restore them from your "
-"backup."
-msgstr ""
-"Acest dispozitiv nu are chei de criptare. Introdu PIN-ul ca să le restaurezi "
-"din copia de rezervă."
-
-#: crates/chatter-core/src/services/key_recovery.rs:85
+#: crates/chatter-core/src/services/key_recovery.rs:105
 msgid "That PIN did not unlock your key backup. Check the PIN and try again."
 msgstr ""
 "Acel PIN nu a deblocat copia de rezervă a cheilor. Verifică PIN-ul și "
 "încearcă din nou."
 
-#: crates/chatter-core/src/services/key_recovery.rs:88
+#: crates/chatter-core/src/services/key_recovery.rs:108
+msgid "Your key backup could not be read."
+msgstr "Copia de rezervă a cheilor nu a putut fi citită."
+
+#: crates/chatter-core/src/services/key_recovery.rs:109
 msgid ""
 "No key backup was found for this account. Your previous conversations cannot "
 "be recovered. You can start over with new encryption keys — your contacts "
@@ -1176,7 +1382,7 @@ msgstr ""
 "anterioare nu pot fi recuperate. Poți începe din nou cu chei de criptare noi "
 "— contactele tale vor fi rugate să te verifice din nou."
 
-#: crates/chatter-core/src/services/key_recovery.rs:91
+#: crates/chatter-core/src/services/key_recovery.rs:112
 msgid ""
 "Your key backup was destroyed after too many incorrect PIN attempts. Your "
 "previous conversations cannot be recovered. You can start over with new "
@@ -1187,7 +1393,11 @@ msgstr ""
 "nou cu chei de criptare noi — contactele tale vor fi rugate să te verifice "
 "din nou."
 
-#: crates/chatter-core/src/services/key_recovery.rs:94
+#: crates/chatter-core/src/services/key_recovery.rs:115
+msgid "Your backup is out of date; set up a new PIN"
+msgstr "Copia ta de rezervă este învechită. Configurează un PIN nou."
+
+#: crates/chatter-core/src/services/key_recovery.rs:116
 msgid ""
 "Too many recovery attempts. Wait before trying your PIN again — your backup "
 "is still intact."
@@ -1195,13 +1405,44 @@ msgstr ""
 "Prea multe încercări de recuperare. Așteaptă înainte să încerci din nou PIN-"
 "ul — copia de rezervă este încă intactă."
 
-#: crates/chatter-core/src/services/key_recovery.rs:97
+#: crates/chatter-core/src/services/key_recovery.rs:120
+msgid "This device could not process your key backup. Try again."
+msgstr ""
+"Acest dispozitiv nu a putut procesa copia de rezervă a cheilor. Încearcă din "
+"nou."
+
+#: crates/chatter-core/src/services/key_recovery.rs:122
 msgid ""
 "Could not reach the key backup service. Your keys are still safe; try again "
 "when you are online."
 msgstr ""
 "Serviciul de copie de rezervă a cheilor nu a putut fi contactat. Cheile tale "
 "sunt în siguranță; încearcă din nou când ești online."
+
+#: crates/chatter-core/src/services/key_recovery.rs:92
+msgid ""
+"This device has no encryption keys. Enter your PIN to restore them from your "
+"backup."
+msgstr ""
+"Acest dispozitiv nu are chei de criptare. Introdu PIN-ul ca să le restaurezi "
+"din copia de rezervă."
+
+#: crates/chatter-core/src/services/key_recovery.rs:97
+msgid ""
+"That PIN did not unlock your key backup. {n} attempt remaining. Check your "
+"current PIN before trying again."
+msgid_plural ""
+"That PIN did not unlock your key backup. {n} attempts remaining. Check your "
+"current PIN before trying again."
+msgstr[0] ""
+"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} încercare. "
+"Verifică PIN-ul actual înainte să încerci din nou."
+msgstr[1] ""
+"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} încercări. "
+"Verifică PIN-ul actual înainte să încerci din nou."
+msgstr[2] ""
+"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} de încercări. "
+"Verifică PIN-ul actual înainte să încerci din nou."
 
 #: crates/chatter-core/src/services/link_device_service/types.rs:33
 msgid "Wrong password or PIN."
@@ -1273,46 +1514,46 @@ msgstr "Notificare nouă"
 msgid "GIF Animation"
 msgstr "Animație GIF"
 
-#: crates/chatter-core/src/services/server_records.rs:167
-#: crates/chatter-core/src/services/server_records.rs:171
+#: crates/chatter-core/src/services/server_records.rs:192
+#: crates/chatter-core/src/services/server_records.rs:198
 msgid "Your friend request was accepted"
 msgstr "Cererea ta de prietenie a fost acceptată"
 
-#: crates/chatter-core/src/services/server_records.rs:216
+#: crates/chatter-core/src/services/server_records.rs:262
 msgid "Installed in this channel"
 msgstr "Instalată pe acest canal"
 
-#: crates/chatter-core/src/services/server_records.rs:218
+#: crates/chatter-core/src/services/server_records.rs:264
 msgid "Installed · managed by another owner"
 msgstr "Instalată · gestionată de alt proprietar"
 
-#: crates/chatter-core/src/services/server_records.rs:233
+#: crates/chatter-core/src/services/server_records.rs:278
 msgid "Available from your integrations"
 msgstr "Disponibilă din integrările tale"
 
-#: crates/chatter-core/src/services/server_records.rs:263
+#: crates/chatter-core/src/services/server_records.rs:308
 msgid "Active"
 msgstr "Activ"
 
-#: crates/chatter-core/src/services/server_records.rs:265
-#: crates/chatter-core/src/services/server_records.rs:327
+#: crates/chatter-core/src/services/server_records.rs:311
+#: crates/chatter-core/src/services/server_records.rs:376
 msgid "Ended"
 msgstr "Încheiat"
 
-#: crates/chatter-core/src/services/server_records.rs:266
-#: crates/chatter-core/src/services/server_records.rs:328
+#: crates/chatter-core/src/services/server_records.rs:313
+#: crates/chatter-core/src/services/server_records.rs:377
 msgid "Unknown status"
 msgstr "Stare necunoscută"
 
-#: crates/chatter-core/src/services/server_records.rs:314
+#: crates/chatter-core/src/services/server_records.rs:363
 msgid "Notification"
 msgstr "Notificare"
 
-#: crates/chatter-core/src/services/server_records.rs:344
+#: crates/chatter-core/src/services/server_records.rs:393
 msgid "{} · {} participants"
 msgstr "{} · participanți: {}"
 
-#: crates/chatter-core/src/services/server_records.rs:346
+#: crates/chatter-core/src/services/server_records.rs:395
 msgid ""
 "{} · {} participants\n"
 "{}"
@@ -1320,7 +1561,7 @@ msgstr ""
 "{} · participanți: {}\n"
 "{}"
 
-#: crates/chatter-core/src/services/server_records.rs:350
+#: crates/chatter-core/src/services/server_records.rs:402
 msgid "Call"
 msgstr "Apel"
 
@@ -1415,72 +1656,86 @@ msgid "The device list changed. Reopen it and try again."
 msgstr ""
 "Lista de dispozitive s-a schimbat. Deschide-o din nou și încearcă din nou."
 
-#: crates/chatter-core/src/services/user/mod.rs:215
-#: crates/chatter-core/src/services/user/mod.rs:233
+#: crates/chatter-core/src/services/user/mod.rs:225
+msgid "This username link is invalid or expired."
+msgstr "Acest link de nume de utilizator este nevalid sau a expirat."
+
+#: crates/chatter-core/src/services/user/mod.rs:228
+#: crates/chatter-core/src/services/user/mod.rs:246
 msgid "No account found."
 msgstr "Nu s-a găsit niciun cont."
 
-#: crates/chatter-core/src/services/user/mod.rs:217
+#: crates/chatter-core/src/services/user/mod.rs:230
 msgid "You can't contact this user."
 msgstr "Nu poți contacta acest utilizator."
 
-#: crates/chatter-core/src/services/user/mod.rs:219
+#: crates/chatter-core/src/services/user/mod.rs:232
 msgid "Turn on anonymous mode first."
 msgstr "Activează mai întâi modul anonim."
 
-#: crates/chatter-core/src/services/user/mod.rs:220
+#: crates/chatter-core/src/services/user/mod.rs:233
 msgid "Not available in anonymous mode."
 msgstr "Indisponibil în modul anonim."
 
-#: crates/chatter-core/src/services/user/mod.rs:222
+#: crates/chatter-core/src/services/user/mod.rs:235
 msgid "Looking up people by handle isn't available in Shield mode."
 msgstr ""
 "Căutarea persoanelor după numele de utilizator nu este disponibilă în modul "
 "Shield."
 
-#: crates/chatter-core/src/services/user/mod.rs:225
+#: crates/chatter-core/src/services/user/mod.rs:238
 msgid "This user has no registered devices"
 msgstr "Acest utilizator nu are dispozitive înregistrate"
 
-#: crates/chatter-core/src/services/user/mod.rs:235
+#: crates/chatter-core/src/services/user/mod.rs:248
 msgid "Too many attempts. Try again in a minute."
 msgstr "Prea multe încercări. Încearcă din nou peste un minut."
+
+#: crates/chatter-core/src/services/user/mod.rs:252
+msgid "Checking their security key. Try again in a moment."
+msgstr ""
+"Verificăm cheia de securitate a contactului. Încearcă din nou peste câteva "
+"momente."
+
+#: crates/chatter-core/src/services/user/mod.rs:255
+msgid "This contact’s security key could not be trusted."
+msgstr "Cheia de securitate a acestui contact nu este de încredere."
 
 #: crates/chatter-core/src/services/user/mod.rs:82
 msgid "{} (profile unavailable)"
 msgstr "{} (profil indisponibil)"
 
-#: crates/chatter-core/src/system/tray.rs:200
+#: crates/chatter-core/src/system/tray.rs:183
 #: crates/chatter-core/src/system/tray_windows.rs:91
 msgid "Open {}"
 msgstr "Deschide {}"
 
-#: crates/chatter-core/src/system/tray.rs:209
+#: crates/chatter-core/src/system/tray.rs:192
 #: crates/chatter-core/src/system/tray_windows.rs:92
 msgid "Quit"
 msgstr "Ieșire"
 
-#: crates/chatter-core/src/ui/format.rs:124
+#: crates/chatter-core/src/ui/format.rs:123
 msgid "Missed"
 msgstr "Pierdut"
 
-#: crates/chatter-core/src/ui/format.rs:126
+#: crates/chatter-core/src/ui/format.rs:125
 msgid "Declined"
 msgstr "Refuzat"
 
-#: crates/chatter-core/src/ui/format.rs:127
+#: crates/chatter-core/src/ui/format.rs:126
 msgid "Failed"
 msgstr "Eșuat"
 
-#: crates/chatter-core/src/ui/format.rs:128
+#: crates/chatter-core/src/ui/format.rs:127
 msgid "Incoming"
 msgstr "Primit"
 
-#: crates/chatter-core/src/ui/format.rs:129
+#: crates/chatter-core/src/ui/format.rs:128
 msgid "Outgoing"
 msgstr "Efectuat"
 
-#: crates/chatter-core/src/ui/format.rs:174
+#: crates/chatter-core/src/ui/format.rs:173
 msgid "{} B"
 msgstr "{} B"
 
@@ -1579,64 +1834,65 @@ msgstr ""
 msgid "Waiting for connection"
 msgstr "Se așteaptă conexiunea"
 
-#: crates/chatter-core/src/ui/message_row.rs:272
+#: crates/chatter-core/src/ui/message_row.rs:215
+msgid "Waiting for contact's new key"
+msgstr "Se așteaptă noua cheie a contactului"
+
+#: crates/chatter-core/src/ui/message_row.rs:217
+msgid "Not delivered: contact's key changed"
+msgstr "Nelivrat: cheia contactului s-a schimbat"
+
+#: crates/chatter-core/src/ui/message_row.rs:276
 msgid "{} set disappearing messages to {} after read"
 msgstr "{} a setat dispariția mesajelor la {} după citire"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:73
+#: crates/chatter-core/src/ui/shared_content_data.rs:75
 msgid "{n} photo"
 msgid_plural "{n} photos"
 msgstr[0] "{n} poză"
 msgstr[1] "{n} poze"
 msgstr[2] "{n} de poze"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:74
+#: crates/chatter-core/src/ui/shared_content_data.rs:76
 msgid "{n} video"
 msgid_plural "{n} videos"
 msgstr[0] "{n} videoclip"
 msgstr[1] "{n} videoclipuri"
 msgstr[2] "{n} de videoclipuri"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:75
+#: crates/chatter-core/src/ui/shared_content_data.rs:77
 msgid "{n} audio file"
 msgid_plural "{n} audio files"
 msgstr[0] "{n} fișier audio"
 msgstr[1] "{n} fișiere audio"
 msgstr[2] "{n} de fișiere audio"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:76
+#: crates/chatter-core/src/ui/shared_content_data.rs:78
 msgid "{n} shared link"
 msgid_plural "{n} shared links"
 msgstr[0] "{n} link partajat"
 msgstr[1] "{n} linkuri partajate"
 msgstr[2] "{n} de linkuri partajate"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:77
+#: crates/chatter-core/src/ui/shared_content_data.rs:79
 msgid "{n} voice message"
 msgid_plural "{n} voice messages"
 msgstr[0] "{n} mesaj vocal"
 msgstr[1] "{n} mesaje vocale"
 msgstr[2] "{n} de mesaje vocale"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:78
+#: crates/chatter-core/src/ui/shared_content_data.rs:80
 msgid "{n} GIF"
 msgid_plural "{n} GIFs"
 msgstr[0] "{n} GIF"
 msgstr[1] "{n} GIF-uri"
 msgstr[2] "{n} de GIF-uri"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:79
-msgid "{n} file"
-msgid_plural "{n} files"
-msgstr[0] "{n} fișier"
-msgstr[1] "{n} fișiere"
-msgstr[2] "{n} de fișiere"
-
-#: crates/chatter-core/src/util/time.rs:112
+#: crates/chatter-core/src/util/time.rs:134
 msgid "{} {} {}"
 msgstr "{} {} {}"
 
-#: crates/chatter-core/src/util/time.rs:118
+#: crates/chatter-core/src/util/time.rs:144
 msgid "{}, {}"
 msgstr "{}, {}"
 
@@ -1706,65 +1962,73 @@ msgctxt "month day, year"
 msgid "{0} {1}, {2}"
 msgstr "{1} {0} {2}"
 
-#: crates/chatter-ui/src/bin_ui/features/activity/mod.rs:19
+#: crates/chatter-ui/src/bin_ui/features/activity/mod.rs:22
 msgid "Never"
 msgstr "Niciodată"
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:101
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:112
 msgid "Duress PIN set."
 msgstr "PIN-ul de constrângere este setat."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:114
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:125
 msgid "Duress PIN removed."
 msgstr "PIN-ul de constrângere a fost eliminat."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:197
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:217
 msgid "Wrong PIN"
 msgstr "PIN greșit"
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:200
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:220
 msgid "Wrong PIN. Try again in {} minutes."
 msgstr "PIN greșit. Încearcă din nou peste {} min."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:202
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:222
 msgid "Wrong PIN. Try again in {} seconds."
 msgstr "PIN greșit. Încearcă din nou peste {} s."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:209
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:229
 msgid "Try again in {} minutes."
 msgstr "Încearcă din nou peste {} min."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:211
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:231
 msgid "Try again in {} seconds."
 msgstr "Încearcă din nou peste {} s."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:73
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:84
 msgid "App lock is on."
 msgstr "Blocarea aplicației este activată."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:86
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:97
 msgid "App lock is off."
 msgstr "Blocarea aplicației este dezactivată."
 
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/anon.rs:159
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:332
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:841
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:349
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:840
 #: crates/chatter-ui/src/bin_ui/features/composer/attachments.rs:212
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:166
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:168
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:56
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:79
 msgid "Type a message..."
 msgstr "Scrie un mesaj..."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/helpers.rs:200
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/helpers.rs:205
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/unified_actions.rs:170
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/utils.rs:53
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:369
-#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:209
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:366
+#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:218
 msgid "[Pinned message]"
 msgstr "[Mesaj fixat]"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:612
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:625
 msgid "Failed to send message. Please try again."
 msgstr "Mesajul nu a putut fi trimis. Încearcă din nou."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/mod.rs:747
+#: crates/chatter-core/src/client/auth.rs:703
+msgid "Could not verify the Key Transparency log history."
+msgstr ""
+"Istoricul jurnalului de transparență a cheilor nu a putut fi verificat."
 
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/utils.rs:25
 msgid "🎵 {}"
@@ -1838,38 +2102,42 @@ msgstr "📎 Atașamente: {}"
 msgid "📎 Attachment"
 msgstr "📎 Atașament"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:146
+#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:167
 #: crates/chatter-core/src/ui/format.rs:65
 msgid "online"
 msgstr "online"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:321
-#: crates/chatter-core/src/client/messaging/sidebar.rs:346
-#: crates/chatter-core/src/client/messaging/sidebar.rs:620
+#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:339
+#: crates/chatter-core/src/client/messaging/sidebar.rs:429
+#: crates/chatter-core/src/client/messaging/sidebar.rs:766
 msgid "Message request"
 msgstr "Cerere de mesaj"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:148
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:111
+msgid "This QR code expired or was cancelled. Generate a new one."
+msgstr "Acest cod QR a expirat sau a fost anulat. Generează unul nou."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:171
 msgid "Device link"
 msgstr "Link de asociere"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:180
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:219
 msgid "Link copied to clipboard."
 msgstr "Link copiat în clipboard."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:182
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:221
 msgid "Unable to copy link. Please try again."
 msgstr "Linkul nu a putut fi copiat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:228
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:272
 msgid "post-link bring-up failed: {}"
 msgstr "Pornirea după asociere a eșuat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:39
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:42
 msgid "Generating QR code…"
 msgstr "Se generează codul QR…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:77
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:87
 msgid ""
 "Verification code: {}\n"
 "Check your other device shows the same code, then approve there."
@@ -1877,24 +2145,29 @@ msgstr ""
 "Cod de verificare: {}\n"
 "Verifică că celălalt dispozitiv arată același cod, apoi aprobă acolo."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:85
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:97
 msgid "Approved! Setting up this device…"
 msgstr "Aprobat! Se configurează acest dispozitiv…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:98
-msgid "This QR code expired or was cancelled. Generate a new one."
-msgstr "Acest cod QR a expirat sau a fost anulat. Generează unul nou."
-
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:152
-#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:220
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:177
+#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:231
 msgid "Invalid Server URL: {}"
 msgstr "URL de server nevalid: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:185
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:213
 msgid "Connected over Tor. Signing in…"
 msgstr "Conectat prin Tor. Se face conectarea…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:55
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:234
+msgid "This device was replaced. Clearing local data…"
+msgstr "Acest dispozitiv a fost înlocuit. Se șterg datele locale…"
+
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:53
+msgid "New encryption keys published. Sign in again with your new PIN."
+msgstr ""
+"Cheile de criptare noi au fost publicate. Autentifică-te din nou cu noul PIN."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:56
 msgid "New encryption keys published. Sign in again to continue."
 msgstr "Chei de criptare noi publicate. Conectează-te din nou ca să continui."
 
@@ -1915,7 +2188,7 @@ msgid ""
 msgstr ""
 "Cont recuperat. Coduri de recuperare rămase: {}. Conectează-te cu noile date."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:271
+#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:291
 msgid ""
 "Connected over Tor. Creating your account (includes a short anti-spam "
 "puzzle)…"
@@ -1975,12 +2248,12 @@ msgid "Camera is available once the call connects."
 msgstr "Camera este disponibilă după ce apelul se conectează."
 
 #: crates/chatter-ui/src/bin_ui/features/calls/active.rs:146
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:204
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:281
 msgid "Camera permission is needed for video calls"
 msgstr "Este nevoie de permisiunea pentru cameră la apelurile video"
 
 #: crates/chatter-ui/src/bin_ui/features/calls/active.rs:159
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:911
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:916
 msgid "Camera unavailable"
 msgstr "Cameră indisponibilă"
 
@@ -1996,163 +2269,157 @@ msgstr "Partajarea ecranului este indisponibilă până se conectează apelul."
 msgid "Screen share unavailable"
 msgstr "Partajarea ecranului este indisponibilă"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:126
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:151
 msgid "Screen sharing is available once the call connects."
 msgstr "Partajarea ecranului este disponibilă după ce apelul se conectează."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:169
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:294
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:354
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:205
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:338
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:398
 msgid "Could not list screens. Try again."
 msgstr "Ecranele nu au putut fi listate. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:208
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:248
 msgid "Could not switch microphones. Try again."
 msgstr "Microfonul nu a putut fi schimbat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:243
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:287
 msgid "Could not switch speakers. Try again."
 msgstr "Difuzorul nu a putut fi schimbat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:276
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:342
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:320
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:386
 msgid "That screen is no longer available."
 msgstr "Acel ecran nu mai este disponibil."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:308
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:352
 msgid "Could not share that screen. Try again."
 msgstr "Acel ecran nu a putut fi partajat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:78
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:94
 msgid "Could not list audio devices. Try again."
 msgstr "Dispozitivele audio nu au putut fi listate. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:310
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:311
 msgid "A call in progress was kept."
 msgstr "Un apel în curs a fost păstrat."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:320
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:321
 msgid "Could not delete those calls. Try again."
 msgstr "Apelurile nu au putut fi șterse. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:378
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:379
 msgid "Could not clear call history. Try again."
 msgstr "Istoricul apelurilor nu a putut fi golit. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:407
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:408
 msgid "That conversation is no longer available."
 msgstr "Acea conversație nu mai este disponibilă."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:622
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:621
 msgid "Load failed; showing previous calls."
 msgstr "Încărcarea a eșuat; se afișează apelurile anterioare."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:677
-#: crates/chatter-core/src/client/activity.rs:35
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:676
+#: crates/chatter-core/src/client/activity.rs:41
 msgid "Unknown"
 msgstr "Necunoscut"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:695
-#: crates/chatter-core/src/services/server_records.rs:326
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:694
+#: crates/chatter-core/src/services/server_records.rs:375
 msgid "In progress"
 msgstr "În curs"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:185
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:615
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:936
-#: crates/chatter-core/src/client/auth.rs:17
-#: crates/chatter-core/src/domain/message/entity.rs:380
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:262
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:689
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:941
+#: crates/chatter-core/src/client/auth.rs:20
+#: crates/chatter-core/src/domain/message/entity.rs:385
 msgid "Call ended"
 msgstr "Apel încheiat"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:199
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:276
 msgid "Microphone permission is needed for calls"
 msgstr "Este nevoie de permisiunea pentru microfon la apeluri"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:262
-#: crates/chatter-core/src/client/conversation_listing.rs:345
-#: crates/chatter-core/src/client/search_visible.rs:329
-#: crates/chatter-core/src/client/search_visible.rs:339
-#: crates/chatter-core/src/ui/display.rs:140
-#: crates/chatter-core/src/ui/display.rs:188
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:339
+#: crates/chatter-core/src/client/conversation_listing.rs:349
+#: crates/chatter-core/src/client/search_visible.rs:340
+#: crates/chatter-core/src/client/search_visible.rs:350
+#: crates/chatter-core/src/ui/display.rs:157
+#: crates/chatter-core/src/ui/display.rs:205
+#: crates/chatter-core/src/ui/message_row.rs:157
 msgid "You"
 msgstr "Tu"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:617
-#: crates/chatter-core/src/domain/message/entity.rs:370
-#: crates/chatter-core/src/services/activity_service.rs:343
-msgid "Missed call"
-msgstr "Apel pierdut"
-
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:937
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:942
 msgid "Call declined"
 msgstr "Apel refuzat"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:938
-#: crates/chatter-core/src/ui/format.rs:125
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:943
+#: crates/chatter-core/src/ui/format.rs:124
 msgid "No answer"
 msgstr "Fără răspuns"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:944
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:949
 msgid "Connection lost"
 msgstr "Conexiune pierdută"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:150
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:147
 msgid "Call failed — couldn't connect"
 msgstr "Apelul a eșuat — nu s-a putut conecta"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:206
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:220
 msgid "Calls need microphone access — allow it to call."
 msgstr "Apelurile au nevoie de acces la microfon — permite-l ca să poți suna."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:228
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:244
 msgid "Your session changed. Start the call again."
 msgstr "Sesiunea s-a schimbat. Pornește apelul din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:265
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:281
 msgid "You are not signed in, so the call was not placed."
 msgstr "Nu ești conectat, deci apelul nu a fost pornit."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:97
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:272
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:943
-#: crates/chatter-core/src/ui/display.rs:143
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:288
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1119
+#: crates/chatter-core/src/ui/display.rs:160
 msgid "Anonymous"
 msgstr "Anonim"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:116
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:117
 msgid "Reconnected"
 msgstr "Reconectat"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:119
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:120
 msgid "Reconnecting…"
 msgstr "Se reconectează…"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:192
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:193
 msgid "{} (screen)"
 msgstr "{} (ecran)"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:334
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:402
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:359
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:403
 msgid "Copied"
 msgstr "Copiat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:427
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:456
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:429
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:452
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:481
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:488
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:450
 #: crates/chatter-ui/src/platform/android/media_export.rs:139
 msgid "Session changed"
 msgstr "Sesiune schimbată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:431
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:460
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:456
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:485
 msgid "Unable to download attachment"
 msgstr "Atașamentul nu a putut fi descărcat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:438
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:440
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:445
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:480
 msgid "Saved to Chatter downloads"
 msgstr "Salvat în descărcările Chatter"
 
@@ -2172,92 +2439,92 @@ msgstr "Acțiunile mesajului sunt indisponibile acum."
 msgid "Could not delete the message: {}"
 msgstr "Mesajul nu a putut fi șters: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/delete.rs:192
+#: crates/chatter-ui/src/bin_ui/features/chat/delete.rs:195
 msgid "Could not delete the message for everyone: {}"
 msgstr "Mesajul nu a putut fi șters pentru toți: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:281
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:307
 msgid "Enter a whole number of minutes from 1 to 525600."
 msgstr "Introdu un număr întreg de minute, de la 1 la 525600."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:297
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:323
 msgid "Timer changed here. Your friend receives it with your next message."
 msgstr ""
 "Temporizatorul a fost schimbat aici. Prietenul îl primește odată cu "
 "următorul mesaj."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:55
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:58
 msgid "Could not announce timer change"
 msgstr "Schimbarea temporizatorului nu a putut fi anunțată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/edit.rs:414
+#: crates/chatter-ui/src/bin_ui/features/chat/edit.rs:427
 msgid "Edit not saved: {}"
 msgstr "Editarea nu a fost salvată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/header_actions.rs:85
+#: crates/chatter-ui/src/bin_ui/features/chat/header_actions.rs:88
 msgid "Private group not found"
 msgstr "Grupul privat nu a fost găsit"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:105
-msgid "New safety number accepted — you can message again"
-msgstr "Noul număr de siguranță a fost acceptat — poți trimite mesaje din nou"
-
-#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:116
+#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:151
 msgid ""
 "Could not accept the new safety number — the conversation is still blocked."
 msgstr ""
 "Noul număr de siguranță nu a putut fi acceptat — conversația este încă "
 "blocată."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:186
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:185
 msgid "Link created. Copy it now: it cannot be shown again."
 msgstr "Link creat. Copiază-l acum: nu mai poate fi afișat."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:205
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:204
 msgid "Link copied"
 msgstr "Link copiat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:219
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:218
 msgid "Link revoked"
 msgstr "Link revocat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:243
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:242
 msgid "Request approved"
 msgstr "Cerere aprobată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:283
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:282
 msgid "Request rejected"
 msgstr "Cerere respinsă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/channel.rs:250
+#: crates/chatter-ui/src/bin_ui/features/chat/open/channel.rs:244
+#: crates/chatter-core/src/client/messaging/friends.rs:121
+#: crates/chatter-core/src/client/messaging/search.rs:122
+#: crates/chatter-core/src/client/sidebar.rs:99
+#: crates/chatter-core/src/client/sidebar.rs:596
 msgid "Saved messages"
 msgstr "Mesaje salvate"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:228
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:227
 msgid "Could not start secret chat: {}"
 msgstr "Conversația secretă nu a putut fi pornită: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:57
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:56
 msgid "Could not delete the chat. Check your connection and try again."
 msgstr ""
 "Conversația nu a putut fi ștearsă. Verifică conexiunea și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:81
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:80
 msgid "Private chat"
 msgstr "Conversație privată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:102
+#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:109
 msgid "You were removed from the group"
 msgstr "Ai fost scos din grup"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/saved_messages.rs:91
+#: crates/chatter-ui/src/bin_ui/features/chat/open/saved_messages.rs:87
 msgid "Couldn't open Saved messages. Check your connection and try again."
 msgstr ""
 "Mesajele salvate nu au putut fi deschise. Verifică conexiunea și încearcă "
 "din nou."
 
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:29
-#: crates/chatter-core/src/domain/attachment.rs:475
+#: crates/chatter-core/src/domain/attachment.rs:479
 #: crates/chatter-core/src/services/pin_service.rs:166
 msgid "🎤 Voice message"
 msgstr "🎤 Mesaj vocal"
@@ -2269,7 +2536,7 @@ msgstr "🎵 Muzică"
 
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:37
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:48
-#: crates/chatter-core/src/domain/message/entity.rs:407
+#: crates/chatter-core/src/domain/message/entity.rs:412
 #: crates/chatter-core/src/services/pin_service.rs:175
 #: crates/chatter-core/src/services/pin_service.rs:189
 msgid "📎 {n} attachment"
@@ -2287,7 +2554,7 @@ msgstr "Reacția nu a putut fi actualizată: {}"
 msgid "The selected messages are no longer available."
 msgstr "Mesajele selectate nu mai sunt disponibile."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:167
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:169
 msgid "The selected messages are no longer available for deletion."
 msgstr "Mesajele selectate nu mai pot fi șterse."
 
@@ -2295,203 +2562,205 @@ msgstr "Mesajele selectate nu mai pot fi șterse."
 msgid "These messages can no longer be deleted for everyone."
 msgstr "Aceste mesaje nu mai pot fi șterse pentru toți."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:255
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:256
 msgid "Could not finish deleting selected messages: {}"
 msgstr "Ștergerea mesajelor selectate nu a putut fi terminată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:268
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:266
 msgid "Could not start deleting selected messages."
 msgstr "Ștergerea mesajelor selectate nu a putut începe."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:455
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:463
 msgid "{n} message"
 msgid_plural "{n} messages"
 msgstr[0] "{n} mesaj"
 msgstr[1] "{n} mesaje"
 msgstr[2] "{n} de mesaje"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1150
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1149
 msgid "Earlier delivery is unconfirmed. Your new draft is kept."
 msgstr "Livrarea anterioară nu este confirmată. Ciorna nouă este păstrată."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1484
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1482
 msgid "Error: {}"
 msgstr "Eroare: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:469
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:468
 msgid "You blocked this person."
 msgstr "Ai blocat această persoană."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:772
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:771
 msgid "Attachment not sent. Try again."
 msgstr "Atașamentul nu a fost trimis. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:865
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:864
 msgid "Finish editing first."
 msgstr "Termină mai întâi editarea."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:920
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:919
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:57
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:81
 msgid "Type your reply..."
 msgstr "Scrie răspunsul..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:969
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1065
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:209
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:968
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1064
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:215
 msgid "Me"
 msgstr "Eu"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:116
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:163
-msgid "Attachment is no longer available"
-msgstr "Atașamentul nu mai este disponibil"
-
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1195
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1209
 msgid "Save attachment as"
 msgstr "Salvează atașamentul ca"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1388
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1392
 msgid "Download failed. Tap the attachment to retry."
 msgstr "Descărcarea a eșuat. Atinge atașamentul ca să reîncerci."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:152
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:143
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:187
+msgid "Attachment is no longer available"
+msgstr "Atașamentul nu mai este disponibil"
+
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:178
 msgid "Download is taking longer than expected. Try again."
 msgstr "Descărcarea durează mai mult decât era de așteptat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:213
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:236
 msgid "Attachment is unavailable. Try again later."
 msgstr "Atașamentul este indisponibil. Încearcă din nou mai târziu."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:469
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:474
 msgid "Unable to open attachment"
 msgstr "Atașamentul nu poate fi deschis"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:486
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:490
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:491
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:495
 msgid "Too large to preview. {}"
 msgstr "Prea mare pentru previzualizare. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:618
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:623
 msgid "{} (loading...)"
 msgstr "{} (se încarcă...)"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:625
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:630
 msgid "Loading..."
 msgstr "Se încarcă..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:627
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:632
 msgid "Decrypting..."
 msgstr "Se decriptează..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:687
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:693
 msgid "Unable to save attachment. Reopen it and try again."
 msgstr ""
 "Atașamentul nu a putut fi salvat. Deschide-l din nou și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:944
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:957
 msgid "Image can't be opened"
 msgstr "Imaginea nu poate fi deschisă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:101
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:104
 msgid "Reopen the attachment to view it externally."
 msgstr "Deschide din nou atașamentul ca să îl vezi într-o aplicație externă."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:114
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:118
 msgid "Save code file"
 msgstr "Salvează fișierul de cod"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:40
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:41
 msgid "Copied {} lines"
 msgstr "Linii copiate: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:43
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:46
 msgid "Unable to copy code"
 msgstr "Codul nu a putut fi copiat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:89
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:92
 msgid "Unable to open this file. Install a text viewer and try again."
 msgstr ""
 "Acest fișier nu poate fi deschis. Instalează un vizualizator de text și "
 "încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:175
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:225
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:193
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:243
 msgid "{} / {}"
 msgstr "{} / {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:366
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:387
 msgid "Unable to export this media"
 msgstr "Acest fișier media nu poate fi exportat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:406
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:427
 #: crates/chatter-ui/src/platform/android/media_export.rs:167
 msgid "Incomplete authenticated read"
 msgstr "Citirea autentificată este incompletă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:410
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:431
 #: crates/chatter-ui/src/platform/android/media_export.rs:171
 msgid "Download write failed"
 msgstr "Scrierea fișierului descărcat a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:415
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
 #: crates/chatter-ui/src/platform/android/media_export.rs:176
 msgid "Unable to finish download"
 msgstr "Descărcarea nu a putut fi terminată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:434
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:455
 #: crates/chatter-ui/src/platform/android/media_export.rs:145
 msgid "Attachment unavailable"
 msgstr "Atașament indisponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:438
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
 #: crates/chatter-ui/src/platform/android/media_export.rs:149
 msgid "Authenticated source unavailable"
 msgstr "Sursa autentificată nu este disponibilă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:452
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:473
 #: crates/chatter-ui/src/platform/android/media_export.rs:159
 msgid "Export descriptor unavailable"
 msgstr "Descriptorul de export nu este disponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:457
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:494
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:478
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:516
 msgid "Image copied"
 msgstr "Imagine copiată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:467
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:488
 msgid "Image too large for clipboard"
 msgstr "Imaginea este prea mare pentru clipboard"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:472
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:493
 msgid "Image decoding failed"
 msgstr "Decodarea imaginii a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:478
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:482
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:487
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:500
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:504
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:509
 msgid "Clipboard unavailable"
 msgstr "Clipboard indisponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:493
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:515
 msgid "Image copy failed"
 msgstr "Copierea imaginii a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:497
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:519
 msgid "Downloads folder unavailable"
 msgstr "Dosarul Descărcări nu este disponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:500
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:522
 msgid "Unable to create download folder"
 msgstr "Dosarul de descărcări nu a putut fi creat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:505
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:526
 msgid "Download cannot be created"
 msgstr "Descărcarea nu poate fi creată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:511
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:532
 msgid "Saved to Downloads/Chatter"
 msgstr "Salvat în Descărcări/Chatter"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:516
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:537
 #: crates/chatter-ui/src/platform/android/media_export.rs:45
 msgid "Media export unavailable"
 msgstr "Exportul fișierelor media nu este disponibil"
@@ -2500,12 +2769,12 @@ msgstr "Exportul fișierelor media nu este disponibil"
 msgid "Delivery is taking longer. The original retry is still running."
 msgstr "Livrarea durează mai mult. Reîncercarea inițială este încă în curs."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:253
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:254
 msgid "Unable to preview PDF. Try Open externally."
 msgstr "PDF-ul nu poate fi previzualizat. Încearcă Deschide extern."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:305
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:434
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:306
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:466
 msgid "Unable to show this PDF page. Try Open externally."
 msgstr "Această pagină PDF nu poate fi afișată. Încearcă Deschide extern."
 
@@ -2519,7 +2788,7 @@ msgstr ""
 msgid "PDF content is no longer available. Reopen the attachment."
 msgstr "Conținutul PDF nu mai este disponibil. Deschide din nou atașamentul."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:68
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:69
 msgid "Save PDF file"
 msgstr "Salvează fișierul PDF"
 
@@ -2531,7 +2800,7 @@ msgstr[1] "{n} fișiere atașate - scrie un mesaj..."
 msgstr[2] "{n} de fișiere atașate - scrie un mesaj..."
 
 #: crates/chatter-ui/src/bin_ui/features/composer/attachments.rs:290
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:178
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:283
 msgid "Select attachment"
 msgstr "Alege atașamentul"
 
@@ -2539,28 +2808,28 @@ msgstr "Alege atașamentul"
 msgid "Can't attach {}"
 msgstr "Nu se poate atașa {}"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:122
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:139
 msgid "Open a chat to attach a file."
 msgstr "Deschide o conversație ca să atașezi un fișier."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:133
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:150
 msgid "Open a conversation before dropping a file."
 msgstr "Deschide o conversație înainte să plasezi un fișier în ea."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:151
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:168
 msgid ""
 "Couldn't attach that file. Check that it is still available and try again."
 msgstr ""
 "Fișierul nu a putut fi atașat. Verifică că este încă disponibil și încearcă "
 "din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:213
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:219
 #: crates/chatter-core/src/client/preview.rs:62
-#: crates/chatter-core/src/domain/attachment.rs:496
+#: crates/chatter-core/src/domain/attachment.rs:500
 msgid "GIF"
 msgstr "GIF"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:302
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:309
 msgid ""
 "The GIF was not sent. Your message is back in the composer; the GIF is under "
 "Recent."
@@ -2568,7 +2837,7 @@ msgstr ""
 "GIF-ul nu a fost trimis. Mesajul tău este din nou în câmpul de scriere; GIF-"
 "ul este la Recente."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:309
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:316
 msgid ""
 "The GIF was not sent. Your message is kept: open its chat again with an "
 "empty composer to get it back."
@@ -2576,7 +2845,7 @@ msgstr ""
 "GIF-ul nu a fost trimis. Mesajul tău este păstrat: deschide din nou "
 "conversația cu câmpul de scriere gol ca să îl recuperezi."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/mod.rs:97
+#: crates/chatter-ui/src/bin_ui/features/composer/mod.rs:105
 msgid ""
 "Couldn't save drafts on this device. New changes are kept only while the app "
 "is open."
@@ -2584,50 +2853,54 @@ msgstr ""
 "Ciornele nu au putut fi salvate pe acest dispozitiv. Modificările noi sunt "
 "păstrate doar cât aplicația este deschisă."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:105
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:103
 msgid "Allow microphone access to record a voice message"
 msgstr "Permite accesul la microfon ca să înregistrezi un mesaj vocal"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:152
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:121
+msgid "Return to the chat to start recording"
+msgstr "Revino în conversație pentru a începe înregistrarea"
+
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:170
 msgid "No microphone found. Connect one to record a voice message."
 msgstr ""
 "Nu s-a găsit niciun microfon. Conectează unul ca să înregistrezi un mesaj "
 "vocal."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:156
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:174
 msgid "Couldn't record a voice message. Please try again."
 msgstr "Mesajul vocal nu a putut fi înregistrat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:195
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:213
 msgid "Recording ready (5 minute limit)"
 msgstr "Înregistrarea este gata (limită de 5 minute)"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:305
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:331
 msgid "Upload failed. Tap Send to retry."
 msgstr "Încărcarea a eșuat. Atinge Trimite ca să reîncerci."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:47
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:60
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:45
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:58
 msgid "Preparing voice message…"
 msgstr "Se pregătește mesajul vocal…"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:86
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:84
 msgid "Opening microphone…"
 msgstr "Se deschide microfonul…"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:127
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:129
 msgid "{}%"
 msgstr "{}%"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:131
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:133
 msgid "since {}"
 msgstr "din {}"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:133
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:135
 msgid "{} → {}"
 msgstr "{} → {}"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:150
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:152
 msgid "{n} mention"
 msgid_plural "{n} mentions"
 msgstr[0] "{n} mențiune"
@@ -2679,91 +2952,91 @@ msgstr ""
 msgid "Not sent: {}"
 msgstr "Netrimis: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:201
-msgid "Message #{} — public to this area"
-msgstr "Mesaj #{} — public în această zonă"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:202
-msgid "Message everyone in radio range"
-msgstr "Mesaj către toți din raza radio"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:204
-msgid "Message invited devices in {}"
-msgstr "Mesaj către dispozitivele invitate din {}"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:206
-msgid "Message {} over the mesh"
-msgstr "Mesaj către {} prin Mesh"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:98
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:101
 msgid "Could not load this mesh conversation. Open it again to retry."
 msgstr ""
 "Această conversație Mesh nu a putut fi încărcată. Deschide-o din nou ca să "
 "reîncerci."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/core_api.rs:302
-#: crates/chatter-core/src/client/search_visible.rs:332
-#: crates/chatter-core/src/client/search_visible.rs:335
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:205
+msgid "Message #{} — public to this area"
+msgstr "Mesaj #{} — public în această zonă"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:206
+msgid "Message everyone in radio range"
+msgstr "Mesaj către toți din raza radio"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:207
+msgid "Message invited devices in {}"
+msgstr "Mesaj către dispozitivele invitate din {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:208
+msgid "Message {} over the mesh"
+msgstr "Mesaj către {} prin Mesh"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/core_api.rs:300
+#: crates/chatter-core/src/client/search_visible.rs:343
+#: crates/chatter-core/src/client/search_visible.rs:346
 msgid "Unknown peer"
 msgstr "Dispozitiv necunoscut"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:107
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:109
 msgid "Invite not answered"
 msgstr "Invitație fără răspuns"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:108
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:110
 msgid "Waiting for the new key"
 msgstr "Se așteaptă cheia nouă"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:109
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:111
 msgid "Has the current key"
 msgstr "Are cheia actuală"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1131
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1224
 msgid "Mesh peer"
 msgstr "Dispozitiv Mesh"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1135
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1228
 msgid "Self-asserted · peer no longer nearby"
 msgstr "Nume autodeclarat · dispozitivul nu mai este în apropiere"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1339
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1432
 msgid "The creator removed this device from the group."
 msgstr "Persoana care a creat grupul a scos acest dispozitiv din grup."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1385
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1478
 msgid ""
 "Identity key change refused for {}. A new identity appears as a new peer."
 msgstr ""
 "Schimbarea cheii de identitate a fost refuzată pentru {}. O identitate nouă "
 "apare ca un dispozitiv Mesh nou."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1399
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1492
 msgid "Mesh: {}"
 msgstr "Mesh: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:231
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:250
 msgid "Could not open mesh DM: {}"
 msgstr "Conversația privată Mesh nu a putut fi deschisă: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:245
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:263
 msgid "Could not update mesh mute: {}"
 msgstr "Setarea Fără sunet pentru Mesh nu a putut fi actualizată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:283
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:303
 msgid "Public channel joined."
 msgstr "Ai intrat pe canalul public."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:289
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:309
 msgid "Could not join channel: {}"
 msgstr "Nu s-a putut intra pe canal: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:315
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:337
 msgid "Group created, but it could not be opened. Find it in the Mesh list."
 msgstr ""
 "Grupul a fost creat, dar nu a putut fi deschis. Îl găsești în lista Mesh."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:356
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:381
 msgid ""
 "Admission requested over Noise. Waiting for the creator to send the channel "
 "key."
@@ -2771,43 +3044,51 @@ msgstr ""
 "Admiterea a fost cerută prin Noise. Se așteaptă ca persoana care a creat "
 "canalul să trimită cheia canalului."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:408
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:434
 msgid "Invitation queued — will deliver when connected."
 msgstr "Invitație pusă în coadă — va fi livrată la conectare."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:444
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:470
 msgid "Private group joined."
 msgstr "Ai intrat în grupul privat."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:446
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:472
 msgid "Invitation declined."
 msgstr "Invitație refuzată."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:469
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:495
 msgid "Member removed; the group key was rotated."
 msgstr "Membru eliminat; cheia grupului a fost schimbată."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:496
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:522
 msgid "Camera access is required to scan the invite QR."
 msgstr "Accesul la cameră este necesar ca să scanezi QR-ul invitației."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:518
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:544
 msgid "Could not leave channel: {}"
 msgstr "Nu s-a putut ieși de pe canal: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:539
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:565
 msgid "Could not leave private channel: {}"
 msgstr "Nu s-a putut ieși de pe canalul privat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:554
-msgid "Mesh name updated. Everyone nearby can see it."
-msgstr "Numele Mesh a fost actualizat. Toți cei din apropiere îl pot vedea."
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:582
+msgid "Mesh nickname updated."
+msgstr "Pseudonimul Mesh a fost actualizat."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:560
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:586
 msgid "Could not set mesh name: {}"
 msgstr "Numele Mesh nu a putut fi setat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:574
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:599
+msgid "Could not change bridge mode: {}"
+msgstr "Modul punte nu a putut fi schimbat: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:624
+msgid "Could not change nearby public chat: {}"
+msgstr "Chatul public din apropiere nu a putut fi schimbat: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:639
 msgid ""
 "Account proof sent over this peer's encrypted Noise link. They still need to "
 "verify it."
@@ -2815,11 +3096,11 @@ msgstr ""
 "Dovada contului a fost trimisă prin legătura Noise criptată a acestui "
 "dispozitiv. Persoana respectivă mai trebuie să o verifice."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:606
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:673
 msgid "Could not show QR: {}"
 msgstr "QR-ul nu a putut fi afișat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:674
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:741
 msgid ""
 "Signal mesh enabled. Both people must enable it and exchange live keys "
 "before sending."
@@ -2827,107 +3108,107 @@ msgstr ""
 "Mesh Signal este activat. Ambele persoane trebuie să îl activeze și să "
 "schimbe chei live înainte de a trimite."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:679
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:746
 msgid "Noise (bitchat) selected for this mesh conversation."
 msgstr "Noise (bitchat) este selectat pentru această conversație Mesh."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:710
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:775
 msgid "Camera access is required to scan this peer's QR."
 msgstr "Accesul la cameră este necesar ca să scanezi QR-ul acestui dispozitiv."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:756
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:823
 msgid "Could not join {}: {}"
 msgstr "Nu s-a putut intra în {}: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:778
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:845
 msgid "Could not leave {}: {}"
 msgstr "Nu s-a putut ieși din {}: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:812
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:884
 msgid "Mesh wipe incomplete: {}"
 msgstr "Ștergerea datelor Mesh nu s-a terminat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:816
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:888
 msgid "Mesh data wiped from this device."
 msgstr "Datele Mesh au fost șterse de pe acest dispozitiv."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:845
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:89
+msgid "Verified Chatter contact"
+msgstr "Contact Chatter verificat"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:90
+msgid "Mesh peer · self-asserted name"
+msgstr "Dispozitiv Mesh · nume autodeclarat"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:91
+msgid "Binding pending"
+msgstr "Asociere în așteptare"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:917
 msgid "Bluetooth permissions are required for mesh."
 msgstr "Permisiunile Bluetooth sunt necesare pentru Mesh."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:857
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:92
+msgid "Identity changed · verify again"
+msgstr "Identitate schimbată · verifică din nou"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:929
 msgid ""
 "Turn on Location in Android settings to discover nearby Bluetooth peers."
 msgstr ""
 "Pornește Locația în setările Android ca să descoperi dispozitivele Bluetooth "
 "din apropiere."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:87
-msgid "Verified Chatter contact"
-msgstr "Contact Chatter verificat"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:88
-msgid "Mesh peer · self-asserted name"
-msgstr "Dispozitiv Mesh · nume autodeclarat"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:888
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:973
 msgid "Could not turn mesh on: {}"
 msgstr "Mesh nu a putut fi pornit: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:89
-msgid "Binding pending"
-msgstr "Asociere în așteptare"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:890
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:975
 msgid "Could not turn mesh off: {}"
 msgstr "Mesh nu a putut fi oprit: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:90
-msgid "Identity changed · verify again"
-msgstr "Identitate schimbată · verifică din nou"
-
-#: crates/chatter-ui/src/bin_ui/features/message_list/history.rs:186
+#: crates/chatter-ui/src/bin_ui/features/message_list/history.rs:184
 msgid "History is still loading. Try again in a moment."
 msgstr "Istoricul se încarcă încă. Încearcă din nou peste o clipă."
 
-#: crates/chatter-ui/src/bin_ui/features/message_list/jump.rs:134
+#: crates/chatter-ui/src/bin_ui/features/message_list/jump.rs:135
 msgid "That message isn't available on this device."
 msgstr "Acel mesaj nu este disponibil pe acest dispozitiv."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:155
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:160
 #: crates/chatter-core/src/ui/format.rs:16
 msgid "Just now"
 msgstr "Chiar acum"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:261
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:266
 msgid "Private contact request"
 msgstr "Cerere de contact privată"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:160
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:163
 msgid "Could not join the group. Try again."
 msgstr "Nu s-a putut intra în grup. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:211
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:213
 msgid "Could not decline the invitation. Try again."
 msgstr "Invitația nu a putut fi refuzată. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:173
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:169
 msgid "Couldn't accept the invite. {}"
 msgstr "Invitația nu a putut fi acceptată. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:175
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:171
 msgid "Couldn't decline the invite. {}"
 msgstr "Invitația nu a putut fi refuzată. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:168
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:174
 msgid "Couldn't delete channel: {}"
 msgstr "Canalul nu a putut fi șters: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:217
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:223
 msgid "Couldn't leave the conversation. Please try again."
 msgstr "Nu s-a putut ieși din conversație. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:53
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:59
 msgid "Couldn't change archive status: {}"
 msgstr "Starea de arhivare nu a putut fi schimbată: {}"
 
@@ -2935,23 +3216,23 @@ msgstr "Starea de arhivare nu a putut fi schimbată: {}"
 msgid "Your role in this channel can't invite members"
 msgstr "Rolul tău pe acest canal nu îți permite să inviți membri"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:321
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:337
 msgid "The invite was not sent. {}"
 msgstr "Invitația nu a fost trimisă. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:323
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:339
 msgid "None of the {} invites were sent. {}"
 msgstr "Nu s-a trimis nicio invitație (total: {}). {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:339
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:355
 msgid "{} of {} invites sent — {} failed. {}"
 msgstr "Invitații trimise: {} din {} — netrimise: {}. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:351
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:367
 msgid "Invite sent."
 msgstr "Invitație trimisă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:353
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:369
 msgid "{} invites sent."
 msgstr "Invitații trimise: {}."
 
@@ -2959,70 +3240,69 @@ msgstr "Invitații trimise: {}."
 msgid "Only the group owner can invite members"
 msgstr "Doar proprietarul grupului poate invita membri"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1032
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:119
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1037
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:122
 msgid "Select channel icon"
 msgstr "Alege pictograma canalului"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1088
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1100
 msgid "Couldn't save notification preference"
 msgstr "Preferința de notificare nu a putut fi salvată"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1126
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1144
 msgid "Couldn't save AI setting"
 msgstr "Setarea AI nu a putut fi salvată"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1173
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1197
 msgid "Couldn't save mute setting"
 msgstr "Setarea Fără sunet nu a putut fi salvată"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:122
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:140
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:952
-msgid "Couldn't open that image. Try another one."
-msgstr "Imaginea nu a putut fi deschisă. Încearcă alta."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1250
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1279
 msgid "Couldn't change this member's role. Please try again."
 msgstr "Rolul acestui membru nu a putut fi schimbat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1304
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:132
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:152
+msgid "Couldn't open that image. Try another one."
+msgstr "Imaginea nu a putut fi deschisă. Încearcă alta."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1333
 msgid "Couldn't remove this member. Please try again."
 msgstr "Acest membru nu a putut fi eliminat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:131
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:140
 msgid "No icon selected. Your draft is kept."
 msgstr "Nicio pictogramă selectată. Ciorna este păstrată."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:451
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:474
 msgid "Channel not found"
 msgstr "Canalul nu a fost găsit"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:546
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:654
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:565
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:673
 msgid "Couldn't load members: {}"
 msgstr "Membrii nu au putut fi încărcați: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:549
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:657
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:568
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:676
 msgid "Couldn't load all members ({} shown): {}"
 msgstr "Nu toți membrii au putut fi încărcați ({} afișați): {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:555
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:663
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:574
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:682
 msgid "Only the first 10000 members are shown."
 msgstr "Sunt afișați doar primii 10000 de membri."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:558
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:666
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:577
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:685
 msgid "Couldn't load banned members: {}"
 msgstr "Membrii cu acces interzis nu au putut fi încărcați: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:187
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:193
 msgid "Couldn't transfer ownership. Please try again."
 msgstr "Proprietatea nu a putut fi transferată. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:255
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:264
 msgid "Couldn't change the block. Please try again."
 msgstr "Blocarea nu a putut fi schimbată. Încearcă din nou."
 
@@ -3042,69 +3322,69 @@ msgstr "Nu i s-a putut interzice scrierea acestui membru. Încearcă din nou."
 msgid "Couldn't unmute this member. Please try again."
 msgstr "Nu i s-a putut permite scrierea acestui membru. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:286
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:291
 msgid "Channel created, but the AI assistant was not added: {}"
 msgstr "Canalul a fost creat, dar asistentul AI nu a fost adăugat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:312
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:317
 msgid "Channel \"{}\" created."
 msgstr "Canalul „{}” a fost creat."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:381
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:386
 msgid "Failed to load models: {}"
 msgstr "Modelele nu au putut fi încărcate: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:477
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:484
 msgid "Private group \"{}\" created."
 msgstr "Grupul privat „{}” a fost creat."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:501
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:508
 msgid "Couldn't create the group. Please try again."
 msgstr "Grupul nu a putut fi creat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:651
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:657
 msgid "Invitations sent"
 msgstr "Invitații trimise"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:666
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:672
 msgid "Unable to send all invitations. Check the member list before retrying."
 msgstr ""
 "Nu toate invitațiile au putut fi trimise. Verifică lista de membri înainte "
 "să reîncerci."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:133
-msgid "Message forwarded"
-msgstr "Mesaj redirecționat"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:135
-msgid "{} messages forwarded"
-msgstr "Mesaje redirecționate: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:146
-msgid "Could not forward that message"
-msgstr "Mesajul nu a putut fi redirecționat"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:148
-msgid "Could not forward {} of {} messages"
-msgstr "Mesaje care nu au putut fi redirecționate: {} din {}"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:88
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:103
 msgid "Contact shared"
 msgstr "Contact distribuit"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:94
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:109
 msgid "Could not share contact"
 msgstr "Contactul nu a putut fi distribuit"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:100
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:152
+msgid "Message forwarded"
+msgstr "Mesaj redirecționat"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:154
+msgid "{} messages forwarded"
+msgstr "Mesaje redirecționate: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:165
+msgid "Could not forward that message"
+msgstr "Mesajul nu a putut fi redirecționat"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:167
+msgid "Could not forward {} of {} messages"
+msgstr "Mesaje care nu au putut fi redirecționate: {} din {}"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:132
 msgid "Chatter uses the camera only to read your friend's QR code."
 msgstr "Chatter folosește camera doar ca să citească codul QR al prietenului."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:115
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:147
 msgid "Code scanned — tap connect"
 msgstr "Cod scanat — atinge Conectează"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:120
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:152
 msgid ""
 "Camera access is off. Paste the code instead, or allow the camera for "
 "Chatter in system settings."
@@ -3112,82 +3392,82 @@ msgstr ""
 "Accesul la cameră este oprit. Lipește codul sau permite accesul la cameră "
 "pentru Chatter în setările sistemului."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:194
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:226
 msgid "Clipboard unavailable. Enter the code manually."
 msgstr "Clipboard indisponibil. Introdu codul manual."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:201
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:233
 msgid "Clipboard is empty."
 msgstr "Clipboard-ul este gol."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:211
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:244
 msgid "Pasted from clipboard"
 msgstr "Lipit din clipboard"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:275
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:312
 msgid "Couldn't display QR code. Try Copy instead."
 msgstr "Codul QR nu a putut fi afișat. Încearcă Copiază."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:284
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:324
 msgid "Couldn't create QR code. Try Copy instead."
 msgstr "Codul QR nu a putut fi creat. Încearcă Copiază."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:333
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:358
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:401
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:424
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:392
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:413
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:456
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:479
 msgid "Friend code"
 msgstr "Cod de prieten"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:340
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:409
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:432
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:397
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:464
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:486
 msgid "Copied to clipboard!"
 msgstr "Copiat în clipboard!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:345
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:400
 msgid "Couldn't share — use Copy"
 msgstr "Nu s-a putut distribui — folosește Copiază"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:365
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:420
 msgid "Copied — paste anywhere to share"
 msgstr "Copiat — lipește oriunde ca să distribui"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:372
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:416
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:438
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:427
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:471
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:492
 msgid "Couldn't copy — use Show QR"
 msgstr "Nu s-a putut copia — folosește Arată QR"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:464
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:517
 msgid "Enter a friend code first."
 msgstr "Introdu mai întâi un cod de prieten."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:499
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:552
 msgid "Secret chat is getting ready…"
 msgstr "Conversația secretă se pregătește…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:501
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:554
 msgid "Connecting…"
 msgstr "Se conectează…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:529
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:581
 msgid "Friend request sent!"
 msgstr "Cerere de prietenie trimisă!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:548
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:599
 msgid "Secret chat started!"
 msgstr "Conversație secretă pornită!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:567
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:618
 #: crates/chatter-core/src/client/profile/mod.rs:62
 msgid "You already have a secret chat with them."
 msgstr "Ai deja o conversație secretă cu această persoană."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/friends_list.rs:132
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:312
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:343
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:399
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:314
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:345
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:401
 msgid "That did not go through. Check your connection and try again."
 msgstr "Nu s-a trimis. Verifică conexiunea și încearcă din nou."
 
@@ -3216,42 +3496,42 @@ msgid "This request is no longer available."
 msgstr "Această cerere nu mai este disponibilă."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:108
-msgid "The request was not declined — it is still pending."
-msgstr "Cererea nu a fost refuzată — este încă în așteptare."
+msgid "Could not confirm the decline. Check Requests."
+msgstr "Nu s-a putut confirma refuzul. Verifică Cereri."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:149
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:147
 msgid "The request was not cancelled — it is still pending."
 msgstr "Cererea nu a fost anulată — este încă în așteptare."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:67
-msgid "The request was not accepted — it is still pending."
-msgstr "Cererea nu a fost acceptată — este încă în așteptare."
+msgid "Could not confirm acceptance. Check Friends and Requests."
+msgstr "Nu s-a putut confirma acceptarea. Verifică Prieteni și Cereri."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:167
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:180
 msgid "Search failed: {}"
 msgstr "Căutarea a eșuat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:246
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:267
 msgid "Joined \"{}\"."
 msgstr "Ai intrat în „{}”."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:284
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:306
 msgid "Channel not found or is private"
 msgstr "Canalul nu a fost găsit sau este privat"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:191
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:190
 msgid "Paste a link URL first."
 msgstr "Lipește mai întâi adresa unui link."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:203
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:202
 msgid "Authorizing…"
 msgstr "Se autorizează…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:224
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:223
 msgid "Linked {}."
 msgstr "S-a asociat {}."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:225
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:224
 msgid "Linked the new device."
 msgstr "Dispozitivul nou a fost asociat."
 
@@ -3268,7 +3548,7 @@ msgstr ""
 "Accesul la cameră este oprit. Lipește linkul sau permite accesul la cameră "
 "pentru Chatter în setările sistemului."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:147
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:148
 msgid "Wait for the avatar picker to finish."
 msgstr "Finalizează mai întâi alegerea avatarului."
 
@@ -3302,74 +3582,81 @@ msgstr "Datele de profil primite aparțin altui cont. Reîncearcă."
 msgid "Unable to display saved avatar. Try another image."
 msgstr "Avatarul salvat nu poate fi afișat. Încearcă altă imagine."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:391
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:393
 msgid "Select profile picture"
 msgstr "Alege poza de profil"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:405
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:413
 msgid "Unable to process selected avatar."
 msgstr "Avatarul selectat nu a putut fi procesat."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:18
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:27
 msgid "No shareable contact link or handle is available"
 msgstr ""
 "Nu există un link de contact sau un nume de utilizator care să poată fi "
 "distribuit"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:37
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:46
 msgid "Could not save contact name"
 msgstr "Numele contactului nu a putut fi salvat"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/open.rs:65
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/open.rs:72
 msgid "Anonymous member"
 msgstr "Membru anonim"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:177
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:179
 msgid "Removed from friends"
 msgstr "Eliminat din prieteni"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:192
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:210
-msgid "Not removed — you are still friends. Try again."
-msgstr "Nu a fost eliminat — sunteți încă prieteni. Încearcă din nou."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:75
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:18
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:77
 msgid "Friend request sent"
 msgstr "Cerere de prietenie trimisă"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:80
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:87
-msgid "The friend request was not sent. Try again."
-msgstr "Cererea de prietenie nu a fost trimisă. Încearcă din nou."
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:194
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:212
+msgid "Not removed — you are still friends. Try again."
+msgstr "Nu a fost eliminat — sunteți încă prieteni. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:206
-msgid "Could not change verification. Try again."
-msgstr "Verificarea nu a putut fi schimbată. Încearcă din nou."
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:86
+msgid "Could not confirm the request. Check Sent before retrying."
+msgstr ""
+"Nu s-a putut confirma cererea. Verifică Trimise înainte de a reîncerca."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:84
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:101
 msgid "Could not load the safety number. Try again."
 msgstr "Numărul de siguranță nu a putut fi încărcat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:100
-msgid "Link reset — previously shared links no longer work"
-msgstr "Link resetat — linkurile distribuite anterior nu mai funcționează"
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:200
+msgid "Safety number changed. Compare the new number before verifying."
+msgstr ""
+"Numărul de siguranță s-a schimbat. Compară noul număr înainte de a verifica."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:202
+msgid "Could not change verification. Try again."
+msgstr "Verificarea nu a putut fi schimbată. Încearcă din nou."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:58
 msgid "Username link"
 msgstr "Link nume de utilizator"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:71
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:70
 msgid "Link copied to clipboard"
 msgstr "Link copiat în clipboard"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:106
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:265
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:98
+msgid "Link reset — previously shared links no longer work"
+msgstr "Link resetat — linkurile distribuite anterior nu mai funcționează"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:112
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:269
 msgid "Could not load shared content. Try again."
 msgstr "Conținutul partajat nu a putut fi încărcat. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:351
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:359
+#: crates/chatter-core/src/client/audio_queue.rs:149
 #: crates/chatter-core/src/client/preview.rs:59
-#: crates/chatter-core/src/domain/attachment.rs:500
+#: crates/chatter-core/src/domain/attachment.rs:504
 msgid "Voice message"
 msgstr "Mesaj vocal"
 
@@ -3397,14 +3684,15 @@ msgstr "Asocierile în așteptare nu au putut fi încărcate: {}"
 msgid "Loading pending links timed out."
 msgstr "Timpul de încărcare a asocierilor în așteptare a expirat."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:159
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:161
 msgid "Incorrect password. Try again."
 msgstr "Parolă incorectă. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:161
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:163
 msgid "Your session ended. Sign in again before deleting your account."
 msgstr "Sesiunea s-a încheiat. Conectează-te din nou înainte să ștergi contul."
 
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:166
 msgid ""
 "Could not leave {} private channel(s), so your account was not deleted. "
 "Check your connection and try again."
@@ -3412,7 +3700,7 @@ msgstr ""
 "Nu s-a putut părăsi {} canal(e) privat(e), așa că contul tău nu a fost "
 "șters. Verifică conexiunea și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:164
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:170
 msgid "Could not delete your account. Check your connection and try again."
 msgstr "Contul nu a putut fi șters. Verifică conexiunea și încearcă din nou."
 
@@ -3444,48 +3732,57 @@ msgstr "Model salvat."
 msgid "Could not save model: {}"
 msgstr "Modelul nu a putut fi salvat: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:105
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:101
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:142
+msgid "Backup exported ({} rows)"
+msgstr "Copie de rezervă exportată (înregistrări: {})"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:103
+msgid "Could not save the backup file."
+msgstr "Fișierul copiei de rezervă nu a putut fi salvat."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:110
 msgid "Could not open the backup destination."
 msgstr "Destinația copiei de rezervă nu a putut fi deschisă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:114
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:121
 msgid "Export message backup"
 msgstr "Exportă copia de rezervă a mesajelor"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:116
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:189
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:123
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:199
 msgid "Chatter backup"
 msgstr "Copie de rezervă Chatter"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:178
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:186
 msgid "Could not open the backup file."
 msgstr "Fișierul copiei de rezervă nu a putut fi deschis."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:187
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:197
 msgid "Restore message backup"
 msgstr "Restaurează copia de rezervă a mesajelor"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:221
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:231
 msgid "Server backup updated ({} rows)"
 msgstr "Copia de rezervă de pe server a fost actualizată (înregistrări: {})"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:223
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:233
 msgid "Could not back up messages. Check your connection and PIN, then retry."
 msgstr ""
 "Mesajele nu au putut fi salvate în copia de rezervă. Verifică conexiunea și "
 "PIN-ul, apoi reîncearcă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:254
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:263
 msgid "Restored {} rows ({} already present or kept locally)"
 msgstr "Înregistrări restaurate: {} (deja prezente sau păstrate local: {})"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:259
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:269
 msgid "This backup was made by an older version and can't be restored"
 msgstr ""
 "Această copie de rezervă a fost creată cu o versiune mai veche și nu poate "
 "fi restaurată."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:262
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:271
 msgid ""
 "This backup was made by a newer version of Chatter. Update the app to "
 "restore it."
@@ -3493,75 +3790,67 @@ msgstr ""
 "Această copie de rezervă a fost făcută de o versiune mai nouă de Chatter. "
 "Actualizează aplicația ca să o restaurezi."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:265
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:274
 msgid "Could not restore backup. Check your passphrase or PIN, then retry."
 msgstr ""
 "Copia de rezervă nu a putut fi restaurată. Verifică parola pentru copia de "
 "rezervă sau PIN-ul, apoi reîncearcă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:71
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:77
 msgid "Could not prepare the backup file."
 msgstr "Fișierul copiei de rezervă nu a putut fi pregătit."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:84
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:138
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:90
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:143
 msgid "Could not export backup. Check available storage and retry."
 msgstr ""
 "Copia de rezervă nu a putut fi exportată. Verifică spațiul disponibil și "
 "reîncearcă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:94
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:136
-msgid "Backup exported ({} rows)"
-msgstr "Copie de rezervă exportată (înregistrări: {})"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:98
-msgid "Could not save the backup file."
-msgstr "Fișierul copiei de rezervă nu a putut fi salvat."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:87
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:92
 msgid ""
 "Could not save notification preferences. Check your connection and retry."
 msgstr ""
 "Preferințele de notificare nu au putut fi salvate. Verifică conexiunea și "
 "reîncearcă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:91
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:96
 msgid ""
 "Could not load notification preferences. Check your connection and retry."
 msgstr ""
 "Preferințele de notificare nu au putut fi încărcate. Verifică conexiunea și "
 "reîncearcă."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:133
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:168
 msgid "Safety number"
 msgstr "Număr de siguranță"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:334
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:369
 msgid "Couldn't save read receipts. Try again."
 msgstr "Confirmările de citire nu au putut fi salvate. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:335
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:370
 msgid "Couldn't save typing indicators. Try again."
 msgstr "Indicatorii de scriere nu au putut fi salvați. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:336
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:371
 msgid "Couldn't save {}. Try again."
 msgstr "Nu s-a putut salva setarea „{}”. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:150
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:154
 msgid "Couldn't make new codes. {}"
 msgstr "Nu s-au putut genera coduri noi. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:19
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:21
+#: crates/chatter-core/src/client/auth.rs:471
 msgid "New PIN must be different from current PIN"
 msgstr "PIN-ul nou trebuie să fie diferit de PIN-ul actual"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:224
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:228
 msgid "Recovery codes"
 msgstr "Coduri de recuperare"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:41
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:43
 msgid "PIN changed successfully"
 msgstr "PIN schimbat"
 
@@ -3575,147 +3864,152 @@ msgstr ""
 msgid "Tap \"Generate QR\" to start."
 msgstr "Atinge „Generează QR” ca să începi."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:219
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:215
 msgid "Couldn't make that change. Check your connection and try again."
 msgstr ""
 "Modificarea nu a putut fi făcută. Verifică conexiunea și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:223
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:219
 msgid "Couldn't load records. Check your connection and try again."
 msgstr ""
 "Înregistrările nu au putut fi încărcate. Verifică conexiunea și încearcă din "
 "nou."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:50
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:48
 msgid "Loading details…"
 msgstr "Se încarcă detaliile…"
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:80
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:78
 msgid "Details unavailable"
 msgstr "Detalii indisponibile"
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:82
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:80
 msgid "Check your connection and try again."
 msgstr "Verifică conexiunea și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:366
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:400
-msgid "Couldn't update mute setting"
-msgstr "Setarea Fără sunet nu a putut fi actualizată"
+#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs:100
+msgid "End the active call before enabling Shield."
+msgstr "Încheie apelul în curs înainte de a activa Shield."
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:873
+#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs:102
+msgid "Shield unavailable"
+msgstr "Shield indisponibil"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:1198
 msgid "Couldn't change archive: {}"
 msgstr "Arhivarea nu a putut fi schimbată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:253
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:650
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:688
+msgid "Couldn't update mute setting"
+msgstr "Setarea Fără sunet nu a putut fi actualizată"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:257
 #: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:307
 msgid "Private"
 msgstr "Privată"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1029
-msgid "Couldn't expand folder: invalid folder ID"
-msgstr "Dosarul nu a putut fi extins: ID de dosar nevalid"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1040
-msgid "Couldn't expand folder: {}"
-msgstr "Dosarul nu a putut fi extins: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1046
-msgid "Couldn't expand folder: folder not found"
-msgstr "Dosarul nu a putut fi extins: dosarul nu a fost găsit"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1052
-msgid "Couldn't expand folder: folder list unavailable"
-msgstr "Dosarul nu a putut fi extins: lista de dosare nu este disponibilă"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1081
-msgid "Couldn't move folder: invalid folder ID"
-msgstr "Dosarul nu a putut fi mutat: ID de dosar nevalid"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1091
-msgid "Couldn't move folder: {}"
-msgstr "Dosarul nu a putut fi mutat: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1115
-msgid "Couldn't sort folder: invalid folder ID"
-msgstr "Dosarul nu a putut fi sortat: ID de dosar nevalid"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1125
-msgid "Couldn't sort folder: {}"
-msgstr "Dosarul nu a putut fi sortat: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1148
-msgid "Couldn't pin chat: storage unavailable"
-msgstr "Conversația nu a putut fi fixată: stocarea nu este disponibilă"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1177
-msgid "Couldn't move chat to folder: invalid folder ID"
-msgstr "Conversația nu a putut fi mutată în dosar: ID de dosar nevalid"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1193
-msgid "Couldn't move chat to folder: {}"
-msgstr "Conversația nu a putut fi mutată în dosar: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1226
-msgid "Couldn't remove chat from folder: {}"
-msgstr "Conversația nu a putut fi scoasă din dosar: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:894
-msgid "Couldn't create folder: {}"
-msgstr "Dosarul nu a putut fi creat: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:917
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1023
 msgid "Couldn't delete folder: invalid folder ID"
 msgstr "Dosarul nu a putut fi șters: ID de dosar nevalid"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:933
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1039
 msgid "Couldn't delete folder: {}"
 msgstr "Dosarul nu a putut fi șters: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:978
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1084
 msgid "Couldn't rename folder: invalid folder ID"
 msgstr "Dosarul nu a putut fi redenumit: ID de dosar nevalid"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:987
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1093
 msgid "Couldn't rename folder: {}"
 msgstr "Dosarul nu a putut fi redenumit: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:996
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1102
 msgid "Couldn't change folder icon: {}"
 msgstr "Pictograma dosarului nu a putut fi schimbată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:423
-msgid "The quoted message is unavailable."
-msgstr "Mesajul citat nu este disponibil."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1135
+msgid "Couldn't expand folder: invalid folder ID"
+msgstr "Dosarul nu a putut fi extins: ID de dosar nevalid"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:519
-msgid "Couldn't send your reply. Try again."
-msgstr "Răspunsul nu a putut fi trimis. Încearcă din nou."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1146
+msgid "Couldn't expand folder: {}"
+msgstr "Dosarul nu a putut fi extins: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:525
-msgid "Couldn't send your reply. It's kept with this thread."
-msgstr "Răspunsul nu a putut fi trimis. Este păstrat în acest fir de discuție."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1152
+msgid "Couldn't expand folder: folder not found"
+msgstr "Dosarul nu a putut fi extins: dosarul nu a fost găsit"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:529
-msgid "Couldn't send your reply. It's saved as this thread's draft."
-msgstr ""
-"Răspunsul nu a putut fi trimis. Este salvat ca ciornă a acestui fir de "
-"discuție."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1158
+msgid "Couldn't expand folder: folder list unavailable"
+msgstr "Dosarul nu a putut fi extins: lista de dosare nu este disponibilă"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:605
-msgid "Your earlier reply that didn't send is back in the box."
-msgstr ""
-"Răspunsul tău anterior, care nu a fost trimis, este din nou în câmpul de "
-"scriere."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1185
+msgid "Couldn't move folder: invalid folder ID"
+msgstr "Dosarul nu a putut fi mutat: ID de dosar nevalid"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:826
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:856
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1195
+msgid "Couldn't move folder: {}"
+msgstr "Dosarul nu a putut fi mutat: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1219
+msgid "Couldn't sort folder: invalid folder ID"
+msgstr "Dosarul nu a putut fi sortat: ID de dosar nevalid"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1229
+msgid "Couldn't sort folder: {}"
+msgstr "Dosarul nu a putut fi sortat: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1252
+msgid "Couldn't pin chat: storage unavailable"
+msgstr "Conversația nu a putut fi fixată: stocarea nu este disponibilă"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1281
+msgid "Couldn't move chat to folder: invalid folder ID"
+msgstr "Conversația nu a putut fi mutată în dosar: ID de dosar nevalid"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1330
+msgid "Couldn't remove chat from folder: {}"
+msgstr "Conversația nu a putut fi scoasă din dosar: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:936
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1297
+msgid "Couldn't move chat to folder: {}"
+msgstr "Conversația nu a putut fi mutată în dosar: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:999
+msgid "Couldn't create folder: {}"
+msgstr "Dosarul nu a putut fi creat: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1009
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1040
 #: crates/chatter-core/src/ui/message_row.rs:187
 msgid "{n} reply"
 msgid_plural "{n} replies"
 msgstr[0] "{n} răspuns"
 msgstr[1] "{n} răspunsuri"
 msgstr[2] "{n} de răspunsuri"
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:690
+msgid "Couldn't send your reply. Try again."
+msgstr "Răspunsul nu a putut fi trimis. Încearcă din nou."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:701
+msgid "Couldn't send your reply. It's kept with this thread."
+msgstr "Răspunsul nu a putut fi trimis. Este păstrat în acest fir de discuție."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:705
+msgid "Couldn't send your reply. It's saved as this thread's draft."
+msgstr ""
+"Răspunsul nu a putut fi trimis. Este salvat ca ciornă a acestui fir de "
+"discuție."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:782
+msgid "Your earlier reply that didn't send is back in the box."
+msgstr ""
+"Răspunsul tău anterior, care nu a fost trimis, este din nou în câmpul de "
+"scriere."
 
 #: crates/chatter-ui/src/bin_ui/features/unified_search.rs:149
 msgid "January"
@@ -3831,56 +4125,62 @@ msgid "{0} {1}"
 msgstr "{0} {1}"
 
 #: crates/chatter-ui/src/bin_ui/features/unified_search.rs:220
-#: crates/chatter-core/src/services/activity_service.rs:128
+#: crates/chatter-core/src/services/activity_service.rs:152
 msgctxt "day month"
 msgid "{0} {1}"
 msgstr "{0} {1}"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:104
+#: crates/chatter-ui/src/bin_ui/features/update.rs:120
+msgid "You're up to date"
+msgstr "Ești la zi"
+
+#: crates/chatter-ui/src/bin_ui/features/update.rs:162
 msgid "Update not installed: Update install failed"
 msgstr "Actualizarea nu a fost instalată: instalarea actualizării a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:106
+#: crates/chatter-ui/src/bin_ui/features/update.rs:164
 msgid "Update not installed: {}"
 msgstr "Actualizarea nu a fost instalată: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:184
+#: crates/chatter-ui/src/bin_ui/features/update.rs:260
 msgid "Starting verified update…"
 msgstr "Se pornește actualizarea verificată…"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:198
+#: crates/chatter-ui/src/bin_ui/features/update.rs:274
 msgid "Could not restart into the verified update"
 msgstr "Aplicația nu a putut fi repornită cu actualizarea verificată"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:221
+#: crates/chatter-ui/src/bin_ui/features/update.rs:297
 msgid "Large download on cellular. Tap Download now to continue."
 msgstr "Descărcare mare pe date mobile. Atinge Descarcă acum ca să continui."
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:240
+#: crates/chatter-ui/src/bin_ui/features/update.rs:317
 msgid "Downloading and verifying…"
 msgstr "Se descarcă și se verifică…"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:249
+#: crates/chatter-ui/src/bin_ui/features/update.rs:331
+msgid "Update information changed. Tap Update to continue."
+msgstr ""
+"Informațiile de actualizare s-au schimbat. Atinge Actualizează pentru a "
+"continua."
+
+#: crates/chatter-ui/src/bin_ui/features/update.rs:350
 msgid "Downloading {}%"
 msgstr "Se descarcă {}%"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:307
+#: crates/chatter-ui/src/bin_ui/features/update.rs:408
 msgid "Could not stage Linux update"
 msgstr "Actualizarea Linux nu a putut fi pregătită"
-
-#: crates/chatter-ui/src/bin_ui/features/update.rs:70
-msgid "You're up to date"
-msgstr "Ești la zi"
 
 #: crates/chatter-ui/src/platform/android/activity.rs:29
 msgid "Android runtime has no JavaVM"
 msgstr "Mediul Android nu are JavaVM"
 
-#: crates/chatter-ui/src/platform/android/activity.rs:43
+#: crates/chatter-ui/src/platform/android/activity.rs:45
 msgid "MainActivity not registered yet"
 msgstr "MainActivity nu este înregistrată încă"
 
-#: crates/chatter-ui/src/platform/android/activity.rs:67
+#: crates/chatter-ui/src/platform/android/activity.rs:71
 msgid "Allow Chatter to install updates, then tap Update again"
 msgstr ""
 "Permite aplicației Chatter să instaleze actualizări, apoi atinge din nou "
@@ -3912,185 +4212,54 @@ msgstr "Descriptor de export nevalid"
 msgid "Invalid file descriptor"
 msgstr "Descriptor de fișier nevalid"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:103
+#: crates/chatter-ui/src/platform/android/notifications.rs:115
 msgid "Messages"
 msgstr "Mesaje"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:152
+#: crates/chatter-ui/src/platform/android/notifications.rs:163
 msgid "Calls"
 msgstr "Apeluri"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:313
-#: crates/chatter-core/src/domain/message/entity.rs:388
-#: crates/chatter-core/src/services/notification_service/mod.rs:412
-#: crates/chatter-core/src/services/notification_service/mod.rs:326
+#: crates/chatter-ui/src/platform/android/notifications.rs:324
+#: crates/chatter-core/src/domain/message/entity.rs:393
+#: crates/chatter-core/src/services/notification_service/mod.rs:410
 msgid "Incoming call"
 msgstr "Apel primit"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:399
+#: crates/chatter-ui/src/platform/android/notifications.rs:410
 msgid "Accept"
 msgstr "Acceptă"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:404
+#: crates/chatter-ui/src/platform/android/notifications.rs:415
 msgid "Decline"
 msgstr "Refuză"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:583
-#: crates/chatter-core/src/services/notification_service/mod.rs:198
+#: crates/chatter-ui/src/platform/android/notifications.rs:595
+#: crates/chatter-core/src/services/notification_service/mod.rs:291
 msgid "New message"
 msgstr "Mesaj nou"
 
-msgid "Unavailable on iPhone"
-msgstr "Indisponibil pe iPhone"
+#: crates/chatter-ui/src/platform/android/share_in.rs:36
+#: crates/chatter-core/src/ui/shared_content_data.rs:81
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] "{n} fișier"
+msgstr[1] "{n} fișiere"
+msgstr[2] "{n} de fișiere"
 
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were banned from this channel: {}"
-msgstr "Ai fost blocat pe acest canal: {}"
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were banned from this channel."
-msgstr "Ai fost blocat pe acest canal."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were removed from this channel: {}"
-msgstr "Ai fost eliminat din acest canal: {}"
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were removed from this channel."
-msgstr "Ai fost eliminat din acest canal."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were muted in this channel."
-msgstr "Ai fost redus la tăcere pe acest canal."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were unmuted in this channel."
-msgstr "Poți scrie din nou pe acest canal."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Your ban was lifted."
-msgstr "Blocarea ta a fost ridicată."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "A moderation action was applied to your account."
-msgstr "Contului tău i s-a aplicat o măsură de moderare."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Channel operation failed ({})."
-msgstr "Operațiunea pe canal a eșuat ({})."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Channel operation failed: {}"
-msgstr "Operațiunea pe canal a eșuat: {}"
-
-#: crates/chatter-core/src/client/activity.rs
-msgid "Registered"
-msgstr "Înregistrat"
-
-msgid "This username link is invalid or expired."
-msgstr "Acest link de nume de utilizator este nevalid sau a expirat."
-
-msgid "Verifying key"
-msgstr "Se verifică cheia"
-
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/mod.rs
-msgid "Could not verify the Key Transparency log history."
-msgstr ""
-"Istoricul jurnalului de transparență a cheilor nu a putut fi verificat."
-
-#: crates/chatter-core/src/client/calls/mod.rs
-msgid "Call media connects directly and can reveal your IP address."
-msgstr ""
-"Fluxul audio și video al apelului folosește o conexiune directă și poate "
-"dezvălui adresa ta IP."
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs
-msgid "Shield unavailable"
-msgstr "Shield indisponibil"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs
-msgid "End the active call before enabling Shield."
-msgstr "Încheie apelul în curs înainte de a activa Shield."
-
-msgid "Allow"
-msgstr "Permite"
-
+#: crates/chatter-ui/src/platform/android/system_settings.rs:150
 msgid "Allow incoming calls to show on the lock screen."
 msgstr "Permite afișarea apelurilor primite pe ecranul de blocare."
 
+#: crates/chatter-ui/src/platform/android/system_settings.rs:155
+msgid "Allow"
+msgstr "Permite"
+
+#: crates/chatter-ui/src/platform/android/system_settings.rs:158
 msgid "Not now"
 msgstr "Nu acum"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
-msgid "Mesh nickname updated."
-msgstr "Pseudonimul Mesh a fost actualizat."
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
-msgid "Could not change bridge mode: {}"
-msgstr "Modul punte nu a putut fi schimbat: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
-msgid "Could not change nearby public chat: {}"
-msgstr "Chatul public din apropiere nu a putut fi schimbat: {}"
-
-#: crates/chatter-core/src/client/auth.rs
-msgid "Current PIN is incorrect. {n} attempt remaining."
-msgid_plural "Current PIN is incorrect. {n} attempts remaining."
-msgstr[0] "PIN-ul actual este incorect. Mai ai {n} încercare."
-msgstr[1] "PIN-ul actual este incorect. Mai ai {n} încercări."
-msgstr[2] "PIN-ul actual este incorect. Mai ai {n} de încercări."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid "Your key backup could not be read."
-msgstr "Copia de rezervă a cheilor nu a putut fi citită."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid "This device could not process your key backup. Try again."
-msgstr ""
-"Acest dispozitiv nu a putut procesa copia de rezervă a cheilor. Încearcă din "
-"nou."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid ""
-"That PIN did not unlock your key backup. {n} attempt remaining. Check your "
-"current PIN before trying again."
-msgid_plural ""
-"That PIN did not unlock your key backup. {n} attempts remaining. Check your "
-"current PIN before trying again."
-msgstr[0] ""
-"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} încercare. "
-"Verifică PIN-ul actual înainte să încerci din nou."
-msgstr[1] ""
-"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} încercări. "
-"Verifică PIN-ul actual înainte să încerci din nou."
-msgstr[2] ""
-"Acest PIN nu a deblocat copia de rezervă a cheilor. Mai ai {n} de încercări. "
-"Verifică PIN-ul actual înainte să încerci din nou."
-
-#: crates/chatter-core/src/client/startup.rs
-msgid "Sign in again to finish publishing your encryption keys."
-msgstr ""
-"Autentifică-te din nou pentru a finaliza publicarea cheilor tale de criptare."
-
-msgid "The server published an unexpected encryption key for your account."
-msgstr "Serverul a publicat o cheie de criptare neașteptată pentru contul tău."
-
-msgid ""
-"This device was replaced. Local data was cleared. Sign in again to continue."
-msgstr ""
-"Acest dispozitiv a fost înlocuit. Datele locale au fost șterse. Autentifică-"
-"te din nou pentru a continua."
-
-msgid "Your backup is out of date; set up a new PIN"
-msgstr "Copia ta de rezervă este învechită. Configurează un PIN nou."
-
-msgid "This device was replaced. Clearing local data…"
-msgstr "Acest dispozitiv a fost înlocuit. Se șterg datele locale…"
-
-msgid "New encryption keys published. Sign in again with your new PIN."
-msgstr ""
-"Cheile de criptare noi au fost publicate. Autentifică-te din nou cu noul PIN."
-
+#: crates/chatter-ui/src/platform/android/system_settings.rs:188
 msgid ""
 "Deliver notifications through one of these apps? It will see when messages "
 "arrive, not what they say."
@@ -4098,124 +4267,13 @@ msgstr ""
 "Primești notificările printr-una dintre aceste aplicații? Va vedea când "
 "sosesc mesajele, nu ce conțin."
 
+#: crates/chatter-ui/src/platform/android/system_settings.rs:192
 msgid "Keep Chatter's own connection"
 msgstr "Păstrează conexiunea proprie Chatter"
 
-msgid "Waiting for contact's new key"
-msgstr "Se așteaptă noua cheie a contactului"
-
-msgid "Not delivered: contact's key changed"
-msgstr "Nelivrat: cheia contactului s-a schimbat"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "The server showed you and this contact different key directories"
+#: crates/chatter-ui/src/platform/android/voice_recording.rs:28
+#: crates/chatter-ui/src/platform/android/voice_recording.rs:64
+msgid "Couldn't start voice recording. Return to the chat and try again."
 msgstr ""
-"Serverul ți-a arătat ție și acestui contact directoare de chei diferite"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"Either of you may be talking to someone intercepting this conversation. "
-"Sending is blocked until you trust this conversation — compare safety "
-"numbers with them over a call or in person first."
-msgstr ""
-"Unul dintre voi poate vorbi cu cineva care interceptează conversația. "
-"Trimiterea este blocată până ai încredere în această conversație — compară "
-"mai întâi numerele de siguranță cu persoana, într-un apel sau față în față."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Trust this conversation"
-msgstr "Ai încredere în această conversație"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Accept new safety number"
-msgstr "Acceptă noul număr de siguranță"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "The key directory for this contact could not be verified"
-msgstr "Directorul de chei al acestui contact nu a putut fi verificat"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"The server answered other key checks but not the one that compares your view "
-"with this contact's, which can hide an intercepted conversation. Sending is "
-"blocked — compare safety numbers with them over a call or in person, or send "
-"anyway once."
-msgstr ""
-"Serverul a răspuns la celelalte verificări de chei, dar nu la cea care "
-"compară ce vezi tu cu ce vede acest contact, iar asta poate ascunde o "
-"conversație interceptată. Trimiterea este blocată — compară numerele de "
-"siguranță cu persoana, într-un apel sau față în față, sau trimite totuși o "
-"dată."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Send anyway once"
-msgstr "Trimite totuși o dată"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Conversation trusted"
-msgstr "Conversație marcată ca de încredere"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "You can send one message"
-msgstr "Poți trimite un mesaj"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your account’s key directory looks inconsistent."
-msgstr "Directorul de chei al contului tău pare inconsecvent."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your other devices may be seeing different keys."
-msgstr "Celelalte dispozitive ale tale pot vedea chei diferite."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "View your safety number"
-msgstr "Vezi numărul tău de siguranță"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your account’s identity key changed in the transparency log"
-msgstr ""
-"Cheia de identitate a contului tău s-a schimbat în jurnalul de transparență"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"An unexpected key was published for your account. Check your safety number "
-"with your contacts."
-msgstr ""
-"A fost publicată o cheie neașteptată pentru contul tău. Verifică numărul tău "
-"de siguranță cu contactele tale."
-
-#: crates/chatter-core/src/client/trust.rs
-msgid "Key directory checks for some contacts keep failing."
-msgstr ""
-"Verificările directorului de chei pentru unele contacte eșuează în "
-"continuare."
-
-#: crates/chatter-core/src/client/trust.rs
-msgid ""
-"Your messages still send. Compare safety numbers with your contacts before "
-"you trust a new key."
-msgstr ""
-"Mesajele tale se trimit în continuare. Compară numerele de siguranță cu "
-"contactele tale înainte să ai încredere într-o cheie nouă."
-
-msgid "Checking their security key. Try again in a moment."
-msgstr ""
-"Verificăm cheia de securitate a contactului. Încearcă din nou peste câteva "
-"momente."
-
-msgid "This contact’s security key could not be trusted."
-msgstr "Cheia de securitate a acestui contact nu este de încredere."
-
-msgid ""
-"The desktop file picker is unavailable. Check that a file chooser portal is "
-"installed and running."
-msgstr ""
-"Selectorul de fișiere nu este disponibil. Verifică dacă portalul de "
-"selectare a fișierelor este instalat și rulează."
-
-#: crates/chatter-core/src/client/sidebar.rs:120
-msgid "Chats"
-msgstr "Conversații"
-
-msgid "Wrong password, or this channel does not accept it"
-msgstr "Parolă greșită sau acest canal nu o acceptă"
+"Nu s-a putut porni înregistrarea vocală. Revino în conversație și încearcă "
+"din nou."

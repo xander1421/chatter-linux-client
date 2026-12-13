@@ -6061,7 +6061,7 @@ msgstr "Разрешить"
 msgid "Create a private group or pair a contact in Mesh settings."
 msgstr ""
 "Создайте приватную группу или сопрягите устройство контакта в настройках "
-"Mesh."
+"меша."
 
 #: ui/mesh/mesh_setup_sheet.slint:140
 msgid "Pair a nearby contact"
@@ -6102,15 +6102,15 @@ msgstr ""
 
 #: ui/mesh/mesh_setup_sheet.slint:190
 msgid "Mesh nickname"
-msgstr "Псевдоним Mesh"
+msgstr "Псевдоним в меше"
 
 #: ui/mesh/mesh_setup_sheet.slint:204
 msgid ""
 "People nearby can see your mesh nickname. A custom nickname stays the same "
 "when your mesh identity changes."
 msgstr ""
-"Люди поблизости могут видеть ваш псевдоним Mesh. Заданный вами псевдоним не "
-"меняется при смене идентификатора Mesh."
+"Люди поблизости могут видеть ваш псевдоним в меше. Заданный вами псевдоним "
+"не меняется при смене идентификатора в меше."
 
 #: ui/pages/link_device.slint:87
 msgid ""

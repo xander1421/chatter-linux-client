@@ -6114,7 +6114,7 @@ msgstr ""
 
 #: ui/sidebar/card_drag.slint:109
 msgid "Drop here for a new section"
-msgstr "Largue aqui para criar uma secção"
+msgstr "Solte aqui para criar uma seção"
 
 #: ui/pages/first_friend.slint:85
 msgid "Friend code"
@@ -6131,8 +6131,8 @@ msgstr "Tem o código da outra pessoa?"
 #: ui/sidebar/sidebar_rail.slint:57
 msgid "{0} · {n} unread"
 msgid_plural "{0} · {n} unread"
-msgstr[0] "{0} · {n} por ler"
-msgstr[1] "{0} · {n} por ler"
+msgstr[0] "{0} · {n} não lida"
+msgstr[1] "{0} · {n} não lidas"
 
 #: ui/pages/register.slint
 msgid "Your username helps people find you on Chatter."
