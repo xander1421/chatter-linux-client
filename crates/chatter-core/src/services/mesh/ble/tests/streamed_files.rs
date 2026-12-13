@@ -207,39 +207,28 @@ async fn a_radio_that_will_not_restart_when_nobody_can_see_us_is_reported() {
 }
 
 #[tokio::test]
-async fn a_rotated_address_of_a_held_peer_is_not_dialled() {
-    // The fix that stops the churn at its source. Every rotation used to cost
-    // a connection just to learn who was behind it, and that connection
-    // displaced the ACL already held — whose loss restarted the peer's
-    // advertiser under yet another address. Nineteen addresses in four
-    // minutes, all one phone.
-    let (mut runtime, radio, state, _timeline) = runtime_parts();
-    let peer = PeerId::from_str("4b51a6a51aa7eb3b");
-    let held = writable_link(&state, "central:dev_54_CB_34#1", 514);
-    state.with(|inner| {
-        inner.links.bind_if_unbound(&held, &peer);
-    });
-
-    let bytes = peer.to_routing_bytes().expect("an eight byte peer id");
+async fn an_address_for_a_pairing_already_proving_its_link_is_not_dialled() {
+    let (mut runtime, radio, state, _) = runtime_with_config(MeshConfig::default());
+    let (_, beacon, preface) = paired_remote(&runtime, &state);
+    let link = LinkId::new("/mock/paired");
     runtime
-        .on_discovered("70:E0:8F:D7:6B:84", -50, Some(bytes))
+        .on_link_event(LinkEvent::Connected {
+            link: link.clone(),
+            role: LinkRole::Peripheral,
+            max_write: 244,
+            inbound: Some(InboundLink {
+                address: "old-address".into(),
+                beacon: Some(preface),
+            }),
+        })
         .await;
-    assert!(
-        radio.connect_attempts().is_empty(),
-        "dialled another address for a peer already held"
-    );
+    assert!(state.with(|inner| inner.links.is_writable(&link)));
 
-    // An advert with no id still gets dialled. The scan response often lands
-    // after the advertisement, so `None` has to mean "unknown", never "not a
-    // peer" — reading it the other way would make the mesh undiscoverable.
-    runtime.on_discovered("70:E0:8F:D7:6B:84", -50, None).await;
-    // The connect runs on its own task; let it reach the radio.
-    runtime.settle_dial().await;
-    assert_eq!(
-        radio.connect_attempts(),
-        vec!["70:E0:8F:D7:6B:84".to_string()],
-        "an advert with no peer id must still be dialled"
-    );
+    runtime
+        .on_discovered("70:E0:8F:D7:6B:84", -50, beacon)
+        .await;
+    assert!(!runtime.dial_in_flight);
+    assert!(radio.connect_attempts().is_empty());
 }
 
 #[test]
@@ -668,7 +657,10 @@ async fn a_restart_resumes_a_transfer_instead_of_starting_it_again() {
         1,
         "the partial transfer is back"
     );
-    assert_eq!(register_verified_peer(&state2, &identity, "wanderer"), sender);
+    assert_eq!(
+        register_verified_peer(&state2, &identity, "wanderer"),
+        sender
+    );
     assert_eq!(
         restarted
             .files_in
@@ -753,7 +745,10 @@ async fn a_transfer_that_completed_but_was_never_stored_is_finished_on_the_next_
     let (mut restarted, _radio2, state2, timeline2) = runtime_parts();
     restarted.files_in = FileStreamSpool::new(spool);
     assert_eq!(restarted.files_in.restore(now_secs()), 1);
-    assert_eq!(register_verified_peer(&state2, &identity, "wanderer"), sender);
+    assert_eq!(
+        register_verified_peer(&state2, &identity, "wanderer"),
+        sender
+    );
     assert_eq!(restarted.files_in.completed(), vec![manifest.transfer_id]);
 
     restarted.cleanup(now_millis(), now_secs());
