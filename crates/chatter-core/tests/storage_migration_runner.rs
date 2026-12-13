@@ -125,3 +125,105 @@ fn every_registered_version_is_unique_and_matches_what_was_applied() {
     default_migrations().run(&conn).unwrap();
     assert_eq!(applied(&conn), versions);
 }
+
+#[test]
+fn two_migrations_under_one_version_are_refused_before_touching_the_database() {
+    let conn = Connection::open_in_memory().unwrap();
+    let err = MigrationRunner::new()
+        .register(Fake(1, "one", "CREATE TABLE one (id INTEGER);"))
+        .register(Fake(1, "other", "CREATE TABLE other (id INTEGER);"))
+        .run(&conn);
+    assert!(err.is_err(), "a duplicate version must be refused");
+    assert!(!table_exists(&conn, "schema_version"));
+    assert!(!table_exists(&conn, "one") && !table_exists(&conn, "other"));
+}
+
+/// Recovery client `cffbff1de` recorded 143 for its device-inbox journal; this
+/// registry gives 143 to verified member mutes.
+const RECOVERY_143: &str = "Add primary device-inbox receive journal and composite message indexes";
+
+fn recorded(conn: &Connection, version: u32, description: &str) {
+    MigrationRunner::new().run(conn).unwrap();
+    conn.execute(
+        "INSERT INTO schema_version (version, description, applied_at) VALUES (?1, ?2, 'test')",
+        rusqlite::params![version, description],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_known_foreign_row_does_not_hide_this_builds_migration() {
+    let conn = Connection::open_in_memory().unwrap();
+    recorded(&conn, 143, RECOVERY_143);
+    MigrationRunner::new()
+        .register(Fake(143, "ours", "CREATE TABLE ours (id INTEGER);"))
+        .run(&conn)
+        .unwrap();
+    assert!(table_exists(&conn, "ours"));
+    let description: String = conn
+        .query_row(
+            "SELECT description FROM schema_version WHERE version = 143",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(description, "ours");
+}
+
+fn recorded_description(conn: &Connection, version: u32) -> Option<String> {
+    conn.query_row(
+        "SELECT description FROM schema_version WHERE version = ?1",
+        [version],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+#[test]
+fn a_failing_replacement_keeps_the_foreign_row() {
+    let conn = Connection::open_in_memory().unwrap();
+    recorded(&conn, 143, RECOVERY_143);
+    let err = MigrationRunner::new()
+        .register(Fake(
+            143,
+            "ours",
+            "CREATE TABLE ours (id INTEGER); CREATE TABLE broken (id INTEGER, ;",
+        ))
+        .run(&conn);
+    assert!(err.is_err());
+    assert!(
+        !table_exists(&conn, "ours"),
+        "partial replacement committed"
+    );
+    assert_eq!(
+        recorded_description(&conn, 143).as_deref(),
+        Some(RECOVERY_143)
+    );
+}
+
+#[test]
+fn a_foreign_row_with_no_replacement_registered_is_kept() {
+    let conn = Connection::open_in_memory().unwrap();
+    recorded(&conn, 143, RECOVERY_143);
+    MigrationRunner::new()
+        .register(Fake(1, "one", "CREATE TABLE one (id INTEGER);"))
+        .run(&conn)
+        .unwrap();
+    assert!(table_exists(&conn, "one"));
+    assert_eq!(
+        recorded_description(&conn, 143).as_deref(),
+        Some(RECOVERY_143)
+    );
+}
+
+#[test]
+fn only_listed_foreign_rows_are_forgotten() {
+    let conn = Connection::open_in_memory().unwrap();
+    recorded(&conn, 143, "an older wording of this build's own migration");
+    MigrationRunner::new()
+        .register(Fake(143, "ours", "CREATE TABLE ours (id INTEGER);"))
+        .run(&conn)
+        .unwrap();
+    assert!(!table_exists(&conn, "ours"));
+    assert_eq!(applied(&conn), vec![143]);
+}

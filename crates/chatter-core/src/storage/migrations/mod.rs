@@ -141,6 +141,7 @@ mod v148_gif_credentials;
 mod v149_dm_outbox_refusals;
 mod v150_peer_kt_heads;
 mod v151_mesh_identity_upgrade;
+mod v152_message_order_indexes;
 
 use crate::error::StorageError;
 use chrono::Utc;
@@ -267,6 +268,21 @@ pub trait Migration {
     }
 }
 
+/// `schema_version` rows written by unreleased builds under a number this
+/// registry gives to a different migration. When this registry has a migration
+/// under that number, the runner replaces an exact (version, description)
+/// match in the same transaction that applies it, so a failure keeps the
+/// original row. Only rows whose migration created nothing later migrations
+/// depend on belong here; other descriptions are never touched.
+///
+/// Recovery client `cffbff1de` / `b09432fd2` recorded 143 for a device-inbox
+/// journal (kept as it is) and two message indexes (rebuilt by v152). Its
+/// v144 never committed anywhere: it indexed a table v105 had dropped.
+pub(crate) const FOREIGN_ROWS: &[(u32, &str)] = &[(
+    143,
+    "Add primary device-inbox receive journal and composite message indexes",
+)];
+
 /// Runs database migrations in order.
 ///
 /// Tracks applied migrations in a `schema_version` table and only
@@ -304,6 +320,21 @@ impl MigrationRunner {
     /// version numbers of the registered set load-bearing in a way nobody
     /// declared.
     pub fn run(&self, conn: &Connection) -> Result<(), StorageError> {
+        // Sort migrations by version
+        let mut sorted_migrations: Vec<_> = self.migrations.iter().collect();
+        sorted_migrations.sort_by_key(|m| m.version());
+        // Two migrations under one number: an existing database that recorded
+        // the number skips both, so refuse before touching the database.
+        if let Some(pair) = sorted_migrations
+            .windows(2)
+            .find(|pair| pair[0].version() == pair[1].version())
+        {
+            return Err(StorageError::Migration(format!(
+                "two migrations are registered as version {}",
+                pair[0].version()
+            )));
+        }
+
         // Create schema_version table if not exists
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_version (
@@ -319,22 +350,36 @@ impl MigrationRunner {
         // -- a locked database, a wrong passphrase, a corrupt page -- into
         // "nothing has been applied" and replays every migration from v001 over
         // a populated database.
-        let mut stmt = conn.prepare("SELECT version FROM schema_version")?;
-        let applied: std::collections::HashSet<u32> = stmt
-            .query_map([], |row| row.get::<_, u32>(0))?
+        let mut stmt = conn.prepare("SELECT version, description FROM schema_version")?;
+        let applied: std::collections::HashMap<u32, String> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<Result<_, _>>()?;
         drop(stmt);
-
-        // Sort migrations by version
-        let mut sorted_migrations: Vec<_> = self.migrations.iter().collect();
-        sorted_migrations.sort_by_key(|m| m.version());
 
         // Apply pending migrations
         for migration in sorted_migrations {
             let version = migration.version();
-            if !applied.contains(&version) {
+            let foreign = applied.get(&version).filter(|recorded| {
+                recorded.as_str() != migration.description()
+                    && FOREIGN_ROWS.contains(&(version, recorded.as_str()))
+            });
+            if !applied.contains_key(&version) || foreign.is_some() {
                 // Execute migration in a transaction
                 let tx = conn.unchecked_transaction()?;
+
+                if let Some(recorded) = foreign {
+                    tracing::warn!(
+                        version,
+                        recorded = recorded.as_str(),
+                        "Replacing a migration recorded by an unreleased build under this number"
+                    );
+                    tx.execute(
+                        "DELETE FROM schema_version WHERE version = ?1 AND description = ?2",
+                        rusqlite::params![version, recorded],
+                    )?;
+                }
 
                 // Execute the up SQL
                 migration.apply(&tx)?;
@@ -509,4 +554,5 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v149_dm_outbox_refusals::V149DmOutboxRefusals)
         .register(v150_peer_kt_heads::V150PeerKtHeads)
         .register(v151_mesh_identity_upgrade::V151MeshIdentityUpgrade)
+        .register(v152_message_order_indexes::V152MessageOrderIndexes)
 }
