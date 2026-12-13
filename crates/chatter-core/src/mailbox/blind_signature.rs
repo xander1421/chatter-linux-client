@@ -58,10 +58,12 @@ impl ServerPublicKey {
     /// Returns `MailboxError::InvalidServerKey` if parsing fails.
     fn from_der(der_bytes: &[u8], key_id: String, valid_until: u64) -> Result<Self, MailboxError> {
         // Parse as RSA public key
-        let rsa_key = rsa::RsaPublicKey::from_public_key_der(der_bytes)
+        let rsa_key = rsa::PublicKey::from_public_key_der(der_bytes)
             .map_err(|e| MailboxError::InvalidServerKey(format!("failed to parse DER: {}", e)))?;
 
-        if rsa_key.n().bits() != 2048 || rsa_key.e() != &rsa::BigUint::from(65537u32) {
+        if rsa_key.n().as_ref().bit_width() != 2048
+            || rsa_key.e() != &rsa::BoxedUint::from(65537u32)
+        {
             return Err(MailboxError::InvalidServerKey(
                 "expected RSA-2048 with exponent 65537".into(),
             ));
@@ -659,6 +661,45 @@ pub(crate) mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(matches!(err, MailboxError::InvalidServerKey(_)));
+    }
+
+    #[test]
+    fn server_key_requires_rsa_2048_with_exponent_65537() {
+        use rsa::pkcs8::EncodePublicKey;
+
+        let der = blind_rsa_signatures::KeyPairSha384PSSZeroDeterministic::generate(
+            &mut DefaultRng,
+            2048,
+        )
+        .unwrap()
+        .pk
+        .to_der()
+        .unwrap();
+        assert!(ServerPublicKey::from_der(&der, "ok".into(), u64::MAX).is_ok());
+
+        let modulus = rsa::PublicKey::from_public_key_der(&der)
+            .unwrap()
+            .n()
+            .as_ref()
+            .clone();
+        let mut wide = vec![0u8; 384];
+        wide[0] = 0x80;
+        wide[383] = 1;
+        for (n, e) in [
+            (modulus, rsa::BoxedUint::from(3u32)),
+            (
+                rsa::BoxedUint::from_be_slice(&wide, 3072).unwrap(),
+                rsa::BoxedUint::from(65537u32),
+            ),
+        ] {
+            let der = rsa::PublicKey::new(n, e)
+                .unwrap()
+                .to_public_key_der()
+                .unwrap();
+            let err =
+                ServerPublicKey::from_der(der.as_bytes(), "bad".into(), u64::MAX).unwrap_err();
+            assert!(matches!(err, MailboxError::InvalidServerKey(m) if m.contains("RSA-2048")));
+        }
     }
 
     /// Simulates a malicious server attempting to correlate blinded messages
