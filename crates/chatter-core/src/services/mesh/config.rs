@@ -51,9 +51,6 @@ pub struct MeshConfig {
     public_chat: Arc<AtomicBool>,
     pairing: Arc<Mutex<Option<PairingWindow>>>,
 
-    /// Geohash cells to join on start.
-    pub geohashes: Vec<String>,
-
     /// Nostr relays to use. Empty means the built-in default set.
     pub relays: Vec<String>,
 
@@ -86,7 +83,6 @@ impl Default for MeshConfig {
             bridge_mode: Arc::new(AtomicBool::new(false)),
             public_chat: Arc::new(AtomicBool::new(false)),
             pairing: Arc::new(Mutex::new(None)),
-            geohashes: Vec::new(),
             relays: Vec::new(),
             bridge_enabled: false,
             scan_duty_cycle: true,

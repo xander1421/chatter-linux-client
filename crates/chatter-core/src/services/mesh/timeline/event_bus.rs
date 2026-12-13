@@ -125,6 +125,10 @@ impl MeshEvents {
         self.timeline.nearby_channels()
     }
 
+    pub fn geohash_cells(&self) -> Vec<String> {
+        self.timeline.geohash_cells()
+    }
+
     /// Store what needs storing, then tell everyone.
     ///
     /// The store runs first so that a subscriber woken by this event can read

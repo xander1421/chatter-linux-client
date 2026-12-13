@@ -97,6 +97,15 @@ impl MeshTimeline {
             .collect()
     }
 
+    /// Cells the sidebar still shows, which a new Nostr runtime joins again.
+    pub fn geohash_cells(&self) -> Vec<String> {
+        self.open
+            .lock()
+            .values()
+            .filter_map(|entry| entry.conversation.geohash().map(str::to_owned))
+            .collect()
+    }
+
     pub fn nearby_channels(&self) -> Vec<String> {
         let mut nearby = self.nearby_channels.lock();
         nearby.retain(|_, seen| seen.elapsed() < std::time::Duration::from_secs(180));

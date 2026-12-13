@@ -609,6 +609,11 @@ impl NostrState {
     }
 
     #[must_use]
+    pub fn is_joined(&self, cell: &str) -> bool {
+        self.with(|state| state.joined.contains(cell))
+    }
+
+    #[must_use]
     pub fn joined_cells(&self) -> Vec<String> {
         self.with(|state| state.joined.iter().cloned().collect())
     }
