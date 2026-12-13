@@ -3553,6 +3553,20 @@ fn pin_conversation_reaches_core_from_the_sidebar_menu() {
         pane.contains("root.ctx-menu-is-pinned = row.is-pinned;"),
         "a card row must carry its pin state into the context menu"
     );
+    // Both sidebar rendering paths must reach those assignments, not just the helper.
+    let sidebar = include_str!("../../../ui/sidebar/sidebar.slint");
+    assert!(
+        sidebar.contains("SidebarPane.ctx-menu-is-pinned = row.is-pinned;"),
+        "loose rows must carry their pin state into the context menu"
+    );
+    assert!(
+        sidebar.contains("root.card-row-menu(row, card.id, x, y, row-y);"),
+        "card rows must open the menu through card-row-menu"
+    );
+    assert!(
+        sidebar.contains("SidebarPane.anchor-card-row-menu(row, card-id, x, y,"),
+        "card-row-menu must anchor through the pane helper that sets the pin state"
+    );
 }
 
 /// Pin state is settings-backed and local-only. This proves the round trip
@@ -8618,4 +8632,35 @@ fn fullscreen_call_uses_entire_chat_panel() {
     ] {
         assert!(panel.contains(binding), "missing panel binding {binding}");
     }
+}
+
+/// Review regressions in the sidebar cards, pinned at the source text that
+/// carries them (the behaviour is Slint-only layout and gesture arbitration).
+#[test]
+fn sidebar_card_touch_unread_and_rail_scroll_wiring_holds() {
+    let strip = include_str!("../../../ui/sidebar/pinned_strip.slint");
+    for line in [
+        "immediate-child-press: root.touch;",
+        "drag-axis-lock: root.touch;",
+    ] {
+        assert!(strip.contains(line), "every pinned strip needs `{line}`");
+    }
+    let chats = include_str!("../../../ui/sidebar/chats_card.slint");
+    assert!(
+        chats.contains("if root.card.collapsed && root.card.unread > 0")
+            && chats.contains("SectionUnreadBadge { count: root.card.unread; }"),
+        "a collapsed Chats card must show its aggregate unread count"
+    );
+    let sidebar = include_str!("../../../ui/sidebar/sidebar.slint");
+    let start = sidebar
+        .find("changed total-pending-requests")
+        .expect("requests handler");
+    let handler = &sidebar[start..];
+    let handler = &handler[..handler
+        .find("requests-row-was-visible = now-visible")
+        .expect("handler end")];
+    assert!(
+        handler.contains("!root.desktop-rail"),
+        "the desktop rail has no Requests row, so it must not compensate the scroll"
+    );
 }

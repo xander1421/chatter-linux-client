@@ -291,7 +291,8 @@ export component Sidebar inherits Rectangle {
         if (now-visible != root.requests-row-was-visible) {
             // A row inserted above the visible conversations must not move
             // the content already under the user's finger.
-            if (!root.show-card-list && root.active-tab == "chats" && central-scroll.viewport-y < -((root.collapsed
+            // The desktop rail draws no Requests row, so nothing shifts there.
+            if (!root.show-card-list && !root.desktop-rail && root.active-tab == "chats" && central-scroll.viewport-y < -((root.collapsed
                     ? (DesktopChrome.macos ? max(Spacing.none, root.titlebar-height - 2 * Spacing.sm) : root.traffic-lights-width > Spacing.none ? root.titlebar-height : Spacing.none)
                     : root.top-row-height) + (root.mobile-mode ? Spacing.none : Spacing.sm))) {
                 central-scroll.viewport-y += now-visible ? -root.quick-link-height : root.quick-link-height;
@@ -876,8 +877,6 @@ export component Sidebar inherits Rectangle {
                 if entry.kind == "saved" && root.mobile-mode && root.phone-pinned.length > 0: PinnedStrip {
                     rows: root.phone-pinned;
                     touch: root.touch;
-                    immediate-child-press: root.touch;
-                    drag-axis-lock: root.touch;
                     row-context-menu-requested(row, x, y, row-y) => {
                         root.open-loose-row-menu(row, x, y, row-y, false);
                     }

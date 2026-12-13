@@ -35,7 +35,7 @@ export struct SidebarRowData {
 
 // ── Section header ──────────────────────────────────────────────
 
-component SectionUnreadBadge inherits Rectangle {
+export component SectionUnreadBadge inherits Rectangle {
     in property <int> count;
 
     width: max(self.height, label.preferred-width + Spacing.sm);
