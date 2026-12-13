@@ -702,6 +702,48 @@ pub(crate) mod tests {
         }
     }
 
+    /// Public vector from the Go server's own signer and blind client
+    /// (internal/utils/crypto/blind_signature.go, SHA384PSSZeroDeterministic),
+    /// made with a fresh in-memory key whose private half was discarded.
+    /// The signed message is the synthetic bytes 0xA0..=0xBF.
+    #[test]
+    fn go_signed_vector_verifies_and_rejects_altered_message() {
+        let der = hex::decode(concat!(
+            "30820122300d06092a864886f70d01010105000382010f003082010a02820101",
+            "00a57d719dd36f1fdb7c12800b41465bb1ebd29d34cd7eabce06386d0407b8fb",
+            "b9494a20300196ed074b3eba9b72fa21ac2dbd4b9c34261740dd771195cc2065",
+            "4a1bc74abdeb63cf4dba79267db7825b96e5f7c0eb92deee79c0c966dee06c94",
+            "fa6b4daf68d2278af064b3e3357e5d6f9c1b831df7e97a6f2d4be32890960cd2",
+            "8fcefab59833456e8144ef14cc7ae949015b43cf6a4c7d50f29611881be6a874",
+            "6de22c25a070f6155efa83bc2d21492c8e20ef3c90fea816d24deb29e5c73bcc",
+            "6beef762b530e6dae8be8c4e8e2011aa48be5c41c62d73d45669b77255706dbc",
+            "6f1a60497dbdf6045e699837f16f829a179e89ae83f76d2ebd9ef53fdd8a4a8c",
+            "010203010001",
+        ))
+        .unwrap();
+        let message = hex::decode("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf").unwrap();
+        let signature = hex::decode(concat!(
+            "8b3737b36283f04a446f83c151b9981855a377fca023b6bc260349a1670db1ec",
+            "77603557249e566d76444152a938cdfb60aa06fdcbb9bdd96c3dbddb090023f6",
+            "df2f81d0cc6a4ef026f18e300242df2560a4f8b1fd338eb15f010941a664128d",
+            "d84203e52dcf1cd4df4bc523e7f2011c02be0fb7bc47266f5dad7b65a0df7d05",
+            "eaac056d4c5ef111fc11d46d249077ccf4775b932fe21d24c2fbef905f920f98",
+            "cc98687392d321763cc477def73943b629b2bcebbe60a227fde2b98dbf12559a",
+            "3c7eb1452ce40dc4b7c2917b5f6144ea3db3c3de5fd9c511f1f7fe52be6fec45",
+            "1dfe873e13abbeef441063e8be6fe6c576f36ee30139147e5b6be5182942c5c1",
+        ))
+        .unwrap();
+        let pk = ServerPublicKey::from_der(&der, "go-interop".into(), u64::MAX).unwrap();
+        assert!(verify(&pk, &message, &signature));
+
+        let mut altered = message.clone();
+        altered[0] ^= 1;
+        assert!(!verify(&pk, &altered, &signature));
+        let mut bad_sig = signature.clone();
+        bad_sig[0] ^= 1;
+        assert!(!verify(&pk, &message, &bad_sig));
+    }
+
     /// Simulates a malicious server attempting to correlate blinded messages
     /// with their original plaintexts via bit-pattern matching.
     ///
