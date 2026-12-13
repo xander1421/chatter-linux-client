@@ -59,6 +59,12 @@ pub mod keys {
     pub const UNLINKED_ACCOUNT_ID: &str = "auth.unlinked_account_id";
     /// Device authentication token (32 bytes, base64 encoded)
     pub const DEVICE_AUTH_TOKEN: &str = "auth.device_token";
+    /// Per-sign-in cooldowns in CredentialPurpose order. Purge with device credentials.
+    pub(crate) const QUOTA_PAUSES: [&str; 3] = [
+        "mailbox.quota_probe_after",
+        "attachment.quota_probe_after",
+        "gif.quota_probe_after",
+    ];
     /// Recovery codes awaiting explicit acknowledgment. The SQLCipher settings
     /// database keeps the one-time plaintext available across app restarts.
     pub const UNACKNOWLEDGED_RECOVERY_CODES_PREFIX: &str = "auth.unacknowledged_recovery_codes.";

@@ -391,6 +391,7 @@ impl CoreServices {
     /// Run credential issuance on its own clock. Every signed-in tick sends
     /// fixed batches regardless of the local balance. Once the server reports
     /// exhaustion, probe hourly so a larger same-day grant can take effect.
+    /// The pause is stored, so a restart of the same sign-in keeps it.
     pub fn spawn_token_refill(&self) -> tokio::task::JoinHandle<()> {
         let token_manager = self.token_manager.clone();
         let grpc_pool = self.grpc_pool.clone();
@@ -401,16 +402,33 @@ impl CoreServices {
             async move {
                 initial_token_refill_sleep().await;
                 let mut ticks = credential_refill_clock();
-                let mut quota_retry = None;
+                let mut quota_retry: Option<(u64, tokio::time::Instant)> = None;
                 loop {
                     ticks.tick().await;
                     let state = auth.get();
                     if state.current_user_id.is_none() || state.session_ended {
                         continue;
                     }
+                    // Skip credential reads and hashing on ticks during a known pause.
                     if quota_retry.is_some_and(|(revision, next)| {
                         revision == state.session_revision && tokio::time::Instant::now() < next
                     }) {
+                        continue;
+                    }
+                    // Read before the request: a reply is filed under the
+                    // sign-in that asked, never under one that followed it.
+                    let session = token_manager.quota_session().unwrap_or_else(|error| {
+                        trace_token_refill_failure(&error);
+                        None
+                    });
+                    if quota_retry.is_none_or(|(revision, _)| revision != state.session_revision)
+                        && let Some(next) = stored_quota_retry(
+                            &token_manager,
+                            session.as_deref(),
+                            chrono::Utc::now().timestamp(),
+                        )
+                    {
+                        quota_retry = Some((state.session_revision, next));
                         continue;
                     }
                     for _ in 0..batches {
@@ -423,7 +441,19 @@ impl CoreServices {
                                 crate::mailbox::token_manager::MAX_TOKENS_PER_REQUEST,
                             )
                             .await;
-                        quota_retry = quota_probe_deadline(&batch, state.session_revision);
+                        // A reply that outlived its sign-in says nothing about
+                        // the one that followed.
+                        quota_retry = if auth.get().session_revision == state.session_revision {
+                            settle_quota_reply(
+                                &token_manager,
+                                session.as_deref(),
+                                &batch,
+                                chrono::Utc::now().timestamp(),
+                            )
+                            .map(|next| (state.session_revision, next))
+                        } else {
+                            None
+                        };
                         match batch {
                             Ok((stored, _)) => {
                                 tracing::debug!(stored, "Scheduled credential batch received");
@@ -999,17 +1029,51 @@ fn credential_refill_clock() -> tokio::time::Interval {
 }
 
 // Only the server can signal exhaustion. A partial local write says nothing
-// about quota. Measure from the reply even when the clock missed a tick.
-fn quota_probe_deadline(
+// about quota. Measure from the reply, at `now` in Unix seconds, even when
+// the clock missed a tick. A spent grant pauses this purpose until the
+// returned instant and is stored for `session` so a restart keeps the pause;
+// spare quota lifts a stored one.
+fn settle_quota_reply(
+    token_manager: &TokenManager,
+    session: Option<&[u8]>,
     batch: &Result<(u32, i32), crate::error::MailboxError>,
-    revision: u64,
-) -> Option<(u64, tokio::time::Instant)> {
-    match batch {
-        Ok((_, 0)) | Err(crate::error::MailboxError::QuotaExhausted) => Some((
-            revision,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
-        )),
-        _ => None,
+    now: i64,
+) -> Option<tokio::time::Instant> {
+    let exhausted = matches!(
+        batch,
+        Ok((_, 0)) | Err(crate::error::MailboxError::QuotaExhausted)
+    );
+    if !exhausted {
+        // A request that failed for another reason says nothing either way.
+        if batch.is_ok()
+            && let Err(error) = token_manager.clear_quota_pause()
+        {
+            trace_token_refill_failure(&error);
+        }
+        return None;
+    }
+    let pause = crate::mailbox::token_manager::quota_pause_secs(now);
+    // The pause holds for this run even when it cannot be stored.
+    if let Some(session) = session
+        && let Err(error) = token_manager.store_quota_pause(session, now + pause)
+    {
+        trace_token_refill_failure(&error);
+    }
+    Some(tokio::time::Instant::now() + std::time::Duration::from_secs(pause as u64))
+}
+
+/// The pause an earlier run stored for this sign-in, on this run's clock.
+fn stored_quota_retry(
+    token_manager: &TokenManager,
+    session: Option<&[u8]>,
+    now: i64,
+) -> Option<tokio::time::Instant> {
+    match token_manager.quota_pause(session?, now) {
+        Ok(left) => left.map(|left| tokio::time::Instant::now() + left),
+        Err(error) => {
+            trace_token_refill_failure(&error);
+            None
+        }
     }
 }
 
@@ -1051,23 +1115,116 @@ async fn parked_send_key_wakeup(
 
 #[cfg(test)]
 mod initial_token_refill_tests {
+    use super::{settle_quota_reply, stored_quota_retry};
+    use crate::error::MailboxError;
+    use crate::mailbox::TokenManager;
+    use crate::storage::settings_keys::DEVICE_AUTH_TOKEN;
+    use std::time::Duration;
+
+    // Noon UTC on an arbitrary day: far enough from midnight for a full hour.
+    const NOON: i64 = 20_000 * 86_400 + 43_200;
+
+    fn signed_in_token_manager() -> (TokenManager, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::storage::Database::open(&dir.path().join("refill.db"), "testpass").unwrap();
+        db.run_migrations().unwrap();
+        crate::test_tempdir::hold(dir);
+        let db = std::sync::Arc::new(db);
+        crate::storage::repositories::SettingsRepository::new(db.clone())
+            .set_string(DEVICE_AUTH_TOKEN, "credential")
+            .unwrap();
+        let token_manager = TokenManager::new(db);
+        let session = token_manager.quota_session().unwrap().unwrap();
+        (token_manager, session)
+    }
+
     #[tokio::test(start_paused = true)]
     async fn quota_probe_follows_server_exhaustion_even_after_a_missed_tick() {
-        use super::quota_probe_deadline;
-        use crate::error::MailboxError;
-        use std::time::Duration;
+        let (token_manager, _) = signed_in_token_manager();
+        let settle = |batch: Result<(u32, i32), MailboxError>| {
+            settle_quota_reply(&token_manager, None, &batch, NOON)
+        };
         let mut ticks = super::credential_refill_clock();
         ticks.tick().await;
         tokio::time::advance(Duration::from_secs(7200)).await;
         assert!(ticks.tick().await < tokio::time::Instant::now());
         let retry = tokio::time::Instant::now() + Duration::from_secs(3600);
         for batch in [Ok((10, 0)), Ok((8, 0)), Err(MailboxError::QuotaExhausted)] {
-            assert_eq!(quota_probe_deadline(&batch, 42), Some((42, retry)));
+            assert_eq!(settle(batch), Some(retry));
         }
-        assert_eq!(quota_probe_deadline(&Ok((0, 1)), 42), None);
-        assert_eq!(quota_probe_deadline(&Ok((8, 2)), 42), None);
         let failure = Err(MailboxError::Network("offline".into()));
-        assert_eq!(quota_probe_deadline(&failure, 42), None);
+        for batch in [Ok((0, 1)), Ok((8, 2)), failure] {
+            assert_eq!(settle(batch), None);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quota_pause_survives_a_restart_of_the_same_sign_in_only() {
+        let (token_manager, session) = signed_in_token_manager();
+        let session = Some(session.as_slice());
+        let now = tokio::time::Instant::now();
+        let exhausted = Err(MailboxError::QuotaExhausted);
+        let settle =
+            |session: Option<&[u8]>| settle_quota_reply(&token_manager, session, &exhausted, NOON);
+        let stored =
+            |session: Option<&[u8]>, at: i64| stored_quota_retry(&token_manager, session, at);
+        assert_eq!(stored(session, NOON), None);
+
+        // Without a sign-in to file it under, the pause is for this run only.
+        assert!(settle(None).is_some());
+        assert_eq!(stored(session, NOON), None);
+
+        assert_eq!(settle(session), Some(now + Duration::from_secs(3600)));
+        // The next run starts ten minutes later and waits out the rest.
+        assert_eq!(stored(None, NOON + 600), None);
+        assert_eq!(
+            stored(session, NOON + 600),
+            Some(now + Duration::from_secs(3000))
+        );
+        assert_eq!(stored(session, NOON + 3600), None);
+
+        // Another sign-in, or a reply that arrived after it began, pauses nothing.
+        assert!(settle(session).is_some());
+        assert_eq!(stored(Some(b"later sign-in".as_slice()), NOON), None);
+        assert_eq!(stored(session, NOON), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quota_pause_ends_with_the_utc_day() {
+        let (token_manager, session) = signed_in_token_manager();
+        let session = Some(session.as_slice());
+        let now = tokio::time::Instant::now();
+        let late = NOON + 43_200 - 600;
+        let stored = |at: i64| stored_quota_retry(&token_manager, session, at);
+        assert_eq!(
+            settle_quota_reply(&token_manager, session, &Ok((0, 0)), late),
+            Some(now + Duration::from_secs(630))
+        );
+        assert_eq!(stored(late + 600), Some(now + Duration::from_secs(30)));
+        assert_eq!(stored(late + 630), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spare_quota_lifts_a_stored_pause_and_other_failures_keep_it() {
+        let (token_manager, session) = signed_in_token_manager();
+        let session = Some(session.as_slice());
+        let gifs = token_manager.for_gifs();
+        let settle = |purpose: &TokenManager, batch: Result<(u32, i32), MailboxError>| {
+            settle_quota_reply(purpose, session, &batch, NOON)
+        };
+        let paused = |purpose: &TokenManager| stored_quota_retry(purpose, session, NOON).is_some();
+        assert!(settle(&token_manager, Err(MailboxError::QuotaExhausted)).is_some());
+
+        let offline = Err(MailboxError::Network("offline".into()));
+        assert_eq!(settle(&token_manager, offline), None);
+        assert!(paused(&token_manager));
+
+        // Each purpose keeps its own pause.
+        assert_eq!(settle(&gifs, Ok((10, 5))), None);
+        assert!(paused(&token_manager) && !paused(&gifs));
+
+        assert_eq!(settle(&token_manager, Ok((10, 5))), None);
+        assert!(!paused(&token_manager));
     }
 
     #[tokio::test(start_paused = true)]

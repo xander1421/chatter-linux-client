@@ -9,6 +9,9 @@ impl AuthService {
         self.settings_repo.delete(keys::DEVICE_WAKE_TOPIC)?;
         // PIN authorization must be re-derived from user input as well.
         self.settings_repo.delete(keys::PIN_FINGERPRINT)?;
+        for key in keys::QUOTA_PAUSES {
+            self.settings_repo.delete(key)?;
+        }
         Ok(())
     }
 

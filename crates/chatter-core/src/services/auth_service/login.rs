@@ -429,7 +429,13 @@ mod tests {
         assert!(auth.is_logged_in());
         // Model the acknowledgement of the logout RPC before local cleanup.
         crate::services::auth_service::cache_saved_messages_channel(settings, old_owner).unwrap();
+        for key in keys::QUOTA_PAUSES {
+            settings.set(key, &(3600, [1u8; 32])).unwrap();
+        }
         auth.finish_logout().unwrap();
+        for key in keys::QUOTA_PAUSES {
+            assert!(settings.get::<(i64, [u8; 32])>(key).unwrap().is_none());
+        }
         assert!(!auth.is_logged_in());
         assert!(auth.auth_interceptor.get_auth_info().is_none());
         assert!(

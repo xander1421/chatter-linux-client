@@ -75,6 +75,15 @@ fn grant_error(e: crate::error::NetworkError) -> MailboxError {
     }
 }
 
+/// Seconds to wait, from `now` in Unix seconds, before asking again once the
+/// server reports a spent daily grant. An hour at most, so a grant that grew
+/// with new conversations is noticed; less when the UTC day turns sooner and
+/// renews the grant. The half minute allows for a clock ahead of the server's.
+pub(crate) fn quota_pause_secs(now: i64) -> i64 {
+    const DAY: i64 = 86_400;
+    (DAY - now.rem_euclid(DAY) + 30).min(3600)
+}
+
 // Hold the cached manifest stable across fetch, verification and replacement.
 static MANIFEST_REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -491,6 +500,67 @@ impl TokenManager {
             success_count
         );
         Ok((success_count, response.remaining_quota))
+    }
+
+    fn quota_pause_key(&self) -> &'static str {
+        crate::storage::settings_keys::QUOTA_PAUSES[self.purpose as usize]
+    }
+
+    /// What a stored quota pause belongs to: a digest of this sign-in's device
+    /// credential. Sign-out deletes the credential and every sign-in gets a new
+    /// one, so a pause reaches no other account and no later session, and the
+    /// stored value names no account. `None` while signed out.
+    pub(crate) fn quota_session(&self) -> Result<Option<Vec<u8>>, MailboxError> {
+        use sha2::{Digest, Sha256};
+        let credential = SettingsRepository::new(self.db.clone())
+            .get_string(crate::storage::settings_keys::DEVICE_AUTH_TOKEN)
+            .map_err(|e| MailboxError::Storage(e.to_string()))?;
+        Ok(credential.map(|credential| {
+            let mut digest = Sha256::new();
+            digest.update(b"chatter.token-quota-pause.v1\0");
+            digest.update(credential.as_bytes());
+            digest.finalize().to_vec()
+        }))
+    }
+
+    /// Time left, at `now` in Unix seconds, on the pause stored for `session`.
+    /// A row that belongs to another sign-in, has run out, lies further ahead
+    /// than any pause this client sets, or cannot be read is deleted and
+    /// counts as no pause.
+    pub(crate) fn quota_pause(
+        &self,
+        session: &[u8],
+        now: i64,
+    ) -> Result<Option<std::time::Duration>, MailboxError> {
+        let settings = SettingsRepository::new(self.db.clone());
+        let key = self.quota_pause_key();
+        let left = match settings.get::<(i64, Vec<u8>)>(key) {
+            Ok(None) => return Ok(None),
+            Ok(Some((until, owner))) if owner.as_slice() == session => until.saturating_sub(now),
+            Ok(Some(_)) | Err(crate::error::StorageError::InvalidData(_)) => 0,
+            Err(e) => return Err(MailboxError::Storage(e.to_string())),
+        };
+        if (1..=quota_pause_secs(now)).contains(&left) {
+            return Ok(Some(std::time::Duration::from_secs(left as u64)));
+        }
+        settings
+            .delete(key)
+            .map_err(|e| MailboxError::Storage(e.to_string()))?;
+        Ok(None)
+    }
+
+    /// Keep, for `session`, a pause that runs until `until` in Unix seconds.
+    pub(crate) fn store_quota_pause(&self, session: &[u8], until: i64) -> Result<(), MailboxError> {
+        SettingsRepository::new(self.db.clone())
+            .set(self.quota_pause_key(), &(until, session))
+            .map_err(|e| MailboxError::Storage(e.to_string()))
+    }
+
+    pub(crate) fn clear_quota_pause(&self) -> Result<(), MailboxError> {
+        SettingsRepository::new(self.db.clone())
+            .delete(self.quota_pause_key())
+            .map(|_| ())
+            .map_err(|e| MailboxError::Storage(e.to_string()))
     }
 
     /// Fixed-rate batches can arrive even when the device has no work.
@@ -916,6 +986,153 @@ mod tests {
             later.public_key = cached.public_key.clone();
             assert!(manifest_skipped_rotation(&cached, &later).is_err());
         }
+    }
+
+    // Noon UTC on an arbitrary day: far enough from midnight for a full hour.
+    const NOON: i64 = 20_000 * 86_400 + 43_200;
+
+    fn sign_in(tm: &TokenManager, credential: &str) -> Vec<u8> {
+        SettingsRepository::new(tm.db.clone())
+            .set_string(crate::storage::settings_keys::DEVICE_AUTH_TOKEN, credential)
+            .unwrap();
+        tm.quota_session().unwrap().unwrap()
+    }
+
+    fn pause_rows(tm: &TokenManager) -> usize {
+        let settings = SettingsRepository::new(tm.db.clone());
+        let stored = settings.get_all().unwrap();
+        stored
+            .iter()
+            .filter(|(key, _)| crate::storage::settings_keys::QUOTA_PAUSES.contains(&key.as_str()))
+            .count()
+    }
+
+    #[test]
+    fn quota_pause_is_an_hour_at_most_and_ends_with_the_utc_day() {
+        let midnight = NOON + 43_200;
+        assert_eq!(quota_pause_secs(NOON), 3600);
+        assert_eq!(quota_pause_secs(midnight - 3600), 3600);
+        assert_eq!(quota_pause_secs(midnight - 600), 630);
+        assert_eq!(quota_pause_secs(midnight - 1), 31);
+        assert_eq!(quota_pause_secs(midnight), 3600);
+        for clock in [i64::MIN, -1, 0, i64::MAX] {
+            assert!((31..=3600).contains(&quota_pause_secs(clock)));
+        }
+    }
+
+    #[test]
+    fn stored_quota_pause_runs_out() {
+        let tm = TokenManager::new(test_db());
+        let session = sign_in(&tm, "credential");
+        assert_eq!(tm.quota_pause(&session, NOON).unwrap(), None);
+
+        tm.store_quota_pause(&session, NOON + 3600).unwrap();
+        let left = |at: i64| {
+            tm.quota_pause(&session, at)
+                .unwrap()
+                .map(|left| left.as_secs())
+        };
+        assert_eq!(left(NOON), Some(3600));
+        assert_eq!(left(NOON + 3599), Some(1));
+        assert_eq!(pause_rows(&tm), 1);
+        assert_eq!(left(NOON + 3600), None);
+        assert_eq!(pause_rows(&tm), 0);
+
+        // A pause set shortly before midnight is still honoured just after it.
+        let midnight = NOON + 43_200;
+        tm.store_quota_pause(&session, midnight + 30).unwrap();
+        assert_eq!(left(midnight - 600), Some(630));
+        assert_eq!(left(midnight + 10), Some(20));
+        assert_eq!(left(midnight + 30), None);
+    }
+
+    #[test]
+    fn stored_quota_pause_is_bound_to_the_sign_in() {
+        let tm = TokenManager::new(test_db());
+        assert_eq!(tm.quota_session().unwrap(), None);
+        let first = sign_in(&tm, "first credential");
+        assert_eq!(first.len(), 32);
+        assert_eq!(sign_in(&tm, "first credential"), first);
+
+        // A reply filed under the earlier sign-in never pauses the next one,
+        // whether that is another account or the same account again.
+        tm.store_quota_pause(&first, NOON + 3600).unwrap();
+        let second = sign_in(&tm, "second credential");
+        assert_ne!(second, first);
+        assert_eq!(tm.quota_pause(&second, NOON).unwrap(), None);
+        assert_eq!(pause_rows(&tm), 0);
+        assert_eq!(tm.quota_pause(&first, NOON).unwrap(), None);
+
+        // Nothing stored names the account or holds the credential.
+        tm.store_quota_pause(&second, NOON + 3600).unwrap();
+        let settings = SettingsRepository::new(tm.db.clone());
+        let row: (i64, Vec<u8>) = settings.get("mailbox.quota_probe_after").unwrap().unwrap();
+        assert_eq!(row, (NOON + 3600, second));
+
+        // Signed out there is no sign-in to file a pause under.
+        settings
+            .delete(crate::storage::settings_keys::DEVICE_AUTH_TOKEN)
+            .unwrap();
+        assert_eq!(tm.quota_session().unwrap(), None);
+    }
+
+    #[test]
+    fn damaged_or_distant_quota_pause_is_dropped() {
+        let tm = TokenManager::new(test_db());
+        let session = sign_in(&tm, "credential");
+        let write = |value: &str| {
+            tm.db.connection().unwrap().execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('mailbox.quota_probe_after', ?1, 'now')",
+                [value],
+            ).unwrap();
+        };
+        for damaged in ["corrupt", "{\"until\":1}", "[1]", "[\"soon\",[1]]", "null"] {
+            write(damaged);
+            assert_eq!(tm.quota_pause(&session, NOON).unwrap(), None, "{damaged}");
+            assert_eq!(pause_rows(&tm), 0, "{damaged}");
+        }
+        // A clock set back, or a forged row, cannot pause for more than an hour
+        // or past the end of the UTC day.
+        let midnight = NOON + 43_200;
+        for (until, now) in [
+            (NOON + 3601, NOON),
+            (i64::MAX, NOON),
+            (i64::MIN, NOON),
+            (midnight + 31, midnight - 600),
+        ] {
+            tm.store_quota_pause(&session, until).unwrap();
+            assert_eq!(tm.quota_pause(&session, now).unwrap(), None, "{until}");
+            assert_eq!(pause_rows(&tm), 0, "{until}");
+        }
+
+        // An unmigrated database has no settings table.
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("tokens.db"), "testpass").unwrap());
+        assert!(matches!(
+            TokenManager::new(db).quota_pause(&session, NOON),
+            Err(MailboxError::Storage(_))
+        ));
+    }
+
+    #[test]
+    fn quota_pauses_are_kept_per_purpose() {
+        let mailbox = TokenManager::new(test_db());
+        let (attachments, gifs) = (mailbox.for_attachments(), mailbox.for_gifs());
+        let session = sign_in(&mailbox, "credential");
+        let paused = |tm: &TokenManager| tm.quota_pause(&session, NOON).unwrap().is_some();
+
+        gifs.store_quota_pause(&session, NOON + 3600).unwrap();
+        assert!(paused(&gifs) && !paused(&mailbox) && !paused(&attachments));
+        mailbox.store_quota_pause(&session, NOON + 60).unwrap();
+        assert!(paused(&gifs) && paused(&mailbox) && !paused(&attachments));
+
+        // Lifting one purpose's pause leaves the others in place.
+        attachments.clear_quota_pause().unwrap();
+        gifs.clear_quota_pause().unwrap();
+        assert!(!paused(&gifs) && paused(&mailbox));
+        mailbox.clear_quota_pause().unwrap();
+        mailbox.clear_quota_pause().unwrap();
+        assert_eq!(pause_rows(&mailbox), 0);
     }
 
     #[test]
