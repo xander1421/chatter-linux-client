@@ -3991,15 +3991,15 @@ msgstr "Permita que as chamadas recebidas apareçam na tela de bloqueio."
 msgid "Not now"
 msgstr "Agora não"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:557
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
 msgid "Mesh nickname updated."
 msgstr "Apelido na malha atualizado."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:576
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
 msgid "Could not change bridge mode: {}"
 msgstr "Não foi possível alterar o modo ponte: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:601
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
 msgid "Could not change nearby public chat: {}"
 msgstr "Não foi possível alterar a conversa pública nas proximidades: {}"
 

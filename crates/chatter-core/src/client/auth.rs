@@ -220,6 +220,7 @@ impl ChatterClient {
         // A priced login (server proof of work) takes seconds on a phone;
         // the login screen shows `AuthStateData::login_verifying` meanwhile.
         let auth_state = self.auth_state().clone();
+        self.messages().stop_protocol_retries().await;
         let login = self
             .auth()
             .do_login(username, password, device_name, pin, &move || {
@@ -228,7 +229,9 @@ impl ChatterClient {
             .await;
         self.auth_state().set_login_verifying(false);
         let mut result = login?;
-        self.messages().reload_session_state().await;
+        self.messages()
+            .reload_session_state(Some(result.user_id))
+            .await;
         self.signal().clear_account_state();
         self.anon_groups().held_posts.clear();
 
@@ -387,7 +390,7 @@ impl ChatterClient {
             .wipe_local_account(|_| Ok(()))
             .await
             .map_err(AuthError::Storage)?;
-        self.messages().reload_session_state().await;
+        self.messages().reload_session_state(None).await;
         self.signal().clear_account_state();
         self.anon_groups().held_posts.clear();
         Ok(())
@@ -649,7 +652,7 @@ impl ChatterClient {
                 // key that still owns the account.
                 self.install_verified_svr_backup(published, &backup, true)?;
                 self.signal().clear_account_state();
-                self.messages().reload_session_state().await;
+                self.messages().reload_session_state(None).await;
                 Ok(false)
             }
             ResetBackupIdentity::Stale => {
@@ -774,10 +777,12 @@ impl ChatterClient {
         }
         // Self-heal a stale Disconnected state (see `login` for context).
         self.ensure_connected_for_auth().await?;
+        self.messages().stop_protocol_retries().await;
         let result = self
             .auth()
             .do_register(username, password, display_name, device_name, avatar, pin)
             .await?;
+        self.messages().reload_session_state(None).await;
         self.auth_state().set_logged_in(
             result.user_id,
             result.device_id,

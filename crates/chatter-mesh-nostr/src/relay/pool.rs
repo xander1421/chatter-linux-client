@@ -195,6 +195,7 @@ impl InboundDedup {
 // --- Internal dispatcher plumbing ------------------------------------------
 
 enum Ctl {
+    RelayRemoved(String),
     TrackEose {
         subscription_id: String,
         urls: Vec<String>,
@@ -458,23 +459,35 @@ impl RelayPool {
             ));
         }
         let targets = self.ensure_relays(&self.targets_or_default(urls)).await;
-        let connected: Vec<String> = {
-            let all = self.connected_relays().await;
-            let wanted: HashSet<&String> = targets.iter().collect();
-            all.into_iter().filter(|url| wanted.contains(url)).collect()
-        };
-        if connected.is_empty() {
-            return Ok(false);
+        let mut connected = Vec::new();
+        for client in self.clients_for(&targets).await {
+            if client.is_connected().await {
+                connected.push(client);
+            }
         }
-
         let token = self.epochs.fetch_add(1, Ordering::Relaxed);
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.ctl.send(Ctl::TrackConfirm {
-            event_id: event.id.clone(),
-            urls: connected.clone(),
-            token,
-            reply: reply_tx,
-        });
+        {
+            // Order registration against removal, even on a rapid reconnect to the same URL.
+            let clients = self.clients.lock().await;
+            connected.retain(|client| {
+                clients
+                    .get(client.url())
+                    .is_some_and(|entry| Arc::ptr_eq(client, &entry.client))
+            });
+            if connected.is_empty() {
+                return Ok(false);
+            }
+            let _ = self.ctl.send(Ctl::TrackConfirm {
+                event_id: event.id.clone(),
+                urls: connected
+                    .iter()
+                    .map(|client| client.url().to_owned())
+                    .collect(),
+                token,
+                reply: reply_tx,
+            });
+        }
         self.schedule(
             self.config.confirm_timeout(),
             Ctl::ConfirmTimeout {
@@ -483,7 +496,7 @@ impl RelayPool {
             },
         );
 
-        for client in self.clients_for(&connected).await {
+        for client in connected {
             client.publish(event).await?;
         }
 
@@ -495,7 +508,16 @@ impl RelayPool {
 
     /// Disconnects the relay clients while leaving the dispatcher available.
     pub async fn disconnect_relays(&self) {
-        let entries: Vec<RelayEntry> = self.clients.lock().await.drain().map(|(_, e)| e).collect();
+        let entries: Vec<RelayEntry> = self
+            .clients
+            .lock()
+            .await
+            .drain()
+            .map(|(url, entry)| {
+                let _ = self.ctl.send(Ctl::RelayRemoved(url));
+                entry
+            })
+            .collect();
         for entry in entries {
             entry.client.shutdown().await;
             entry.handle.abort();
@@ -718,6 +740,7 @@ impl Dispatcher {
                     }
                 }
             }
+            Ctl::RelayRemoved(url) => self.drop_relay(&url),
             Ctl::Stop => {}
         }
     }
@@ -1092,6 +1115,33 @@ mod tests {
             }
         }
         assert!(completed, "the fallback never fired");
+        pool.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_settles_outstanding_confirmations_before_timeout() {
+        let (a, b, fleet, urls) = two_relays();
+        let (pool, mut rx) = RelayPool::with_config(
+            fleet,
+            RelayPoolConfig {
+                confirm_timeout: Some(Duration::from_secs(60)),
+                ..pool_config()
+            },
+        );
+        pool.ensure_relays(&urls).await;
+        await_connections(&mut rx, 2).await;
+        let publisher = Arc::clone(&pool);
+        let send =
+            tokio::spawn(async move { publisher.publish_confirmed(&event("ff"), &urls).await });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while a.sent_frames().is_empty() || b.sent_frames().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            pool.disconnect_relays().await;
+            assert!(!send.await.unwrap().unwrap());
+        })
+        .await
+        .expect("disconnect must settle before the normal timeout");
         pool.shutdown().await;
     }
 

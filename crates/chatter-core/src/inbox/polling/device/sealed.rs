@@ -12,6 +12,42 @@ type PendingAnnouncement = (
 static PENDING_ANNOUNCEMENTS: LazyLock<parking_lot::Mutex<HashMap<String, PendingAnnouncement>>> =
     LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
 
+// A sealed envelope can contain a bootstrap reply. Wait for its owner
+// before decryption advances the ratchet.
+fn sealed_receive_owner(
+    settings: &crate::storage::SettingsRepository,
+) -> Result<String, crate::inbox::ack_policy::AckDecision> {
+    use crate::inbox::ack_policy::AckDecision;
+    match settings.get_string(crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID) {
+        Ok(Some(owner)) => Ok(owner),
+        Ok(None) => Err(AckDecision::Retain),
+        Err(error) => {
+            tracing::warn!(%error, "Could not read the sealed receive owner");
+            Err(AckDecision::Retain)
+        }
+    }
+}
+
+#[test]
+fn sealed_receive_waits_for_owner_before_decrypting() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::storage::Database::open(&dir.path().join("sealed.db"), "test").unwrap();
+    db.run_migrations().unwrap();
+    let settings = crate::storage::SettingsRepository::new(Arc::new(db));
+    assert_eq!(
+        sealed_receive_owner(&settings),
+        Err(crate::inbox::ack_policy::AckDecision::Retain)
+    );
+    let owner = UserId::new().to_string();
+    settings
+        .set_string(
+            crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+            &owner,
+        )
+        .unwrap();
+    assert_eq!(sealed_receive_owner(&settings), Ok(owner));
+}
+
 /// Process a sealed sender message.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn process_sealed_sender_message(
@@ -35,14 +71,9 @@ pub(super) async fn process_sealed_sender_message(
         timestamp: msg.server_timestamp,
     };
 
-    let owner = match message_gateway.settings_repo.get_string(
-        crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
-    ) {
+    let owner = match sealed_receive_owner(&message_gateway.settings_repo) {
         Ok(owner) => owner,
-        Err(error) => {
-            tracing::warn!(%error, "Could not read the sealed receive owner");
-            return AckDecision::Retain;
-        }
+        Err(decision) => return decision,
     };
     let pending = PENDING_ANNOUNCEMENTS.lock().get(&msg.message_guid).cloned();
     let result = if let Some((sender_id, channel_id, announcement)) = pending {
@@ -113,8 +144,12 @@ pub(super) async fn process_sealed_sender_message(
             timestamp,
         }) => {
             match crate::inbox::streaming::dm_bootstrap_handler::retain_bootstrap_reply(
-                &message_gateway.settings_repo, owner.as_deref(), &msg.message_guid, sender_id,
-                sender_device_id, &ephemeral_public_key,
+                &message_gateway.settings_repo,
+                &owner,
+                &msg.message_guid,
+                sender_id,
+                sender_device_id,
+                &ephemeral_public_key,
             ) {
                 Ok(true) => {
                     let _ = event_tx.send(InboxEvent::MessageProcessed {

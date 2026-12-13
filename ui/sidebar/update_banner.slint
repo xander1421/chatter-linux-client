@@ -5,6 +5,8 @@ import { Colors } from "../theme/colors.slint";
 import { Typography } from "../theme/typography.slint";
 import { UpdateGlobal } from "../update/update_global.slint";
 import { Button } from "../components/button.slint";
+import { HeaderButton } from "../components/header_button.slint";
+import { Icons } from "../theme/icons.slint";
 
 export component UpdateBanner inherits GlassSurface {
     material-level: 2;
@@ -29,16 +31,19 @@ export component UpdateBanner inherits GlassSurface {
     opacity: min(1, max(0, root.arrival));
     HorizontalLayout {
         padding: Spacing.sm;
+        padding-top: Spacing.xs;
+        padding-bottom: Spacing.xs;
         spacing: Spacing.sm;
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
             Text { text: UpdateGlobal.state == "ready" ? @tr("Ready to restart") : UpdateGlobal.state == "installing" ? @tr("Confirm system install") : UpdateGlobal.state == "error" ? @tr("Update failed") : @tr("Update available");
-                color: Colors.text-primary; font-size: Typography.sm; font-weight: Typography.semibold; }
+                color: Colors.text-primary; font-size: Typography.sm; font-weight: Typography.semibold; overflow: elide; }
             Text { text: UpdateGlobal.state == "downloading" ? UpdateGlobal.progress : UpdateGlobal.state == "confirm-cellular" ? @tr("Cellular download?") : UpdateGlobal.state == "error" ? UpdateGlobal.error : UpdateGlobal.version;
                 color: UpdateGlobal.state == "error" ? Colors.error : Colors.text-muted;
-                font-size: Typography.xs; wrap: word-wrap; }
+                font-size: Typography.xs; overflow: elide; }
         }
-        Rectangle { horizontal-stretch: 1; }
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
@@ -46,6 +51,13 @@ export component UpdateBanner inherits GlassSurface {
                 disabled: UpdateGlobal.state == "downloading" || UpdateGlobal.state == "installing";
                 clicked => { UpdateGlobal.update(); }
             }
+        }
+        HeaderButton {
+            touch: true;
+            plain: true;
+            icon: Icons.x;
+            label: @tr("Dismiss update");
+            clicked => { UpdateGlobal.dismissed-offer = UpdateGlobal.offer-key; }
         }
     }
 }

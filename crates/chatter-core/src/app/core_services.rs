@@ -389,8 +389,8 @@ impl CoreServices {
     }
 
     /// Run credential issuance on its own clock. Every signed-in tick sends
-    /// one fixed batch regardless of the local balance. After a quota refusal,
-    /// probe once an hour so a larger same-day grant can still take effect.
+    /// fixed batches regardless of the local balance. Once the server reports
+    /// exhaustion, probe hourly so a larger same-day grant can take effect.
     pub fn spawn_token_refill(&self) -> tokio::task::JoinHandle<()> {
         let token_manager = self.token_manager.clone();
         let grpc_pool = self.grpc_pool.clone();
@@ -399,19 +399,17 @@ impl CoreServices {
             let grpc_pool = grpc_pool.clone();
             let auth = auth.clone();
             async move {
-                const QUOTA_PROBE_INTERVAL: std::time::Duration =
-                    std::time::Duration::from_secs(3600);
                 initial_token_refill_sleep().await;
                 let mut ticks = credential_refill_clock();
                 let mut quota_retry = None;
                 loop {
-                    let tick = ticks.tick().await;
+                    ticks.tick().await;
                     let state = auth.get();
                     if state.current_user_id.is_none() || state.session_ended {
                         continue;
                     }
                     if quota_retry.is_some_and(|(revision, next)| {
-                        revision == state.session_revision && tick < next
+                        revision == state.session_revision && tokio::time::Instant::now() < next
                     }) {
                         continue;
                     }
@@ -419,27 +417,24 @@ impl CoreServices {
                         if auth.get().session_revision != state.session_revision {
                             break;
                         }
-                        match token_manager
-                            .request_tokens(
+                        let batch = token_manager
+                            .request_tokens_with_quota(
                                 &grpc_pool,
                                 crate::mailbox::token_manager::MAX_TOKENS_PER_REQUEST,
                             )
-                            .await
-                        {
-                            Ok(granted) => {
-                                quota_retry = None;
-                                tracing::debug!(granted, "Scheduled credential batch received");
-                            }
-                            Err(error @ crate::error::MailboxError::QuotaExhausted) => {
-                                quota_retry =
-                                    Some((state.session_revision, tick + QUOTA_PROBE_INTERVAL));
-                                trace_token_refill_failure(&error);
-                                break;
+                            .await;
+                        quota_retry = quota_probe_deadline(&batch, state.session_revision);
+                        match batch {
+                            Ok((stored, _)) => {
+                                tracing::debug!(stored, "Scheduled credential batch received");
                             }
                             Err(error) => {
                                 trace_token_refill_failure(&error);
                                 break;
                             }
+                        }
+                        if quota_retry.is_some() {
+                            break;
                         }
                     }
                     if let Err(error) = token_manager.prune_expired_unused_tokens() {
@@ -466,7 +461,7 @@ impl CoreServices {
                 }
                 tokio::select! {
                     _ = jittered_sleep() => {}
-                    _ = crate::services::message::core::wait_for_key_verification(&mut keys) => {}
+                    _ = parked_send_key_wakeup(&mut keys) => {}
                 }
             }
         };
@@ -1003,6 +998,21 @@ fn credential_refill_clock() -> tokio::time::Interval {
     ticks
 }
 
+// Only the server can signal exhaustion. A partial local write says nothing
+// about quota. Measure from the reply even when the clock missed a tick.
+fn quota_probe_deadline(
+    batch: &Result<(u32, i32), crate::error::MailboxError>,
+    revision: u64,
+) -> Option<(u64, tokio::time::Instant)> {
+    match batch {
+        Ok((_, 0)) | Err(crate::error::MailboxError::QuotaExhausted) => Some((
+            revision,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
+        )),
+        _ => None,
+    }
+}
+
 // Only constant targets cross the log redactor; never include error payloads.
 fn trace_token_refill_failure(error: &crate::error::MailboxError) {
     use crate::error::MailboxError;
@@ -1029,8 +1039,58 @@ fn trace_token_refill_failure(error: &crate::error::MailboxError) {
     }
 }
 
+// A login burst of unrelated KT events must not spend all five attempts on
+// a parked post. One scan covers every key settled during this window.
+async fn parked_send_key_wakeup(
+    keys: &mut tokio::sync::broadcast::Receiver<crate::events::DomainEvent>,
+) {
+    crate::services::message::core::wait_for_key_verification(keys).await;
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    *keys = keys.resubscribe();
+}
+
 #[cfg(test)]
 mod initial_token_refill_tests {
+    #[tokio::test(start_paused = true)]
+    async fn quota_probe_follows_server_exhaustion_even_after_a_missed_tick() {
+        use super::quota_probe_deadline;
+        use crate::error::MailboxError;
+        use std::time::Duration;
+        let mut ticks = super::credential_refill_clock();
+        ticks.tick().await;
+        tokio::time::advance(Duration::from_secs(7200)).await;
+        assert!(ticks.tick().await < tokio::time::Instant::now());
+        let retry = tokio::time::Instant::now() + Duration::from_secs(3600);
+        for batch in [Ok((10, 0)), Ok((8, 0)), Err(MailboxError::QuotaExhausted)] {
+            assert_eq!(quota_probe_deadline(&batch, 42), Some((42, retry)));
+        }
+        assert_eq!(quota_probe_deadline(&Ok((0, 1)), 42), None);
+        assert_eq!(quota_probe_deadline(&Ok((8, 2)), 42), None);
+        let failure = Err(MailboxError::Network("offline".into()));
+        assert_eq!(quota_probe_deadline(&failure, 42), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn parked_send_coalesces_key_bursts() {
+        let (tx, mut keys) = tokio::sync::broadcast::channel(8);
+        let notify = || {
+            tx.send(crate::events::DomainEvent::PeerKeyVerificationUpdated {
+                peer_user_id: crate::domain::ids::UserId::new(),
+            })
+            .unwrap();
+        };
+        notify();
+        let mut wake = Box::pin(super::parked_send_key_wakeup(&mut keys));
+        assert!(futures::poll!(&mut wake).is_pending());
+        for _ in 0..12 {
+            notify();
+        }
+        wake.await;
+        assert!(keys.is_empty());
+        notify();
+        super::parked_send_key_wakeup(&mut keys).await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn initial_refill_is_early_but_jittered() {
         let mut wait = Box::pin(super::initial_token_refill_sleep());

@@ -94,7 +94,7 @@ export component FriendsModal inherits Rectangle {
     // routed by its format in core; private codes work with Shield off too.
     property <bool> effective-private-mode: AnonMode.enabled;
     changed effective-private-mode => {
-        if (root.active-tab == "find") { root.switch-tab("find"); }
+        if (root.showing-add || root.active-tab == "find") { root.switch-tab("find"); }
     }
 
     // Callbacks

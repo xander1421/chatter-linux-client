@@ -396,6 +396,7 @@ impl ChannelInbound {
                             %channel_id, %sid, device_id,
                             "Missing sender key; deferring message and requesting SKDM"
                         );
+                        session.check().map_err(|_| Ingested::RetryableFailure)?;
                         self.messages.defer_pending_group_decrypt(
                             channel_id,
                             sid,
@@ -407,7 +408,11 @@ impl ChannelInbound {
                             .should_request_sender_key(channel_id, sid, device_id)
                         {
                             let msg_svc = self.messages.clone();
-                            tokio::spawn(async move {
+                            let admitted = session.clone();
+                            self.messages.spawn_protocol_retry(async move {
+                                if admitted.check().is_err() {
+                                    return;
+                                }
                                 if let Err(e) =
                                     msg_svc.send_sender_key_request(&channel_id, &sid).await
                                 {
@@ -441,7 +446,11 @@ impl ChannelInbound {
                         "Failed to decrypt channel message; asking the sender to resend it");
                     let msg_svc = self.messages.clone();
                     let proto = proto_msg.clone();
-                    tokio::spawn(async move {
+                    let admitted = session.clone();
+                    self.messages.spawn_protocol_retry(async move {
+                        if admitted.check().is_err() {
+                            return;
+                        }
                         msg_svc
                             .request_group_resend(
                                 channel_id,

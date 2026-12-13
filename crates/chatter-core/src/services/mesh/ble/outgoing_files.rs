@@ -3,12 +3,10 @@ use super::*;
 impl BleRuntime {
     /// Put a file on the air for the mesh room.
     ///
-    /// The counterpart of [`broadcast_public`](Self::broadcast_public), and
-    /// deliberately shaped the same way: build, sign, remember as our own,
-    /// transmit, then mirror locally — because the mesh has no server echo, so
-    /// the local copy *is* the message.
+    /// As in [`broadcast_public`](Self::broadcast_public), only mirror accepted
+    /// broadcasts locally. The mesh has no server echo.
     pub async fn broadcast_file(&mut self, message_id: &str, file: &BitchatFilePacket) {
-        if !self.config.public_chat_enabled() {
+        if !self.admit_public_send(message_id) {
             return;
         }
         let now_ms = now_millis();
@@ -39,11 +37,12 @@ impl BleRuntime {
         // unsigned broadcast before it looks at the content, exactly as the
         // public-message path does.
         let packet = self.maybe_sign(packet, true);
-        // Remember it, so the copy that floods back is recognised as ours rather
-        // than stored a second time under a new attachment id.
-        self.state
-            .with(|state| state.self_broadcasts.record(message_id, &packet, now_ms));
-        self.originate_broadcast(&packet).await;
+        if !self
+            .originate_public_send(message_id, &packet, now_ms)
+            .await
+        {
+            return;
+        }
 
         // Our own copy, stored the same way an inbound one is. Without it the row
         // would name an attachment that does not exist, and the sender would be
@@ -90,9 +89,8 @@ impl BleRuntime {
     /// Begin a chunked transfer: manifest on the air, local copy stored, chunks
     /// paced out by the tick.
     ///
-    /// Shaped like [`broadcast_file`](Self::broadcast_file) — build, sign,
-    /// remember as our own, transmit, mirror locally — with one difference that
-    /// is the whole of P9 on the send side: **the file is never read whole.** The
+    /// Unlike [`broadcast_file`](Self::broadcast_file), this stages an encrypted
+    /// copy before sending the manifest and never reads the whole file. The
     /// local mirror goes through the streaming encryptor straight from the
     /// source path, and the chunks are read one window at a time from
     /// [`on_tick`](Self::on_tick).
@@ -102,14 +100,9 @@ impl BleRuntime {
         manifest: FileManifest,
         path: std::path::PathBuf,
     ) {
-        if !self.config.public_chat_enabled() {
+        if !self.admit_public_send(message_id) {
             return;
         }
-        let now_ms = now_millis();
-        let now_s = now_secs();
-        let nickname = self.config.nickname();
-        let transfer_id = manifest.transfer_id;
-
         // Our own copy first, and a failure here aborts the send.
         //
         // The opposite of `broadcast_file`, which puts the packet on the air and
@@ -135,20 +128,31 @@ impl BleRuntime {
             }
         };
 
-        let transfer = OutboundTransfer::new(manifest, path, message_id.to_string(), now_s);
+        let transfer = OutboundTransfer::new(manifest, path, message_id.to_string(), now_secs());
+        self.publish_staged_file(transfer, attachment).await;
+    }
+
+    pub(super) async fn publish_staged_file(
+        &mut self,
+        transfer: OutboundTransfer,
+        attachment: crate::domain::ids::AttachmentId,
+    ) {
+        let now_ms = now_millis();
+        let transfer_id = transfer.manifest.transfer_id;
+        let message_id = &transfer.message_id;
         // Before `files_out.insert`, so a manifest that will not encode leaves no
         // transfer behind to stream chunks nobody can place.
         let Some(manifest_packet) = self.build_manifest_packet(&transfer.manifest) else {
+            self.events.discard_staged_file(attachment);
             return;
         };
-        // Remembered so the echo is recognised as ours. The chunks are recorded
-        // the same way as they go out — see `pump_streamed_files`.
-        self.state.with(|state| {
-            state
-                .self_broadcasts
-                .record(message_id, &manifest_packet, now_ms)
-        });
-        self.originate_broadcast(&manifest_packet).await;
+        if !self
+            .originate_public_send(message_id, &manifest_packet, now_ms)
+            .await
+        {
+            self.events.discard_staged_file(attachment);
+            return;
+        }
 
         tracing::info!(
             target: "mesh::ble",
@@ -157,8 +161,6 @@ impl BleRuntime {
             chunks = transfer.manifest.chunk_count,
             "streaming a file into the mesh room"
         );
-        self.files_out.insert(transfer_id, transfer);
-
         let local = self.identity.peer_id();
         self.events.send(MeshEvent::Message(Box::new(MeshMessage {
             message: mapping::outbound_file_message(
@@ -170,10 +172,11 @@ impl BleRuntime {
             ),
             conversation: MeshConversation::Room,
             sender: local,
-            nickname,
+            nickname: self.config.nickname(),
             is_local: true,
             sender_verified: true,
         })));
+        self.files_out.insert(transfer_id, transfer);
     }
 
     /// The manifest as a signed packet, or `None` if it cannot be encoded.
@@ -219,10 +222,27 @@ impl BleRuntime {
     /// whole file: the loop is also the only thing servicing link events, and a
     /// 16 MiB transfer emitted in one pass would leave the mesh deaf for minutes.
     pub(super) async fn pump_streamed_files(&mut self, now_s: u64) {
-        if !self.config.public_chat_enabled() {
-            return;
+        // A drained transfer is kept, not dropped, for as long as a receiver
+        // might still ask: there is no acknowledgement, so "drained" only means
+        // we have nothing left to offer unprompted.
+        let expired: Vec<TransferId> = self
+            .files_out
+            .iter()
+            .filter(|(_, transfer)| {
+                transfer.is_drained()
+                    && now_s.saturating_sub(transfer.started_secs) > TRANSFER_ABANDON_SECS
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            tracing::debug!(
+                target: "mesh::ble",
+                transfer = %hex_encode(&id),
+                "closing a finished outbound transfer; no more retransmit requests will be served"
+            );
+            self.files_out.remove(&id);
         }
-        if self.files_out.is_empty() {
+        if self.files_out.is_empty() || !self.config.public_chat_enabled() {
             return;
         }
 
@@ -320,27 +340,6 @@ impl BleRuntime {
                 });
                 self.originate_broadcast(&packet).await;
             }
-        }
-
-        // A drained transfer is kept, not dropped, for as long as a receiver
-        // might still ask: there is no acknowledgement, so "drained" only means
-        // we have nothing left to offer unprompted.
-        let expired: Vec<TransferId> = self
-            .files_out
-            .iter()
-            .filter(|(_, transfer)| {
-                transfer.is_drained()
-                    && now_s.saturating_sub(transfer.started_secs) > TRANSFER_ABANDON_SECS
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        for id in expired {
-            tracing::debug!(
-                target: "mesh::ble",
-                transfer = %hex_encode(&id),
-                "closing a finished outbound transfer; no more retransmit requests will be served"
-            );
-            self.files_out.remove(&id);
         }
     }
 

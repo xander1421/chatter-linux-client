@@ -224,9 +224,11 @@ async fn an_address_for_a_pairing_already_proving_its_link_is_not_dialled() {
         .await;
     assert!(state.with(|inner| inner.links.is_writable(&link)));
 
-    runtime
-        .on_discovered("70:E0:8F:D7:6B:84", -50, beacon)
-        .await;
+    let address = "70:E0:8F:D7:6B:84";
+    runtime.on_discovered(address, -50, beacon).await;
+    let now = Instant::now();
+    assert!(admission::recent_contact(&state, &runtime.matched_scans, address, now).is_some());
+    assert!(runtime.outbound_admission(address, now).is_none());
     assert!(!runtime.dial_in_flight);
     assert!(radio.connect_attempts().is_empty());
 }

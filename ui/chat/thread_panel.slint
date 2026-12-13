@@ -175,7 +175,8 @@ export component ThreadPanel inherits Rectangle {
         height: 100%;
         padding: Spacing.panel-gutter;
         spacing: Spacing.panel-gutter;
-        opacity: 0.72 + 0.28 * root.panel-progress;
+        // The slide carries the transition. Group opacity would isolate the
+        // glass header and composer from their backdrop during the slide.
         // Header — same height as the conversation header it sits beside, so
         // the two panes share one top row instead of stepping.
         header := GlassSurface {

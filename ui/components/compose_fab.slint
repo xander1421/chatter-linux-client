@@ -1,3 +1,4 @@
+import { GlassPress } from "glass_motion.slint";
 import { GlassSurface } from "glass_surface.slint";
 import { Materials } from "../theme/materials.slint";
 import { Appearance } from "../theme/appearance.slint";
@@ -7,32 +8,37 @@ import { Icons } from "../theme/icons.slint";
 
 // The list's floating create action. The host decides when it is visible and
 // places it above the mobile dock and the return-to-call bar.
-export component ComposeFab inherits GlassSurface {
+export component ComposeFab inherits Rectangle {
     callback create-clicked();
     width: Spacing.fab-size;
     height: Spacing.fab-size;
-    border-radius: self.width / 2;
-    clip: true;
-    material-level: 2;
-    material-tint: Appearance.glass-effects ? Materials.fab-base : Colors.action-fill;
-    background: transparent;
-    transform-scale-x: fab-touch.pressed ? 0.92 : 1;
-    transform-scale-y: fab-touch.pressed ? 0.88 : 1;
-    animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
-    animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
-    // Keep the teal tint inside the lit rim and the white glyph clear.
-    Rectangle {
-        x: 2px;
-        y: 2px;
-        width: parent.width - 4px;
-        height: parent.height - 4px;
-        border-radius: self.height / 2;
-        background: Appearance.glass-effects
-            ? (fab-touch.pressed ? Colors.action-active.with-alpha(0.68)
-                : fab-touch.has-hover ? Colors.action-hover.with-alpha(0.58)
+    press := GlassPress { pressed: fab-touch.pressed; }
+    GlassSurface {
+        width: root.width;
+        height: root.height;
+        border-radius: self.width / 2;
+        clip: true;
+        // Tint the entire lens. An inset fill leaves a dark ring over Chats.
+        material-level: 1;
+        elevation: 0;
+        material-tint: Appearance.glass-effects
+            ? (fab-touch.pressed ? Colors.action-active.with-alpha(0.8)
+                : fab-touch.has-hover ? Colors.action-hover.with-alpha(0.73)
                 : Materials.fab-accent)
             : (fab-touch.pressed ? Colors.action-active
-                : fab-touch.has-hover ? Colors.action-hover : transparent);
+                : fab-touch.has-hover ? Colors.action-hover : Colors.action-fill);
+        animate material-tint { duration: Materials.feedback-duration; easing: Materials.settle; }
+        curvature: press.pressure;
+        transform-scale-x: press.scale-x;
+        transform-scale-y: press.scale-y;
+        Image {
+            source: Icons.plus;
+            width: 24px;
+            height: 24px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            colorize: Colors.on-action;
+        }
     }
     accessible-role: button;
     accessible-label: @tr("Create");
@@ -52,14 +58,6 @@ export component ComposeFab inherits GlassSurface {
         border-width: 2px;
         border-color: Colors.focus-ring;
         border-radius: self.width / 2;
-    }
-    Image {
-        source: Icons.plus;
-        width: 24px;
-        height: 24px;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        colorize: Colors.on-action;
     }
     fab-touch := TouchArea { mouse-cursor: pointer; clicked => { root.create-clicked(); } }
 }

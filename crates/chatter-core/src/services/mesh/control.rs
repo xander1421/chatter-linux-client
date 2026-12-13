@@ -93,6 +93,9 @@ impl MeshService {
         self.private_group_identity.write().take();
         self.config.set_nickname(String::new());
         self.config.set_bridge_mode(false);
+        if self.is_running() {
+            let _ = self.nostr.send(NostrCommand::WipeBridge);
+        }
         self.config.set_public_chat(false);
         self.events.clear_moderation();
         let mut first_error: Option<MeshError> = None;

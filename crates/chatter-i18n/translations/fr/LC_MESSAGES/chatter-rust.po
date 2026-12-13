@@ -4018,15 +4018,15 @@ msgstr "Autorisez l’affichage des appels entrants sur l’écran de verrouilla
 msgid "Not now"
 msgstr "Pas maintenant"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:557
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
 msgid "Mesh nickname updated."
 msgstr "Pseudonyme Mesh mis à jour."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:576
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
 msgid "Could not change bridge mode: {}"
 msgstr "Impossible de modifier le mode passerelle : {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:601
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
 msgid "Could not change nearby public chat: {}"
 msgstr "Impossible de modifier la discussion publique à proximité : {}"
 

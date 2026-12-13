@@ -52,6 +52,32 @@ mod viewer_dimension_tests {
     }
 }
 
+// The click, background lookup and transfer task run on separate threads.
+// A thread-local test subscriber would miss the actual download events.
+#[cfg(test)]
+#[test]
+fn attachment_view_traces_omit_private_fields() {
+    let (_, viewer) = include_str!("attachment_view.rs")
+        .split_once("\npub fn wire_view_attachment(")
+        .unwrap();
+    for event in viewer.split("tracing::").skip(1) {
+        let (args, _) = event.split_once(')').unwrap();
+        for private in [
+            "att_id",
+            "attachment_id",
+            "file_name",
+            "filename",
+            "cdn_key",
+            "attachment.metadata",
+        ] {
+            assert!(
+                !args.contains(private),
+                "private attachment field in {args}"
+            );
+        }
+    }
+}
+
 fn show_attachment_error(weak: &slint::Weak<MainWindow>, request: u64, message: String) {
     let weak = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
@@ -93,7 +119,7 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak_window.clone();
             let handle = tokio_handle.clone();
 
-            tracing::debug!("View attachment clicked: {}", attachment_id_str);
+            tracing::debug!("View attachment clicked");
 
             // Move database lookup off UI thread
             std::thread::spawn(move || {
@@ -110,7 +136,7 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 let mut attachment = match ui_ctx.get_attachment(&att_id) {
                     Some(att) => att,
                     None => {
-                        tracing::warn!("Attachment {} not found in local repository", att_id);
+                        tracing::warn!("Attachment not found in local repository");
                         show_attachment_error(
                             &weak,
                             request,
@@ -127,16 +153,15 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     && attachment.remote_url.is_some()
                     && attachment.encryption_key.is_some();
 
-                // Debug: Log attachment state for troubleshooting
+                // Debug builds also send event fields to logcat. Keep only
+                // local states, never the peer's metadata or storage keys.
                 tracing::info!(
-                    attachment_id = %att_id,
                     content_location = ?attachment.content_location,
                     status = ?attachment.status,
                     content_available = content_available,
                     needs_download = needs_download,
                     has_remote_url = attachment.remote_url.is_some(),
                     has_encryption_key = attachment.encryption_key.is_some(),
-                    mime_type = %attachment.metadata.mime_type,
                     "CLICK: Attachment lookup result"
                 );
 
@@ -203,8 +228,7 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 // No valid content source - show warning
                 tracing::warn!(
-                    "Attachment {} has no accessible content (location={:?}, status={:?})",
-                    att_id,
+                    "Attachment has no accessible content (location={:?}, status={:?})",
                     attachment.content_location,
                     attachment.status
                 );
@@ -234,10 +258,7 @@ fn handle_local_attachment(
     if !super::media_viewer::is_current(request) {
         return;
     }
-    tracing::debug!(
-        "Attachment {} ready, decrypting in background thread",
-        att_id
-    );
+    tracing::debug!("Attachment ready, decrypting in background thread");
 
     let filename = filename.to_string();
     let mime_type = mime_type.to_string();
@@ -313,7 +334,7 @@ fn handle_local_attachment(
                 }
 
                 // No inline frames - decrypt in background and display
-                tracing::debug!("No inline GIF frames cached for {}, decrypting", att_id_str);
+                tracing::debug!("No inline GIF frames cached, decrypting");
                 let weak_decrypt = weak_inner.clone();
                 let att_id_str_decrypt = att_id_str.clone();
                 std::thread::spawn(move || {
@@ -355,8 +376,8 @@ fn handle_local_attachment(
                                 }
                             });
                         }
-                        Err(e) => {
-                            tracing::error!("Failed to decrypt GIF: {}", e);
+                        Err(_) => {
+                            tracing::error!("Failed to decrypt GIF");
                         }
                     }
                 });
@@ -383,8 +404,8 @@ fn handle_local_attachment(
                 play_video_from_range(weak, std::sync::Arc::new(dec), &filename, request);
                 return;
             }
-            Err(e) => {
-                tracing::warn!("Streaming video open failed ({})", e);
+            Err(_) => {
+                tracing::warn!("Streaming video open failed");
                 #[cfg(target_os = "android")]
                 {
                     // An unavailable/unauthenticated range source must not
@@ -438,8 +459,8 @@ fn handle_local_attachment(
         let revision = ui_ctx.auth_snapshot().session_revision;
         let reader = match ui_ctx.open_attachment_range(&att_id) {
             Ok(reader) => reader,
-            Err(error) => {
-                tracing::warn!(%error, "Authenticated preview source unavailable");
+            Err(_) => {
+                tracing::warn!("Authenticated preview source unavailable");
                 let _ = weak.upgrade_in_event_loop(move |w| {
                     if !super::media_viewer::is_current(request) {
                         return;
@@ -499,8 +520,8 @@ fn handle_local_attachment(
     // Decrypt synchronously (we're already in a background thread)
     let secure_buffer = match ui_ctx.decrypt_attachment_auto(&att_id) {
         Ok(buffer) => buffer,
-        Err(e) => {
-            tracing::error!("Failed to decrypt attachment: {}", e);
+        Err(_) => {
+            tracing::error!("Failed to decrypt attachment");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = weak.upgrade() {
                     if !super::media_viewer::is_current(request) {
@@ -686,8 +707,8 @@ fn play_audio(
         .then(|| ui_ctx.open_attachment_range(att_id))
         .and_then(|opened| {
             opened
-                .map_err(|e| {
-                    tracing::warn!("Streaming audio open failed ({e}), falling back to full decrypt")
+                .map_err(|_| {
+                    tracing::warn!("Streaming audio open failed, falling back to full decrypt")
                 })
                 .ok()
         });
@@ -695,8 +716,8 @@ fn play_audio(
         Some(_) => None,
         None => match ui_ctx.decrypt_attachment_auto(att_id) {
             Ok(buffer) => Some(buffer),
-            Err(e) => {
-                tracing::error!("Failed to decrypt audio: {}", e);
+            Err(_) => {
+                tracing::error!("Failed to decrypt audio");
                 return false;
             }
         },
@@ -753,7 +774,7 @@ pub(super) fn play_queued_audio(
                 ui_ctx
                     .runtime_handle()
                     .block_on(ui_ctx.download_attachment_to_filesystem(&att_id))
-                    .map_err(|e| tracing::warn!("Queued audio download failed: {e}"))
+                    .map_err(|_| tracing::warn!("Queued audio download failed"))
                     .ok()?;
                 attachment = ui_ctx.get_attachment(&att_id)?;
             }
@@ -800,7 +821,6 @@ fn display_image_from_buffer(
     let is_gif = data.len() >= 6 && (&data[0..6] == b"GIF89a" || &data[0..6] == b"GIF87a");
 
     tracing::info!(
-        attachment_id = %att_id_for_inline,
         is_gif = is_gif,
         data_len = data.len(),
         "CLICK: display_image_from_buffer called"
@@ -823,10 +843,7 @@ fn display_image_from_buffer(
                     return;
                 }
                 let weak_for_gif = w.as_weak();
-                tracing::info!(
-                    "CLICK: Calling start_gif_animation_and_inline for {}",
-                    att_id_for_inline
-                );
+                tracing::info!("CLICK: Calling start_gif_animation_and_inline");
                 if let Some(first_frame) = crate::bin_ui::gif_state::start_gif_animation_and_inline(
                     &data,
                     &weak_for_gif,
@@ -1230,21 +1247,16 @@ fn handle_download_attachment(
     // Mark as downloading immediately to prevent duplicate downloads
     let mut att_to_update = attachment.clone();
     att_to_update.status = AttachmentStatus::Downloading;
-    if let Err(e) = ui_ctx.update_attachment(&att_to_update) {
-        tracing::warn!("Failed to mark attachment as downloading: {}", e);
+    if ui_ctx.update_attachment(&att_to_update).is_err() {
+        tracing::warn!("Failed to mark attachment as downloading");
     }
 
-    let cdn_key = attachment.remote_url.clone().unwrap();
     let file_name = attachment.metadata.name.clone();
     let mime_type = attachment.metadata.mime_type.clone();
     let file_size = attachment.metadata.size;
     let att_id_str = att_id.to_string();
 
-    tracing::info!(
-        cdn_key = %cdn_key,
-        filename = %file_name,
-        "Downloading encrypted attachment to database (secure)"
-    );
+    tracing::info!("Downloading encrypted attachment");
 
     // Update UI to show downloading state
     let weak_for_ui = weak.clone();
@@ -1266,11 +1278,7 @@ fn handle_download_attachment(
             .await
         {
             Ok(()) => {
-                tracing::info!(
-                    cdn_key = %cdn_key,
-                    attachment_id = %att_id,
-                    "Encrypted content stored on filesystem (secure)"
-                );
+                tracing::info!("Encrypted attachment download complete");
 
                 // Update UI to clear downloading state
                 let weak_for_done = weak_for_completion.clone();
@@ -1349,12 +1357,9 @@ fn handle_download_attachment(
                     request,
                 );
             }
-            Err(e) => {
-                tracing::error!(
-                    cdn_key = %cdn_key,
-                    error = %e,
-                    "Failed to download attachment to database"
-                );
+            Err(_) => {
+                // Download errors may include the attachment ID or URL.
+                tracing::error!("Encrypted attachment download failed");
 
                 // Mark as failed so it can be retried
                 if let Some(mut att) = ui_ctx_for_task.get_attachment(&att_id) {

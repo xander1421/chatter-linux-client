@@ -13,6 +13,9 @@ fn backdrop_is_public_and_accepts_children_and_all_effect_properties() {
                 x: 5px; y: 10px; width: 180px; height: 130px;
                 blur: 12px; saturation: 1.7; brightness: -0.1;
                 refraction: 0.5; border-radius: 24px;
+                tone: -0.35; panel-top: 46px; orb-radius: 20px;
+                leading-x: 22px; trailing-x: 158px; orb-y: 22px;
+                join-distance: 9px; group-tint: #34405066;
                 Text { text: "Sharp foreground"; }
             }
         }

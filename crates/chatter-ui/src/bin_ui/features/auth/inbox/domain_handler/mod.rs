@@ -644,9 +644,9 @@ pub async fn handle_domain_event(
         DomainEvent::UserPresenceChanged {
             user_id,
             presence,
-            timestamp,
+            ..
         } => {
-            social::handle_presence_changed(window, ui_ctx, user_id, presence, timestamp);
+            social::handle_presence_changed(window, ui_ctx, user_id, presence);
         }
 
         // =========================================================================
@@ -654,12 +654,10 @@ pub async fn handle_domain_event(
         // =========================================================================
         DomainEvent::AnonDmProfileUpdated {
             conversation_id,
-            user_id,
             display_name,
             avatar,
             avatar_url,
-            bio,
-            timestamp,
+            ..
         } => {
             crate::bin_ui::features::chat::open::dm::refresh_open_anon_dm(
                 window,
@@ -670,12 +668,9 @@ pub async fn handle_domain_event(
                 window,
                 ui_ctx,
                 conversation_id,
-                user_id,
                 display_name,
                 avatar,
                 avatar_url,
-                bio,
-                timestamp,
             );
             // Name/avatar changed — refresh Friends-tab row too.
             crate::bin_ui::features::auth::initial_data::refresh_friends_list(
@@ -792,7 +787,7 @@ pub async fn handle_domain_event(
             display_name,
             status_message,
             avatar_bytes,
-            timestamp,
+            ..
         } => {
             // Our own profile, edited here or on a linked device: core adopts
             // the name into the session; the handler repaints own surfaces.
@@ -802,10 +797,8 @@ pub async fn handle_domain_event(
                 ui_ctx,
                 own,
                 user_id,
-                display_name,
                 status_message,
                 avatar_bytes,
-                timestamp,
             );
             crate::bin_ui::features::auth::initial_data::refresh_friends_list_local(
                 window.clone(),

@@ -244,6 +244,50 @@ async fn frames_go_out_one_at_a_time_rather_than_all_at_once() {
 }
 
 #[tokio::test]
+async fn public_chat_disabled_after_staging_drops_the_file_without_a_local_echo() {
+    let (mut runtime, radio, state, timeline) = runtime_parts();
+    let mut events = runtime.events.subscribe();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("outgoing.bin");
+    let bytes = body(3_000);
+    std::fs::write(&source, &bytes).unwrap();
+    let id = "MSG-CANCEL";
+    assert!(runtime.admit_public_send(id));
+    let attachment = runtime
+        .events
+        .store_file_streamed(None, None, &source)
+        .unwrap();
+    let copy = crate::services::attachment::attachment_file_path(&attachment);
+    assert!(copy.exists());
+    let transfer = OutboundTransfer::new(
+        test_manifest([0x19; 8], &bytes),
+        source.clone(),
+        id.into(),
+        now_secs(),
+    );
+
+    // Reproduce the setting change during staging without relying on a timer.
+    runtime.config.set_public_chat(false);
+    runtime.publish_staged_file(transfer, attachment).await;
+    assert!(matches!(events.try_recv(), Ok(MeshEvent::Delivery {
+        message_id, state: MeshDelivery::Dropped, ..
+    }) if message_id == id));
+    assert!(matches!(events.try_recv(), Ok(MeshEvent::Degraded(_))));
+    assert!(events.try_recv().is_err());
+    assert!(
+        timeline
+            .history(&MeshConversation::Room, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(runtime.files_out.is_empty());
+    assert!(state.with(|inner| inner.writes.is_empty()));
+    assert_eq!(radio.write_count(), 0);
+    assert!(!copy.exists());
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+}
+
+#[tokio::test]
 async fn a_streamed_send_puts_a_manifest_out_first_then_paces_chunks_by_tick() {
     // The send side never reads the file whole, and never emits it in one
     // pass: the loop that emits chunks is the same loop that services link
@@ -331,6 +375,13 @@ async fn a_streamed_send_puts_a_manifest_out_first_then_paces_chunks_by_tick() {
     runtime.pump_streamed_files(now_secs()).await;
     runtime.drain_writes().await;
     assert_eq!(radio.write_count(), before);
+    runtime.config.set_public_chat(false);
+    assert!(runtime.files_out.contains_key(&manifest.transfer_id));
+    runtime
+        .pump_streamed_files(now_secs() + TRANSFER_ABANDON_SECS + 1)
+        .await;
+    assert!(runtime.files_out.is_empty());
+    assert_eq!(state.with(|inner| inner.writes.total_queued_bytes()), 0);
 }
 
 #[tokio::test]

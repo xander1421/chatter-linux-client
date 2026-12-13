@@ -11,14 +11,9 @@
 //! window. Not pixels — no baselines to rot — just "there is something there,
 //! and it is the right size".
 //!
-//! The load-bearing conditional is `ui/app.slint`:
-//!
-//! ```slint
-//! if !(root.is-mobile-platform && !root.sidebar-is-rail): chat-panel-area := ...
-//! ```
-//!
-//! with `sidebar-is-rail: root.is-small-screen || root.sidebar-collapsed`. Get
-//! the polarity of either term wrong and the WHOLE right-hand side of the app —
+//! The chat-panel condition in `ui/main_chat_shell.slint` distinguishes
+//! compact phone navigation from framed desktop panels. Get
+//! its polarity wrong and the WHOLE right-hand side of the app —
 //! chat, composer, thread panel — vanishes, while every wiring test stays
 //! green because the callbacks are still registered on a window nobody renders.
 //!
@@ -165,27 +160,26 @@ fn main_view_renders_its_columns_and_they_cover_the_window() {
         chat.x + chat.w
     );
 
-    // ---- 2. …and the two columns TILE the window --------------------------
+    // ---- 2. …and the columns tile the desktop up to its panel gutter ------
     // The 2026-07-19 thread-panel bug and the blank-screen regression are the
     // same shape: an element present in the tree, sized, and sitting outside
     // the part of the window a user can see. Covering the width is the cheapest
     // honest proof that the main view is not mostly void.
     assert!(
-        sidebar.x >= -0.5,
-        "Sidebar starts off-window at x={}",
+        sidebar.x.abs() <= 0.5,
+        "Sidebar does not start at the window edge: x={}",
         sidebar.x
     );
     assert!(
-        chat.x >= sidebar.x + sidebar.w - 0.5,
-        "chat column overlaps the sidebar: sidebar ends at {}, chat starts at {}",
+        (chat.x - sidebar.x - sidebar.w).abs() <= 0.5,
+        "chat column must meet the sidebar: sidebar ends at {}, chat starts at {}",
         sidebar.x + sidebar.w,
         chat.x
     );
     assert!(
-        (chat.x + chat.w) >= win_w - 1.0,
-        "BLANK SCREEN: {:.0}px of window to the RIGHT of the chat column is \
-         empty (chat ends at {}, window is {win_w} wide)",
-        win_w - (chat.x + chat.w),
+        (win_w - (chat.x + chat.w) - 8.0).abs() <= 0.5,
+        "desktop frame must leave exactly one 8px panel gutter on the right \
+         (chat ends at {}, window is {win_w} wide)",
         chat.x + chat.w
     );
     assert!(
@@ -274,8 +268,7 @@ fn main_view_renders_its_columns_and_they_cover_the_window() {
     assert_eq!(
         count(&w, "Sidebar"),
         0,
-        "mobile is single-pane: the list must be GONE while a conversation is \
-         open, not sitting underneath it"
+        "the retained sidebar must be hidden once the phone chat push settles"
     );
     assert!(
         count(&w, "MessageComposer") > 0,

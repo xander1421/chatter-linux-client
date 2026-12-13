@@ -880,7 +880,7 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         });
     }
 
-    // The mesh switch, from the header of any mesh conversation.
+    // Profile, the Mesh list and Mesh settings share the same preference.
     {
         let weak = window.as_weak();
         let ui_ctx = ui_ctx.clone();
@@ -926,6 +926,19 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     let Some(w) = weak.upgrade() else { return };
                     match outcome {
                         Ok(()) => {
+                            if !wanted && w.get_compact_layout() {
+                                // A previous Mesh conversation may still be selected under Profile.
+                                // Keep the current tab unless it just disappeared from the dock.
+                                let sidebar = w.global::<crate::SidebarPane>();
+                                let tab = sidebar.get_active_tab();
+                                close_mesh_conversation(&w, &ui_ctx);
+                                if tab == "mesh" {
+                                    sidebar.set_mobile_show_chat(false);
+                                    sidebar.set_active_tab("chats".into());
+                                } else {
+                                    sidebar.set_active_tab(tab);
+                                }
+                            }
                             // Deliberately does not clear the notice. Turning the
                             // mesh on returns as soon as the service accepts the
                             // request — the radio itself comes up later, inside the

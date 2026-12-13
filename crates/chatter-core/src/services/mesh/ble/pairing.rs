@@ -792,6 +792,86 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn paired_sync_cannot_replay_beacons_or_flush_public_history_after_opt_out() {
+        let (mut runtime, radio, state) = super::super::tests::runtime();
+        let contact = MeshIdentity::generate(&mut crate::crypto::os_rng());
+        let peer = contact.peer_id();
+        let link = LinkId::new("paired-sync");
+        super::super::rotation::tests::establish(&runtime, &contact);
+        bind_link(&state, &link, &peer);
+        pair(&runtime, &contact, 3, true);
+        let transcript = state.with(|s| s.sessions.handshake_hash(&peer)).unwrap();
+        let key = state.pairing_key(&peer).unwrap();
+        let proof = sign_route(&contact, &PairingKey::new(*key.root(), false), &transcript);
+        assert!(runtime.on_pairing_control(&link, &peer, &proof).await);
+        assert!(state.is_paired_link(&link));
+        runtime.drain_writes().await;
+        let before = radio.write_count();
+
+        let author = MeshIdentity::generate(&mut crate::crypto::os_rng());
+        let sender = author.peer_id().to_routing_bytes().unwrap();
+        let mut announce = AnnouncementPacket::new(
+            "author".into(),
+            author.static_public().to_vec(),
+            author.signing_public().to_vec(),
+            None,
+            None,
+            None,
+        );
+        announce.pairing_beacon = Some([1; 13]);
+        let beacon = BitchatPacket::new(
+            MessageType::Announce,
+            sender,
+            None,
+            now_millis(),
+            announce.encode().unwrap(),
+            7,
+        );
+        let history = BitchatPacket::new(
+            MessageType::Message,
+            sender,
+            None,
+            now_millis(),
+            b"retained".to_vec(),
+            7,
+        );
+        runtime.gossip.on_public_packet_seen(&beacon, now_secs());
+        runtime.gossip.on_public_packet_seen(&history, now_secs());
+        assert!(runtime.gossip.has_announcement(&author.peer_id()));
+        let request = BitchatPacket::new(
+            MessageType::RequestSync,
+            peer.to_routing_bytes().unwrap(),
+            None,
+            now_millis(),
+            RequestSyncPacket::new(19, 4096, Vec::new())
+                .encode()
+                .unwrap(),
+            7,
+        );
+        runtime.on_request_sync(&link, &request, &peer).await;
+        assert_eq!(
+            state.with(|s| s.writes.queued_count(&link)),
+            1,
+            "only the message"
+        );
+        runtime.config.set_public_chat(false);
+        assert!(!runtime.transmit_on_link(&history, &peer, &link).await);
+        runtime.drain_writes().await;
+        assert_eq!(radio.write_count(), before);
+        runtime.on_request_sync(&link, &request, &peer).await;
+        assert_eq!(state.with(|s| s.writes.queued_count(&link)), 0);
+        runtime.config.set_public_chat(true);
+        runtime.on_request_sync(&link, &request, &peer).await;
+        runtime.drain_writes().await;
+        let writes = radio.writes();
+        assert_eq!(writes.len(), before + 1);
+        assert_eq!(
+            codec::decode(&writes[before].1).unwrap().message_type(),
+            Some(MessageType::Message)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn private_group_frames_stay_on_proven_links() {
         let (mut runtime, radio, state) = super::super::tests::runtime();
         let paired = MeshIdentity::generate(&mut crate::crypto::os_rng());

@@ -162,7 +162,7 @@ export component VideoPlayer inherits Rectangle {
         TouchArea { width: 100%; height: 100%; }
         VerticalLayout {
             alignment: center;
-            spacing: root.touch ? Spacing.sm : 0px;
+            spacing: root.touch ? Spacing.sm : Spacing.none;
             HorizontalLayout {
                 height: root.action-size;
                 spacing: Spacing.xs;

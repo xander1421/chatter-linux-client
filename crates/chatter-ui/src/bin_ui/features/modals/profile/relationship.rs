@@ -9,6 +9,18 @@ fn show_toast(w: &MainWindow, (message, variant): (&str, &str)) {
 }
 
 pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
+    use slint::Model;
+
+    window
+        .global::<crate::ModalHostState>()
+        .on_sent_request_label(|requests, peer| {
+            if requests.iter().any(|request| request.user_id == peer) {
+                chatter_i18n::tr("Friend request sent").into()
+            } else {
+                Default::default()
+            }
+        });
+
     // Add friend
     let weak_window = window.as_weak();
     let ui_ctx_add = ui_ctx.clone();
@@ -17,40 +29,29 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         .global::<crate::ModalHostState>()
         .on_profile_add_friend(move || {
             let weak = weak_window.clone();
-            if weak.upgrade().is_some_and(|w| {
-                w.global::<crate::ModalHostState>()
-                    .get_profile_scoped_member()
-            }) {
+            let Some(w) = weak.upgrade() else { return };
+            let host = w.global::<crate::ModalHostState>();
+            if host.get_profile_scoped_member()
+                || host.get_profile_is_friend()
+                || host.get_profile_loading()
+                || !host.get_profile_request_label().is_empty()
+            {
                 return;
             }
             let ui_ctx = ui_ctx_add.clone();
 
-            let profile_user_id = weak.upgrade().map(|w| {
-                w.global::<crate::ModalHostState>()
-                    .get_profile_user_id()
-                    .to_string()
-            });
-            let profile_user_id = match profile_user_id {
-                Some(id) if !id.is_empty() => id,
-                _ => {
-                    tracing::error!("Could not get profile user ID");
-                    return;
-                }
+            let profile_user_id = host.get_profile_user_id().to_string();
+            if profile_user_id.is_empty() {
+                tracing::error!("Could not get profile user ID");
+                return;
             };
 
+            host.set_profile_loading(true);
             tokio::spawn(async move {
-                let weak_loading = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak_loading.upgrade() {
-                        w.global::<crate::ModalHostState>()
-                            .set_profile_loading(true);
-                    }
-                });
-
                 let friend_id: UserId = match profile_user_id.parse() {
                     Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!("Invalid user ID: {}", e);
+                    Err(_) => {
+                        tracing::error!("Invalid user ID");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
@@ -62,27 +63,27 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 };
 
                 let notice: (String, &'static str) = match tokio::time::timeout(
-                    // Core may wait up to 20 seconds for the contact key.
-                    std::time::Duration::from_secs(40),
+                    // Allow 20 seconds for the key and 35 for the RPC.
+                    std::time::Duration::from_secs(60),
                     ui_ctx.send_friend_request(&friend_id, None),
                 )
                 .await
                 {
                     Ok(Ok(_)) => {
-                        tracing::info!("Friend request sent to {}", friend_id);
+                        tracing::info!("Friend request sent");
                         // Core emits `FriendRequestsUpdated` after send — the
                         // domain-handler dispatcher refreshes the list. No
                         // manual list_friend_requests + reshape here.
                         (chatter_i18n::tr("Friend request sent"), "success")
                     }
                     Ok(Err(e)) => {
-                        tracing::warn!("Failed to send friend request: {}", e);
+                        tracing::warn!("Failed to send friend request");
                         (e.user_message(), "error")
                     }
                     Err(_) => {
                         tracing::error!("Friend request timed out");
                         (
-                            chatter_i18n::tr("The friend request was not sent. Try again."),
+                            chatter_i18n::tr("Could not confirm the request. Check Sent before retrying."),
                             "error",
                         )
                     }
@@ -137,8 +138,8 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 let friend_id: UserId = match profile_user_id.parse() {
                     Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!("Invalid user ID: {}", e);
+                    Err(_) => {
+                        tracing::error!("Invalid user ID");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
@@ -174,12 +175,12 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     &w,
                                     (&chatter_i18n::tr("Removed from friends"), "success"),
                                 );
-                                tracing::info!("Removed friend: {}", friend_id);
+                                tracing::info!("Removed friend");
                             }
                         });
                     }
-                    Ok(Err(e)) => {
-                        tracing::error!("Failed to remove friend: {}", e);
+                    Ok(Err(_)) => {
+                        tracing::error!("Failed to remove friend");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
@@ -258,8 +259,8 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 let user_id: UserId = match profile_user_id.parse() {
                     Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!("Invalid user ID: {}", e);
+                    Err(_) => {
+                        tracing::error!("Invalid user ID");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
@@ -294,12 +295,12 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 if let Some(channel) = ui_ctx.chat_snapshot().active_channel_id {
                                     crate::bin_ui::features::chat::send_message::show_send_notice(&w.as_weak(), &ui_ctx, channel);
                                 }
-                                tracing::info!("Blocked user: {}", user_id);
+                                tracing::info!("Blocked user");
                             }
                         });
                     }
-                    Err(e) => {
-                        tracing::error!("Failed to block user: {}", e);
+                    Err(_) => {
+                        tracing::error!("Failed to block user");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::ModalHostState>()
@@ -378,12 +379,12 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                         channel,
                                     );
                                 }
-                                tracing::info!("Unblocked user: {}", user_id);
+                                tracing::info!("Unblocked user");
                             }
                         });
                     }
-                    Err(e) => {
-                        tracing::error!("Failed to unblock user: {}", e);
+                    Err(_) => {
+                        tracing::error!("Failed to unblock user");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 if w.global::<crate::ModalHostState>()

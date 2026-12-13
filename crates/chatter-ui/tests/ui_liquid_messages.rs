@@ -11,6 +11,7 @@ slint::slint! {
     export component MessageHarness inherits Window {
         in-out property <bool> desktop: false;
         in-out property <bool> menu-open: false;
+        out property <float> menu-opacity: menu.opacity;
         in-out property <bool> arriving: false;
         width: desktop ? 960px : 412px;
         height: desktop ? 640px : 700px;
@@ -52,7 +53,7 @@ slint::slint! {
             animate-arrival: true;
         }
 
-        MessageContextMenu {
+        menu := MessageContextMenu {
             show: root.menu-open;
             position-x: root.desktop ? root.width - 290px : root.width - 80px;
             position-y: root.height / 2 + 20px;
@@ -121,10 +122,20 @@ fn context_menu_grows_from_message_in_both_themes_and_widths() {
             window.set_menu_open(true);
             advance(80);
             let opening = frame(&window, &format!("{prefix}-03-opening.png"));
+            // Fractional group opacity isolates the backdrop from the chat in Skia.
+            assert_eq!(window.get_menu_opacity(), 1.0, "glass isolated on entry");
             advance(400);
             let open = frame(&window, &format!("{prefix}-04-open.png"));
             assert!(before != opening, "menu must visibly emerge");
             assert!(opening != open, "menu must settle after the first frame");
+            window.set_menu_open(false);
+            assert!(window.get_menu_opacity() > 0.0);
+            advance(80);
+            assert_eq!(window.get_menu_opacity(), 1.0, "exit must retain the live backdrop");
+            let closing = frame(&window, &format!("{prefix}-05-closing.png"));
+            advance(400);
+            let closed = frame(&window, &format!("{prefix}-06-closed.png"));
+            assert!(closing != open && closing != closed, "missing menu contraction");
         }
     }
 }

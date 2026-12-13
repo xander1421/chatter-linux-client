@@ -32,10 +32,6 @@ use crate::error::StorageError;
 /// its `identityKeys` table (the safety numbers the user saw).
 const LOCAL_IDENTITY_TABLES: &[&str] = &[
     "dm_outbox",
-    "peer_kt_jobs",
-    "peer_kt_archived_receives",
-    "peer_kt_heads",
-    "peer_kt_split_views",
     "dm_bootstrap_replies",
     "pending_dm_messages",
     "pending_channel_messages",
@@ -78,7 +74,14 @@ pub fn forget_unlinked_device(db: &Database, former_owner: UserId) -> Result<(),
     let mut conn = db.connection()?;
     let tx = conn.transaction()?;
     clear_local_identity_tables(&tx)?;
-    for table in ["peer_kt_jobs", "peer_kt_archived_receives", "peer_key_transparency"] {
+    // Replacing a staged local identity must preserve peer verification work.
+    for table in [
+        "peer_kt_jobs",
+        "peer_kt_archived_receives",
+        "peer_kt_heads",
+        "peer_kt_split_views",
+        "peer_key_transparency",
+    ] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
     for key in DEVICE_CONFIGURATION_SETTINGS {

@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 slint::slint! {
     import { MobileBottomNav } from "../../ui/components/mobile_bottom_nav.slint";
     import { GlassSurface } from "../../ui/components/glass_surface.slint";
-    import { Materials } from "../../ui/theme/materials.slint";
+    import { ComposeFab } from "../../ui/components/compose_fab.slint";
     import { Colors } from "../../ui/theme/colors.slint";
     import { Appearance } from "../../ui/theme/appearance.slint";
     import { Spacing } from "../../ui/theme/spacing.slint";
@@ -44,34 +44,12 @@ slint::slint! {
             active-tab: "chats";
         }
 
-        // The app FAB is inline in app.slint. Reuse its GlassSurface material
-        // and geometry here, while the dock above is the production component.
-        fab := GlassSurface {
+        out property <length> fab-left: fab.x;
+        out property <length> fab-top: fab.y;
+        out property <length> fab-size: fab.width;
+        fab := ComposeFab {
             x: root.desktop ? 520px : parent.width - self.width - Spacing.xl;
             y: root.desktop ? 350px : parent.height - 150px;
-            width: Spacing.fab-size;
-            height: Spacing.fab-size;
-            border-radius: self.width / 2;
-            clip: true;
-            material-level: 2;
-            material-tint: Appearance.glass-effects ? Materials.fab-base : Colors.action-fill;
-            background: transparent;
-            Rectangle {
-                x: 2px;
-                y: 2px;
-                width: parent.width - 4px;
-                height: parent.height - 4px;
-                border-radius: self.height / 2;
-                background: Appearance.glass-effects ? Materials.fab-accent : transparent;
-            }
-            Text {
-                text: "+";
-                color: white;
-                font-size: 32px;
-                font-weight: 500;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
         }
 
         if root.desktop: GlassSurface {
@@ -119,8 +97,16 @@ fn captures_chrome_over_busy_list_in_both_themes_and_widths() {
             slint::platform::update_timers_and_animations();
             capture(&window, &format!("{theme}-{width}-before.png"));
             window.invoke_glass(true);
+            slint::platform::update_timers_and_animations();
             testing::testing_backend::mock_elapsed_time(500);
             slint::platform::update_timers_and_animations();
+            // At mid-height both samples sit on the same backdrop outside
+            // the glyph. An inset accent leaves the first one untinted.
+            let frame = window.window().take_snapshot().unwrap();
+            let x = window.get_fab_left() as usize;
+            let y = (window.get_fab_top() + window.get_fab_size() / 2.) as usize;
+            let row = &frame.as_slice()[y * frame.width() as usize..];
+            assert_eq!(row[x + 1], row[x + 8], "Create tint must reach the edge");
             capture(&window, &format!("{theme}-{width}-after.png"));
         }
     }

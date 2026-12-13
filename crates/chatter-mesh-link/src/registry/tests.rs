@@ -681,6 +681,37 @@ fn announce_only_peer_expires_even_when_it_claims_presence() {
 }
 
 #[test]
+fn version_two_pins_restore_without_granting_pairing() {
+    let mut legacy = vec![2];
+    let mut expected = PeerRegistry::new();
+    for (peer, a) in [derived(1, 2, "alice"), derived(3, 4, "bob")] {
+        expected.upsert_verified_announce(&peer, &a, true, 10);
+        pin(&mut expected, &peer, &a, 10);
+        for field in [
+            peer.as_str().as_bytes(),
+            &a.noise_public_key,
+            &a.signing_public_key,
+            a.nickname.as_bytes(),
+        ] {
+            legacy.push(field.len() as u8);
+            legacy.extend_from_slice(field);
+        }
+        legacy.extend_from_slice(&10u64.to_be_bytes());
+    }
+    let mut restored = PeerRegistry::new();
+    assert_eq!(
+        restored.restore_pins(&legacy[..legacy.len() - 1]),
+        Err(MalformedPins)
+    );
+    assert_eq!(restored.pins_to_bytes().as_slice(), &[PIN_BLOB_VERSION]);
+    restored.restore_pins(&legacy).unwrap();
+    assert_eq!(
+        restored.pins_to_bytes().as_slice(),
+        expected.pins_to_bytes().as_slice()
+    );
+}
+
+#[test]
 fn version_one_announce_pins_are_not_restored_as_proven() {
     let mut registry = PeerRegistry::new();
     let (alice, a) = derived(1, 2, "alice");

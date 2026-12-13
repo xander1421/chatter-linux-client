@@ -210,8 +210,29 @@ pub enum MessageError {
 }
 
 impl MessageService {
-    pub(crate) async fn reload_session_state(&self) {
-        self.pending_group_decrypts.lock().clear();
+    pub(crate) fn spawn_protocol_retry(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let mut retries = self.protocol_retries.lock();
+        let Some(tasks) = retries.as_mut() else {
+            return;
+        };
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(job);
+    }
+
+    pub(crate) async fn stop_protocol_retries(&self) {
+        // Wait for cancellation before the shared interceptor gets new credentials.
+        let retiring = self.protocol_retries.lock().take();
+        if let Some(mut tasks) = retiring {
+            tasks.shutdown().await;
+        }
+    }
+
+    pub(crate) async fn reload_session_state(&self, login: Option<UserId>) {
+        self.stop_protocol_retries().await;
+        self.pending_group_decrypts.lock().retain(|_, messages| {
+            messages.retain(|(_, _, owner)| Some(*owner) == login);
+            !messages.is_empty()
+        });
         self.sender_key_requests.lock().clear();
         self.channel_decrypt_failures.lock().clear();
         self.group_retry_requests.lock().clear();
@@ -404,6 +425,7 @@ pub struct MessageService {
     /// Shield mode. The one bit that picks a friend DM's transport; shared
     /// with `ChatterClient`, which is what flips it.
     pub(crate) shield_mode: Arc<std::sync::atomic::AtomicBool>,
+    protocol_retries: Arc<parking_lot::Mutex<Option<tokio::task::JoinSet<()>>>>,
     /// Group messages queued waiting on a `SenderKeyDistribution`. Keyed by
     /// `(channel_id, sender_id, sender_device_id)`. Drained by
     /// `retry_pending_group_decrypts` when the matching SKDM lands. Each entry
@@ -418,7 +440,7 @@ pub struct MessageService {
                     crate::domain::ids::UserId,
                     u32,
                 ),
-                Vec<(std::time::Instant, chatter_proto::chat_v1::Message)>,
+                Vec<(std::time::Instant, chatter_proto::chat_v1::Message, UserId)>,
             >,
         >,
     >,

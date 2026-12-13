@@ -150,13 +150,15 @@ fn call_audio_arrows_are_independent_at_both_densities() {
             is_default: true,
         },
     ])));
-    for (linked, width) in [
-        (false, 1400.0),
-        (false, 400.0),
-        (false, 368.0),
-        (false, 320.0),
-        (true, 360.0),
-        (true, 320.0),
+    // Seven 48px targets and eight 8px gaps need 400px before stage gutters.
+    // Narrow stages keep the two audio pairs together above camera/share/end.
+    for (linked, width, stacked) in [
+        (false, 1400.0, false),
+        (false, 400.0, true),
+        (false, 368.0, true),
+        (false, 320.0, true),
+        (true, 360.0, true),
+        (true, 320.0, true),
     ] {
         w.set_is_mobile_platform(linked);
         view.set_call_speaker_toggle(linked);
@@ -190,10 +192,10 @@ fn call_audio_arrows_are_independent_at_both_densities() {
                 };
                 let mut boxes: Vec<(&str, f32, f32, f32, f32)> = Vec::new();
                 for label in [
-                    "Mute microphone",
                     input_label,
-                    speaker_label,
+                    "Mute microphone",
                     output_label,
+                    speaker_label,
                     if video {
                         "Turn camera off"
                     } else {
@@ -208,7 +210,7 @@ fn call_audio_arrows_are_independent_at_both_densities() {
                     let pos = element.absolute_position();
                     let size = element.size();
                     assert!(
-                        size.width >= 44.0 && size.height >= 44.0,
+                        size.width >= 48.0 && size.height >= 48.0,
                         "Small target {label}: {size:?}"
                     );
                     assert!(
@@ -218,6 +220,19 @@ fn call_audio_arrows_are_independent_at_both_densities() {
                             && pos.y + size.height <= 800.5,
                         "Offscreen {label}: {pos:?} {size:?}; linked={linked} width={width} fullscreen={fullscreen} video={video}"
                     );
+                    if let Some(&(_, left, top, _, _)) = boxes.first() {
+                        let i = boxes.len() as f32;
+                        let (column, row) = if stacked && i >= 4.0 {
+                            (i - 4.0 + 0.5, 1.0)
+                        } else {
+                            (i, 0.0)
+                        };
+                        assert!(
+                            (pos.x - left - column * 56.0).abs() < 0.5
+                                && (pos.y - top - row * 56.0).abs() < 0.5,
+                            "Unexpected position for {label} at {pos:?}: width={width}, stacked={stacked}, fullscreen={fullscreen}, video={video}"
+                        );
+                    }
                     for (other, x, y, right, bottom) in &boxes {
                         assert!(
                             pos.x >= *right - 0.5
@@ -225,10 +240,6 @@ fn call_audio_arrows_are_independent_at_both_densities() {
                                 || pos.y >= *bottom - 0.5
                                 || pos.y + size.height <= *y + 0.5,
                             "Overlapping targets {label} and {other}"
-                        );
-                        assert!(
-                            (pos.y - y).abs() < 0.5,
-                            "Controls must stay on a single row"
                         );
                     }
                     boxes.push((label, pos.x, pos.y, pos.x + size.width, pos.y + size.height));

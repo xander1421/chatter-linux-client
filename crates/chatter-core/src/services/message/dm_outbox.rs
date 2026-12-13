@@ -807,6 +807,42 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "quic")]
+    #[test]
+    fn h3_timeout_then_dns_failure_keeps_the_same_dm_queued() {
+        use h3::error::{ConnectionError, StreamError};
+        use tonic::Status;
+
+        let timeout = Status::from_error(Box::new(StreamError::ConnectionError(
+            ConnectionError::Timeout,
+        )));
+        let dns = Status::from_error(Box::new(tonic::ConnectError(
+            std::io::Error::other("failed to lookup address information").into(),
+        )));
+        let first = MessageError::Network(NetworkError::from_status(&timeout));
+        let retry = MessageError::Network(NetworkError::from_status(&dns));
+        assert!(matches!(
+            first,
+            MessageError::Network(NetworkError::Timeout)
+        ));
+        assert!(matches!(
+            retry,
+            MessageError::Network(NetworkError::RequestNotSent(_))
+        ));
+        assert!(transient(&first) && transient(&retry));
+        assert_eq!(attempt_verdict(&first), (false, true));
+        assert_eq!(attempt_verdict(&retry), (false, false));
+
+        // Matching text alone cannot turn a server refusal into a local failure.
+        for status in [timeout, dns] {
+            let remote = Status::unknown(status.message());
+            assert!(matches!(
+                NetworkError::from_status(&remote),
+                NetworkError::Unknown(_)
+            ));
+        }
+    }
+
     #[test]
     fn first_attempt_keeps_transport_failures_for_recovery() {
         for error in [

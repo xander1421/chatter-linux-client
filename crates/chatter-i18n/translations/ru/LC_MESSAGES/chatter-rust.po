@@ -3983,15 +3983,15 @@ msgstr "Разрешите показывать входящие вызовы н
 msgid "Not now"
 msgstr "Не сейчас"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:557
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
 msgid "Mesh nickname updated."
 msgstr "Псевдоним Mesh обновлён."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:576
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
 msgid "Could not change bridge mode: {}"
 msgstr "Не удалось изменить режим моста: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:601
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
 msgid "Could not change nearby public chat: {}"
 msgstr "Не удалось изменить настройку публичного чата поблизости: {}"
 

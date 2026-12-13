@@ -52,14 +52,13 @@ fn width(w: &MainWindow, expected: f32) {
     );
 }
 
-fn assert_card_order(w: &MainWindow) {
+fn assert_card_order(w: &MainWindow, rail: bool) {
     let card_y = |label: &str| {
         ElementHandle::find_by_accessible_label(w, label)
             .find(|element| element.accessible_role() == Some(testing::AccessibleRole::Groupbox))
             .map(|element| element.absolute_position().y)
             .unwrap_or_else(|| panic!("missing accessible sidebar card {label}"))
     };
-    let saved = card_y("Saved messages");
     let chats = card_y("Chats");
     let section = card_y("Weekend plans");
     assert!(
@@ -68,10 +67,20 @@ fn assert_card_order(w: &MainWindow) {
             .is_none(),
         "a collapsed section must hide its rows from the accessibility tree"
     );
-    assert!(
-        saved < chats && chats < section,
-        "expected Saved, Chats, then user sections"
-    );
+    assert!(chats < section, "expected Chats before user sections");
+    if rail {
+        // SidebarRail starts at the first chat card, skipping Saved.
+        assert!(
+            ElementHandle::find_by_accessible_label(w, "Saved messages")
+                .next()
+                .is_none()
+        );
+    } else {
+        assert!(
+            card_y("Saved messages") < chats,
+            "expected Saved before Chats"
+        );
+    }
 }
 
 #[test]
@@ -138,7 +147,7 @@ fn edge_drag_survives_collapse_and_preserves_manual_width_across_window_sizes() 
     let saved = saves.clone();
     sidebar.on_toggle_sidebar(move || saved.set(saved.get() + 1));
     width(&w, 256.0);
-    assert_card_order(&w);
+    assert_card_order(&w, false);
     let chat_row_y = |label| {
         let mut rows = ElementHandle::find_by_accessible_label(&w, label)
             .filter(|element| element.accessible_role() == Some(testing::AccessibleRole::ListItem));
@@ -227,7 +236,7 @@ fn edge_drag_survives_collapse_and_preserves_manual_width_across_window_sizes() 
     drag(&w, &[240.0, 100.0]);
     width(&w, 68.0);
     assert!(sidebar.get_sidebar_user_collapsed());
-    assert_card_order(&w);
+    assert_card_order(&w, true);
     let rail_button = |label| {
         ElementHandle::find_by_accessible_label(&w, label)
             .find(|element| element.accessible_role() == Some(testing::AccessibleRole::Button))
@@ -274,7 +283,13 @@ fn edge_drag_survives_collapse_and_preserves_manual_width_across_window_sizes() 
     drag(&w, &[200.0, 300.0]);
     width(&w, 300.0);
     assert!(!sidebar.get_sidebar_user_collapsed());
+    assert_card_order(&w, false);
     size(&w, 700.0);
+    width(&w, 300.0);
+    // Desktop auto-collapse starts strictly below the 640px breakpoint.
+    size(&w, 640.0);
+    width(&w, 300.0);
+    size(&w, 639.0);
     width(&w, 68.0);
     ElementHandle::find_by_accessible_label(&w, "Expand sidebar")
         .next()
@@ -288,6 +303,8 @@ fn edge_drag_survives_collapse_and_preserves_manual_width_across_window_sizes() 
 
     drag(&w, &[100.0]);
     size(&w, 700.0);
+    width(&w, 68.0);
+    size(&w, 639.0);
     size(&w, 1100.0);
     width(&w, 68.0);
     drag(&w, &[300.0, 900.0]);

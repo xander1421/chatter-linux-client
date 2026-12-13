@@ -34,7 +34,7 @@ fn request_tokens_is_only_called_by_the_refill() {
         .filter(|f| !allowed.contains(f))
         .filter(|f| {
             let src = std::fs::read_to_string(f).unwrap();
-            src.contains(".request_tokens(")
+            src.contains(".request_tokens(") || src.contains(".request_tokens_with_quota(")
         })
         .collect();
 

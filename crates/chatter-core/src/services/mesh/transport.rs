@@ -192,6 +192,8 @@ pub enum NostrCommand {
     RotateIdentity(Arc<MeshIdentity>),
     /// Reconcile connections with the current explicit bridge-mode setting.
     BridgeModeChanged,
+    /// Disconnect and forget subscriptions even if bridge mode changes again.
+    WipeBridge,
     /// Gift-wrap and publish a private message.
     Dm {
         peer: PeerId,

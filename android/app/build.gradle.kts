@@ -1,5 +1,49 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
 plugins {
     id("com.android.application")
+}
+
+// AndroidX GameTextInput 4.4.2 logs the editable buffer even in release builds.
+// Its private processKeyEvent and final setState bypass subclass overrides.
+abstract class StripGameTextInputLogs : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData) =
+        classData.className == "com.google.androidgamesdk.gametextinput.InputConnection"
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor) =
+        object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            override fun visitMethod(
+                access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?
+            ): MethodVisitor {
+                val next = super.visitMethod(access, name, descriptor, signature, exceptions)
+                return object : MethodVisitor(Opcodes.ASM9, next) {
+                    override fun visitMethodInsn(
+                        opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean
+                    ) {
+                        if (owner != "android/util/Log") {
+                            return super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+                        }
+                        check(opcode == Opcodes.INVOKESTATIC && descriptor == "(Ljava/lang/String;Ljava/lang/String;)I") {
+                            "Review new GameTextInput log signature: $name$descriptor"
+                        }
+                        // Discard the tag and message, preserving the call's stack effect.
+                        super.visitInsn(Opcodes.POP2)
+                        super.visitInsn(Opcodes.ICONST_0)
+                    }
+                }
+            }
+        }
+}
+
+androidComponents.onVariants { variant ->
+    variant.instrumentation.transformClassesWith(StripGameTextInputLogs::class.java, InstrumentationScope.ALL) {}
 }
 
 // Shared with build-android.sh; direct Gradle release tasks also need metadata.

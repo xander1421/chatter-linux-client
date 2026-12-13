@@ -170,7 +170,8 @@ impl EventHandlers {
             loop {
                 match rx.recv().await {
                     Ok(event) => {
-                        trace!(?event, "EventHandlers: received domain event");
+                        // Debug output includes private channel names and message contents.
+                        trace!("EventHandlers: received domain event");
                         handlers.handle_domain_event(event);
                     }
                     Err(broadcast::error::RecvError::Lagged(count)) => {

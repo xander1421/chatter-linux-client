@@ -1194,16 +1194,48 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             .get()
             .max(0.0)
             .min(physical_size.width.min(physical_size.height) * 0.5);
-        let filter = crate::backdrop::filter(
+        let length = |v: i_slint_core::lengths::LogicalLength| (v * self.scale_factor).get();
+        let mut glass = crate::backdrop::Glass {
+            tone: backdrop.tone(),
+            // Skia's raster pipeline can avoid running dispersion in the flat
+            // centre. Fractional crop boundaries would introduce seams.
+            raster_aligned: bounds.width() >= 300.
+                && bounds.height() >= 128.
+                && self.canvas.recording_context().is_none()
+                && {
+                    let m = self.canvas.local_to_device_as_3x3();
+                    m.is_translate()
+                        && m.translate_x().fract() == 0.
+                        && m.translate_y().fract() == 0.
+                        && bounds.width().fract() == 0.
+                        && bounds.height().fract() == 0.
+                },
+            ..Default::default()
+        };
+        let top = length(backdrop.panel_top());
+        if top > 0. && top < bounds.height() && backdrop.refraction() > 0. {
+            let tint = backdrop.group_tint().to_argb_f32();
+            glass.panel_top = top;
+            glass.orb_radius = length(backdrop.orb_radius());
+            glass.orb_y = length(backdrop.orb_y());
+            glass.join_distance = length(backdrop.join_distance());
+            glass.centers = [length(backdrop.leading_x()), length(backdrop.trailing_x())];
+            glass.tint = [tint.red, tint.green, tint.blue, tint.alpha];
+        }
+        let filter = crate::backdrop::glass_filter(
             bounds,
             (backdrop.blur() * self.scale_factor).get(),
             backdrop.saturation(),
             backdrop.brightness(),
             backdrop.refraction(),
             radius,
+            &glass,
         );
 
         self.save_state();
+        // The group shader masks both the gap and the rounded panel. Clipping
+        // its bounding box as one round rect would cut off the moving orbs.
+        let radius = if glass.panel_top > 0. { 0. } else { radius };
         let rounded = skia_safe::RRect::new_rect_xy(bounds, radius, radius);
         // SaveLayerRec::bounds is only an allocation hint, not a clip. Keep the
         // backdrop confined to this item before the layer samples the canvas;

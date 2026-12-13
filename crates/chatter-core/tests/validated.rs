@@ -342,11 +342,9 @@ fn backoff(current: Duration) -> Duration {
 /// Establish a mutual friendship A -> B, waiting on SERVER-OBSERVABLE
 /// CONDITIONS instead of sleeping.
 ///
-/// WHY THIS EXISTS. `send_friend_request` returns as soon as the server's
-/// response stream emits one `FriendStatusChanged`, but the pending row B has
-/// to see is written by a Temporal workflow that the handler merely *starts*
-/// (`internal/services/user/service/friends.go:97` — `ExecuteWorkflow(...)`
-/// then returns a synthesised `Contact`). Every call site here used to bridge
+/// WHY THIS EXISTS. The first PENDING only starts the workflow. The client
+/// now waits for a committed status and clean EOF, and this test independently
+/// checks the other account's view. Every call site here used to bridge
 /// that with `sleep(2)`, i.e. a bet on the workflow's latency. Under the
 /// parallel suite the bet loses and B's accept comes back
 /// `NotFound("no friend request found")` from

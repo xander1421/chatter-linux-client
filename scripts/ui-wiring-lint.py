@@ -440,6 +440,7 @@ def slint_code(text):
 
 
 def enclosing_component(text, idx):
+    """Return the enclosing component's name and body in masked Slint code."""
     depth = 0
     for i in range(idx - 1, -1, -1):
         if text[i] == '}':
@@ -449,45 +450,42 @@ def enclosing_component(text, idx):
                 depth -= 1
             else:
                 head = text[text.rfind('\n', 0, i) + 1:i]
-                if re.search(r'\bcomponent\s+[\w-]+(?:\s+inherits\s+[\w-]+)?\s*$', head):
-                    return balanced_block(text, i)
-    return ''
+                match = re.search(r'\bcomponent\s+([\w-]+)(?:\s+inherits\s+[\w-]+)?\s*$', head)
+                if match:
+                    return match.group(1), balanced_block(text, i)
+    return '', ''
 
 
 ROOT_CALL_RE = re.compile(r'\broot\.([\w-]+)\s*\(')
 
 
-def helper_hold_path(text, idx, body, scope=None, forwards=None):
+def helper_hold_path(scope, body, forwards=None):
     """Resolve component-local press helpers to a timer and the menu action.
 
     Only calls from a pointer-down branch count. Timer expiry must reach an
     action also reachable from the right-click branch; an unrelated timer or
     an uncalled helper does not establish a touch menu path.
-
-    `scope`/`forwards` resolve a child that only raises callbacks: `forwards`
-    maps each child callback to the parent's handler body, and the timer and
-    helpers are looked up in the parent `scope` (see forwarded_hold_path).
     """
-    if scope is None:
-        scope = enclosing_component(text, idx)
-    forwards = forwards or {}
     functions = {}
     for m in re.finditer(r'\bfunction\s+([\w-]+)\s*\([^)]*\)\s*(?:->\s*[\w<>-]+\s*)?\{', scope):
         functions[m.group(1)] = balanced_block(scope, m.end() - 1)
 
-    def expand(code, visited=None, child=bool(forwards)):
+    def expand(code, visited=None):
         visited = set() if visited is None else visited
-        if child:
-            # The child's `root.X(` names its own callbacks, never the
-            # parent's functions: resolve only through the forwarding body.
-            return code + ''.join('\n' + expand(forwards[n], visited, False)
-                                  for n in ROOT_CALL_RE.findall(code) if n in forwards)
         result = code
         for name in ROOT_CALL_RE.findall(code):
             if name in functions and name not in visited:
                 visited.add(name)
-                result += '\n' + expand(functions[name], visited, False)
+                result += '\n' + expand(functions[name], visited)
         return result
+
+    def pointer_actions(code):
+        if forwards is not None:
+            # Child root calls can only reach the parent through handlers on
+            # this instance. An identically named parent helper is insufficient.
+            code = '\n'.join(forwards[name] for name in ROOT_CALL_RE.findall(code)
+                             if name in forwards)
+        return expand(code)
 
     def branches(code, guards=()):
         # Balanced braces keep nested ifs separate; carry outer guards so a
@@ -522,9 +520,9 @@ def helper_hold_path(text, idx, body, scope=None, forwards=None):
     for guards, code in branches(pointer):
         condition = ' '.join(guards)
         if re.search(r'\b\w+\.kind\s*==\s*PointerEventKind\.down\b', condition) and RIGHT_BTN not in condition:
-            down.append(expand(code))
+            down.append(pointer_actions(code))
         if re.search(r'\b\w+\.button\s*==\s*PointerEventButton\.right\b', condition):
-            right.append(expand(code))
+            right.append(pointer_actions(code))
     menu_calls = set(ROOT_CALL_RE.findall('\n'.join(right))) - functions.keys()
     armed = set(re.findall(r'\b([\w-]+)\.running\s*=\s*true\b', '\n'.join(down)))
     for m in re.finditer(r'\b([\w-]+)\s*:=\s*Timer\s*\{', scope):
@@ -533,45 +531,31 @@ def helper_hold_path(text, idx, body, scope=None, forwards=None):
         timer = balanced_block(scope, m.end() - 1)
         triggered = re.search(r'\btriggered\s*=>\s*\{', timer)
         if triggered:
-            action = expand(balanced_block(timer, triggered.end() - 1), child=False)
+            action = expand(balanced_block(timer, triggered.end() - 1))
             if menu_calls & set(ROOT_CALL_RE.findall(action)):
                 return True
     return False
 
 
-def forwarded_hold_path(slint_texts, text, idx, body):
-    """A child component (e.g. MessageCall) may raise its press as callbacks
-    the parent forwards to its own hold helpers. Accept it only if EVERY
-    instantiation of the child resolves to a hold path in its parent."""
-    comp = None
-    depth = 0
-    for i in range(idx - 1, -1, -1):
-        if text[i] == '}':
-            depth += 1
-        elif text[i] == '{':
-            if depth:
-                depth -= 1
-            else:
-                head = text[text.rfind('\n', 0, i) + 1:i]
-                m = re.search(r'\bcomponent\s+([\w-]+)(?:\s+inherits\s+[\w-]+)?\s*$', head)
-                if m:
-                    comp = m.group(1)
-                    break
-    if not comp:
+def forwarded_hold_path(slint_texts, component, body):
+    """Every use of a child such as MessageCall must forward both gestures."""
+    if not component:
         return False
+    instance = re.compile(r'\b' + re.escape(component) + r'\s*\{')
+    handler = re.compile(r'\b([\w-]+)\s*(?:\([^()]*\))?\s*=>\s*\{')
     found = False
-    inst_re = re.compile(r'(?:^|[\s:])' + re.escape(comp) + r'\s*\{', re.M)
-    for ptext in slint_texts.values():
-        ptext = slint_code(ptext)
-        for m in inst_re.finditer(ptext):
-            if re.search(r'\bcomponent\s+$', ptext[max(0, m.start() - 20):m.start() + 1]):
+    for text in slint_texts.values():
+        for match in instance.finditer(text):
+            if re.search(r'\b(?:component|inherits)\s+$', text[:match.start()]):
                 continue
-            inst = balanced_block(ptext, m.end() - 1)
+            _, scope = enclosing_component(text, match.start())
+            child = balanced_block(text, match.end() - 1)
             forwards = {}
-            for f in re.finditer(r'\b([\w-]+)\s*\([^)]*\)\s*=>\s*\{', inst):
-                forwards[f.group(1)] = balanced_block(inst, f.end() - 1)
-            scope = enclosing_component(ptext, m.start())
-            if not helper_hold_path(text, idx, body, scope=scope, forwards=forwards):
+            for binding in handler.finditer(child):
+                # Nested elements have their own callback bindings.
+                if child.count('{', 0, binding.start()) == child.count('}', 0, binding.start()):
+                    forwards[binding.group(1)] = balanced_block(child, binding.end() - 1)
+            if not helper_hold_path(scope, body, forwards):
                 return False
             found = True
     return found
@@ -579,8 +563,8 @@ def forwarded_hold_path(slint_texts, text, idx, body):
 
 def right_click_only_areas(slint_texts):
     out = []
+    slint_texts = {path: slint_code(text) for path, text in slint_texts.items()}
     for path, text in slint_texts.items():
-        text = slint_code(text)
         rel = os.path.relpath(path, ROOT)
         seen = set()
         for m in re.finditer(re.escape(RIGHT_BTN), text):
@@ -595,10 +579,11 @@ def right_click_only_areas(slint_texts):
             seen.add(line)
             if kind == "HoldArea":
                 continue                      # HoldArea IS the touch path
-            if helper_hold_path(text, m.start(), body):
+            component, scope = enclosing_component(text, m.start())
+            if helper_hold_path(scope, body):
                 continue                      # rolls its own hold timer
-            if forwarded_hold_path(slint_texts, text, m.start(), body):
-                continue                      # parent's hold timer, via callbacks
+            if forwarded_hold_path(slint_texts, component, body):
+                continue                      # callbacks reach the parent's hold timer
             out.append((rel, line, "TouchArea with right-click and no hold path"))
     return out
 

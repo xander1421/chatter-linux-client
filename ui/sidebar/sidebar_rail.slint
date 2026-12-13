@@ -1,3 +1,4 @@
+import { ActivityUi } from "../activity/activity_bell.slint";
 import { PopupSurface } from "../components/popup_surface.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 import { Avatar } from "../components/avatar.slint";
@@ -380,7 +381,9 @@ export component SidebarRail inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 icon: Icons.chevron-right;
-                label: @tr("Expand sidebar");
+                label: @tr("Expand sidebar")
+                    + ActivityUi.status-label;
+                status-color: ActivityUi.status-color;
                 touch: root.touch;
                 plain: true;
                 clicked => { root.expand(); }

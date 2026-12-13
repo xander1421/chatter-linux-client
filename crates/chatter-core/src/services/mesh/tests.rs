@@ -239,7 +239,8 @@ async fn a_cancelled_account_switch_can_resume_its_original_mesh() {
     .unwrap();
     let old = mesh.get();
     old.start().await.unwrap();
-    let old_peer = old.local_peer();
+    let broadcast_peer = old.identity().unwrap().peer_id();
+    let group_peer = old.private_group_identity().unwrap().peer_id();
     let (release, hold) = tokio::sync::oneshot::channel();
     old.tasks.lock().await.push(tokio::spawn(async move {
         hold.await.unwrap();
@@ -252,10 +253,17 @@ async fn a_cancelled_account_switch_can_resume_its_original_mesh() {
     drop(switch);
     release.send(()).unwrap();
 
-    old.start().await.unwrap();
-    assert!(old.is_running());
-    assert_eq!(old_peer, mesh.get().local_peer());
-    old.shutdown().await;
+    let resumed = mesh.get();
+    assert!(Arc::ptr_eq(&old, &resumed));
+    resumed.start().await.unwrap();
+    assert!(resumed.is_running());
+    // Re-enabling rotates the public identity while private groups keep their key.
+    assert_ne!(broadcast_peer, resumed.identity().unwrap().peer_id());
+    assert_eq!(
+        group_peer,
+        resumed.private_group_identity().unwrap().peer_id()
+    );
+    resumed.shutdown().await;
 }
 
 #[tokio::test]
@@ -416,6 +424,10 @@ async fn relay_connections_follow_the_explicit_bridge_setting() {
     service.set_bridge_mode(true);
     wait_for_relay_count(true).await;
     service.set_bridge_mode(false);
+    wait_for_relay_count(false).await;
+    service.set_bridge_mode(true);
+    wait_for_relay_count(true).await;
+    service.panic_wipe().expect("wipe test service");
     wait_for_relay_count(false).await;
     service.shutdown().await;
 }
@@ -773,6 +785,81 @@ async fn a_dm_shows_up_in_the_sidebar_once_it_has_been_used() {
         MeshConversation::Dm(peer).conversation_id().to_string()
     );
     assert_eq!(dm.unread_count, 0, "our own message is already read");
+}
+
+#[tokio::test]
+async fn dm_sidebar_verification_follows_the_current_owners_binding() {
+    let service = service(None, None);
+    let owner = UserId::new();
+    let remote = MeshIdentity::generate(&mut crate::crypto::os_rng());
+    let peer = remote.peer_id();
+    let announcement = chatter_mesh::tlv::announce::AnnouncementPacket::new(
+        "nearby".into(),
+        remote.static_public().to_vec(),
+        remote.signing_public().to_vec(),
+        None,
+        None,
+        None,
+    );
+    service.state.with(|state| {
+        assert!(state.peers.pair_noise_identity(
+            &peer,
+            &remote.static_public(),
+            &remote.signing_public(),
+            now_millis(),
+            chatter_mesh_link::registry::PairingKey::new([42; 32], true),
+        ));
+        state
+            .peers
+            .upsert_verified_announce(&peer, &announcement, true, now_millis());
+    });
+    let id = service.open_dm(&peer).unwrap();
+    let check = |viewer, verified, label: &str| {
+        let row = service.sidebar_row_for(viewer, &id).unwrap().unwrap();
+        assert!(row.reachable);
+        assert_eq!(row.verified, verified);
+        assert_eq!(row.binding_label, label);
+    };
+    // A verified radio nickname alone must never grant account verification.
+    assert!(service.peers()[0].verified);
+    check(Some(owner), false, PeerBinding::Unverified.label());
+    let now = now_secs();
+    let store = &service.binding_store;
+    let owner_id = owner.to_string();
+    store.offer(&owner_id, &peer, now).unwrap();
+    check(Some(owner), false, PeerBinding::BindingOffered.label());
+
+    // Seed the persisted result at the same boundary used after QR verification.
+    let proof = BindingV1 {
+        account_id: *Uuid::new_v4().as_bytes(),
+        device_id: 1,
+        signal_identity: [1; 33],
+        mesh_static: remote.static_public(),
+        mesh_signing: remote.signing_public(),
+        handshake_hash: [2; 32],
+        sender_nonce: [3; 16],
+        recipient_nonce: [4; 16],
+        created_at: now,
+        expires_at: now + PROOF_TTL_SECS,
+        generation: 1,
+        account_signature: [0; 64],
+        mesh_signature: [0; 64],
+    };
+    store
+        .accept(
+            &owner_id,
+            &peer,
+            &proof,
+            BindingMethod::InPersonQr,
+            now,
+            true,
+        )
+        .unwrap();
+    check(Some(owner), true, "Verified Chatter contact");
+    check(Some(UserId::new()), false, PeerBinding::Unverified.label());
+    check(None, false, PeerBinding::Unverified.label());
+    store.observe_live_key(&owner_id, &peer, &[0; 32]).unwrap();
+    check(Some(owner), false, PeerBinding::KeyChanged.label());
 }
 
 #[tokio::test]

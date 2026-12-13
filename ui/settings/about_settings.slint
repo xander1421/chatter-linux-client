@@ -38,7 +38,10 @@ export component AboutSettings inherits VerticalLayout {
                 text: UpdateGlobal.checking || UpdateGlobal.state == "checking" ? @tr("Checking…") : @tr("Check for updates");
                 disabled: UpdateGlobal.checking || UpdateGlobal.state == "checking";
                 variant: "secondary";
-                clicked => { UpdateGlobal.check(); }
+                clicked => {
+                    UpdateGlobal.dismissed-offer = "";
+                    UpdateGlobal.check();
+                }
             }
             if UpdateGlobal.state == "available": Text {
                 text: @tr("Update available — {}", UpdateGlobal.version);

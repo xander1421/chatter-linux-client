@@ -297,6 +297,7 @@ fi
 # AGP 9 needs JDK 21+; Gradle 9.8.1 supports the installed stable JDK 27.
 JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-27-openjdk}" ./gradlew :app:$GRADLE_TASK "${GRADLE_ARGS[@]}" --no-daemon
 [ -f "$APK" ] || { echo "FATAL: $APK missing (unsigned release?)"; exit 1; }
+./check-game-text-input.sh "$APK"
 if [ "${RELEASE:-0}" = "1" ]; then
     # Prove the shipped APK carries the release signer, never the debug key.
     APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
@@ -324,6 +325,7 @@ if [ "${MULTI_INSTANCE:-0}" = "1" ]; then
     for variant in b c; do
         variant_apk="app/build/outputs/apk/$variant/debug/app-$variant-debug.apk"
         [ -f "$variant_apk" ] || { echo "FATAL: $variant_apk missing"; exit 1; }
+        ./check-game-text-input.sh "$variant_apk"
         echo "Build complete: $variant_apk (com.chatter.client.$variant)"
     done
 fi

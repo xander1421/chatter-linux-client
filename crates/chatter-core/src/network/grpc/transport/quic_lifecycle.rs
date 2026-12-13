@@ -6,12 +6,6 @@ use tonic_h3::quinn::{H3QuinnConnector, h3_quinn};
 
 use super::BoxError;
 
-// h3-util feeds connector errors back through the next RPC. Keep the stage
-// attached so a handshake timeout cannot be mistaken for a live stream failure.
-#[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub(super) struct ConnectFailure(#[from] pub(super) BoxError);
-
 #[derive(Clone)]
 pub struct TrackedConnector(pub(super) H3QuinnConnector);
 
@@ -23,10 +17,35 @@ impl H3Connector for TrackedConnector {
     type BS = h3_quinn::BidiStream<bytes::Bytes>;
 
     async fn connect(&self) -> Result<Self::CONN, BoxError> {
-        let connection = self.0.connect().await.map_err(ConnectFailure)?;
+        // h3-util returns DNS and handshake errors through the next RPC.
+        // Preserve the pre-send stage in a form tonic recognises.
+        let connection = self.0.connect().await.map_err(tonic::ConnectError)?;
         tracing::event!(target: "network_transport::h3_connected", tracing::Level::INFO, {});
         Ok(TrackedConnection(connection))
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn h3_resolution_failure_reaches_tonic_as_unsent() {
+    use crate::error::NetworkError;
+
+    // Missing authority fails h3-util's resolver before it can contact DNS.
+    let endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    let connector = TrackedConnector(H3QuinnConnector::new(
+        http::Uri::default(),
+        "localhost".into(),
+        endpoint,
+    ));
+    let Err(error) = connector.connect().await else {
+        panic!("a missing authority cannot resolve");
+    };
+    let status = tonic::Status::from_error(error);
+    let failure = NetworkError::from_status(&status);
+    assert!(
+        failure.is_provably_unsent() && failure.is_retryable(),
+        "{failure}"
+    );
 }
 
 // The h3 driver owns this connection. Observe the end of that ownership

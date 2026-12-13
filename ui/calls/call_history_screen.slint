@@ -104,9 +104,9 @@ export component CallHistoryScreen inherits Rectangle {
     property <bool> confirm-selected: false;
     // The header ⋮ menu, which holds Clear call history.
     in-out property <bool> show-more-menu: false;
-    // Desktop has a close button after overflow; mobile has overflow last.
+    // Modal uses a touch-sized close button after overflow even on desktop.
     property <length> more-menu-trailing-inset: root.mobile-mode ? 0px
-        : Spacing.header-action-box + Spacing.header-action-gap;
+        : Spacing.header-action-box-touch + Spacing.header-action-gap;
     // Entering or leaving selection changes what a pending confirmation
     // would delete, so it never survives the switch.
     changed selecting => { self.show-clear-confirm = false; }

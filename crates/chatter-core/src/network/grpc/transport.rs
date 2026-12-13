@@ -271,6 +271,7 @@ where
                     let (bit, protocol) = match response.version() {
                         http::Version::HTTP_3 => (1, "h3"),
                         http::Version::HTTP_2 => (2, "h2"),
+                        http::Version::HTTP_10 | http::Version::HTTP_11 => (4, "h1"),
                         _ => (0, "other"),
                     };
                     if bit != 0
@@ -283,6 +284,9 @@ where
                             }
                             "h2" => {
                                 tracing::info!(target: "network_transport::h2_response", "RPC transport confirmed by server response")
+                            }
+                            "h1" => {
+                                tracing::info!(target: "network_transport::h1_response", "RPC transport confirmed by server response")
                             }
                             _ => {}
                         }

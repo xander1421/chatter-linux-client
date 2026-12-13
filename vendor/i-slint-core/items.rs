@@ -859,6 +859,14 @@ pub struct Backdrop {
     pub brightness: Property<f32>,
     pub refraction: Property<f32>,
     pub border_radius: Property<LogicalLength>,
+    pub tone: Property<f32>,
+    pub panel_top: Property<LogicalLength>,
+    pub orb_radius: Property<LogicalLength>,
+    pub orb_y: Property<LogicalLength>,
+    pub leading_x: Property<LogicalLength>,
+    pub trailing_x: Property<LogicalLength>,
+    pub join_distance: Property<LogicalLength>,
+    pub group_tint: Property<Color>,
     pub cached_rendering_data: CachedRenderingData,
 }
 

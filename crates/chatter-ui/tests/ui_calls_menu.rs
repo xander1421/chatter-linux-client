@@ -179,12 +179,31 @@ fn calls_overflow_uses_real_header_hit_target_and_card_anchor() {
         let mp = menu.absolute_position();
         let ms = menu.size();
         println!("menu x={} y={} w={} h={}", mp.x, mp.y, ms.width, ms.height);
-        assert!(mp.y >= p.y + s.height - 0.5, "menu overlaps header action");
+        // The popup anchors to the overflow button. Both actions have 4px
+        // of padding between the hit targets and the edge of the card.
+        let popup = testing::ElementHandle::find_by_element_type_name(&w, "CallHistoryScreen")
+            .next()
+            .unwrap()
+            .query_descendants()
+            .match_type_name("PopupSurface")
+            .find_first()
+            .expect("call history overflow card");
+        let pp = popup.absolute_position();
+        let ps = popup.size();
+        assert!(pp.y >= p.y + s.height - 0.5, "menu overlaps header action");
         assert!(
-            (mp.x + ms.width - p.x - s.width).abs() < 1.0,
+            (pp.x + ps.width - p.x - s.width).abs() < 1.0,
             "menu trailing edge must align with overflow, including desktop close button"
         );
-        assert!(mp.x >= 0.0 && mp.y + ms.height <= height);
+        assert!(pp.x >= 0.0 && pp.x + ps.width <= width && pp.y + ps.height <= height);
+        let select = labelled(&w, "Select calls").expect("selection menu action");
+        for (index, action) in [&select, &menu].into_iter().enumerate() {
+            let pos = action.absolute_position();
+            let size = action.size();
+            assert!((pos.x - pp.x - 4.0).abs() < 0.5 && (size.width + 8.0 - ps.width).abs() < 0.5);
+            assert!((pos.y - pp.y - 4.0 - index as f32 * 48.0).abs() < 0.5);
+            assert_eq!(size.height, 48.0);
+        }
         // RC77/S9: the real header owns a local menu but Android Back is
         // coordinated at MainWindow. Exercise the actual callback/key route.
         assert!(

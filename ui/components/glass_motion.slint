@@ -1,0 +1,64 @@
+import { Appearance } from "../theme/appearance.slint";
+import { Materials } from "../theme/materials.slint";
+
+// Drive all axes, curvature and optics from one reversible Slint animation.
+// Only the projected outline may overshoot. Layout, alpha and hit geometry
+// always use bounded progress. The polynomial has zero velocity at rest.
+export global GlassMotion {
+    out property <duration> expand: Materials.motion-standard * 1.5;
+    out property <duration> retract: Materials.sheet-duration * 0.92;
+    out property <easing> ease-in: cubic-bezier(0.36, 0, 0.52, 1);
+    out property <float> bounce: 1.0;
+
+    public pure function project(t: float, recoil: float) -> float {
+        return 1 - (1 - t) * (1 - t) * (1 - (1 + recoil) * t);
+    }
+
+    // Compression crests in transit and vanishes at either endpoint.
+    public pure function strain(t: float) -> float { return 4 * t * (1 - t); }
+
+    public pure function corner(rest: length, seed: length, t: float) -> length {
+        return rest + (seed - rest) * (1 - t) * (1 - t);
+    }
+
+    // Content nearest the origin arrives first and departs last.
+    public pure function reveal(t: float, index: int) -> float {
+        return clamp((t - 0.12 - 0.085 * index) / 0.36, 0, 1);
+    }
+
+    public pure function resistance(pull: length) -> length {
+        return pull / (3 + abs(pull) / 32px);
+    }
+}
+
+// Attach to the control, outside its transformed artwork. A cancelled
+// gesture returns through the same spring without moving the tap target.
+export component GlassPress inherits Rectangle {
+    width: 0px;
+    height: 0px;
+    in property <bool> pressed;
+    in property <float> compression: 0.085;
+    out property <float> pressure: root.pressed && !Appearance.reduce-motion ? 1 : 0;
+    animate pressure {
+        duration: root.pressed ? Materials.feedback-duration : Materials.motion-standard;
+        easing: root.pressed ? Materials.settle : Materials.release;
+    }
+    out property <float> scale-x: 1 - root.compression * 0.40 * root.pressure;
+    out property <float> scale-y: 1 - root.compression * root.pressure;
+}
+
+// The layer behind a modal recedes around its centre. No second backdrop
+// or full-window texture. Apply at an instance so Slint uses the transform.
+export component GlassDepth inherits Rectangle {
+    width: 0px;
+    height: 0px;
+    in property <bool> covered;
+    in property <float> distance: 0.055;
+    private property <float> travel: root.covered && !Appearance.reduce-motion ? 1 : 0;
+    animate travel {
+        duration: root.covered ? Materials.sheet-duration : GlassMotion.expand;
+        easing: root.covered ? Materials.steady : Materials.release;
+    }
+    out property <float> scale: 1 - root.distance * root.travel;
+    out property <length> retreat: 5px * root.travel;
+}

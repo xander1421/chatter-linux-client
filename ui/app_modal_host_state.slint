@@ -159,6 +159,9 @@ export global ModalHostState {
     out property <int> pending-contact-requests: root.count-pending-contact-requests(
         root.friends-received-requests.length, root.friends-group-invites.length, root.friends-channel-invites.length);
     in property <[FriendRequestData]> friends-sent-requests: [];
+    pure callback sent-request-label([FriendRequestData], string) -> string;
+    out property <string> profile-request-label: root.profile-is-friend || root.profile-user-id == ""
+        ? "" : root.sent-request-label(root.friends-sent-requests, root.profile-user-id);
     in property <[FriendRequestData]> friends-private-requests: [];
     in property <[FriendRequestData]> friends-group-invites: [];
     in-out property <string> group-invite-decision: "";

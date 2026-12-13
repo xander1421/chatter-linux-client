@@ -26,7 +26,7 @@ slint::slint! {
             x: 0px;
             y: 0px;
             width: parent.width;
-            connection-state: root.status;
+            server-unreachable: root.status == "disconnected";
         }
         EmptyState {
             x: 24px;

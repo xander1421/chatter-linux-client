@@ -63,7 +63,7 @@ fn pump(w: &MainWindow) {
 
 /// Open the phone chat pane and let its push finish. Since 3cf2b504 the pane
 /// mounts offscreen and slides in from a one-frame timer over motion-standard
-/// (320ms at 1x). Mid-slide the composer's trailing controls are still past
+/// (240ms at 1x). Mid-slide the composer's trailing controls are still past
 /// the right edge and not instantiated. Under the system-time backend a debug
 /// build renders far fewer frames than that, so wait until the composer stops
 /// moving rather than for a fixed time.
@@ -95,6 +95,37 @@ fn settle_chat_push(w: &MainWindow) {
         );
         last = now;
     }
+}
+
+// Hold the same horizontal displacement as the opening slide without racing
+// a real-time animation. The old pane substituted solid fills until x was zero.
+fn assert_chat_glass_during_slide(w: &MainWindow) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let button = PointerEventButton::Left;
+    w.window().dispatch_event(WindowEvent::PointerPressed {
+        position: slint::LogicalPosition::new(4.0, PHONE_H / 2.0),
+        button,
+    });
+    let position = slint::LogicalPosition::new(20.0, PHONE_H / 2.0);
+    w.window().dispatch_event(WindowEvent::PointerMoved { position });
+    pump(w);
+    for component in ["ChatHeader", "MessageComposer"] {
+        let surface = testing::ElementHandle::find_by_element_type_name(w, component)
+            .find(|e| e.size().height > 0.0)
+            .unwrap_or_else(|| panic!("missing {component}"));
+        assert!(surface.absolute_position().x >= 16.0, "{component} did not move");
+        assert!(
+            surface
+                .query_descendants()
+                .match_type_name("Backdrop")
+                .match_predicate(|e| e.size().width > PHONE_W / 2.0 && e.size().height > 0.0)
+                .find_first()
+                .is_some(),
+            "{component} lost its glass while sliding"
+        );
+    }
+    w.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle_chat_push(w);
 }
 
 fn rect(e: &testing::ElementHandle) -> (f32, f32, f32, f32) {
@@ -271,17 +302,9 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
         "the records list did not scroll (y {before} -> {after})"
     );
 
-    // ── Composer: the field is concentric with the glass shell ──
-    // Owner, 2026-10-05: the field's rounding did not match the shell's. The
-    // field's radius is the shell's minus the inset between them
-    // (Spacing.radius-chrome-inner); that only reads as concentric when the
-    // outer controls and field share the top/bottom inset. The leading
-    // emoji toggle owns the left edge; the field follows it by one inset.
+    // The mobile composer uses one glass shell. The transparent field and
+    // the outer controls must all keep the same inset inside that shell.
     let spacing = include_str!("../../../ui/theme/spacing.slint");
-    assert!(
-        spacing
-            .contains("out property <length> radius-chrome-inner: radius-chrome - chrome-inset;")
-    );
     assert!(spacing.contains("out property <length> chrome-inset: xs;"));
     assert!(spacing.contains("out property <length> xs: 4px;"));
     let inset = 4.0_f32;
@@ -291,11 +314,14 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
             .contains("border-radius: root.mobile ? Spacing.radius-chrome : Spacing.radius-panel;"),
         "mobile shell radius"
     );
+    let field = composer_src
+        .split_once("input-field := Rectangle {")
+        .and_then(|(_, body)| body.split_once("clip: true;"))
+        .expect("the native composer field must clip its contents")
+        .0;
     assert!(
-        composer_src.contains(
-            "border-radius: root.mobile ? Spacing.radius-chrome-inner : Spacing.radius-control;"
-        ),
-        "the mobile field is concentric with the shell"
+        field.contains("background: transparent;") && !field.contains("border-radius:"),
+        "the input must share the outer glass surface"
     );
     w.global::<chatter_ui::ModalHostState>()
         .set_modal_stack(slint::ModelRc::new(slint::VecModel::from(Vec::<
@@ -308,12 +334,12 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     w.global::<chatter_ui::SidebarPane>()
         .set_mobile_show_chat(true);
     settle_chat_push(&w);
+    assert_chat_glass_during_slide(&w);
     let shell = testing::ElementHandle::find_by_element_type_name(&w, "MessageComposer")
         .find(|e| e.type_name().is_some_and(|t| t == "MessageComposer") && e.size().height > 0.0)
         .expect("no MessageComposer on the open chat");
     let (sx, sy, sw, sh) = rect(&shell);
-    // The field box the radius is concentric with (`input-field`), not the
-    // TextInput: since cc4a2aee that sits in a Flickable padded inside it.
+    // Measure the field box. The native input sits in a padded Flickable.
     let (fx, fy, fw, fh) = rect(
         &testing::ElementHandle::find_by_element_id(&w, "MessageComposer::input-field")
             .find(|e| e.size().height > 0.0)
@@ -395,7 +421,8 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     // to move the composer's geometry.
 
     // Exercise the actual conditional width branches: a mesh room has Attach
-    // but no mic, a mesh DM has neither, and an empty edit has no trailing action.
+    // but no mic, a mesh DM has neither, and an empty edit keeps its raised
+    // edit indicator without any trailing action.
     let mesh = w.global::<chatter_ui::MeshGlobal>();
     for kind in ["room", "dm"] {
         mesh.set_active_id("geometry-mesh".into());
@@ -421,6 +448,12 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     w.global::<chatter_ui::ChatPane>()
         .set_composer_is_editing(true);
     pump_size(&w, PHONE_W, 460.0);
+    assert!(w.global::<chatter_ui::ChatPane>().get_composer_is_editing());
+    assert!(
+        w.global::<chatter_ui::ChatPane>()
+            .get_composer_text()
+            .is_empty()
+    );
     assert_action_geometry(&w, false);
     w.global::<chatter_ui::ChatPane>()
         .set_composer_is_editing(false);
@@ -1343,10 +1376,13 @@ fn attachment_and_keyboard_handover_boundaries(w: &MainWindow) {
         ),
         (6, 2)
     );
+    // The staged photo keeps the picker action in the attachment tray.
     // Preedit must be settled before the dialog destroys native focus.
     input.set_selection_offsets(&adapter, &item, 2, 2);
     composition(w, "é", false);
-    click_element(w, "Attach file");
+    let before = callbacks.get();
+    click_element(w, "Add attachment");
+    assert_eq!(callbacks.get(), before + 1);
     assert_eq!(
         w.global::<chatter_ui::ChatPane>()
             .get_composer_text()
@@ -1358,7 +1394,9 @@ fn attachment_and_keyboard_handover_boundaries(w: &MainWindow) {
     assert_eq!(input.cursor_position_byte_offset(), 4);
     assert_eq!(input.preedit_text().as_str(), "");
     // A return for a departed conversation must not seize the new input.
-    click_element(w, "Attach file");
+    let before = callbacks.get();
+    click_element(w, "Add attachment");
+    assert_eq!(callbacks.get(), before + 1);
     w.global::<chatter_ui::ChatPane>()
         .set_composer_text("another conversation".into());
     w.invoke_finish_attachment_picker(false);
@@ -1976,7 +2014,7 @@ fn assert_composer_caps(w: &MainWindow, drawer: bool, accessories: f32) {
 
 /// Check actual controls against the actual field: no duplicate layout model.
 #[track_caller]
-fn assert_action_geometry(w: &MainWindow, raised: bool) {
+fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
     // The droplet shell now reaches these endpoint positions through a
     // retargetable spring; inspect the settled frame, not the first key frame.
     slint::Timer::single_shot(std::time::Duration::from_millis(520), || {
@@ -2010,11 +2048,8 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
     let attachment_visible = !chat.get_composer_is_editing()
         && chat.get_pending_attachments().row_count() == 0
         && (mesh.get_active_id().is_empty() || mesh.get_active_kind() != "dm");
-    let send_visible = raised
-        || w.global::<chatter_ui::ChatPane>()
-            .get_pending_attachments()
-            .row_count()
-            > 0;
+    // Edit and reply previews occupy the raised area even with no draft.
+    let raised = send_visible || chat.get_composer_is_editing() || chat.get_composer_is_replying();
     let mic_visible = !send_visible
         && !w.global::<chatter_ui::ChatPane>().get_composer_is_editing()
         && mesh.get_active_id().is_empty();
@@ -2040,9 +2075,10 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
     assert!(fx >= sx && fx + fw <= sx + sw + 0.5 && fy + fh <= sy + sh + 0.5);
     if raised {
         assert!((fx - sx - inset).abs() < 0.5);
+        let trailing = if terminal.is_some() { 52.0 } else { 0.0 };
         assert!(
-            (fw - (sw - 2.0 * inset - 52.0)).abs() < 0.5,
-            "populated field must reserve the lower Send target and gap"
+            (fw - (sw - 2.0 * inset - trailing)).abs() < 0.5,
+            "raised field must reserve exactly the visible lower target and gap"
         );
         // The lifted control keeps its 4px bottom inset and 4px gap.
         // The field starts at the platform's island inset.
@@ -2064,6 +2100,7 @@ fn assert_action_geometry(w: &MainWindow, raised: bool) {
                 })
                 .expect("visible composer edit indicator");
             let (_, y, _, height) = rect(&edit);
+            assert!((height - 48.0).abs() < 0.5, "edit bar height {height}");
             assert!((fy - y - height - gap - if mobile { inset } else { 0.0 }).abs() < 0.5);
             rows += height + gap;
         } else if pane.get_composer_is_replying() {

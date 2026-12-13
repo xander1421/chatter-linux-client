@@ -1,3 +1,4 @@
+import { GlassMotion } from "glass_motion.slint";
 import { Appearance } from "../theme/appearance.slint";
 import { Materials } from "../theme/materials.slint";
 import { GlassSurface } from "glass_surface.slint";
@@ -48,13 +49,20 @@ export component ModalContainer inherits Rectangle {
     property <length> height-cap: max(0px, min(root.max-modal-height,
         root.height - (root.dialog-card ? 2 * Spacing.panel-gutter : 48px)));
     property <bool> phone-page: root.full-screen && root.width < 520px;
+    property <duration> travel-time: root.show ? Materials.sheet-duration : Materials.menu-duration;
+    property <easing> travel-curve: root.show ? Materials.glide : Materials.steady;
+    // Release and dismissal use the same curve so a dragged sheet never
+    // rebounds towards the finger on its way to the bottom of the screen.
     property <length> drag-offset: 0px;
-    animate drag-offset { duration: root.dragging ? 0ms : Materials.sheet-duration; easing: Materials.glide; }
+    animate drag-offset { duration: root.dragging ? 0ms : root.travel-time; easing: root.travel-curve; }
     property <length> drag-start-y: 0px;
     property <length> last-drag-y: 0px;
     property <length> drag-step: 0px;
     property <bool> dragging: false;
     property <float> page-progress: 0;
+    // Keep the sheet grounded at the screen edge while the upper lip
+    // briefly stretches past rest. Never transform a swiped full page.
+    property <float> rise: GlassMotion.project(root.page-progress, 0.58);
     property <bool> page-swiping: false;
     property <length> page-swipe-start: 0px;
     // Mount at the offscreen position before starting the animation. Assigning
@@ -77,7 +85,10 @@ export component ModalContainer inherits Rectangle {
     }
     // A root tab screen (no back swipe) replaces the previous tab at once: a
     // slide would show the Chats screen underneath for its first frames.
-    animate page-progress { duration: root.page-swiping || !root.allow-back-swipe ? 0ms : Materials.sheet-duration; easing: Materials.glide; }
+    animate page-progress {
+        duration: root.page-swiping || !root.allow-back-swipe ? 0ms : root.travel-time;
+        easing: root.travel-curve;
+    }
 
     // Forward focus into the modal's keyboard scope for tab trapping
     forward-focus: modal-keys;
@@ -91,7 +102,7 @@ export component ModalContainer inherits Rectangle {
 
     // Logical close is immediate (nothing below accepts input); the fade and
     // the card's settle run to the end before the surface goes.
-    opacity: root.phone-page || root.phone-sheet ? 1 : root.page-progress;
+    opacity: root.full-screen && !root.phone-page ? root.page-progress : 1;
     visible: root.show || root.page-progress > 0;
     accessible-role: groupbox;
     accessible-id: root.show && root.accessibility-modal ? "modal-overlay" : "";
@@ -104,7 +115,7 @@ export component ModalContainer inherits Rectangle {
         width: root.width;
         height: root.height;
         background: Materials.scrim;
-        opacity: root.phone-sheet ? root.page-progress : 1;
+        opacity: root.page-progress;
     }
 
     // The previous page darkens while the new page travels over it.
@@ -180,13 +191,20 @@ export component ModalContainer inherits Rectangle {
             y: (root.full-screen ? 0px : root.phone-sheet ? root.height - self.height : Math.round((root.height - self.height) / 2 / 1px) * 1px)
                 + (root.full-screen ? 0px : root.phone-sheet ? self.height * (1 - root.page-progress) : 24px * (1 - root.page-progress))
                 + root.drag-offset;
-            transform-scale-x: root.phone-sheet || root.phone-page ? 100% : (94 + 6 * root.page-progress) * 1%;
-            transform-scale-y: root.phone-sheet || root.phone-page ? 100% : (94 + 6 * root.page-progress) * 1%;
-            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Let the sheet widen from its bottom edge as it rises. Keep
+            // the full-screen back gesture one-to-one with the finger.
+            transform-scale-x: root.phone-sheet ? min(1, 0.68 + 0.32 * root.rise)
+                : root.full-screen ? 1 : 0.08 + 0.92 * GlassMotion.project(root.page-progress, 1.0);
+            transform-scale-y: root.phone-sheet ? 0.72 + 0.28 * root.rise
+                : root.full-screen ? 1 : 0.06 + 0.94 * root.rise;
+            curvature: GlassMotion.strain(root.page-progress);
+            transform-origin: { x: self.width / 2, y: root.phone-sheet ? self.height : self.height / 2 };
 
             // Phone sheets retain their glass and rounded drag surface.
             background: root.phone-page ? Materials.ambient : root.phone-sheet ? transparent : root.dialog-card ? Colors.surface-card : Colors.background;
-            border-radius: root.full-screen ? 0px : root.phone-sheet ? Spacing.radius-sheet : Spacing.radius-panel;
+            border-radius: root.full-screen ? 0px : GlassMotion.corner(
+                root.phone-sheet ? Spacing.radius-sheet : Spacing.radius-panel,
+                min(self.width, self.height) / 2, root.page-progress);
             border-width: root.full-screen || root.phone-sheet ? 0px : Spacing.stroke;
             border-color: Colors.border;
 
@@ -213,14 +231,17 @@ export component ModalContainer inherits Rectangle {
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.down) {
                             root.dragging = true;
+                            root.drag-step = 0px;
                             root.drag-start-y = self.absolute-position.y + self.mouse-y;
                             root.last-drag-y = root.drag-start-y;
                         }
                         if (event.kind == PointerEventKind.move && root.dragging) {
                             root.drag-step = self.absolute-position.y + self.mouse-y - root.last-drag-y;
                             root.last-drag-y = self.absolute-position.y + self.mouse-y;
+                            // Upward pull progressively stiffens. Downward
+                            // movement stays attached to the handle.
                             root.drag-offset = root.last-drag-y < root.drag-start-y
-                                ? (root.last-drag-y - root.drag-start-y) / 4
+                                ? GlassMotion.resistance(root.last-drag-y - root.drag-start-y)
                                 : root.last-drag-y - root.drag-start-y;
                         }
                         if (event.kind == PointerEventKind.cancel) {
@@ -295,7 +316,6 @@ export component ModalContainer inherits Rectangle {
                         : max(root.content-height, body.height);
                     // Keep the surface populated through its exit; the outer
                     // close shield blocks input while this content settles.
-                    opacity: root.phone-page || root.phone-sheet ? 1 : root.page-progress;
                     visible: root.show || root.page-progress > 0;
 
                     // The actual content provided by users of ModalContainer

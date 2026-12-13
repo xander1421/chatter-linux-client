@@ -8,17 +8,31 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 
+struct CachedFilter {
+    // Bounds, blur, saturation and brightness are independent of lens motion.
+    input_key: [u32; 7],
+    lens_key: [u32; 14],
+    input: ImageFilter,
+    output: ImageFilter,
+}
+
 // RuntimeEffect is not Sync. Cache it once on the UI/render thread, never behind
 // an unsafe global; the process-wide environment switch contains only a bool.
 thread_local! {
-    static FILTERS: RefCell<VecDeque<([u32; 9], ImageFilter)>> = const { RefCell::new(VecDeque::new()) };
+    static FILTERS: RefCell<VecDeque<CachedFilter>> = const { RefCell::new(VecDeque::new()) };
+    #[cfg(test)]
+    static INPUT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CENTER: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
     static LENS: OnceCell<Result<RuntimeEffect, String>> = const { OnceCell::new() };
 }
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
 pub(crate) fn enabled() -> bool {
     *ENABLED.get_or_init(|| {
-        !matches!(std::env::var("SLINT_BACKDROP_EFFECTS").as_deref(), Ok("0" | "false" | "off"))
+        !matches!(
+            std::env::var("SLINT_BACKDROP_EFFECTS").as_deref(),
+            Ok("0" | "false" | "off")
+        )
     })
 }
 
@@ -26,13 +40,39 @@ pub(crate) fn enabled() -> bool {
 // Copyright (c) 2026 Mohammad Amara. Upstream: Apache-2.0 OR MIT.
 // Used under MIT, reproduced in NOTICE-rust-glass.txt.
 // https://github.com/MasterKPG/rust-glass/tree/f0b1e9acf9245bb51bbe1883b26711e7fa5eb7a7
-const LENS_SOURCE: &str = r#"
+const COMMON_SOURCE: &str = r#"
 uniform shader source;
+uniform float tone;
+
+half4 contrast(half4 color) {
+    // Compress only the part of the luminance range that competes with
+    // the foreground. No readback or delayed switch of the label palette.
+    if (tone != 0.0) {
+        half luma = dot(color.rgb, half3(0.213, 0.715, 0.072));
+        if (tone < 0.0)
+            color.rgb *= 1.0 - half(-tone) * smoothstep(0.18, 0.86, luma);
+        else
+            color.rgb = mix(color.rgb, half3(color.a), half(tone) * (1.0 - smoothstep(0.1, 0.75, luma)));
+    }
+    return color;
+}
+"#;
+
+fn compile_shader(body: &str) -> Result<RuntimeEffect, String> {
+    RuntimeEffect::make_for_shader(&format!("{COMMON_SOURCE}{body}"), None)
+}
+
+const LENS_SOURCE: &str = r#"
 uniform float2 size;
 uniform float radius;
 uniform float strength;
 uniform float bevelWidth;
 uniform float pinch;
+
+// Top of panel, radius of the circular controls, their common y, blend width.
+uniform float4 group;
+uniform float2 centers;
+uniform float4 groupTint;
 
 const float DISPERSION = 0.20;
 const float2 LIGHT = float2(-0.6, -0.8);
@@ -57,26 +97,41 @@ float lensShift(float depth) {
 half4 main(float2 p) {
     // Use the same rounded rectangle as the Slint clip, so the light and
     // compressed image follow the visible outline even on wide bars.
-    float2 halfSize = size * 0.5;
-    float2 center = p - halfSize;
+    float2 halfSize = (size - float2(0.0, group.x)) * 0.5;
+    float2 center = p - float2(halfSize.x, size.y - halfSize.y);
     float2 inset = halfSize - abs(center);
     float2 corner = radius - inset;
     bool curved = corner.x > 0.0 && corner.y > 0.0;
     float cornerLength = curved ? length(corner) : 0.0;
-    float depth = max(curved ? radius - cornerLength : min(inset.x, inset.y), 0.0);
+    float depth = curved ? radius - cornerLength : min(inset.x, inset.y);
+    float2 normal = curved ? sign(center) * corner / max(cornerLength, 0.001)
+        : (corner.x > corner.y ? float2(sign(center.x), 0.0) : float2(0.0, sign(center.y)));
+    float mask = 1.0;
+    if (group.x > 0.0) {
+        // Smooth union of signed distances. The same blend weights interpolate
+        // their gradients so the neck has one refracted contour, no inner rims.
+        if (p.y < group.x + radius + group.w) {
+            float x = centers.y > 0.0 && p.x > (centers.x + centers.y) * 0.5
+                ? centers.y : centers.x;
+            float2 v = p - float2(x, group.z);
+            float d = length(v);
+            float orb = group.y - d;
+            float k = max(group.w, 0.001);
+            float h = clamp(0.5 + 0.5 * (orb - depth) / k, 0.0, 1.0);
+            depth = mix(depth, orb, h) + k * h * (1.0 - h);
+            normal = mix(normal, v / max(d, 0.001), h);
+            normal /= max(length(normal), 0.15);
+        }
+        mask = clamp(depth + 0.5, 0.0, 1.0);
+        if (mask <= 0.0) return half4(0.0);
+    }
+    depth = max(depth, 0.0);
     float2 lo = float2(0.5);
     float2 hi = max(size - 0.5, lo);
     float2 at = p;
-    float2 normal = float2(0.0);
     float facing = 0.0;
     float shift = 0.0;
     if (depth < bevelWidth) {
-        if (curved) {
-            normal = sign(center) * corner / cornerLength;
-        } else {
-            normal = corner.x > corner.y ? float2(sign(center.x), 0.0)
-                                         : float2(0.0, sign(center.y));
-        }
         facing = dot(normal, LIGHT);
         // A steep inward bend compresses the scene, then mirrors it at the
         // outline. The shallower opposing ring softens that bend at the lip.
@@ -84,9 +139,6 @@ half4 main(float2 p) {
         at = p + normal * shift;
     }
     half4 color = source.eval(clamp(at, lo, hi));
-    if (depth >= bevelWidth) {
-        return color;
-    }
     float near = max(facing, 0.0);
     float far = max(-facing, 0.0);
     // Dispersion reverses where the light leaves the body.
@@ -97,24 +149,36 @@ half4 main(float2 p) {
         color.b = source.eval(clamp(at - split, lo, hi)).b;
     }
 
-    // Light crossing the bevel darkens the near wall and fills the far
-    // wall. The reflected shadow carries the hue of the refracted scene.
-    half body = half(1.0 - smoothstep(0.0, bevelWidth, depth));
-    half shade = half(0.18 * near) * body * body;
-    half3 transmitted = min(color.rgb * color.rgb * 0.45, half3(color.a));
-    color.rgb = mix(color.rgb, transmitted, shade);
-    color.rgb = mix(color.rgb, half3(color.a), half(0.10 * far) * body * body);
+    color = contrast(color);
+    if (depth < bevelWidth) {
+        // Light crossing the bevel darkens the near wall and fills the far
+        // wall. The reflected shadow carries the hue of the refracted scene.
+        half body = half(1.0 - smoothstep(0.0, bevelWidth, depth));
+        half shade = half(0.18 * near) * body * body;
+        half3 transmitted = min(color.rgb * color.rgb * 0.45, half3(color.a));
+        color.rgb = mix(color.rgb, transmitted, shade);
+        color.rgb = mix(color.rgb, half3(color.a), half(0.10 * far) * body * body);
 
-    // The near and far arcs catch light at different angles. A weak base
-    // keeps the rim continuous on the sides perpendicular to the light.
-    float line = (depth - 0.8) * 0.49;
-    float profile = max(1.0 - line * line, 0.0);
-    profile = profile * profile * profile;
-    float direction = 0.8 * near * near + far;
-    half rim = half(0.54 * mix(0.14, 1.0, direction) * profile);
-    half3 reflected = mix(half3(color.a), min(color.rgb * 1.5 + color.a * 0.15,
-                                             half3(color.a)), 0.25);
-    color.rgb = min(mix(color.rgb, reflected, rim), half3(color.a));
+        // The near and far arcs catch light at different angles. A weak base
+        // keeps the rim continuous on the sides perpendicular to the light.
+        float line = (depth - 0.8) * 0.49;
+        float profile = max(1.0 - line * line, 0.0);
+        profile = profile * profile * profile;
+        float direction = 0.8 * near * near + far;
+        // Thin opposed glints, separated by quieter side arcs. Let the grazing
+        // light travel with the normal as contours join and split.
+        float glint = facing * facing;
+        glint *= glint;
+        half rim = half((0.075 + 0.39 * direction + 0.45 * glint) * profile);
+        half3 reflected = mix(half3(color.a), min(color.rgb * 1.5 + color.a * 0.15,
+                                                 half3(color.a)), 0.25);
+        color.rgb = min(mix(color.rgb, reflected, rim), half3(color.a));
+    }
+    if (group.x > 0.0) {
+        color.rgb = mix(color.rgb, half3(groupTint.rgb), half(groupTint.a));
+        color.a = mix(color.a, 1.0, half(groupTint.a));
+        color *= half(mask);
+    }
     return color;
 }
 "#;
@@ -168,6 +232,19 @@ fn blur_downscale(blur: f32) -> f32 {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Glass {
+    pub raster_aligned: bool,
+    pub tone: f32,
+    pub panel_top: f32,
+    pub orb_radius: f32,
+    pub orb_y: f32,
+    pub join_distance: f32,
+    pub centers: [f32; 2],
+    pub tint: [f32; 4],
+}
+
+#[allow(dead_code)] // Also used by the standalone raster comparison harness.
 pub(crate) fn filter(
     bounds: Rect,
     blur: f32,
@@ -176,12 +253,32 @@ pub(crate) fn filter(
     refraction: f32,
     radius: f32,
 ) -> Option<ImageFilter> {
+    glass_filter(
+        bounds,
+        blur,
+        saturation,
+        brightness,
+        refraction,
+        radius,
+        &Glass::default(),
+    )
+}
+
+pub(crate) fn glass_filter(
+    bounds: Rect,
+    blur: f32,
+    saturation: f32,
+    brightness: f32,
+    refraction: f32,
+    radius: f32,
+    glass: &Glass,
+) -> Option<ImageFilter> {
     if !enabled() || (blur <= 0.0 && saturation == 1.0 && brightness == 0.0 && refraction <= 0.0) {
         return None;
     }
     // Geometry is part of the key: crop and lens uniforms are item-local.
     // Bound this cache so animated sizes/strengths cannot retain filters forever.
-    let key = [
+    let input_key = [
         bounds.left,
         bounds.top,
         bounds.right,
@@ -189,20 +286,98 @@ pub(crate) fn filter(
         blur,
         saturation,
         brightness,
+    ]
+    .map(f32::to_bits);
+    let lens_key = [
         refraction,
         radius,
+        glass.tone,
+        glass.panel_top,
+        glass.orb_radius,
+        glass.orb_y,
+        glass.join_distance,
+        glass.centers[0],
+        glass.centers[1],
+        glass.tint[0],
+        glass.tint[1],
+        glass.tint[2],
+        glass.tint[3],
+        f32::from(glass.raster_aligned),
     ]
     .map(f32::to_bits);
     if let Some(filter) = FILTERS.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let index = cache.iter().position(|(cached, _)| *cached == key)?;
+        let index = cache
+            .iter()
+            .rposition(|e| e.input_key == input_key && e.lens_key == lens_key)?;
+        if index + 1 == cache.len() {
+            return Some(cache[index].output.clone());
+        }
         let entry = cache.remove(index)?;
-        let filter = entry.1.clone();
+        let filter = entry.output.clone();
         cache.push_back(entry);
         Some(filter)
     }) {
         return Some(filter);
     }
+    // Radius, press and moving orbs change every frame. Share the immutable
+    // blur/colour graph across those variants. It samples the current canvas
+    // each time, so messages behind a moving lens can never go stale.
+    let input = FILTERS
+        .with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .rev()
+                .find(|e| e.input_key == input_key)
+                .map(|e| e.input.clone())
+        })
+        .or_else(|| backdrop_input(bounds, blur, saturation, brightness))?;
+    let mut output = input.clone();
+    if refraction > 0.0 {
+        let effect = LENS.with(|cell| {
+            cell.get_or_init(|| {
+                let effect = compile_shader(LENS_SOURCE);
+                if let Err(error) = &effect {
+                    i_slint_core::debug_log!("Backdrop refraction shader unavailable: {error}");
+                }
+                effect
+            })
+            .clone()
+        });
+        if let Ok(effect) = effect {
+            output = refract(effect, bounds, refraction, radius, glass, output)?;
+            if glass.raster_aligned
+                && glass.panel_top == 0.0
+                && let Some(split) = raster_panel(bounds, radius, glass.tone, &input, &output)
+            {
+                output = split;
+            }
+        }
+    }
+    FILTERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() == 32 {
+            cache.pop_front();
+        }
+        cache.push_back(CachedFilter {
+            input_key,
+            lens_key,
+            input,
+            output: output.clone(),
+        });
+    });
+    Some(output)
+}
+
+fn backdrop_input(
+    bounds: Rect,
+    blur: f32,
+    saturation: f32,
+    brightness: f32,
+) -> Option<ImageFilter> {
+    #[cfg(test)]
+    INPUT_BUILDS.with(|count| count.set(count.get() + 1));
     let scale = blur_downscale(blur);
     let mut result = if blur <= 0.0 {
         None
@@ -258,60 +433,96 @@ pub(crate) fn filter(
             bounds,
         );
     }
-    if refraction > 0.0 {
-        let effect = LENS.with(|cell| {
-            cell.get_or_init(|| {
-                let effect = RuntimeEffect::make_for_shader(LENS_SOURCE, None);
-                if let Err(error) = &effect {
-                    i_slint_core::debug_log!("Backdrop refraction shader unavailable: {error}");
-                }
-                effect
-            })
-            .clone()
-        });
-        match effect {
-            Ok(effect) => {
-                let mut builder = RuntimeShaderBuilder::new(effect);
-                builder
-                    .set_uniform_float("size", &[bounds.width(), bounds.height()])
-                    .ok()?;
-                let strength = refraction.clamp(0.0, 1.0);
-                let half_short_side = bounds.width().min(bounds.height()) * 0.5;
-                let bevel_width = (half_short_side * 0.22).clamp(2.0, 24.0);
-                let pinch = (strength - 0.60).max(0.0) * bevel_width * 0.28;
-                builder
-                    .set_uniform_float("radius", &[radius.clamp(0.0, half_short_side)])
-                    .ok()?;
-                builder.set_uniform_float("strength", &[strength]).ok()?;
-                builder
-                    .set_uniform_float("bevelWidth", &[bevel_width])
-                    .ok()?;
-                builder.set_uniform_float("pinch", &[pinch]).ok()?;
-                // Include displaced samples even when Skia is filtering a
-                // partial damage region. The inset clip remains item-local.
-                let sample_radius = 2.04 * strength * bevel_width + pinch;
-                result = image_filters::runtime_shader_with_options(
-                    &builder,
-                    sample_radius,
-                    "source",
-                    result,
-                    false,
-                );
-            }
-            // Keep blur/colour working on Skia builds that reject the shader.
-            Err(_) => {}
-        }
-    }
-    if let Some(filter) = &result {
-        FILTERS.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            if cache.len() == 32 {
-                cache.pop_front();
-            }
-            cache.push_back((key, filter.clone()));
-        });
-    }
     result
+}
+
+// The CPU raster pipeline evaluates even the masked dispersion samples.
+// Keep the complex lens in four non-overlapping border strips and use the
+// same tone curve on one sample in the middle. Only integer-aligned raster
+// panels qualify. GPU, transformed and joined surfaces retain one pass.
+fn raster_panel(
+    bounds: Rect,
+    radius: f32,
+    tone: f32,
+    input: &ImageFilter,
+    lens: &ImageFilter,
+) -> Option<ImageFilter> {
+    let (w, h) = (bounds.width(), bounds.height());
+    let y = MAX_BEVEL;
+    let x = radius.ceil().max(y);
+    // The centre must cover enough pixels to amortize the five crops.
+    if w < 300. || h < 128. || x * 4. > w || bounds.left != 0. || bounds.top != 0. {
+        return None;
+    }
+    let center = CENTER.with(|cell| {
+        cell.get_or_init(|| {
+            compile_shader("half4 main(float2 p) { return contrast(source.eval(p)); }").ok()
+        })
+        .clone()
+    })?;
+    let mut builder = RuntimeShaderBuilder::new(center);
+    builder
+        .set_uniform_float("tone", &[tone.clamp(-1., 1.)])
+        .ok()?;
+    let fill =
+        image_filters::runtime_shader_with_options(&builder, 0., "source", input.clone(), false)?;
+    let edge = |l, t, r, b| image_filters::crop(Rect::new(l, t, r, b), None, lens.clone());
+    let pieces = [
+        edge(0., 0., w, y)?,
+        edge(0., h - y, w, h)?,
+        edge(0., y, x, h - y)?,
+        edge(w - x, y, w, h - y)?,
+        image_filters::crop(Rect::new(x, y, w - x, h - y), None, fill)?,
+    ];
+    image_filters::merge(pieces.map(Some), None)
+}
+
+const MAX_BEVEL: f32 = 24.0;
+
+fn refract(
+    effect: RuntimeEffect,
+    bounds: Rect,
+    refraction: f32,
+    radius: f32,
+    glass: &Glass,
+    input: ImageFilter,
+) -> Option<ImageFilter> {
+    let mut builder = RuntimeShaderBuilder::new(effect);
+    builder
+        .set_uniform_float("tone", &[glass.tone.clamp(-1., 1.)])
+        .ok()?;
+    builder
+        .set_uniform_float(
+            "group",
+            &[
+                glass.panel_top,
+                glass.orb_radius,
+                glass.orb_y,
+                2. * glass.join_distance,
+            ],
+        )
+        .ok()?;
+    builder.set_uniform_float("centers", &glass.centers).ok()?;
+    builder.set_uniform_float("groupTint", &glass.tint).ok()?;
+    builder
+        .set_uniform_float("size", &[bounds.width(), bounds.height()])
+        .ok()?;
+    let strength = refraction.clamp(0.0, 1.0);
+    let half_short_side = bounds.width().min(bounds.height() - glass.panel_top) * 0.5;
+    let bevel_width = (half_short_side * 0.22).clamp(2.0, MAX_BEVEL);
+    let pinch = (strength - 0.60).max(0.0) * bevel_width * 0.28;
+    builder
+        .set_uniform_float("radius", &[radius.clamp(0.0, half_short_side)])
+        .ok()?;
+    builder.set_uniform_float("strength", &[strength]).ok()?;
+    builder
+        .set_uniform_float("bevelWidth", &[bevel_width])
+        .ok()?;
+    builder.set_uniform_float("pinch", &[pinch]).ok()?;
+    // Include displaced samples even when Skia is filtering a
+    // partial damage region. The inset clip remains item-local.
+    let sample_radius = 2.04 * strength * bevel_width + pinch;
+    image_filters::runtime_shader_with_options(&builder, sample_radius, "source", input, false)
 }
 
 #[cfg(test)]
@@ -341,8 +552,78 @@ mod tests {
         FILTERS.with(|cache| {
             let cache = cache.borrow();
             assert_eq!(cache.len(), 32);
-            assert_eq!(cache.back().unwrap().0[2], 160.0f32.to_bits());
+            assert_eq!(cache.back().unwrap().input_key[2], 160.0f32.to_bits());
         });
+    }
+
+    #[test]
+    fn raster_center_meets_the_lit_rim_without_seams() {
+        let (w, h) = (415, 181);
+        let bounds = Rect::from_wh(w as f32, h as f32);
+        for (blur, tone, radius) in [(14., 0.38, 12.), (42., -0.43, 60.)] {
+            let render = |raster_aligned| {
+                let glass = Glass {
+                    raster_aligned,
+                    tone,
+                    ..Default::default()
+                };
+                let filter = glass_filter(bounds, blur, 1.25, 0., 0.69, radius, &glass).unwrap();
+                let mut surface = skia_safe::surfaces::raster_n32_premul((w, h)).unwrap();
+                let canvas = surface.canvas();
+                canvas.clear(skia_safe::Color::from_argb(120, 40, 180, 10));
+                let mut paint = skia_safe::Paint::default();
+                paint.set_color(skia_safe::Color::from_argb(230, 210, 70, 50));
+                for x in (0..w).step_by(28) {
+                    canvas.draw_rect(Rect::from_xywh(x as f32, 0., 12., h as f32), &paint);
+                }
+                canvas.save_layer(
+                    &skia_safe::canvas::SaveLayerRec::default()
+                        .bounds(&bounds)
+                        .backdrop(&filter),
+                );
+                canvas.restore();
+                let mut px = vec![0; (w * h * 4) as usize];
+                let info = skia_safe::ImageInfo::new(
+                    (w, h),
+                    skia_safe::ColorType::RGBA8888,
+                    skia_safe::AlphaType::Premul,
+                    None,
+                );
+                assert!(surface.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0)));
+                px
+            };
+            let full = render(false);
+            let split = render(true);
+            let max = full
+                .iter()
+                .zip(&split)
+                .map(|(x, y)| x.abs_diff(*y))
+                .max()
+                .unwrap();
+            assert!(max <= 2, "raster seam or change in optics: {max}");
+        }
+        FILTERS.with(|cache| assert!(cache.borrow().back().unwrap().output.inputs().count() >= 5));
+    }
+
+    #[test]
+    fn animated_lens_reuses_input_but_respects_crop_and_colour() {
+        FILTERS.with(|cache| cache.borrow_mut().clear());
+        INPUT_BUILDS.with(|count| count.set(0));
+        let bounds = Rect::from_wh(240., 180.);
+        for frame in 0..1000 {
+            let t = frame as f32 / 1000.;
+            filter(bounds, 14., 1.25, 0., 0.69 + t * 0.24, 12. + t * 26.).unwrap();
+        }
+        INPUT_BUILDS.with(|count| assert_eq!(count.get(), 1));
+        for (rect, blur, sat, brightness) in [
+            (Rect::from_wh(241., 180.), 14., 1.25, 0.),
+            (bounds, 28., 1.25, 0.),
+            (bounds, 14., 1.5, 0.),
+            (bounds, 14., 1.25, -0.1),
+        ] {
+            filter(rect, blur, sat, brightness, 0.69, 12.).unwrap();
+        }
+        INPUT_BUILDS.with(|count| assert_eq!(count.get(), 5));
     }
 
     #[test]
@@ -373,7 +654,9 @@ mod tests {
         canvas.clip_rrect(skia_safe::RRect::new_rect_xy(bounds, 8.0, 8.0), None, true);
         let blur = filter(Rect::from_wh(64.0, 64.0), 5.0, 1.0, 0.0, 0.0, 8.0).unwrap();
         canvas.save_layer(
-            &skia_safe::canvas::SaveLayerRec::default().bounds(&bounds).backdrop(&blur),
+            &skia_safe::canvas::SaveLayerRec::default()
+                .bounds(&bounds)
+                .backdrop(&blur),
         );
         canvas.restore();
         paint.set_color(skia_safe::Color::GREEN);
@@ -410,7 +693,9 @@ mod tests {
         let mut paint = skia_safe::Paint::default();
         paint.set_color(skia_safe::Color::RED);
         for x in (0..64).step_by(4) {
-            surface.canvas().draw_rect(Rect::from_xywh(x as f32, 0.0, 2.0, 64.0), &paint);
+            surface
+                .canvas()
+                .draw_rect(Rect::from_xywh(x as f32, 0.0, 2.0, 64.0), &paint);
         }
         let mut before = vec![0u8; 64 * 64 * 4];
         assert!(surface.read_pixels(&info, &mut before, 64 * 4, (0, 0)));
@@ -425,7 +710,9 @@ mod tests {
         );
         let lens = filter(bounds, 0.0, 1.0, 0.0, 0.8, 12.0).unwrap();
         canvas.save_layer(
-            &skia_safe::canvas::SaveLayerRec::default().bounds(&bounds).backdrop(&lens),
+            &skia_safe::canvas::SaveLayerRec::default()
+                .bounds(&bounds)
+                .backdrop(&lens),
         );
         canvas.restore();
         canvas.restore();
@@ -444,7 +731,7 @@ mod tests {
 
     #[test]
     fn lens_shader_and_filter_chain_are_valid() {
-        RuntimeEffect::make_for_shader(LENS_SOURCE, None).expect("valid rounded glass lens SkSL");
+        compile_shader(LENS_SOURCE).expect("valid rounded glass lens SkSL");
         assert!(filter(Rect::from_wh(120.0, 80.0), 12.0, 1.7, 0.05, 0.4, 20.0).is_some());
     }
 
@@ -484,6 +771,79 @@ mod tests {
         );
         assert!(surface.read_pixels(&info, &mut pixels, 128 * 4, (0, 0)));
         pixels
+    }
+
+    #[test]
+    fn floating_controls_join_only_within_spacing_and_leave_the_gap_clear() {
+        let sample = |top, right, spacing| {
+            let glass = Glass {
+                panel_top: top,
+                orb_radius: 20.0,
+                orb_y: 24.0,
+                join_distance: spacing,
+                centers: [24.0, right],
+                tint: [0.0, 0.0, 1.0, 0.7],
+                ..Default::default()
+            };
+            let f =
+                glass_filter(Rect::from_wh(128., 128.), 14., 1.25, 0., 0.69, 18., &glass).unwrap();
+            render_backdrop(&f, |canvas| {
+                canvas.clear(skia_safe::Color::RED);
+            })
+        };
+        let rgb = |p: &[u8], x: usize, y: usize| {
+            let i = (y * 128 + x) * 4;
+            [p[i], p[i + 1], p[i + 2]]
+        };
+        let split = sample(52., 104., 6.);
+        assert_eq!(rgb(&split, 24, 48), [255, 0, 0]);
+        assert_eq!(rgb(&split, 64, 24), [255, 0, 0]);
+        assert_eq!(rgb(&split, 24, 24), rgb(&split, 104, 24));
+        assert_eq!(rgb(&split, 24, 24), rgb(&split, 64, 90));
+        assert!(rgb(&split, 24, 24)[2] > 170);
+        let joined = sample(52., 104., 12.);
+        assert!(rgb(&joined, 24, 48)[2] > 150);
+        assert_eq!(rgb(&joined, 64, 24), [255, 0, 0]);
+        let left_only = sample(20., 0., 6.);
+        assert_eq!(rgb(&left_only, 104, 12), [255, 0, 0]);
+        // A merged interior carries one tint. No inner contour or second fill.
+        assert_eq!(rgb(&left_only, 24, 32), rgb(&left_only, 64, 90));
+    }
+
+    #[test]
+    fn glass_contrast_tracks_background_without_changing_alpha() {
+        let center = |tone, background| {
+            let f = glass_filter(
+                Rect::from_wh(128., 128.),
+                14.,
+                1.25,
+                0.,
+                0.69,
+                18.,
+                &Glass {
+                    tone,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let pixels = render_backdrop(&f, |c| {
+                c.clear(background);
+            });
+            // Dispersion over a neutral scene must not introduce a coloured rim.
+            for p in pixels.chunks_exact(4) {
+                assert!(
+                    p[0].abs_diff(p[1]) <= 1 && p[2].abs_diff(p[1]) <= 1,
+                    "{p:?}"
+                );
+            }
+            let i = (64 * 128 + 64) * 4;
+            assert_eq!(pixels[i + 3], 255);
+            pixels[i]
+        };
+        assert_eq!(center(-0.43, skia_safe::Color::BLACK), 0);
+        assert!(center(-0.43, skia_safe::Color::WHITE) < 150);
+        assert_eq!(center(0.38, skia_safe::Color::WHITE), 255);
+        assert!(center(0.38, skia_safe::Color::BLACK) > 90);
     }
 
     #[test]
@@ -638,9 +998,15 @@ mod tests {
         ) {
             let canvas = surface.canvas();
             canvas.save();
-            canvas.clip_rrect(skia_safe::RRect::new_rect_xy(bounds, radius, radius), None, true);
+            canvas.clip_rrect(
+                skia_safe::RRect::new_rect_xy(bounds, radius, radius),
+                None,
+                true,
+            );
             canvas.save_layer(
-                &skia_safe::canvas::SaveLayerRec::default().bounds(&bounds).backdrop(filter),
+                &skia_safe::canvas::SaveLayerRec::default()
+                    .bounds(&bounds)
+                    .backdrop(filter),
             );
             canvas.restore();
             canvas.restore();
@@ -672,7 +1038,13 @@ mod tests {
         let radius = 60.0;
         // (label, blur, saturation, brightness, refraction) — chat chrome is the first row.
         let cases: &[(&str, f32, f32, f32, f32)] = &[
-            ("liquid-glass full (blur+vibrancy+lens+disp+spec)", 126.0, 1.5, -0.14, 0.4),
+            (
+                "liquid-glass full (blur+vibrancy+lens+disp+spec)",
+                126.0,
+                1.5,
+                -0.14,
+                0.4,
+            ),
             ("blur+vibrancy only", 126.0, 1.5, -0.14, 0.0),
             ("blur only", 126.0, 1.0, 0.0, 0.0),
             ("lens only (no blur)", 0.0, 1.0, 0.0, 0.4),
@@ -680,7 +1052,11 @@ mod tests {
         println!("\n-- backdrop apply ({w}x{h}px, radius {radius}) --");
         for (label, blur, sat, bright, refr) in cases {
             FILTERS.with(|cache| cache.borrow_mut().clear());
-            let Some(f) = filter(bounds, *blur, *sat, *bright, *refr, radius) else {
+            let glass = Glass {
+                raster_aligned: true,
+                ..Default::default()
+            };
+            let Some(f) = glass_filter(bounds, *blur, *sat, *bright, *refr, radius, &glass) else {
                 println!("  {label:52} (no filter)");
                 continue;
             };
@@ -691,7 +1067,10 @@ mod tests {
                 apply_once(&mut surface, bounds, radius, &f);
             }
             let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
-            println!("  {label:52} {ms:7.3} ms/apply  (blur downscale {})", blur_downscale(*blur));
+            println!(
+                "  {label:52} {ms:7.3} ms/apply  (blur downscale {})",
+                blur_downscale(*blur)
+            );
         }
     }
 }

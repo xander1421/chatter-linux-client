@@ -155,6 +155,118 @@ mod transport_switch_tests {
     }
 
     #[tokio::test]
+    async fn safety_number_verification_requires_the_current_pinned_key() {
+        use crate::domain::ids::UserId;
+        use crate::storage::repositories::settings_repo::keys;
+        use libsignal_protocol::IdentityKeyPair;
+
+        let (client, _dir) = build_test_client();
+        let peer = UserId::new();
+        let address = peer.to_string();
+        let keys = &client.signal().key_store;
+        let mut rng = rand::rng();
+        let local = IdentityKeyPair::generate(&mut rng);
+        let old_peer = IdentityKeyPair::generate(&mut rng)
+            .identity_key()
+            .serialize();
+        let new_peer = IdentityKeyPair::generate(&mut rng)
+            .identity_key()
+            .serialize();
+        keys.set_local_identity(1, &local.serialize()).unwrap();
+        keys.save_identity(&address, &old_peer).unwrap();
+        let owner = UserId::new();
+        let settings = &client.signal().settings_repo;
+        settings
+            .set_string(keys::CURRENT_USER_ID, &owner.to_string())
+            .unwrap();
+        settings.set(keys::CURRENT_DEVICE_ID, &1u32).unwrap();
+        settings
+            .set_bytes(keys::DEVICE_AUTH_TOKEN, &[1; 32])
+            .unwrap();
+        client.auth_state().set_logged_in(owner, 1, "Me".into());
+        let revision = client.session_revision();
+        let stale_number = client.get_safety_number(&peer).await.unwrap();
+        keys.accept_peer_identity_change(&address, &new_peer)
+            .unwrap();
+        let current_number = client.get_safety_number(&peer).await.unwrap();
+        // Inbound pin still awaiting transparency verification.
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &current_number)
+                .await
+                .is_err()
+        );
+        keys.mark_peer_verified(&address, &new_peer).unwrap();
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &stale_number)
+                .await
+                .is_err()
+        );
+        assert!(!client.is_peer_verified(&peer).unwrap());
+
+        client
+            .verify_peer_safety_number(&peer, revision, &current_number)
+            .await
+            .unwrap();
+        assert!(client.is_peer_verified(&peer).unwrap());
+        client.mark_peer_unverified(&peer, revision).await.unwrap();
+
+        // Even a return to the same account and keys cannot reuse an old dialog.
+        client
+            .auth_state()
+            .set_logged_in(UserId::new(), 1, "Other".into());
+        client.auth_state().set_logged_in(owner, 1, "Me".into());
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &current_number)
+                .await
+                .is_err()
+        );
+        let revision = client.session_revision();
+        assert!(!client.is_peer_verified(&peer).unwrap());
+        settings
+            .set_string(keys::CURRENT_USER_ID, &UserId::new().to_string())
+            .unwrap();
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &current_number)
+                .await
+                .is_err()
+        );
+        settings
+            .set_string(keys::CURRENT_USER_ID, &owner.to_string())
+            .unwrap();
+        let db = &client.services.database;
+        db.connection().unwrap().execute(
+            "INSERT INTO peer_kt_split_views (account, kind, route, detected_at) VALUES (?1, 'split', 0, 1)",
+            [&address],
+        ).unwrap();
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &current_number)
+                .await
+                .is_err()
+        );
+        db.connection()
+            .unwrap()
+            .execute(
+                "DELETE FROM peer_kt_split_views WHERE account=?1",
+                [&address],
+            )
+            .unwrap();
+        keys.record_pending_identity_change(&address, &old_peer, "unattributed", 1)
+            .unwrap();
+        assert!(
+            client
+                .verify_peer_safety_number(&peer, revision, &current_number)
+                .await
+                .is_err()
+        );
+        assert!(!client.is_peer_verified(&peer).unwrap());
+    }
+
+    #[tokio::test]
     async fn interrupted_device_bundle_publish_waits_for_sign_in_on_restart() {
         use crate::services::auth_service::LoginResult;
         use crate::storage::repositories::settings_repo::keys;
@@ -933,6 +1045,34 @@ mod transport_switch_tests {
         ));
         monitor.abort();
         let _ = monitor.await;
+    }
+
+    #[tokio::test]
+    async fn network_loss_probes_only_signed_in_direct_sessions() {
+        use crate::domain::ids::UserId;
+        use tokio::time::{Duration, timeout};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, _dir) = build_test_client();
+        client
+            .set_server_url(&format!("http://{}", listener.local_addr().unwrap()))
+            .unwrap();
+        client.default_network_changed(false);
+        assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+
+        client
+            .auth_state()
+            .set_logged_in(UserId::new(), 1, "Me".into());
+        client.anon_mode.store(true, Ordering::Release);
+        client.default_network_changed(false);
+        assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+
+        client.anon_mode.store(false, Ordering::Release);
+        client.default_network_changed(false);
+        timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// Signed-out startup contacts nothing: no boot connect, no reachability

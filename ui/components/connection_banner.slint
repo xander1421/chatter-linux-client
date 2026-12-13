@@ -20,7 +20,6 @@
 
 import { HeaderButton } from "header_button.slint";
 import { Colors } from "../theme/colors.slint";
-import { Appearance } from "../theme/appearance.slint";
 import { Materials } from "../theme/materials.slint";
 import { Icons } from "../theme/icons.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -29,34 +28,14 @@ import { AnonMode, TorStatus } from "../anon_mode/anon_mode_global.slint";
 import { MeshGlobal } from "../mesh/mesh_global.slint";
 
 export component ConnectionBanner inherits Rectangle {
-    // "connected", "connecting", "reconnecting", "disconnected", "failed"
-    in property <string> connection-state: "connected";
-    // The server is settled-unreachable, as opposed to still being tried. Comes
-    // from chatter-core (`ConnectionState::is_unreachable`) rather than being
-    // re-derived from the string above, so this and the sign-in screens cannot
-    // end up disagreeing about it.
     in property <bool> server-unreachable: false;
-    in property <int> reconnect-attempt: 0;
-
-    // Dismissing hides the banner, not the fact. The caller keeps a red dot on
-    // the sidebar's settings button for as long as the server is unreachable,
-    // so closing this trades a paragraph for a pixel rather than for silence.
-    // The caller also clears the dismissal on reconnect, so a *later* outage
-    // gets a fresh banner instead of being swallowed by an old dismissal.
+    in property <bool> just-reconnected: false;
     in property <bool> suppressed: false;
     callback dismissed();
-
-    // Internal: tracks "just reconnected" for the green flash
-    property <bool> just-reconnected: false;
 
     // Narrow screen. Same idiom as `ui/chat/chat_header.slint` (`tight` /
     // `mesh-tight`): a width test, not a platform test.
     //
-    // This banner can persist on server-backed screens during an outage, so
-    // on a phone it is the one piece of chrome that must cost a single line. Two
-    // sentences at 411dp is nine percent of the display permanently spent on a
-    // fact that fits in three words, and it pushes the whole app down to say it.
-    // Above the breakpoint there is room for the full wording, so it keeps it.
     property <bool> tight: root.width < 520px;
     // One line of 12px text with breathing room. The close button below is 44px
     // and overflows this by 2px at each edge on purpose: the touch minimum is
@@ -68,16 +47,8 @@ export component ConnectionBanner inherits Rectangle {
     property <bool> tor-connecting: AnonMode.enabled && TorStatus.state == 1;
     property <bool> tor-error: AnonMode.enabled && TorStatus.state == 3;
 
-    // Show banner when not connected (or briefly after reconnect), or while Tor
-    // is still establishing / has errored in shield mode.
     property <bool> should-show: !root.suppressed && (
-        connection-state == "connecting"
-        || connection-state == "reconnecting"
-        || connection-state == "disconnected"
-        || connection-state == "failed"
-        || root.tor-connecting
-        || root.tor-error
-        || root.just-reconnected);
+        root.server-unreachable || root.just-reconnected || root.tor-connecting || root.tor-error);
 
     // The mesh sentence appears only once the server is settled-unreachable:
     // during "connecting" the honest position is that we do not know yet, and
@@ -127,14 +98,10 @@ export component ConnectionBanner inherits Rectangle {
           : content.preferred-height;
     animate height { duration: Materials.motion-standard; easing: Materials.spring; }
 
-    // Banner color based on state
-    property <color> banner-color:
-        root.just-reconnected ? Colors.success :
-        root.tor-error ? Colors.error :
-        root.tor-connecting ? Colors.warning :
-        connection-state == "connecting" || connection-state == "reconnecting" ? Colors.warning :
-        connection-state == "failed" ? Colors.error :
-        Colors.error;  // disconnected
+    // Keep the recovery style while height animates to zero after the timer.
+    property <color> banner-color: root.tor-error ? Colors.error
+        : root.tor-connecting ? Colors.warning
+        : root.server-unreachable ? Colors.error : Colors.success;
 
     border-radius: Spacing.radius-panel;
     border-width: 1px;
@@ -158,37 +125,18 @@ export component ConnectionBanner inherits Rectangle {
             spacing: root.tight ? Spacing.xs : Spacing.sm;
             alignment: center;
 
-            // Status dot (pulsing for connecting states)
             Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
                 background: root.banner-color;
                 y: (parent.height - self.height) / 2;
-
-                // Pulse animation for connecting/reconnecting
-                states [
-                    pulsing when connection-state == "connecting" || connection-state == "reconnecting": {
-                        opacity: 0.4;
-                    }
-                ]
-                animate opacity { duration: Materials.pulse-duration; easing: Materials.steady; }
             }
 
-            // Status text. Two wordings for the same fact: the long one explains
-            // the consequence, the short one states the fact and lets the rest of
-            // the screen exist. On a phone the consequence — that a message sent
-            // now is sent later — is already visible per-message as a pending
-            // tick, so the banner does not have to spend a second line on it.
             Text {
-                text: root.just-reconnected ? @tr("Connected") :
-                      root.tor-error ? (root.tight ? @tr("Tor error — retrying…") : @tr("Tor connection error — retrying…")) :
+                text: root.tor-error ? (root.tight ? @tr("Tor error — retrying…") : @tr("Tor connection error — retrying…")) :
                       root.tor-connecting ? @tr("Connecting over Tor…") :
-                      connection-state == "connecting" ? @tr("Connecting…") :
-                      connection-state == "reconnecting" ? (root.tight
-                          ? @tr("Reconnecting…")
-                          : (reconnect-attempt > 0 ? @tr("Reconnecting (attempt {})…", reconnect-attempt) : @tr("Reconnecting…"))) :
-                      connection-state == "failed" ? (root.tight ? @tr("Server unreachable") : @tr("Server unreachable — check your network")) :
+                      !root.server-unreachable ? @tr("Connection restored") :
                       root.tight ? @tr("No server — messages will send later")
                                  : @tr("Server unreachable — messages will send later");
                 color: Colors.text-primary;

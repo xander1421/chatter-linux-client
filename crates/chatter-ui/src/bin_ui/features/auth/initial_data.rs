@@ -219,14 +219,6 @@ pub async fn load_initial_data(window_weak: Weak<MainWindow>, ui_ctx: &Arc<Chatt
     // Sync channels from server first (fetches and upserts to local storage)
     match ui_ctx.list_channels_paged(100, 0, None).await {
         Ok(synced_channels) => {
-            for ch in &synced_channels {
-                tracing::debug!(
-                    "Synced channel: id={}, name={}, type={:?}",
-                    ch.id,
-                    ch.name,
-                    ch.channel_type
-                );
-            }
             tracing::info!("Synced {} channels from server", synced_channels.len());
         }
         Err(e) => {

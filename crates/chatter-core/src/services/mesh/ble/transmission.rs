@@ -188,14 +188,18 @@ impl BleRuntime {
     /// bitchat: the store's stale-peer sweep purges every carried packet of a
     /// peer whose announce has aged past `STALE_PEER_TIMEOUT_SECS`, and filing
     /// ours would aim that sweep at our own messages between announces.
-    pub(super) async fn originate_broadcast(&mut self, packet: &BitchatPacket) {
+    ///
+    /// Return whether policy admitted the packet. A broadcast can be accepted
+    /// even when no peer is currently in range.
+    pub(super) async fn originate_broadcast(&mut self, packet: &BitchatPacket) -> bool {
         if !self.allows_public_packet(packet) {
-            return;
+            return false;
         }
         if packet.message_type() != Some(MessageType::Announce) {
             self.gossip.on_public_packet_seen(packet, now_secs());
         }
         self.transmit(packet, None, None).await;
+        true
     }
 
     /// Plan and write one packet.

@@ -28,6 +28,9 @@ impl BleRuntime {
             return;
         };
 
+        // A setting change can precede the next maintenance tick.
+        self.gossip
+            .set_public_chat_enabled(self.config.public_chat_enabled());
         let sends = self
             .gossip
             .handle_request_sync(claimed, &request, now_secs());

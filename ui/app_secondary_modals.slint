@@ -299,6 +299,7 @@ export component AppSecondaryModals inherits Rectangle {
     // "+ New Channel" / "+ New Section" rows (owner decision 2026-09-26).
     if root.is-presented("create-menu"): CreateMenu {
         show: root.active-modal == "create-menu";
+        fab-y: root.compact-layout ? root.fab-y : -1px;
         // Two-pane: right-aligned under the sidebar header's '+', but never
         // past the window's left edge. The card is as wide as the panel, so
         // "panel width minus card minus inset" came out at -8px and the

@@ -245,8 +245,11 @@ export component MessageComposer inherits GlassSurface {
     property <length> attachment-band-height: attachment-chip-height + (root.mobile ? Spacing.sm * 2 : 0px);
     private property <length> preview-gap: root.mobile ? Spacing.xs : Spacing.sm;
     private property <length> preview-top-inset: root.mobile ? 0px : root.row-padding;
+    // Mobile previews start at the settled row edge while the toolbar grows.
+    private property <length> action-row-height: action-shell-height + Spacing.xs;
+    private property <length> raised-action-row-height: lift-layout * action-row-height;
     private property <length> preview-top: (root.mobile
-        ? root.action-shell-height + Spacing.xs : root.raised-action-row-height) + root.preview-top-inset;
+        ? root.action-row-height : root.raised-action-row-height) + root.preview-top-inset;
     private property <length> context-row-height: root.is-editing
         ? max(Spacing.touch-target-min, Typography.sm + 2 * Spacing.sm)
         : root.is-replying
@@ -256,7 +259,6 @@ export component MessageComposer inherits GlassSurface {
         + (root.has-attachments ? root.attachment-band-height + root.preview-gap : 0px);
     private property <length> context-visible-height: min(root.context-row-height,
         max(0px, root.raised-toolbar-height + root.preview-top-inset - root.context-row-y - root.preview-gap));
-    private property <length> raised-action-row-height: lift-layout * (action-shell-height + Spacing.xxs);
     property <length> raised-toolbar-height: raised-action-row-height + lift-layout
         * ((has-attachments ? attachment-band-height + preview-gap : 0px)
             + (context-row-height > 0px ? context-row-height + preview-gap : 0px));
@@ -452,7 +454,6 @@ export component MessageComposer inherits GlassSurface {
     // inside its bounds between consecutive key events.
     // "Touch input", plumbed from ChatLayout.
     in property <bool> mobile: false;
-    in property <bool> pane-in-motion: false;
     in property <bool> enter-sends: true;
 
     // Accessories retain their own material when the raised main row is transparent.
@@ -462,8 +463,6 @@ export component MessageComposer inherits GlassSurface {
         width: root.width;
         height: root.format-bar-height;
         material-level: root.material-level;
-        material-enabled: !root.pane-in-motion;
-        opaque: root.pane-in-motion;
         material-tint: Materials.chat-chrome;
         darkening: Materials.chat-darkening;
         elevation: root.elevation;
@@ -491,6 +490,9 @@ export component MessageComposer inherits GlassSurface {
                 + root.lift-layout * ((root.action-shell-height - Spacing.touch-target-min) / 2
                     - root.row-padding - (root.content-height - Spacing.touch-target-min) / 2);
             property <length> lower-action-y: root.row-padding + root.raised-toolbar-height + root.content-height - Spacing.touch-target-min;
+            property <length> leading-x: root.row-padding * (1 - root.lift-layout);
+            property <length> trailing-x: parent.width - self.leading-x - Spacing.touch-target-min
+                - (1 - root.lift-layout) * root.inline-terminal-width;
 
             // One glass island under the attachment tray, context row, and input.
             GlassSurface {
@@ -498,13 +500,20 @@ export component MessageComposer inherits GlassSurface {
                 y: root.raised-action-row-height;
                 width: parent.width;
                 height: parent.height - self.y;
+                group: {
+                    panel-top: root.raised-action-row-height,
+                    orb-radius: Spacing.touch-target-min / 2,
+                    orb-y: parent.action-y + Spacing.touch-target-min / 2,
+                    leading-x: parent.leading-x + Spacing.touch-target-min / 2,
+                    trailing-x: root.show-attachment-action && !root.has-attachments
+                        ? parent.trailing-x + Spacing.touch-target-min / 2 : 0px,
+                    join-distance: min(6px, root.raised-action-row-height / 2),
+                };
                 border-radius: root.mobile ? Spacing.radius-chrome : Spacing.radius-panel;
                 popup-rim: false;
                 border-width: Appearance.keyboard-focus-visible && text-input.has-focus ? Spacing.stroke : Spacing.none;
                 border-color: Colors.focus-ring;
                 material-level: root.material-level;
-                material-enabled: !root.pane-in-motion;
-                opaque: root.pane-in-motion;
                 material-tint: root.mobile ? Materials.chat-chrome
                     : Appearance.glass-effects ? Materials.regular : Colors.surface-card;
                 darkening: root.mobile ? Materials.chat-darkening : 1.0;
@@ -571,17 +580,13 @@ export component MessageComposer inherits GlassSurface {
             // shared plain HeaderButton at the 48px touch box on every
             // platform; the glyph keeps the composer's 20px.
             HeaderButton {
-                x: root.row-padding * (1 - root.lift-layout);
+                x: parent.leading-x;
                 y: parent.action-y;
                 height: Spacing.touch-target-min;
                 touch: true;
                 plain: true;
                 glyph: 20px;
-                // Above the shell, an opaque neutral plate keeps media out of
-                // the glyph. Inline controls share the shell, so the plate
-                // fades with the travel: held opaque until the row landed, it
-                // showed as a grey disc inside the shell on the way down.
-                background: Colors.surface.with-alpha(root.lift-layout);
+                background: Appearance.glass-effects ? transparent : Colors.surface.with-alpha(root.lift-layout);
                 border-radius: self.height / 2;
                 enabled: !root.disabled;
                 // On a phone the open drawer stands where the keyboard was, so
@@ -753,14 +758,13 @@ export component MessageComposer inherits GlassSurface {
             // Noise-sealed, and core refuses a directed file for exactly that
             // reason. Hidden while editing: an edit changes text only.
             if root.show-attachment-action && !root.has-attachments: HeaderButton {
-                x: parent.width - root.row-padding * (1 - root.lift-layout) - Spacing.touch-target-min
-                    - (1 - root.lift-layout) * root.inline-terminal-width;
+                x: parent.trailing-x;
                 y: parent.action-y;
                 height: Spacing.touch-target-min;
                 touch: true;
                 plain: true;
                 glyph: 20px;
-                background: Colors.surface.with-alpha(root.lift-layout);
+                background: Appearance.glass-effects ? transparent : Colors.surface.with-alpha(root.lift-layout);
                 border-radius: self.height / 2;
                 enabled: !root.disabled;
                 icon: Icons.paperclip;

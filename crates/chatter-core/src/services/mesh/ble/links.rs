@@ -141,7 +141,11 @@ impl BleRuntime {
         }
     }
 
-    fn outbound_admission(&self, address: &str, now: Instant) -> Option<ConnectionAdmission> {
+    pub(super) fn outbound_admission(
+        &self,
+        address: &str,
+        now: Instant,
+    ) -> Option<ConnectionAdmission> {
         let matched = admission::recent_contact(&self.state, &self.matched_scans, address, now);
         let permission = self.config.connection_admission(matched, now)?;
         match &permission {

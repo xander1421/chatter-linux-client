@@ -2445,6 +2445,14 @@ fn build(l: &mut Loader) {
         in property <float> brightness: 0.0;
         in property <float> refraction: 0.0;
         in property <length> border-radius;
+        in property <float> tone: 0.0;
+        in property <length> panel-top;
+        in property <length> orb-radius;
+        in property <length> orb-y;
+        in property <length> leading-x;
+        in property <length> trailing-x;
+        in property <length> join-distance;
+        in property <color> group-tint;
     } }
 
     element! {

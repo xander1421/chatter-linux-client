@@ -425,43 +425,56 @@ impl PeerRegistry {
             Ok(value)
         }
 
-        let Some((&PIN_BLOB_VERSION, mut rest)) = bytes.split_first() else {
+        let Some((&version, mut rest)) = bytes.split_first() else {
             return Err(MalformedPins);
         };
+        if !matches!(version, 2 | PIN_BLOB_VERSION) {
+            return Err(MalformedPins);
+        }
         let mut loaded = Vec::new();
         while !rest.is_empty() {
             let peer = std::str::from_utf8(field(&mut rest)?).map_err(|_| MalformedPins)?;
-            let contact = PeerId::from_str(
-                std::str::from_utf8(field(&mut rest)?).map_err(|_| MalformedPins)?,
-            );
+            // Version 2 pinned proven keys, without a pairing secret or stable alias.
+            let contact = if version == 2 {
+                PeerId::from_str(peer)
+            } else {
+                PeerId::from_str(std::str::from_utf8(field(&mut rest)?).map_err(|_| MalformedPins)?)
+            };
             let noise_public_key = field(&mut rest)?.to_vec();
             let signing_public_key = field(&mut rest)?.to_vec();
             let nickname = String::from_utf8_lossy(field(&mut rest)?).into_owned();
             let (stamp, tail) = rest.split_first_chunk::<8>().ok_or(MalformedPins)?;
-            let (&role, tail) = tail.split_first().ok_or(MalformedPins)?;
-            let pairing = match role {
-                0 => {
-                    rest = tail;
-                    None
-                }
-                1 | 2 => {
-                    let (root, tail) = tail.split_first_chunk::<32>().ok_or(MalformedPins)?;
-                    rest = tail;
-                    Some(PairingKey::new(*root, role == 2))
-                }
-                _ => return Err(MalformedPins),
-            };
-            let (&has_group, tail) = rest.split_first().ok_or(MalformedPins)?;
-            rest = tail;
-            let private_group_keys = match has_group {
-                0 => None,
-                1 if pairing.is_some() => {
-                    let (noise, tail) = rest.split_first_chunk::<32>().ok_or(MalformedPins)?;
-                    let (signing, tail) = tail.split_first_chunk::<32>().ok_or(MalformedPins)?;
-                    rest = tail;
-                    Some((*noise, *signing))
-                }
-                _ => return Err(MalformedPins),
+            let (pairing, private_group_keys) = if version == 2 {
+                rest = tail;
+                (None, None)
+            } else {
+                let (&role, tail) = tail.split_first().ok_or(MalformedPins)?;
+                let pairing = match role {
+                    0 => {
+                        rest = tail;
+                        None
+                    }
+                    1 | 2 => {
+                        let (root, tail) = tail.split_first_chunk::<32>().ok_or(MalformedPins)?;
+                        rest = tail;
+                        Some(PairingKey::new(*root, role == 2))
+                    }
+                    _ => return Err(MalformedPins),
+                };
+                let (&has_group, tail) = rest.split_first().ok_or(MalformedPins)?;
+                rest = tail;
+                let private_group_keys = match has_group {
+                    0 => None,
+                    1 if pairing.is_some() => {
+                        let (noise, tail) = rest.split_first_chunk::<32>().ok_or(MalformedPins)?;
+                        let (signing, tail) =
+                            tail.split_first_chunk::<32>().ok_or(MalformedPins)?;
+                        rest = tail;
+                        Some((*noise, *signing))
+                    }
+                    _ => return Err(MalformedPins),
+                };
+                (pairing, private_group_keys)
             };
             // A pin filed under an ID its own key does not derive to could
             // never have been recorded by `on_announce`, so the blob is not

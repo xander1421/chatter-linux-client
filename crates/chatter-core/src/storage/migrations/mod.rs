@@ -140,6 +140,7 @@ mod v147_private_channel_attachments;
 mod v148_gif_credentials;
 mod v149_dm_outbox_refusals;
 mod v150_peer_kt_heads;
+mod v151_mesh_identity_upgrade;
 
 use crate::error::StorageError;
 use chrono::Utc;
@@ -507,4 +508,5 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v148_gif_credentials::V148GifCredentials)
         .register(v149_dm_outbox_refusals::V149DmOutboxRefusals)
         .register(v150_peer_kt_heads::V150PeerKtHeads)
+        .register(v151_mesh_identity_upgrade::V151MeshIdentityUpgrade)
 }

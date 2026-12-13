@@ -93,15 +93,29 @@ class TouchMenuParserTests(unittest.TestCase):
         source = FIXTURE.replace('root.start(self.mouse-x);', 'other.running = true;')
         self.assertEqual(len(self.gaps(source)), 1)
 
+    def message_gaps(self, change_parent=lambda text: text):
+        chat = Path(lint.UI_DIR) / 'chat'
+        item, call = chat / 'message_item.slint', chat / 'message_call.slint'
+        gaps = lint.right_click_only_areas({
+            str(item): change_parent(item.read_text()),
+            str(call): call.read_text(),
+        })
+        return sorted(Path(path).name for path, _, _ in gaps)
+
     def test_real_message_touch_areas(self):
-        path = Path(lint.UI_DIR) / 'chat/message_item.slint'
-        self.assertEqual(lint.right_click_only_areas({str(path): path.read_text()}), [])
+        self.assertEqual(self.message_gaps(), [])
 
     def test_real_message_missing_press_paths_are_detected(self):
-        path = Path(lint.UI_DIR) / 'chat/message_item.slint'
-        source = path.read_text().replace('root.begin-message-press(', 'root.missing-press(')
-        gaps = lint.right_click_only_areas({str(path): source})
-        self.assertEqual(len(gaps), 2)
+        gaps = self.message_gaps(lambda text: text.replace('root.begin-message-press(', 'root.missing-press('))
+        self.assertEqual(gaps, ['message_call.slint', 'message_item.slint'])
+
+    def test_each_call_bubble_must_forward_its_own_press(self):
+        gaps = self.message_gaps(lambda text: text.replace('MessageCall {', 'MessageCall {} MessageCall {'))
+        self.assertEqual(gaps, ['message_call.slint'])
+
+    def test_forwarded_right_click_must_open_the_hold_menu(self):
+        gaps = self.message_gaps(lambda text: text.replace('=> { root.request-menu(', '=> { root.other-menu('))
+        self.assertEqual(gaps, ['message_call.slint'])
 
 
 if __name__ == '__main__':

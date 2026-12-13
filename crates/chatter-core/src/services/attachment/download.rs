@@ -135,7 +135,6 @@ impl AttachmentService {
 
         tracing::info!(
             ciphertext_size = ciphertext_size,
-            file_path = %file_path.display(),
             "Encrypted content stored on filesystem"
         );
 

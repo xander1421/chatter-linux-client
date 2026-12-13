@@ -40,7 +40,24 @@ import java.util.concurrent.atomic.AtomicLong
 
 // MainActivity and the BLE worker use the same visibility signal as Rust.
 // Updating it doesn't initialize the BLE bridge while mesh is off.
-@Volatile internal var meshBleAppVisible = false
+internal val meshScan = MeshScanVisibility()
+
+internal class MeshScanVisibility {
+    @Volatile var onChange: (() -> Unit)? = null
+    @Volatile var visible = false
+        set(value) {
+            if (field == value) return
+            field = value
+            onChange?.invoke()
+        }
+
+    // Read on the BLE worker under the lifecycle lock. A delayed retry must
+    // sample current visibility, even if focus bounced while waiting.
+    fun requestedMode(activeMode: Int?): Int? {
+        val mode = if (visible) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_BALANCED
+        return mode.takeUnless { it == activeMode }
+    }
+}
 
 /**
  * The Bluetooth LE radio for the mesh transport — both roles, simultaneously.
@@ -164,7 +181,19 @@ object MeshBleBridge {
     private var scanRequested = false
 
     /** Scanning as it actually is right now. */
-    private var scanActive = false
+    private var activeScanMode: Int? = null
+    private val scanActive get() = activeScanMode != null
+
+    init {
+        meshScan.onChange = {
+            handler.post {
+                synchronized(lock) {
+                    if (scanActive) applyScanLocked("visibility")
+                }
+            }
+        }
+    }
+
     private var advertiseCallback: AdvertisingSetCallback? = null
     private var advertisingSet: AdvertisingSet? = null
     private var pairingBeacons = ByteArray(0)
@@ -814,7 +843,7 @@ object MeshBleBridge {
             }
         }
         if (scanner != null) guard("stopScan", Unit) { scanner.stopScan(scanCallback) }
-        scanActive = false
+        activeScanMode = null
         synchronized(recentDiscoveries) { recentDiscoveries.clear() }
         Log.i(TAG, "scan stopped: $reason")
     }
@@ -826,7 +855,8 @@ object MeshBleBridge {
             stopScanLocked(reason)
             return
         }
-        if (!started || scanActive) return
+        if (!started) return
+        val scanMode = meshScan.requestedMode(activeScanMode) ?: return
         val context = context() ?: return
         val adapter = adapterOf(context) ?: return
         val enabled = guard("isEnabled", false) { adapter.isEnabled }
@@ -836,58 +866,53 @@ object MeshBleBridge {
             null
         }
         if (scanner == null) {
-            scanActive = false
+            activeScanMode = null
             return
         }
 
-        if (scanRequested && !scanActive) {
-            val now = SystemClock.elapsedRealtime()
-            while (scanStarts.isNotEmpty() && now - scanStarts.first() >= scanWindowMs) {
-                scanStarts.removeFirst()
-            }
-            if (scanStarts.size >= 4) {
-                val delay = scanWindowMs - (now - scanStarts.first()) + 1
-                handler.removeCallbacks(scanRetry)
-                // The policy re-asks every tick while deferred; log the first ask only.
-                if (!scanDeferred) {
-                    Log.i(TAG, "scan deferred: $reason, starts30s=${scanStarts.size}, delayMs=$delay")
-                }
-                scanDeferred = true
-                handler.postDelayed(scanRetry, delay)
-                return
-            }
-            handler.removeCallbacks(scanRetry)
-            scanDeferred = false
-            val filters = listOf(
-                ScanFilter.Builder().setServiceUuid(SERVICE_PARCEL_UUID).build(),
-            )
-            val scanMode = if (meshBleAppVisible) {
-                ScanSettings.SCAN_MODE_LOW_LATENCY
-            } else {
-                ScanSettings.SCAN_MODE_BALANCED
-            }
-            val settings = ScanSettings.Builder()
-                // Include BlueZ's extended advertisements when supported.
-                .setLegacy(!guard("isLeExtendedAdvertisingSupported", false) { adapter.isLeExtendedAdvertisingSupported })
-                .setScanMode(scanMode)
-                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                .setReportDelay(0)
-                .build()
-            synchronized(recentDiscoveries) { recentDiscoveries.clear() }
-            scanStarts.addLast(now)
-            scanActive = guard("startScan", false) {
-                scanner.startScan(filters, settings, scanCallback)
-                true
-            }
-            if (scanActive) {
-                scanStartedAt = now
-                if (watchdogRestartPending) {
-                    silentRestartAt = now
-                    watchdogRestartPending = false
-                }
-            }
-            Log.i(TAG, "scan start: $reason, active=$scanActive, starts30s=${scanStarts.size}")
+        val now = SystemClock.elapsedRealtime()
+        while (scanStarts.isNotEmpty() && now - scanStarts.first() >= scanWindowMs) {
+            scanStarts.removeFirst()
         }
+        if (scanStarts.size >= 4) {
+            val delay = scanWindowMs - (now - scanStarts.first()) + 1
+            handler.removeCallbacks(scanRetry)
+            // The policy re-asks every tick while deferred; log the first ask only.
+            if (!scanDeferred) {
+                Log.i(TAG, "scan deferred: $reason, starts30s=${scanStarts.size}, delayMs=$delay")
+            }
+            scanDeferred = true
+            handler.postDelayed(scanRetry, delay)
+            return
+        }
+        handler.removeCallbacks(scanRetry)
+        scanDeferred = false
+        // Keep the current scan until its replacement fits the start budget.
+        stopScanLocked(reason)
+        val filters = listOf(
+            ScanFilter.Builder().setServiceUuid(SERVICE_PARCEL_UUID).build(),
+        )
+        val settings = ScanSettings.Builder()
+            // Include BlueZ's extended advertisements when supported.
+            .setLegacy(!guard("isLeExtendedAdvertisingSupported", false) { adapter.isLeExtendedAdvertisingSupported })
+            .setScanMode(scanMode)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+            .setReportDelay(0)
+            .build()
+        synchronized(recentDiscoveries) { recentDiscoveries.clear() }
+        scanStarts.addLast(now)
+        activeScanMode = guard("startScan", null as Int?) {
+            scanner.startScan(filters, settings, scanCallback)
+            scanMode
+        }
+        if (scanActive) {
+            scanStartedAt = now
+            if (watchdogRestartPending) {
+                silentRestartAt = now
+                watchdogRestartPending = false
+            }
+        }
+        Log.i(TAG, "scan start: $reason, active=$scanActive, mode=$scanMode, starts30s=${scanStarts.size}")
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -907,7 +932,7 @@ object MeshBleBridge {
                 synchronized(lock) {
                     // ALREADY_STARTED means the stack kept the previous scan, so
                     // our view is right and the request stands.
-                    if (errorCode != SCAN_FAILED_ALREADY_STARTED) scanActive = false
+                    if (errorCode != SCAN_FAILED_ALREADY_STARTED) activeScanMode = null
                 }
             }
         }
@@ -1236,7 +1261,7 @@ object MeshBleBridge {
         watchdogRestartPending = false
         clearAdvertisingLocked()
         if (scanActive) Log.i(TAG, "scan stopped: adapter off")
-        scanActive = false
+        activeScanMode = null
         dropAllLinks()
         gattServer?.let { server ->
             guard("closeGattServer", Unit) { server.close() }
@@ -1276,7 +1301,7 @@ object MeshBleBridge {
         watchdogRestartPending = false
         scanRequested = false
         applyScanLocked("radio stop")
-        scanActive = false
+        activeScanMode = null
         stopAdvertisingLocked()
         pairingBeacons = ByteArray(0)
         dropAllLinks()

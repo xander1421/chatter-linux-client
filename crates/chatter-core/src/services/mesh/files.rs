@@ -90,11 +90,6 @@ impl MeshService {
                 file,
             })
             .map_err(|_| MeshError::WorkerGone)?;
-        // A broadcast, exactly as `send_room`: nobody acknowledges it, so this is
-        // the whole of its delivery history. Leaving it unrecorded would make the
-        // row render as an ordinary one-to-one "sent" — see `outbound_message`.
-        self.timeline
-            .record_delivery(&message_id, MeshDelivery::Broadcast);
         Ok(message_id)
     }
 
@@ -150,11 +145,6 @@ impl MeshService {
                 path: path.to_path_buf(),
             })
             .map_err(|_| MeshError::WorkerGone)?;
-        // A broadcast like any other room file: nobody acknowledges it. That is
-        // true even though this one takes minutes — progress is not delivery, and
-        // there is no acknowledgement to promote it with.
-        self.timeline
-            .record_delivery(&message_id, MeshDelivery::Broadcast);
         Ok(message_id)
     }
 

@@ -285,13 +285,11 @@ export component MessageContextMenu inherits Rectangle {
     callback copy-clicked(string, string);
     callback download-clicked(string, string);         // Download attachments
 
-    // Keep the menu visible through its fade and above the chat chrome.
+    // Keep the lens above chat chrome until it returns to the press point.
     z: 10;
-    visible: root.show || self.opacity > 0;
+    visible: root.show || menu-container.open-progress > 0;
     accessible-role: groupbox;
     accessible-id: root.show ? "modal-overlay" : "";
-    opacity: root.show ? 1 : 0;
-    animate opacity { duration: Materials.menu-duration; easing: Materials.glide; }
 
     // Full screen backdrop, dimmed like every other modal surface so the menu
     // reads as a modal choice over the chat, not a stray card on top of it.
@@ -303,6 +301,7 @@ export component MessageContextMenu inherits Rectangle {
         width: 100%;
         height: 100%;
         background: Materials.scrim;
+        opacity: menu-container.open-progress;
     }
 
     // Backdrop touch area to close menu. A wheel closes it too instead of
@@ -335,8 +334,11 @@ export component MessageContextMenu inherits Rectangle {
     // Both paths clamp to the usable vertical band and scroll if needed.
     menu-container := PopupSurface {
         enter-distance: self.flip-up ? -Spacing.sm : Spacing.sm;
-        enter-duration: Materials.menu-duration;
         shown: root.show;
+        pivot-x: root.position-x - self.x;
+        transform-origin: { x: self.anchor-x, y: self.anchor-y };
+        transform-scale-x: self.zoom-x;
+        transform-scale-y: self.zoom-y;
 
         // The layout carries its own padding; adding it again here left an
         // empty band under "Delete for Me".
@@ -362,14 +364,14 @@ export component MessageContextMenu inherits Rectangle {
         y: !root.mobile
             ? max(self.top-limit, min(
                 (self.flip-up ? root.position-y - Spacing.sm - self.height
-                    : root.position-y + Spacing.sm) + self.entrance-offset,
+                    : root.position-y + Spacing.sm) - self.entrance-offset,
                 self.bottom-limit - self.height))
             : max(self.top-limit, min(
                 (self.cramped-bubble ? self.top-limit : max(self.top-limit,
                     min(self.flip-up
                         ? (self.has-bubble-anchor ? root.anchor-top : root.position-y) - Spacing.sm - self.height
                         : (self.has-bubble-anchor ? root.anchor-bottom : root.position-y) + Spacing.sm,
-                        self.bottom-limit - self.height))) + self.entrance-offset,
+                        self.bottom-limit - self.height))) - self.entrance-offset,
                 self.bottom-limit - self.height));
         // Wide enough for all six quick reactions plus the picker button
         // (6 x 48 + gaps + 48 + padding = 376) on a standard phone; narrower

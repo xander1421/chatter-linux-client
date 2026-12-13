@@ -417,6 +417,29 @@
         assert!(carried(&t.bob_id).is_none(), "a blocked member gets none");
     }
 
+    #[tokio::test]
+    async fn session_reload_cancels_retries_and_only_keeps_the_owners_queue() {
+        let t = two_public_members();
+        let messages = t.bob.messages();
+        messages.defer_pending_group_decrypt(t.channel_id, t.alice_id, 1, Default::default());
+        let (send, mut receive) = tokio::sync::oneshot::channel();
+        messages.spawn_protocol_retry(async move {
+            std::future::pending::<()>().await;
+            let _ = send.send(());
+        });
+        messages.reload_session_state(Some(t.bob_id)).await;
+        assert_eq!(
+            receive.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+        assert_eq!(messages.pending_group_decrypts.lock().len(), 1);
+        messages.resume_protocol_retries(t.bob_id);
+        assert_eq!(messages.protocol_retries.lock().as_ref().unwrap().len(), 1);
+        messages.reload_session_state(Some(t.alice_id)).await;
+        assert!(messages.pending_group_decrypts.lock().is_empty());
+        assert!(messages.protocol_retries.lock().is_none());
+    }
+
     /// A message parked for a sender key that never comes is not dropped
     /// silently when its wait runs out: Bob asks Alice to resend it, once.
     #[tokio::test]

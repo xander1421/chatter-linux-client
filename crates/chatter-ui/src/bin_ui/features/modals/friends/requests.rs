@@ -31,7 +31,7 @@ pub(crate) fn wire_accept_request(window: &MainWindow, ui_ctx: &Arc<ChatterClien
                 let friend_id = match user_id_str.parse() {
                     Ok(id) => id,
                     Err(_) => {
-                        tracing::error!("Invalid user ID: {}", user_id_str);
+                        tracing::error!("Invalid user ID");
                         set_loading(&weak, false);
                         return;
                     }
@@ -39,7 +39,7 @@ pub(crate) fn wire_accept_request(window: &MainWindow, ui_ctx: &Arc<ChatterClien
 
                 match ui_ctx.respond_friend_request(&friend_id, true).await {
                     Ok(_) => {
-                        tracing::info!("Accepted friend request from {}", user_id_str);
+                        tracing::info!("Accepted friend request");
 
                         // DMs are channel-free — the sidebar is built from the local
                         // friends list (refresh_chat_list). The Friends modal is
@@ -60,12 +60,12 @@ pub(crate) fn wire_accept_request(window: &MainWindow, ui_ctx: &Arc<ChatterClien
                             }
                         });
                     }
-                    Err(e) => {
-                        tracing::error!("Failed to accept friend request: {}", e);
+                    Err(_) => {
+                        tracing::error!("Failed to accept friend request");
                         report_failure(
                             &weak,
                             &chatter_i18n::tr(
-                                "The request was not accepted — it is still pending.",
+                                "Could not confirm acceptance. Check Friends and Requests.",
                             ),
                         );
                     }
@@ -93,20 +93,20 @@ pub(crate) fn wire_decline_request(window: &MainWindow, ui_ctx: &Arc<ChatterClie
                 let friend_id = match user_id_str.parse() {
                     Ok(id) => id,
                     Err(_) => {
-                        tracing::error!("Invalid user ID: {}", user_id_str);
+                        tracing::error!("Invalid user ID");
                         set_loading(&weak, false);
                         return;
                     }
                 };
 
                 match ui_ctx.respond_friend_request(&friend_id, false).await {
-                    Ok(_) => tracing::info!("Declined friend request from {}", user_id_str),
-                    Err(e) => {
-                        tracing::error!("Failed to decline friend request: {}", e);
+                    Ok(_) => tracing::info!("Declined friend request"),
+                    Err(_) => {
+                        tracing::error!("Failed to decline friend request");
                         report_failure(
                             &weak,
                             &chatter_i18n::tr(
-                                "The request was not declined — it is still pending.",
+                                "Could not confirm the decline. Check Requests.",
                             ),
                         );
                     }
@@ -134,16 +134,16 @@ pub(crate) fn wire_cancel_request(window: &MainWindow, ui_ctx: &Arc<ChatterClien
                 let friend_id = match user_id_str.parse() {
                     Ok(id) => id,
                     Err(_) => {
-                        tracing::error!("Invalid user ID: {}", user_id_str);
+                        tracing::error!("Invalid user ID");
                         set_loading(&weak, false);
                         return;
                     }
                 };
 
                 match ui_ctx.remove_friend(&friend_id).await {
-                    Ok(_) => tracing::info!("Cancelled friend request to {}", user_id_str),
-                    Err(e) => {
-                        tracing::error!("Failed to cancel friend request: {}", e);
+                    Ok(_) => tracing::info!("Cancelled friend request"),
+                    Err(_) => {
+                        tracing::error!("Failed to cancel friend request");
                         report_failure(
                             &weak,
                             &chatter_i18n::tr(

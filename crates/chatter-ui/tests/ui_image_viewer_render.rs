@@ -74,11 +74,11 @@ fn image_is_visible_at_fit_and_after_double_tap() {
     }
     let fit = save_snapshot(&w, "fit");
     let bounds = red_bounds(&fit).expect("full-size image absent at fit");
-    // The touch viewer is full screen since ae494f07: 320x160 fits the
-    // 400px width as 400x200, centred in the 800px height.
-    assert_eq!(bounds, (0, 300, 399, 499), "fitted image rectangle");
+    // Touch reserves 80px above and 104px below the image for the controls.
+    // Both the fitted image and the zoom must stay centered at y=388.
+    assert_eq!(bounds, (0, 288, 399, 487), "fitted image rectangle");
 
-    let point = LogicalPosition::new(200., 400.);
+    let point = LogicalPosition::new(200., 388.);
     for _ in 0..2 {
         w.window()
             .dispatch_event(WindowEvent::PointerMoved { position: point });
@@ -100,7 +100,7 @@ fn image_is_visible_at_fit_and_after_double_tap() {
     // 2.5x about the centre: 1000x500, clipped to the 400px-wide viewport.
     assert_eq!(
         bounds,
-        (0, 150, 399, 649),
+        (0, 138, 399, 637),
         "2.5x image rectangle after double tap"
     );
 }

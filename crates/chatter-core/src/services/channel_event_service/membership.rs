@@ -60,15 +60,15 @@ impl ChannelEventService {
         else {
             return;
         };
-        tracing::info!(%channel_id, %user_id, %display_name, "Channel member joined");
+        tracing::info!("Channel member joined");
         let event = DomainEvent::ChannelMemberJoined {
             channel_id,
             user_id,
             display_name,
             message,
         };
-        if let Err(e) = self.event_bus.domain_sender().send(event) {
-            tracing::warn!("Failed to publish ChannelMemberJoined event: {}", e);
+        if self.event_bus.domain_sender().send(event).is_err() {
+            tracing::warn!("Failed to publish ChannelMemberJoined event");
         }
     }
 
@@ -90,8 +90,12 @@ impl ChannelEventService {
         } else {
             UnsignedEvent::Removed { user_id }
         };
-        if let Err(e) = self.membership_log.apply_unsigned(channel_id, event) {
-            tracing::warn!(%channel_id, error = %e, "Could not apply an unsigned roster change");
+        if self
+            .membership_log
+            .apply_unsigned(channel_id, event)
+            .is_err()
+        {
+            tracing::warn!("Could not apply an unsigned roster change");
         }
     }
 
@@ -139,9 +143,9 @@ impl ChannelEventService {
         // stores a genesis for it); asking for one only earned a NotFound
         // warning on every sync.
         if matches!(channel_type, ChannelType::Public | ChannelType::Private)
-            && let Err(e) = self.membership_log.catch_up(channel_id).await
+            && self.membership_log.catch_up(channel_id).await.is_err()
         {
-            tracing::warn!(%channel_id, error = %e, "Membership log catch-up failed; roster changes shown without reasons");
+            tracing::warn!("Membership log catch-up failed; roster changes shown without reasons");
         }
         let me = self.settings_repo.current_user_id().ok();
         let own_joined = memberships
@@ -195,7 +199,7 @@ impl ChannelEventService {
                     }
                     None => None,
                 };
-                tracing::info!(channel_id = %own.channel_id, ?removal, "No longer in a channel the sync missed the removal of");
+                tracing::info!("Sync found a missed channel removal");
                 self.record_own_departure(own, removal);
             }
         }
@@ -241,8 +245,8 @@ impl ChannelEventService {
         ) else {
             return;
         };
-        if let Err(e) = self.apply_channel_deleted(&channel, &me) {
-            tracing::warn!(%channel_id, error = %e, "Failed to record channel deletion");
+        if self.apply_channel_deleted(&channel, &me).is_err() {
+            tracing::warn!("Failed to record channel deletion");
         }
     }
 
@@ -270,15 +274,15 @@ impl ChannelEventService {
         if !self.message_repo.insert_or_ignore(&message)? {
             return Ok(());
         }
-        tracing::info!(channel_id = %channel.id, "Channel deleted");
+        tracing::info!("Channel deleted");
         let event = DomainEvent::ChannelMemberLeft {
             channel_id: channel.id,
             user_id: *me,
             display_name: self.get_display_name(me),
             message,
         };
-        if let Err(e) = self.event_bus.domain_sender().send(event) {
-            tracing::warn!("Failed to publish channel deletion: {}", e);
+        if self.event_bus.domain_sender().send(event).is_err() {
+            tracing::warn!("Failed to publish channel deletion");
         }
         Ok(())
     }
@@ -293,13 +297,15 @@ impl ChannelEventService {
         to: &UserId,
         event_ts: u64,
     ) {
-        if let Err(e) = crate::services::channel::apply_ownership_transfer(
+        if crate::services::channel::apply_ownership_transfer(
             &self.channel_repo,
             channel_id,
             from,
             to,
-        ) {
-            tracing::warn!(%channel_id, error = %e, "Failed to record ownership transfer");
+        )
+        .is_err()
+        {
+            tracing::warn!("Failed to record ownership transfer");
             return;
         }
         let content = if self.settings_repo.current_user_id().ok() == Some(*to) {
@@ -314,16 +320,17 @@ impl ChannelEventService {
         let message = self.create_system_message(id, channel_id, content, Some(*from), event_ts);
         match self.message_repo.insert_or_ignore(&message) {
             Ok(true) => {
-                if let Err(e) = self
+                if self
                     .event_bus
                     .domain_sender()
                     .send(DomainEvent::MessageReceived { message })
+                    .is_err()
                 {
-                    tracing::warn!("Failed to publish ownership notice: {}", e);
+                    tracing::warn!("Failed to publish ownership notice");
                 }
             }
             Ok(false) => {}
-            Err(e) => tracing::warn!(%channel_id, error = %e, "Failed to file ownership notice"),
+            Err(_) => tracing::warn!("Failed to file ownership notice"),
         }
     }
 
@@ -346,16 +353,17 @@ impl ChannelEventService {
         let message = self.create_system_message(id, channel_id, content, Some(actor), event_ts);
         match self.message_repo.insert_or_ignore(&message) {
             Ok(true) => {
-                if let Err(e) = self
+                if self
                     .event_bus
                     .domain_sender()
                     .send(DomainEvent::MessageReceived { message })
+                    .is_err()
                 {
-                    tracing::warn!("Failed to publish rename notice: {}", e);
+                    tracing::warn!("Failed to publish rename notice");
                 }
             }
             Ok(false) => {}
-            Err(e) => tracing::warn!(%channel_id, error = %e, "Failed to file rename notice"),
+            Err(_) => tracing::warn!("Failed to file rename notice"),
         }
     }
 
@@ -381,16 +389,17 @@ impl ChannelEventService {
         );
         match self.message_repo.insert_or_ignore(&message) {
             Ok(true) => {
-                if let Err(e) = self
+                if self
                     .event_bus
                     .domain_sender()
                     .send(DomainEvent::MessageReceived { message })
+                    .is_err()
                 {
-                    tracing::warn!("Failed to publish photo notice: {}", e);
+                    tracing::warn!("Failed to publish photo notice");
                 }
             }
             Ok(false) => {}
-            Err(e) => tracing::warn!(%channel_id, error = %e, "Failed to file photo notice"),
+            Err(_) => tracing::warn!("Failed to file photo notice"),
         }
     }
 
@@ -480,15 +489,15 @@ impl ChannelEventService {
         else {
             return;
         };
-        tracing::info!(%channel_id, %user_id, %display_name, "Channel member left");
+        tracing::info!("Channel member left");
         let event = DomainEvent::ChannelMemberLeft {
             channel_id: *channel_id,
             user_id: *user_id,
             display_name,
             message,
         };
-        if let Err(e) = self.event_bus.domain_sender().send(event) {
-            tracing::warn!("Failed to publish ChannelMemberLeft event: {}", e);
+        if self.event_bus.domain_sender().send(event).is_err() {
+            tracing::warn!("Failed to publish ChannelMemberLeft event");
         }
     }
 
@@ -497,7 +506,7 @@ impl ChannelEventService {
     /// members who join later see their own join instead.
     pub fn record_own_create(&self, channel_id: &ChannelId) {
         let Ok(me) = self.settings_repo.current_user_id() else {
-            tracing::warn!(%channel_id, "No current user; create notice not filed");
+            tracing::warn!("No current user for channel creation notice");
             return;
         };
         let message = self.create_system_message(
@@ -507,8 +516,8 @@ impl ChannelEventService {
             Some(me),
             0,
         );
-        if let Err(e) = self.message_repo.insert_or_ignore(&message) {
-            tracing::warn!(%channel_id, error = %e, "Create notice not filed");
+        if self.message_repo.insert_or_ignore(&message).is_err() {
+            tracing::warn!("Create notice not filed");
         }
     }
 
@@ -524,7 +533,7 @@ impl ChannelEventService {
             .and_then(|me| self.channel_repo.get_membership(channel_id, &me).ok().flatten());
         match membership {
             Some(membership) => self.publish_member_joined(&membership, None, membership_ts(&membership)),
-            None => tracing::warn!(%channel_id, "No own membership; join notice not filed"),
+            None => tracing::warn!("No local membership for channel join notice"),
         }
     }
 
@@ -534,9 +543,7 @@ impl ChannelEventService {
     pub fn record_own_leave(&self, channel_id: &ChannelId) {
         match self.settings_repo.current_user_id() {
             Ok(me) => self.publish_member_removed(channel_id, &me, MemberRemoval::Left, 0),
-            Err(e) => {
-                tracing::warn!(%channel_id, error = %e, "No current user; leave notice not filed")
-            }
+            Err(_) => tracing::warn!("No current user for channel leave notice"),
         }
     }
 
@@ -588,12 +595,8 @@ impl ChannelEventService {
         match self.user_repo.get(user_id) {
             Ok(Some(user)) => user.username,
             Ok(None) => user_id.to_string(),
-            Err(e) => {
-                tracing::warn!(
-                    user_id = %user_id,
-                    error = %e,
-                    "Failed to get user for display name, falling back to ID"
-                );
+            Err(_) => {
+                tracing::warn!("Failed to get user for display name, falling back to ID");
                 user_id.to_string()
             }
         }

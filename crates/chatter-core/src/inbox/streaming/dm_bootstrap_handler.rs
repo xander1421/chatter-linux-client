@@ -45,13 +45,16 @@ use crate::util::time::TimestampNanos;
 /// Retain the reply through login and transport restarts before acknowledging
 /// the incoming envelope. The authenticated sender/device came from Signal.
 pub(crate) fn retain_bootstrap_reply(
-    settings: &SettingsRepository, owner: Option<&str>, envelope: &str, peer: UserId,
-    device: u32, payload: &[u8],
+    settings: &SettingsRepository,
+    owner: &str,
+    envelope: &str,
+    peer: UserId,
+    device: u32,
+    payload: &[u8],
 ) -> Result<bool, crate::error::StorageError> {
     if !(payload.is_empty() || DmBootstrap::is_bootstrap_message(payload)) {
         return Ok(false);
     }
-    let Some(owner) = owner else { return Ok(false) };
     let conn = settings.database().connection()?;
     let current: String = conn.query_row(
         "SELECT value FROM settings WHERE key=?1",
@@ -79,9 +82,10 @@ fn bootstrap_replies_survive_reopening_the_database() {
         let db = Arc::new(Database::open(&path, "test").unwrap());
         db.run_migrations().unwrap();
         let settings = SettingsRepository::new(db);
+        assert!(retain_bootstrap_reply(&settings, &owner, "missing-owner", peer, 6, &[]).is_err());
         settings.set_string(crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID, &owner).unwrap();
-        assert!(retain_bootstrap_reply(&settings, Some(&owner), "device-message", peer, 6, &[]).unwrap());
-        assert!(retain_bootstrap_reply(&settings, Some(&owner), "device-message", peer, 6, &[]).unwrap());
+        assert!(retain_bootstrap_reply(&settings, &owner, "device-message", peer, 6, &[]).unwrap());
+        assert!(retain_bootstrap_reply(&settings, &owner, "device-message", peer, 6, &[]).unwrap());
     }
     let db = Database::open(&path, "test").unwrap();
     let jobs = due_bootstrap_replies(&db, &owner).unwrap();

@@ -118,7 +118,26 @@ fn selection_scope_requires_eligibility_and_confirmation_in_both_themes() {
         let bar = testing::ElementHandle::find_by_element_type_name(&w, "PinnedBar")
             .next()
             .unwrap();
-        let image = visible(&w, "Pinned message image").unwrap();
+        // The banner groups the thumbnail and text under one jump action.
+        // Scope the image to that target so the list icon cannot satisfy it.
+        let jump = visible(&w, "Go to pinned message: A pinned landscape image")
+            .expect("pinned message jump target");
+        assert_eq!(
+            jump.accessible_role(),
+            Some(testing::AccessibleRole::Button)
+        );
+        let left = jump.absolute_position().x;
+        let right = left + jump.size().width;
+        let images = bar
+            .query_descendants()
+            .match_type_name("Image")
+            .match_predicate(move |element| {
+                let x = element.absolute_position().x;
+                x >= left && x + element.size().width <= right
+            })
+            .find_all();
+        assert_eq!(images.len(), 1, "one image in the pinned banner");
+        let image = &images[0];
         assert!(
             (image.absolute_position().y + image.size().height / 2.0
                 - bar.absolute_position().y
@@ -127,23 +146,24 @@ fn selection_scope_requires_eligibility_and_confirmation_in_both_themes() {
                 < 1.0,
             "banner thumbnail must be vertically centered"
         );
-        assert_eq!(image.size().width, 36.0);
-        assert_eq!(image.size().height, 36.0);
+        assert_eq!(image.size().width, 32.0);
+        assert_eq!(image.size().height, 32.0);
         chatter_ui::bin_ui::features::back::push(&w, "pinned-messages");
         settle(&w);
         let images: Vec<_> =
             testing::ElementHandle::find_by_accessible_label(&w, "Pinned message image")
-                .filter(|e| e.size().width == 40.0)
+                .filter(|e| e.size().width > 0.0)
                 .collect();
         assert_eq!(images.len(), 1);
-        assert_eq!(images[0].size().height, 40.0);
+        assert_eq!(images[0].size().width, 72.0);
+        assert_eq!(images[0].size().height, 72.0);
         let row = visible(
             &w,
             "You: A long pinned message\nwith multiple lines\nto make a taller row",
         )
         .unwrap();
         assert!(
-            (images[0].absolute_position().y + 20.0
+            (images[0].absolute_position().y + images[0].size().height / 2.0
                 - row.absolute_position().y
                 - row.size().height / 2.0)
                 .abs()

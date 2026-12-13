@@ -888,6 +888,20 @@ fn apply_saved_channel(
     crate::bin_ui::features::back::close(w, "channel-settings");
 }
 
+// Core builds the update mask from Option presence. A cleared description
+// must be Some(""), while untouched fields may have changed on another device.
+fn channel_text_changes(
+    original_name: &str,
+    original_description: &str,
+    name: &str,
+    description: &str,
+) -> (Option<String>, Option<String>) {
+    (
+        (name != original_name).then(|| name.to_owned()),
+        (description != original_description).then(|| description.to_owned()),
+    )
+}
+
 fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak_window = window.as_weak();
     let ui_ctx = ui_ctx.clone();
@@ -897,41 +911,33 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         .on_channel_settings_save(move |name, description| {
             let weak = weak_window.clone();
             let ui_ctx = ui_ctx.clone();
-            let name_str = name.to_string();
-            let desc_str = description.to_string();
-
-            // Read on the UI thread: a Slint Weak never upgrades inside tokio::spawn.
-            let channel_id = weak
-                .upgrade()
-                .map(|w| {
-                    w.global::<crate::ModalHostState>()
-                        .get_channel_settings_id()
-                        .to_string()
-                })
-                .unwrap_or_default();
-            // The picked icon file (if any) so Save uploads it alongside the
-            // name/description. Empty path = icon unchanged.
-            let icon_path = weak
-                .upgrade()
-                .map(|w| {
-                    w.global::<crate::ModalHostState>()
-                        .get_channel_settings_icon_path()
-                        .to_string()
-                })
-                .unwrap_or_default();
             let Some(w) = weak.upgrade() else { return };
+            let settings = w.global::<crate::ModalHostState>();
+            let (name, description) = channel_text_changes(
+                settings.get_channel_settings_name().as_str(),
+                settings.get_channel_settings_description().as_str(),
+                name.as_str(),
+                description.as_str(),
+            );
+            let channel_id = settings.get_channel_settings_id().to_string();
+            let icon_path = settings.get_channel_settings_icon_path().to_string();
+            let staged_icon = ICON_STATE.with(|state| {
+                state.borrow().staged.as_ref().and_then(|(request, bytes)| {
+                    icon_draft_current(&w, &ui_ctx, request).then(|| bytes.clone())
+                })
+            });
+            if name.is_none()
+                && description.is_none()
+                && staged_icon.is_none()
+                && icon_path.is_empty()
+            {
+                return;
+            }
             let opened = ui_ctx.active_conversation();
             let Some(epoch) = begin_settings_save(&w, &ui_ctx) else {
                 return;
             };
             let session_revision = ui_ctx.auth_snapshot().session_revision;
-            let staged_icon = weak.upgrade().and_then(|w| {
-                ICON_STATE.with(|state| {
-                    state.borrow().staged.as_ref().and_then(|(request, bytes)| {
-                        icon_draft_current(&w, &ui_ctx, request).then(|| bytes.clone())
-                    })
-                })
-            });
             tokio::spawn(async move {
                 if channel_id.is_empty() {
                     return;
@@ -971,16 +977,11 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     }
                 };
 
-                let desc_opt = if desc_str.is_empty() {
-                    None
-                } else {
-                    Some(desc_str.as_str())
-                };
                 let result = ui_ctx
                     .update_channel(
                         &channel_uuid,
-                        Some(&name_str),
-                        desc_opt,
+                        name.as_deref(),
+                        description.as_deref(),
                         icon_bytes.as_deref(),
                     )
                     .await;

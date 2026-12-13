@@ -476,7 +476,7 @@ impl PushListener {
         if !response.status().is_success() {
             return Err(PushError::Status(response.status().as_u16()).into());
         }
-        tracing::info!("Connected to ntfy SSE stream");
+        tracing::info!(http_version = ?response.version(), "Connected to ntfy SSE stream");
         use futures::StreamExt;
         let stream = response.bytes_stream().map(|r| {
             r.map_err(|_| Box::new(PushError::Stream) as Box<dyn std::error::Error + Send + Sync>)

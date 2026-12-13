@@ -15,6 +15,8 @@ offscreen append, emptying and re-population:
 `cargo test --manifest-path vendor/i-slint-core/tests/backdrop-demo/Cargo.toml --target-dir target --test listview_layout`.
 
 - `items.rs`: Backdrop item, properties, vtable, geometry and event passthrough.
+  The optional group geometry, tint and tone properties must match the
+  compiler's Backdrop declaration. Rebuild both forks together.
 - `item_rendering.rs`: `visit_backdrop` defaults to rendering children unchanged;
   supporting renderers declare `SUPPORTS_BACKDROP`. Visit Backdrop even outside
   the damage clip so a supporting renderer can clip its children correctly.
