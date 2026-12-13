@@ -1387,8 +1387,8 @@ mod global_checkpoints {
             body.find("self.acknowledge_recovery(").unwrap()
                 > body.find("match event.event").unwrap()
         );
-        assert!(body.contains("require_ingested(self.inbound.ingest"));
         let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("require_ingested(self.inbound.ingest"));
         assert!(compact.contains(
             "self.handle_reaction(update,channel_id,false,event.timestamp,session.clone()).await?"
         ));
