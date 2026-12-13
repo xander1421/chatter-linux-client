@@ -16,6 +16,7 @@ slint::slint! {
         out property <float> zoom: popup.transform-scale-y;
         out property <float> breadth: popup.transform-scale-x;
         out property <length> corner: popup.border-radius;
+        out property <length> cast-radius: popup.shadow-radius;
         out property <float> lens: popup.curvature;
         out property <float> depth-scale: depth.scale;
         out property <float> press-scale: press.scale-y;
@@ -61,10 +62,14 @@ fn popup_reverses_at_current_scale_and_honors_reduced_motion() {
     assert_eq!(popup.get_pivot_y(), 240.);
     let closed = popup.get_zoom();
     let seed = popup.get_corner();
+    assert_eq!(popup.get_cast_radius(), seed);
     assert_eq!(popup.get_depth_scale(), 1.);
     assert_eq!(popup.get_lens(), 0.);
     popup.set_opened(true);
-    advance(60);
+    for _ in 0..6 {
+        advance(10);
+        assert_eq!(popup.get_cast_radius(), popup.get_corner().round());
+    }
     let opening = popup.get_zoom();
     assert!(closed < opening && opening < 1.);
     assert!(popup.get_breadth() > opening);
@@ -86,6 +91,7 @@ fn popup_reverses_at_current_scale_and_honors_reduced_motion() {
     assert_eq!(popup.get_zoom(), 1.);
     assert_eq!(popup.get_lens(), 0.);
     assert_eq!(popup.get_last(), 1.);
+    assert_eq!(popup.get_cast_radius(), popup.get_corner());
     assert!((popup.get_depth_scale() - 0.945).abs() < 0.001);
     popup.invoke_reduce();
     popup.set_opened(false);

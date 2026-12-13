@@ -22,6 +22,7 @@ export struct GlassGroup {
 // Keep the material in a childless component instance: its conditional layer
 // trees can then share generated code instead of being cloned into every caller.
 component GlassMaterial inherits Rectangle {
+    in property <length> shadow-radius;
     in property <GlassGroup> group;
     in property <bool> material-enabled;
     in property <int> material-level;
@@ -41,7 +42,7 @@ component GlassMaterial inherits Rectangle {
     // popover and 5 modal cast an ambient and a contact layer. Elevation's blur
     // tokens are 0 with glass effects off, and these layers are then skipped.
     if root.material-enabled && root.elevation >= 3 && Elevation.chrome-blur > 0: Rectangle {
-        border-radius: root.border-radius;
+        border-radius: root.shadow-radius;
         background: transparent;
         drop-shadow-blur: root.elevation >= 5 ? Elevation.modal-blur
             : root.elevation == 4 ? Elevation.popover-blur : Elevation.chrome-blur;
@@ -54,7 +55,7 @@ component GlassMaterial inherits Rectangle {
     // while the list scrolls, and each shadow layer is a full-size blit per
     // frame, so chrome keeps one layer (S9 scroll pacing, see commit log).
     if root.material-enabled && root.elevation >= 4 && Elevation.chrome-blur > 0: Rectangle {
-        border-radius: root.border-radius;
+        border-radius: root.shadow-radius;
         background: transparent;
         drop-shadow-blur: root.elevation >= 5 ? Elevation.modal-contact-blur
             : Elevation.popover-contact-blur;
@@ -173,8 +174,10 @@ export component GlassSurface inherits Rectangle {
         easing: root.shown ? GlassMotion.ease-in : Materials.steady;
     }
     border-radius: Spacing.radius-chrome;
+    in property <length> shadow-radius: root.border-radius;
 
     GlassMaterial {
+        shadow-radius: root.shadow-radius;
         group: root.group;
         x: 0;
         y: 0;

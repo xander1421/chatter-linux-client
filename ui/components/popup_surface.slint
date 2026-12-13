@@ -27,6 +27,9 @@ export component PopupSurface inherits GlassSurface {
 
     material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
     border-radius: GlassMotion.corner(Spacing.radius-panel, min(root.width, root.height) / 2, root.phase);
+    // Reuse blurred shadow textures through the slow ends of the morph.
+    // The glass outline and both resting shapes keep their exact radii.
+    shadow-radius: root.phase > 0 && root.phase < 1 ? round(root.border-radius / 1px) * 1px : root.border-radius;
     elevation: 4;
     popup-rim: true;
 }
