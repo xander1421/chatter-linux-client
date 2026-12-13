@@ -1039,6 +1039,9 @@ impl MessageService {
                     |r| r.get(0),
                 )?;
                 let (status, reason) = match phase.as_str() {
+                    "queued" if endorsements_pending => {
+                        ("sending", Some(super::core::WAITING_FOR_ENDORSEMENTS))
+                    }
                     "queued" if credential_wait => (
                         "sending",
                         Some(super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS),

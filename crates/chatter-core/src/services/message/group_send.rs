@@ -435,6 +435,15 @@ impl MessageService {
             crate::state::send_session::check_send_session()?;
             let verified = match self.group_gate().for_distribution(&channel) {
                 Ok(verified) => verified,
+                // A known fork or failed verification stays blocked across passes.
+                Err(
+                    error @ MessageError::MembershipNotVerified {
+                        status: Some(_), ..
+                    },
+                ) => {
+                    tracing::debug!(%channel, %error, "Skipping private-channel endorsement refresh");
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!(%channel, %error, "Skipping private-channel endorsement refresh");
                     continue;

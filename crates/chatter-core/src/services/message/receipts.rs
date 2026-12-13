@@ -53,8 +53,15 @@ pub fn display_delivery_status<'a>(status: &'a str, failure_reason: Option<&str>
     } else if status == "sending" && failure_reason == Some("Identity changed") {
         "identity-changed"
     } else if matches!(status, "sending" | "failed")
-        && failure_reason == Some(super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS)
+        && matches!(
+            failure_reason,
+            Some(
+                super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS
+                    | super::core::WAITING_FOR_ENDORSEMENTS
+            )
+        )
     {
+        // Both kinds of anonymous credential use the same translated footer.
         "waiting-anonymous-credentials"
     } else if status == "sending" && failure_reason == Some(super::core::WAITING_FOR_GROUP_SETTINGS)
     {
@@ -571,6 +578,12 @@ mod tests {
         let shown = |status, reason| display_delivery_status(status, reason);
         assert_eq!(shown("sending", Some(DELIVERY_UNCONFIRMED)), "unconfirmed");
         assert_eq!(shown("sending", Some("Waiting for connection")), "sending");
+        let endorsements = Some(crate::services::message::core::WAITING_FOR_ENDORSEMENTS);
+        assert_eq!(
+            shown("sending", endorsements),
+            "waiting-anonymous-credentials"
+        );
+        assert_eq!(shown("delivered", endorsements), "delivered");
         assert_eq!(
             shown("sending", Some("Identity changed")),
             "identity-changed"
