@@ -2017,6 +2017,7 @@ dependencies = [
  "rsa 0.9.10",
  "rusqlite",
  "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -268,6 +268,10 @@ open = { version = "5.3.3", optional = true }
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain", "protected"], optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Match apple-native-keyring-store's concrete platform error for downcasting.
+security-framework = { version = "3.7", optional = true }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes", "block2"] }
 block2 = "0.6.2"
@@ -373,7 +377,7 @@ onion = [
     "hyper/client", "hyper/http1", "dep:http-body-util",
     "dep:tokio-tungstenite",
 ]
-desktop-system = ["dep:zbus-secret-service-keyring-store", "dep:windows-native-keyring-store", "dep:apple-native-keyring-store"]
+desktop-system = ["dep:zbus-secret-service-keyring-store", "dep:windows-native-keyring-store", "dep:apple-native-keyring-store", "dep:security-framework"]
 # Native UI capabilities are opt-in; credential stores keep their own contract.
 desktop-native = ["dep:notify-rust", "dep:rfd", "dep:open", "dep:ksni", "dep:tray-icon", "dep:muda"]
 # HTTP/3 (QUIC) is the default direct transport. Minimal builds may omit it;

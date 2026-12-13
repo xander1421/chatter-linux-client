@@ -84,7 +84,10 @@ pub fn forget_unlinked_device(db: &Database, former_owner: UserId) -> Result<(),
     ] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
-    for key in DEVICE_CONFIGURATION_SETTINGS {
+    for key in DEVICE_CONFIGURATION_SETTINGS
+        .iter()
+        .chain(&keys::QUOTA_PAUSES)
+    {
         tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
     }
     tx.execute(
