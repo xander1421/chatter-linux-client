@@ -263,17 +263,7 @@ impl Keyring {
                 Ok(entry) => match entry.get_password() {
                     Ok(p) => return Ok(p),
                     Err(keyring::Error::NoEntry) => return Err(self.missing_keyring_entry()),
-                    // NoStorageAccess means the OS actually showed the
-                    // interactive unlock prompt and the user denied/canceled
-                    // it (or auth failed) — retrying re-triggers a brand new
-                    // prompt instead of backing off, so a single "no" turns
-                    // into up to `max_retries` more popups. Only retry the
-                    // transient case this loop exists for: the backend
-                    // itself being unavailable (e.g. Secret Service not up
-                    // yet at login on Linux).
-                    Err(e @ keyring::Error::NoStorageAccess(_)) => {
-                        return Err(map_keyring_error(e));
-                    }
+                    Err(e) if stop_keyring_retry(&e) => return Err(map_keyring_error(e)),
                     Err(_) => continue,
                 },
                 Err(e) => return Err(e),
@@ -360,12 +350,7 @@ impl Keyring {
             if let Ok(entry) = self.entry() {
                 match entry.set_password(passphrase) {
                     Ok(()) => return Ok(()),
-                    // Same reasoning as get_passphrase_with_retry: a denied/
-                    // canceled interactive prompt must not retry, or one
-                    // "no" becomes several more popups.
-                    Err(e @ keyring::Error::NoStorageAccess(_)) => {
-                        return Err(map_keyring_error(e));
-                    }
+                    Err(e) if stop_keyring_retry(&e) => return Err(map_keyring_error(e)),
                     Err(_) => {}
                 }
             }
@@ -408,6 +393,20 @@ fn ios_database_identity(path: &str) -> &str {
 }
 
 // Note: No Default impl - Keyring requires a database path
+
+// Retrying a denied or cancelled request can show the same prompt again.
+// The macOS store reports these Security.framework errors as PlatformFailure.
+fn stop_keyring_retry(error: &keyring::Error) -> bool {
+    match error {
+        keyring::Error::NoStorageAccess(_) => true,
+        #[cfg(all(target_os = "macos", feature = "desktop-system"))]
+        keyring::Error::PlatformFailure(cause) => cause
+            .downcast_ref::<security_framework::base::Error>()
+            // errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed.
+            .is_some_and(|error| matches!(error.code(), -128 | -25293 | -25308)),
+        _ => false,
+    }
+}
 
 /// Maps keyring crate errors to SystemError.
 fn map_keyring_error(e: keyring::Error) -> SystemError {
@@ -525,6 +524,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn retry_policy_preserves_other_platform_errors() {
+        use keyring::Error::{NoStorageAccess, PlatformFailure};
+
+        let cause = || Box::new(std::io::Error::from_raw_os_error(-128));
+        assert!(stop_keyring_retry(&NoStorageAccess(cause())));
+        assert!(!stop_keyring_retry(&PlatformFailure(cause())));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "desktop-system"))]
+    #[test]
+    fn retry_policy_uses_native_keychain_status() {
+        use apple_native_keyring_store::keychain::decode_error;
+        use security_framework::base::Error;
+
+        for code in [-128, -25293, -25308] {
+            assert!(stop_keyring_retry(&decode_error(Error::from_code(code))));
+        }
+        // errSecIO remains retryable.
+        assert!(!stop_keyring_retry(&decode_error(Error::from_code(-36))));
+    }
 
     #[test]
     fn missing_entry_preserves_file_backed_database() {
