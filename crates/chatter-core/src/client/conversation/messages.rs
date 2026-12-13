@@ -50,7 +50,11 @@ impl ConversationHandle {
             return Ok(None);
         };
         let now_ns = crate::util::time::TimestampNanos::now().as_u64();
-        let replies = self.client.messages().message_repo.list_for_thread(root, None, 100)?;
+        let replies = self
+            .client
+            .messages()
+            .message_repo
+            .list_for_thread(root, None, 100)?;
         Ok(replies
             .iter()
             .rev()
@@ -301,8 +305,8 @@ impl ConversationHandle {
             if !menu.actions.delete_for_everyone && !message.is_deleted && message.sent_at > 0 {
                 // on_server, mirroring `decide`: someone else's message has
                 // reached the server; our own must not be failed/sending.
-                let reached = !is_own
-                    || !matches!(message.delivery_status.as_str(), "failed" | "sending");
+                let reached =
+                    !is_own || !matches!(message.delivery_status.as_str(), "failed" | "sending");
                 if reached {
                     if let Some(me) = self.client.session_current_user_id() {
                         use crate::domain::channel::MemberRole;

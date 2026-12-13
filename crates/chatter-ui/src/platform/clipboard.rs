@@ -9,7 +9,10 @@ static TEST_CLIPBOARD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(
 /// The last text written to the clipboard by a `ui-test-debug` build.
 #[cfg(feature = "ui-test-debug")]
 pub fn test_clipboard_text() -> Option<String> {
-    TEST_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    TEST_CLIPBOARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// Write text to the system clipboard. Recovery codes use `secret = true`.

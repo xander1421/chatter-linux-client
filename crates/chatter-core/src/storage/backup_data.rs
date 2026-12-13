@@ -1880,7 +1880,9 @@ mod tests {
             1_000,
         );
         msg.attachments = vec![id];
-        UnifiedMessageRepository::new(src.clone()).insert(&msg).unwrap();
+        UnifiedMessageRepository::new(src.clone())
+            .insert(&msg)
+            .unwrap();
         let (payload, _) = dump_frames(&src.connection().unwrap(), "user-a").unwrap();
 
         // Rewrite the exported attachment row the way an attacker would.
@@ -1925,7 +1927,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(row, (None, None, 0, 0));
-        assert_eq!(AttachmentRepository::new(dst).get_file_path(&id).unwrap(), None);
+        assert_eq!(
+            AttachmentRepository::new(dst).get_file_path(&id).unwrap(),
+            None
+        );
     }
 
     /// Garbage and truncated payloads are rejected, never partially applied.

@@ -14,8 +14,8 @@ use crate::inbox::DomainEvent;
 use crate::mailbox::group::{GroupFanout, GroupMailboxManager};
 use crate::network::grpc::auth_client::AuthClient;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::mailbox_v1::EnvelopeType;
 use crate::services::signal::SignalService;
+use chatter_proto::mailbox_v1::EnvelopeType;
 
 /// Channel bootstrap service for handling pending message flush.
 ///

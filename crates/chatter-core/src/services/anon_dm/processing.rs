@@ -6,8 +6,8 @@ use crate::inbox::handlers::DomainEvent;
 use crate::inbox::handlers::base_anon::{
     AnonInboxBackend, CommonDispatchOutcome, QuoteContext, dispatch_common_content,
 };
-use chatter_proto::content_v1::{AttachmentPointer, Content};
 use crate::services::AttachmentService;
+use chatter_proto::content_v1::{AttachmentPointer, Content};
 
 use super::{AnonDmError, AnonDmService};
 

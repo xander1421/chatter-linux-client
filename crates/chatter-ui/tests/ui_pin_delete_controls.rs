@@ -197,7 +197,14 @@ fn selection_scope_requires_eligibility_and_confirmation_in_both_themes() {
             click(&w, "Delete selected");
             // Choosing a scope performs the delete in one tap (ac426115); the
             // single-scope confirm button reads "Delete" (eec09335).
-            click(&w, if eligible { "Delete for both" } else { "Delete" });
+            click(
+                &w,
+                if eligible {
+                    "Delete for both"
+                } else {
+                    "Delete"
+                },
+            );
             assert_eq!(
                 (local.get(), both.get()),
                 if eligible {

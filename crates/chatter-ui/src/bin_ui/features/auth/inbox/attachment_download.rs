@@ -264,7 +264,10 @@ fn handle_video(
                             height as i32,
                             &conv_id,
                         );
-                        crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&window, &ui_ctx_video);
+                        crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(
+                            &window,
+                            &ui_ctx_video,
+                        );
                     }
                     Err(e) => {
                         tracing::error!(cdn_key = %cdn_key, error = ?e, "Failed to create video thumbnail image");
@@ -476,13 +479,15 @@ mod tests {
                 }]));
             window
                 .global::<crate::ChatPane>()
-                .set_messages(slint::ModelRc::new(crate::bin_ui::message_model::MessageModel::from(vec![
-                    crate::MessageItemData {
-                        message_id: "current-row".into(),
-                        attachments: attachments.clone(),
-                        ..Default::default()
-                    },
-                ])));
+                .set_messages(slint::ModelRc::new(
+                    crate::bin_ui::message_model::MessageModel::from(vec![
+                        crate::MessageItemData {
+                            message_id: "current-row".into(),
+                            attachments: attachments.clone(),
+                            ..Default::default()
+                        },
+                    ]),
+                ));
             queue_image_preview(
                 window.as_weak(),
                 client.clone(),

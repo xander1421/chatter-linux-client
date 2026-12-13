@@ -217,7 +217,12 @@ impl MeshEvents {
 
     /// Release the encrypted copy if a streamed send was cancelled after staging.
     pub(in crate::services::mesh) fn discard_staged_file(&self, id: AttachmentId) {
-        if self.timeline.attachments.delete_unreferenced(&[id]).is_err() {
+        if self
+            .timeline
+            .attachments
+            .delete_unreferenced(&[id])
+            .is_err()
+        {
             tracing::warn!(target: "mesh", "could not remove cancelled mesh attachment");
         }
     }

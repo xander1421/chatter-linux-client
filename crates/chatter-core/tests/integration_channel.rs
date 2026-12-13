@@ -203,15 +203,12 @@ async fn test_join_leave_channel() {
 
 /// Run a membership RPC's event stream to its end, failing on OperationFailed.
 async fn drain(
-    stream: impl tokio_stream::Stream<
-        Item = Result<chatter_proto::chat_v1::ChannelEvent, NetworkError>,
-    >,
+    stream: impl tokio_stream::Stream<Item = Result<chatter_proto::chat_v1::ChannelEvent, NetworkError>>,
 ) {
     tokio::pin!(stream);
     while let Some(result) = stream.next().await {
         let event = result.expect("Stream error");
-        if let Some(chatter_proto::chat_v1::channel_event::Event::OperationFailed(e)) =
-            event.event
+        if let Some(chatter_proto::chat_v1::channel_event::Event::OperationFailed(e)) = event.event
         {
             panic!("operation failed: {:?}", e.error);
         }

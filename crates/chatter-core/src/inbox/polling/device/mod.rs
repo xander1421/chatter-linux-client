@@ -21,14 +21,14 @@ use crate::inbox::handlers::DomainEvent;
 use crate::inbox::state::InboxStats;
 use crate::mailbox::group::GroupCoordinator;
 use crate::network::validation::{MessageValidationPipeline, PipelineResult};
-use chatter_proto::chat_v1::{DeviceMessage, EncryptedData, SealedSenderMessage};
-use chatter_proto::content_v1::{Content, content};
-#[cfg(test)]
-use chatter_proto::content_v1::DataMessage;
-use chatter_proto::mailbox_v1::EnvelopeType;
 use crate::services::gateway::{MessageGateway, RouteResult, SealedSenderResult};
 use crate::storage::repositories::ephemeral_repo::EphemeralRepository;
 use crate::storage::{ChannelRepository, MessageRepository};
+use chatter_proto::chat_v1::{DeviceMessage, EncryptedData, SealedSenderMessage};
+#[cfg(test)]
+use chatter_proto::content_v1::DataMessage;
+use chatter_proto::content_v1::{Content, content};
+use chatter_proto::mailbox_v1::EnvelopeType;
 
 mod control;
 mod ecies;

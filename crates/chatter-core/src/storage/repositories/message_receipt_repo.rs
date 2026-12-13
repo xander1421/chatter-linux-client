@@ -153,11 +153,11 @@ impl MessageReceiptRepository {
         sent_at: u64,
         targets: &[(UserId, DeviceId)],
     ) -> Result<(), StorageError> {
-        if targets
-            .iter()
-            .any(|(user, device)| *user == author || device.0 == 0
-                || (*device == ACCOUNT_RECEIPT_TARGET && kind != ConversationType::Channel))
-        {
+        if targets.iter().any(|(user, device)| {
+            *user == author
+                || device.0 == 0
+                || (*device == ACCOUNT_RECEIPT_TARGET && kind != ConversationType::Channel)
+        }) {
             return Err(StorageError::InvalidData(
                 "invalid receipt recipient".into(),
             ));
@@ -343,14 +343,17 @@ impl MessageReceiptRepository {
     pub fn for_message(&self, message_id: MessageId) -> Result<Vec<DeviceReceipt>, StorageError> {
         let conn = self.db.connection()?;
         let mut stmt = conn.prepare("SELECT recipient_id, device_id, delivered_at, read_at FROM message_receipt_targets WHERE message_id = ?1 AND device_id != ?2 ORDER BY recipient_id, device_id")?;
-        let rows = stmt.query_map(params![message_id.to_string(), ACCOUNT_RECEIPT_TARGET.0], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, u32>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        })?;
+        let rows = stmt.query_map(
+            params![message_id.to_string(), ACCOUNT_RECEIPT_TARGET.0],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, u32>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            },
+        )?;
         rows.map(|row| {
             let (user, device, delivered, read) = row?;
             Ok(DeviceReceipt {
@@ -393,13 +396,37 @@ mod roster_receipt_tests {
         messages.insert_outgoing(&message).unwrap();
 
         repo.snapshot_for_send(
-            channel, kind.clone(), author, 12,
-            &[(warm, ACCOUNT_RECEIPT_TARGET), (cold, ACCOUNT_RECEIPT_TARGET)],
-        ).unwrap();
-        repo.apply(channel, kind.clone(), author, warm, DeviceId(3), &[12], true, 13).unwrap();
-        assert_eq!(messages.get(&message.id).unwrap().unwrap().delivery_status, "sent");
-        repo.apply(channel, kind, author, cold, DeviceId(7), &[12], true, 14).unwrap();
-        assert_eq!(messages.get(&message.id).unwrap().unwrap().delivery_status, "read");
+            channel,
+            kind.clone(),
+            author,
+            12,
+            &[
+                (warm, ACCOUNT_RECEIPT_TARGET),
+                (cold, ACCOUNT_RECEIPT_TARGET),
+            ],
+        )
+        .unwrap();
+        repo.apply(
+            channel,
+            kind.clone(),
+            author,
+            warm,
+            DeviceId(3),
+            &[12],
+            true,
+            13,
+        )
+        .unwrap();
+        assert_eq!(
+            messages.get(&message.id).unwrap().unwrap().delivery_status,
+            "sent"
+        );
+        repo.apply(channel, kind, author, cold, DeviceId(7), &[12], true, 14)
+            .unwrap();
+        assert_eq!(
+            messages.get(&message.id).unwrap().unwrap().delivery_status,
+            "read"
+        );
         assert_eq!(repo.for_message(message.id).unwrap().len(), 2);
     }
 }

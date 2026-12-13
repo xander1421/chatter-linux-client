@@ -16,13 +16,13 @@ use crate::events::EventBus;
 use crate::inbox::DomainEvent;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::streaming::heartbeat::{self, Next};
-use chatter_proto::chat_v1::channel_event;
 use crate::services::channel::membership_log::{
     Applied, LogObserver, MembershipLog, MembershipNotice,
 };
 use crate::storage::repositories::MessageRepository;
 use crate::storage::repositories::channel_repo::ChannelRepository;
 use crate::storage::repositories::user_repo::UserRepository;
+use chatter_proto::chat_v1::channel_event;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelEventError {

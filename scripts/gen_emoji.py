@@ -5,6 +5,7 @@ Usage: scripts/gen_emoji.py emoji-test.txt crates/chatter-core/src/ui/emoji_tabl
 (emoji-test.txt: https://unicode.org/Public/emoji/latest/emoji-test.txt)
 """
 import re
+import subprocess
 import sys
 
 GROUPS = {
@@ -70,4 +71,5 @@ with open(out, "w", encoding="utf-8") as f:
             t = "Some([" + ", ".join(lit(tones[i]) for i in range(5)) + "])"
         f.write("    (%s, %s, %d, %s),\n" % (lit(emoji), lit(name), cat, t))
     f.write("];\n")
+subprocess.run(["rustfmt", "--edition", "2024", "--config", "skip_children=true", out], check=True)
 print(len(bases), "emoji;", sum(1 for e in bases if len(toned.get(e[1], {})) == 5), "toned")

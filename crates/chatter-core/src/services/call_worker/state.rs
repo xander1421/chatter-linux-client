@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// The room's seniority: our LiveKit `joined_at_ms` and each remote
 /// participant's `(identity, joined_at_ms)`. Server-assigned, so every
 /// participant sees the same order — and server-asserted, like the roster.
@@ -222,7 +221,10 @@ pub(super) fn open_publish_gate(
         "Call key held: publishing"
     );
     let rm = room_manager.clone();
-    let call = active_call.borrow().as_ref().map(|s| CallHandle::new(s.call.id.to_string()));
+    let call = active_call
+        .borrow()
+        .as_ref()
+        .map(|s| CallHandle::new(s.call.id.to_string()));
     let events = call_events_tx.cloned();
     tokio::task::spawn_local(async move {
         if let Some(device) = media.mic {
@@ -376,4 +378,3 @@ pub(super) fn chain_install(key_state: &CallKeyState) -> (u32, Vec<u8>, Vec<u8>)
         .unwrap_or_else(|_| key_cur.clone());
     (key_state.epoch(), key_cur, key_next)
 }
-

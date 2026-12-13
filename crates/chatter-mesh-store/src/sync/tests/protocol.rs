@@ -498,8 +498,16 @@ fn public_messages_stop_syncing_after_six_hours_and_are_pruned_on_schedule() {
 
     manager.maintenance(&[], NOW).expect("maintenance");
     manager.maintenance(&[], NOW + 1).expect("maintenance");
-    assert_eq!(manager.message_count(), 1, "the prune interval has not elapsed");
-    assert!(manager.handle_request_sync(&them(), &request, NOW + 1).is_empty());
+    assert_eq!(
+        manager.message_count(),
+        1,
+        "the prune interval has not elapsed"
+    );
+    assert!(
+        manager
+            .handle_request_sync(&them(), &request, NOW + 1)
+            .is_empty()
+    );
 
     manager
         .maintenance(&[], NOW + MAINTENANCE_INTERVAL_SECS)
@@ -635,7 +643,11 @@ fn malformed_and_link_local_fragments_are_not_shared() {
         manager.on_public_packet_seen(&fragment, NOW);
     }
     assert_eq!(manager.fragment_count(), 0);
-    assert!(manager.handle_request_sync(&them(), &empty_request(SyncTypeFlags::FRAGMENT), NOW).is_empty());
+    assert!(
+        manager
+            .handle_request_sync(&them(), &empty_request(SyncTypeFlags::FRAGMENT), NOW)
+            .is_empty()
+    );
 }
 
 #[test]

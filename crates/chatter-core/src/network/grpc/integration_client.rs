@@ -157,8 +157,12 @@ impl IntegrationClient {
         };
 
         let mut paths = Vec::new();
-        if name.is_some() { paths.push("name".to_string()); }
-        if integration.config.is_some() { paths.push("config".to_string()); }
+        if name.is_some() {
+            paths.push("name".to_string());
+        }
+        if integration.config.is_some() {
+            paths.push("config".to_string());
+        }
 
         let request = UpdateIntegrationRequest {
             integration_id: integration_id.to_string(),

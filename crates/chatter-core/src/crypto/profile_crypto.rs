@@ -3,7 +3,7 @@
 //! Encrypts profile fields (display_name, status) with profile key per Signal spec.
 //! Uses AES-256-GCM with random nonce, padded to fixed lengths to prevent length inference.
 
-use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 
 use crate::error::CryptoError;
 

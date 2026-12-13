@@ -2,11 +2,11 @@
 
 use crate::domain::UserId;
 use crate::domain::anon_group::{AnonGroupId, AnonGroupRole};
+use crate::util::time::TimestampNanos;
 use chatter_proto::content_v1::{
     self, AnonGroupKick, AnonGroupLeave, AnonGroupRoleChange, AnonGroupUpdate, Content,
     anon_group_update,
 };
-use crate::util::time::TimestampNanos;
 
 use super::{AnonGroupError, AnonGroupService};
 
@@ -396,16 +396,16 @@ pub(super) mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     use crate::client::ChatterClient;
+    use crate::client::conversation::ConversationError;
     use crate::domain::UserId;
     use crate::domain::anon_group::{
         AnonGroup, AnonGroupId, AnonGroupMember, AnonGroupRole, AnonGroupStatus,
     };
     use crate::inbox::handlers::DomainEvent;
-    use chatter_proto::content_v1::{self, AnonGroupKick, AnonGroupLeave, Content};
     use crate::services::anon_group::AnonGroupError;
-    use crate::client::conversation::ConversationError;
     use crate::state::ActiveConversation;
     use crate::storage::repositories::settings_repo::keys;
+    use chatter_proto::content_v1::{self, AnonGroupKick, AnonGroupLeave, Content};
 
     /// We are a member (role `my_role`) of a group owned by `owner`, whose
     /// mailbox key is `owner_key`; `mallory` is a plain member.

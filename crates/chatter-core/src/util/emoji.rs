@@ -24,7 +24,9 @@ pub fn jumbo_count(text: &str) -> usize {
 
 fn is_emoji_cluster(cluster: &str) -> bool {
     let mut chars = cluster.chars();
-    let Some(first) = chars.next() else { return false };
+    let Some(first) = chars.next() else {
+        return false;
+    };
     // Keycaps: 0-9, # or * + (VS16) + U+20E3.
     if matches!(first, '0'..='9' | '#' | '*') {
         return cluster.contains('\u{20E3}');

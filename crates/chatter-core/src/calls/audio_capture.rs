@@ -438,7 +438,9 @@ impl AudioCapture {
             self.running.store(!muted, Ordering::SeqCst);
             self.stream = Some(stream);
             #[cfg(target_os = "ios")]
-            { self.audio_session = Some(ios_audio_session); }
+            {
+                self.audio_session = Some(ios_audio_session);
+            }
             self.audio_source = Some(audio_source.clone());
             self.frame_tx = Some(frame_tx);
 

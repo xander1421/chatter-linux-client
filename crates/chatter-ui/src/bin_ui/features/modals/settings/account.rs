@@ -10,7 +10,9 @@ pub(super) fn wire_credentials(window: &MainWindow, ui_ctx: &Arc<ChatterClient>)
     window
         .global::<crate::SettingsPane>()
         .on_settings_change_password(move |current: SharedString, new: SharedString| {
-            let Some(window) = weak_window.upgrade() else { return };
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
             let settings = window.global::<crate::SettingsPane>();
             if settings.get_settings_password_changing() {
                 return;

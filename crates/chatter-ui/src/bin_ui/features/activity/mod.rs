@@ -15,13 +15,21 @@ fn refresh_status(window: &MainWindow, client: &ChatterClient) {
     let global = window.global::<ActivityGlobal>();
     global.set_push_status(status.push.into());
     global.set_push_registered(status.push_registered);
-    global.set_last_connected(status.last_connected
-        .map(chatter_core::util::time::format_detail_time)
-        .unwrap_or_else(|| chatter_i18n::tr("Never")).into());
+    global.set_last_connected(
+        status
+            .last_connected
+            .map(chatter_core::util::time::format_detail_time)
+            .unwrap_or_else(|| chatter_i18n::tr("Never"))
+            .into(),
+    );
     global.set_server_host(status.server_host.into());
-    global.set_tor_bootstrap(status.tor_bootstrap_percent
-        .map(|percent| format!("{percent}%"))
-        .unwrap_or_default().into());
+    global.set_tor_bootstrap(
+        status
+            .tor_bootstrap_percent
+            .map(|percent| format!("{percent}%"))
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 fn refresh(window: &MainWindow, client: &Arc<ChatterClient>) {
@@ -33,13 +41,19 @@ fn refresh(window: &MainWindow, client: &Arc<ChatterClient>) {
         let items = client.activity_items();
         let count = client.activity_unread_count();
         let _ = slint::invoke_from_event_loop(move || {
-            if REFRESH_REQUEST.load(Ordering::Relaxed) != request { return; }
+            if REFRESH_REQUEST.load(Ordering::Relaxed) != request {
+                return;
+            }
             let Some(window) = weak.upgrade() else { return };
             let (items, count) = match (items, count) {
                 (Ok(items), Ok(count)) => (items, count),
                 (items, count) => {
-                    if let Err(error) = items { tracing::warn!(%error, "Could not read activity feed"); }
-                    if let Err(error) = count { tracing::warn!(%error, "Could not read activity count"); }
+                    if let Err(error) = items {
+                        tracing::warn!(%error, "Could not read activity feed");
+                    }
+                    if let Err(error) = count {
+                        tracing::warn!(%error, "Could not read activity count");
+                    }
                     let global = window.global::<ActivityGlobal>();
                     global.set_read_error(true);
                     global.set_loading(false);
@@ -50,15 +64,18 @@ fn refresh(window: &MainWindow, client: &Arc<ChatterClient>) {
                 .iter()
                 .filter_map(|item| item.unread_thread_root().map(SharedString::from))
                 .collect::<Vec<_>>();
-            let rows = items.into_iter().map(|item| ActivityItemData {
-                id: item.id.into(),
-                kind: item.kind.into(),
-                title: item.title.into(),
-                preview: item.preview.into(),
-                time_label: item.time_label.into(),
-                section: item.section.into(),
-                unread: item.unread,
-            }).collect::<Vec<_>>();
+            let rows = items
+                .into_iter()
+                .map(|item| ActivityItemData {
+                    id: item.id.into(),
+                    kind: item.kind.into(),
+                    title: item.title.into(),
+                    preview: item.preview.into(),
+                    time_label: item.time_label.into(),
+                    section: item.section.into(),
+                    unread: item.unread,
+                })
+                .collect::<Vec<_>>();
             let global = window.global::<ActivityGlobal>();
             global.set_items(ModelRc::new(VecModel::from(rows)));
             global.set_unread_thread_roots(ModelRc::new(VecModel::from(unread_thread_roots)));
@@ -76,7 +93,9 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
     let weak = window.as_weak();
     let client_retry = client.clone();
     window.global::<ActivityGlobal>().on_retry(move || {
-        if let Some(window) = weak.upgrade() { refresh(&window, &client_retry); }
+        if let Some(window) = weak.upgrade() {
+            refresh(&window, &client_retry);
+        }
     });
     let mut updates = client.subscribe_activity();
     let mut auth = client.subscribe_auth_snapshots();
@@ -89,14 +108,22 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
         loop {
             interval.tick().await;
-            if !client_for_status.is_app_visible() { continue; }
+            if !client_for_status.is_app_visible() {
+                continue;
+            }
             let weak = weak.clone();
             let client = client_for_status.clone();
             if slint::invoke_from_event_loop(move || {
                 if let Some(window) = weak.upgrade() {
-                    if window.get_active_modal() == "activity" { refresh_status(&window, &client); }
+                    if window.get_active_modal() == "activity" {
+                        refresh_status(&window, &client);
+                    }
                 }
-            }).is_err() { break; }
+            })
+            .is_err()
+            {
+                break;
+            }
         }
     });
 
@@ -113,7 +140,9 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                     let weak = weak.clone();
                     let client = client_for_updates.clone();
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(window) = weak.upgrade() { refresh(&window, &client); }
+                        if let Some(window) = weak.upgrade() {
+                            refresh(&window, &client);
+                        }
                     });
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -145,7 +174,14 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                         "invite" => {
                             super::back::reset_to_chats(&window);
                             modal.set_friends_modal_tab("requests".into());
-                            modal.set_friends_requests_sub_tab(if target.conversation_type.as_deref() == Some("anon_group") { "groups" } else { "channels" }.into());
+                            modal.set_friends_requests_sub_tab(
+                                if target.conversation_type.as_deref() == Some("anon_group") {
+                                    "groups"
+                                } else {
+                                    "channels"
+                                }
+                                .into(),
+                            );
                             sidebar.set_active_tab("contacts".into());
                         }
                         "mesh-invite" => {
@@ -170,17 +206,28 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                         }
                         "server" | "server-ok" => {}
                         _ => {
-                            if let (Some(conversation_type), Some(conversation_id)) =
-                                (target.conversation_type.as_deref(), target.conversation_id.as_deref())
-                            {
-                                if let Some(conversation) = client.call_history_conversation(conversation_type, conversation_id) {
+                            if let (Some(conversation_type), Some(conversation_id)) = (
+                                target.conversation_type.as_deref(),
+                                target.conversation_id.as_deref(),
+                            ) {
+                                if let Some(conversation) = client
+                                    .call_history_conversation(conversation_type, conversation_id)
+                                {
                                     super::back::reset_to_chats(&window);
                                     sidebar.set_active_tab("chats".into());
                                     sidebar.set_mobile_show_chat(true);
                                     if let Some(message_id) = target.message_id {
-                                        super::message_list::jump::jump_to_conversation_message(&window, &client, conversation, &message_id);
+                                        super::message_list::jump::jump_to_conversation_message(
+                                            &window,
+                                            &client,
+                                            conversation,
+                                            &message_id,
+                                        );
                                     } else {
-                                        super::chat::open::select_conversation(&window, conversation);
+                                        super::chat::open::select_conversation(
+                                            &window,
+                                            conversation,
+                                        );
                                     }
                                 }
                             }
@@ -200,7 +247,9 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         tokio::task::spawn_blocking(move || {
             client.activity_mark_all_read();
             let _ = slint::invoke_from_event_loop(move || {
-                if let Some(window) = weak.upgrade() { refresh(&window, &client); }
+                if let Some(window) = weak.upgrade() {
+                    refresh(&window, &client);
+                }
             });
         });
     });

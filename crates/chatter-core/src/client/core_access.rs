@@ -35,5 +35,4 @@ impl ChatterClient {
     pub(crate) fn mesh(&self) -> Arc<crate::services::mesh::MeshService> {
         self.services.mesh_service.get()
     }
-
 }

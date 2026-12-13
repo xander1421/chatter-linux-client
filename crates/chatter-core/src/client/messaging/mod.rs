@@ -109,7 +109,9 @@ mod sidebar_preview_tests {
     #[test]
     fn flattening_keeps_directional_isolates() {
         let preview = crate::domain::message::format_preview_body(
-            "You: ", "uni1 שלום עולם مرحبا Привет", None,
+            "You: ",
+            "uni1 שלום עולם مرحبا Привет",
+            None,
         );
         assert_eq!(plain_sidebar_preview(&preview), preview);
     }

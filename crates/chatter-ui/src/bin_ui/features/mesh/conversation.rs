@@ -14,8 +14,8 @@ use chatter_core::client::ChatterClient;
 use chatter_core::client::MeshMessage;
 use chatter_core::state::ActiveConversation;
 
-use chatter_core::ui::message_row::messages_to_rows;
 use crate::{MainWindow, MeshGlobal, MessageItemData};
+use chatter_core::ui::message_row::messages_to_rows;
 
 use super::core_api::{self, MeshRow};
 
@@ -51,7 +51,9 @@ pub fn open(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, id: &str) {
     crate::bin_ui::features::chat::open::show_chat_pane(&window.as_weak());
     // The shared opener clears pushed screens; restore the mesh destination
     // so Back from this conversation returns to its own list.
-    window.global::<crate::SidebarPane>().set_active_tab("mesh".into());
+    window
+        .global::<crate::SidebarPane>()
+        .set_active_tab("mesh".into());
 
     // Give the None-backed mesh scope a distinct composer owner before any
     // header clear. This also parks a server quote before leaving its view.
@@ -64,9 +66,11 @@ pub fn open(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, id: &str) {
         ui_ctx.chat_snapshot().attachment_revision,
     );
     apply_header(window, ui_ctx, &row);
-    window.global::<crate::ChatPane>().set_messages(ModelRc::new(
-        crate::bin_ui::message_model::MessageModel::from(Vec::<MessageItemData>::new()),
-    ));
+    window
+        .global::<crate::ChatPane>()
+        .set_messages(ModelRc::new(
+            crate::bin_ui::message_model::MessageModel::from(Vec::<MessageItemData>::new()),
+        ));
     super::refresh_rows(window, ui_ctx);
 
     let owner = crate::bin_ui::features::history_owner::HistoryOwner::begin(
@@ -131,8 +135,9 @@ pub fn open(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, id: &str) {
                 .iter()
                 .map(|m| m.to_slint_with_user(&local_user))
                 .collect();
-            w.global::<crate::ChatPane>()
-                .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(items)));
+            w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+                crate::bin_ui::message_model::MessageModel::from(items),
+            ));
             w.global::<crate::ChatPane>().set_loading_messages(false);
             w.global::<crate::ChatPane>().set_is_at_bottom(true);
         });
@@ -199,9 +204,7 @@ fn apply_header(window: &MainWindow, ui_ctx: &ChatterClient, row: &MeshRow) {
         match row.kind {
             "geohash" => chatter_i18n::trf("Message #{} — public to this area", &[&row.scope]),
             "room" => chatter_i18n::tr("Message everyone in radio range"),
-            "private-channel" => {
-                chatter_i18n::trf("Message invited devices in {}", &[&row.title])
-            }
+            "private-channel" => chatter_i18n::trf("Message invited devices in {}", &[&row.title]),
             _ => chatter_i18n::trf("Message {} over the mesh", &[&row.title]),
         }
         .into(),
@@ -311,24 +314,43 @@ pub(super) fn append_incoming(
     }
     window
         .global::<crate::ChatPane>()
-        .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(items)));
+        .set_messages(ModelRc::new(
+            crate::bin_ui::message_model::MessageModel::from(items),
+        ));
     window.global::<crate::ChatPane>().set_is_at_bottom(true);
     // Insert synchronously to preserve stream order and delivery updates;
     // hydrate only media fields after shared preparation completes.
     let weak = window.as_weak();
-    let owner = crate::bin_ui::features::history_owner::HistoryOwner::capture(ui_ctx, ui_ctx.active_conversation());
+    let owner = crate::bin_ui::features::history_owner::HistoryOwner::capture(
+        ui_ctx,
+        ui_ctx.active_conversation(),
+    );
     tokio::spawn(async move {
-        if !owner.is_current() { return; }
-        let display = crate::bin_ui::converters::prepare_display_media_guarded(display, true, generation).await;
+        if !owner.is_current() {
+            return;
+        }
+        let display =
+            crate::bin_ui::converters::prepare_display_media_guarded(display, true, generation)
+                .await;
         crate::run_history_ui!(weak, owner, |window| {
             let model = window.global::<crate::ChatPane>().get_messages();
-            let items: Vec<MessageItemData> = model.iter().map(|mut row| {
-                if let Some(prepared) = display.iter().find(|d| d.row.message_id == row.message_id.as_str()) {
-                    crate::bin_ui::converters::hydrate_message_media(&mut row, prepared);
-                }
-                row
-            }).collect();
-            window.global::<crate::ChatPane>().set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(items)));
+            let items: Vec<MessageItemData> = model
+                .iter()
+                .map(|mut row| {
+                    if let Some(prepared) = display
+                        .iter()
+                        .find(|d| d.row.message_id == row.message_id.as_str())
+                    {
+                        crate::bin_ui::converters::hydrate_message_media(&mut row, prepared);
+                    }
+                    row
+                })
+                .collect();
+            window
+                .global::<crate::ChatPane>()
+                .set_messages(ModelRc::new(
+                    crate::bin_ui::message_model::MessageModel::from(items),
+                ));
         });
     });
 }
@@ -354,6 +376,8 @@ pub(super) fn apply_delivery(window: &MainWindow, message_id: &str, label: &str)
     if changed {
         window
             .global::<crate::ChatPane>()
-            .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(items)));
+            .set_messages(ModelRc::new(
+                crate::bin_ui::message_model::MessageModel::from(items),
+            ));
     }
 }

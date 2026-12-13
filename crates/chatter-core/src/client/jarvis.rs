@@ -560,8 +560,11 @@ impl ChatterClient {
         context: &crate::domain::jarvis::JarvisContext,
     ) -> Result<String, crate::services::jarvis::JarvisError> {
         self.check_ai_allowed_in(context)?;
-        let owner = self.auth_state().get().current_user_id.ok_or_else(||
-            crate::services::jarvis::JarvisError::NotPermitted("Sign in before using remote AI".into()))?;
+        let owner = self.auth_state().get().current_user_id.ok_or_else(|| {
+            crate::services::jarvis::JarvisError::NotPermitted(
+                "Sign in before using remote AI".into(),
+            )
+        })?;
         self.jarvis_ask(context, "Summarize this remote conversation, highlighting main topics, decisions and next steps.", Some(&owner)).await
     }
 }

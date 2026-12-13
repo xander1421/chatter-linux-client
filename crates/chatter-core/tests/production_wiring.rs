@@ -339,7 +339,7 @@ const TABLE: &[Entry] = &[
         expect: Expect::Wired,
         why: "Private-group leave (client/conversation `leave`, from Settings and \
               the sidebar row menu). Dead until 2026-10-04: a group could not be left.",
-    },    // ---- App lock + duress wipe ------------------------------------------
+    }, // ---- App lock + duress wipe ------------------------------------------
     Entry {
         symbol: "unlock_app",
         defined_in: "chatter-core/src/client/app_lock.rs",
@@ -856,7 +856,10 @@ fn anonymous_peer_verification_is_anchored_to_the_device_pin() {
         .into_iter()
         .filter(|p| p.to_string_lossy().replace('\\', "/").contains(SESSION))
         .collect();
-    assert!(!files.is_empty(), "no files under {SESSION} — update SESSION");
+    assert!(
+        !files.is_empty(),
+        "no files under {SESSION} — update SESSION"
+    );
     let lines: Vec<String> = files
         .iter()
         .flat_map(|p| strip_cfg_test(&std::fs::read_to_string(p).expect("read session module")))
@@ -883,23 +886,42 @@ fn anonymous_peer_verification_is_anchored_to_the_device_pin() {
 #[test]
 fn delivery_paths_do_not_call_key_transparency_network_methods() {
     const DELIVERY_MODULES: &[&str] = &[
-        "/services/message/", "/services/anon_dm/", "/services/anon_group/",
-        "/services/pairwise.rs", "/services/gateway/", "/services/user/friends.rs",
-        "/services/signal/session/encrypt.rs", "/services/signal/session/establish.rs",
-        "/services/signal/session/devices.rs", "/inbox/", "/client/outgoing.rs",
+        "/services/message/",
+        "/services/anon_dm/",
+        "/services/anon_group/",
+        "/services/pairwise.rs",
+        "/services/gateway/",
+        "/services/user/friends.rs",
+        "/services/signal/session/encrypt.rs",
+        "/services/signal/session/establish.rs",
+        "/services/signal/session/devices.rs",
+        "/inbox/",
+        "/client/outgoing.rs",
     ];
     const NETWORK_METHODS: &[&str] = &[
-        "verify_peer_key", "kt_anchor::search", "gossip::reconcile", "get_proof", "get_key_transparency_proof", "get_consistency_proof",
+        "verify_peer_key",
+        "kt_anchor::search",
+        "gossip::reconcile",
+        "get_proof",
+        "get_key_transparency_proof",
+        "get_consistency_proof",
     ];
     for path in rust_sources() {
         let filename = path.to_string_lossy().replace('\\', "/");
-        if !DELIVERY_MODULES.iter().any(|entry| filename.contains(entry)) {
+        if !DELIVERY_MODULES
+            .iter()
+            .any(|entry| filename.contains(entry))
+        {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("read delivery module");
         for method in NETWORK_METHODS {
-            assert!(!strip_cfg_test(&source).iter().any(|line| is_call_site(line, method)),
-                "{filename} calls the KT network method {method}");
+            assert!(
+                !strip_cfg_test(&source)
+                    .iter()
+                    .any(|line| is_call_site(line, method)),
+                "{filename} calls the KT network method {method}"
+            );
         }
     }
 }

@@ -3,8 +3,12 @@ use super::Migration;
 pub struct V124ActivityCenter;
 
 impl Migration for V124ActivityCenter {
-    fn version(&self) -> u32 { 124 }
-    fn description(&self) -> &'static str { "Persist account-scoped activity and outage state" }
+    fn version(&self) -> u32 {
+        124
+    }
+    fn description(&self) -> &'static str {
+        "Persist account-scoped activity and outage state"
+    }
     fn up(&self) -> &'static str {
         "CREATE TABLE activity_items (
             owner_id TEXT NOT NULL,

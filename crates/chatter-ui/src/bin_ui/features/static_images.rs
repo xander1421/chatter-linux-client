@@ -154,9 +154,9 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                 let result = loader
                     .clone()
                     // 768 = INLINE_THUMBNAIL_MAX_SIZE: match the sidecar's native
-                // resolution so inline images are crisp on a HiDPI phone (640
-                // downscaled them below the bubble's physical pixels).
-                .load_traced(client.clone(), attachment_id, 768, token.clone(), job)
+                    // resolution so inline images are crisp on a HiDPI phone (640
+                    // downscaled them below the bubble's physical pixels).
+                    .load_traced(client.clone(), attachment_id, 768, token.clone(), job)
                     .await;
                 // Mark completion even on failure; the next tick can retry sidecars
                 // that arrived after the row was first displayed.

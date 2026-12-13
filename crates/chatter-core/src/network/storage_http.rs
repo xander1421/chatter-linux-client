@@ -24,7 +24,6 @@ fn storage_tls() -> Result<rustls::ClientConfig, String> {
 }
 
 pub(crate) fn storage_client() -> CachedClient {
-
     static CLIENTS: OnceLock<Mutex<HashMap<tokio::runtime::Id, Weak<CachedClient>>>> =
         OnceLock::new();
     let runtime = tokio::runtime::Handle::try_current()

@@ -322,12 +322,15 @@ impl SyncEngine {
             .local_timeline_channel_ids()
             .map_err(|e| e.to_string())?;
         let result = self.message_sync.sync_all(&channels).await;
-        let _ = self.event_bus.domain_sender().send(DomainEvent::SyncComplete {
-            channels_synced: 0,
-            messages_synced: result.total_inserted,
-            duration_ms: 0,
-            blocks_changed: false,
-        });
+        let _ = self
+            .event_bus
+            .domain_sender()
+            .send(DomainEvent::SyncComplete {
+                channels_synced: 0,
+                messages_synced: result.total_inserted,
+                duration_ms: 0,
+                blocks_changed: false,
+            });
         Ok(result)
     }
 

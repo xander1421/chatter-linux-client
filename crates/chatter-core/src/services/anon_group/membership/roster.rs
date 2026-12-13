@@ -67,13 +67,21 @@ impl AnonGroupService {
         if let Some(update) = self.join_timer_update(&group_id, timestamp)? {
             let update = update.encode_to_vec();
             for attempt in 1..=JOIN_TIMER_QUEUE_ATTEMPTS {
-                match self.anon_group_repo.enqueue_pending_message(&group_id, &joiner_id, &update) {
+                match self
+                    .anon_group_repo
+                    .enqueue_pending_message(&group_id, &joiner_id, &update)
+                {
                     Ok(_) => break,
                     Err(e) if attempt < JOIN_TIMER_QUEUE_ATTEMPTS => {
                         tracing::warn!(error = %e, attempt, "Failed to queue group timer for joiner; retrying");
-                        tokio::time::sleep(std::time::Duration::from_millis(200 * u64::from(attempt))).await;
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            200 * u64::from(attempt),
+                        ))
+                        .await;
                     }
-                    Err(e) => tracing::error!(error = %e, "Failed to queue group timer for joiner; its posts wait for a member's post"),
+                    Err(e) => {
+                        tracing::error!(error = %e, "Failed to queue group timer for joiner; its posts wait for a member's post")
+                    }
                 }
             }
         }

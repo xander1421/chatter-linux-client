@@ -69,7 +69,10 @@ pub fn render(token: i64, page: i32) -> Result<(u32, u32, Vec<u8>), String> {
         let height = u32::from_be_bytes(rgba[4..8].try_into().unwrap());
         if width == 0
             || height == 0
-            || (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) != Some(len - 8)
+            || (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|n| n.checked_mul(4))
+                != Some(len - 8)
         {
             return Err("Invalid PDF page dimensions".into());
         }
@@ -77,7 +80,14 @@ pub fn render(token: i64, page: i32) -> Result<(u32, u32, Vec<u8>), String> {
         rgba.truncate(len - 8);
         let zeros = [0i8; 4096];
         for offset in (0..len).step_by(zeros.len()) {
-            if array.set_region(env, offset as i32, &zeros[..(len - offset).min(zeros.len())]).is_err() {
+            if array
+                .set_region(
+                    env,
+                    offset as i32,
+                    &zeros[..(len - offset).min(zeros.len())],
+                )
+                .is_err()
+            {
                 let _ = env.exception_clear();
                 break;
             }

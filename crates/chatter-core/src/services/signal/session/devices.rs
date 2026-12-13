@@ -51,15 +51,22 @@ impl SignalService {
         need_access_policy: bool,
     ) -> Result<(Vec<u32>, bool), ServiceError> {
         self.ensure_device_sessions(
-            &mut PreKeySource::Identified(auth_client), recipient_id, need_access_policy, false,
-        ).await
+            &mut PreKeySource::Identified(auth_client),
+            recipient_id,
+            need_access_policy,
+            false,
+        )
+        .await
     }
 
     /// Key-verification gate for a private-channel send: a known peer
     /// identity must be sendable on the current KT route, and no KT job may
     /// block a bundle lookup. Fetches no bundle; discovery is
     /// [`Self::require_group_device_sessions`].
-    pub(crate) fn require_group_device_ready(&self, recipient_id: &str) -> Result<(), ServiceError> {
+    pub(crate) fn require_group_device_ready(
+        &self,
+        recipient_id: &str,
+    ) -> Result<(), ServiceError> {
         if let Some(key) = self.get_peer_identity(recipient_id)? {
             self.require_private_post_key(recipient_id, &key)?;
         }
@@ -68,7 +75,11 @@ impl SignalService {
 
     pub(crate) fn has_discovered_private_echo(&self) -> Result<bool, ServiceError> {
         let (key, _) = self.private_echo_key()?;
-        Ok(self.settings_repo.get::<Option<u32>>(&key)?.flatten().is_some())
+        Ok(self
+            .settings_repo
+            .get::<Option<u32>>(&key)?
+            .flatten()
+            .is_some())
     }
 
     pub(crate) async fn require_group_device_sessions(
@@ -77,7 +88,8 @@ impl SignalService {
         recipient_id: &str,
     ) -> Result<Vec<u32>, ServiceError> {
         self.ensure_device_sessions(source, recipient_id, false, true)
-            .await.map(|(devices, _)| devices)
+            .await
+            .map(|(devices, _)| devices)
     }
 
     pub(crate) async fn ensure_anonymous_device_sessions(
@@ -86,7 +98,8 @@ impl SignalService {
         recipient_id: &str,
     ) -> Result<Vec<u32>, ServiceError> {
         self.ensure_device_sessions(source, recipient_id, false, false)
-            .await.map(|(devices, _)| devices)
+            .await
+            .map(|(devices, _)| devices)
     }
 
     async fn ensure_device_sessions(
@@ -136,7 +149,10 @@ impl SignalService {
             .filter(|d| Some(*d) != this_device)
             .collect();
         let known_policy = self.unrestricted_access(recipient_id);
-        if !strict_discovery && !with_session.is_empty() && (known_policy.is_some() || !need_access_policy) {
+        if !strict_discovery
+            && !with_session.is_empty()
+            && (known_policy.is_some() || !need_access_policy)
+        {
             return Ok((with_session, known_policy.unwrap_or(false)));
         }
 
@@ -156,8 +172,7 @@ impl SignalService {
             Ok(r) => r,
             // A throttled policy read can reuse the established sessions.
             // The caller applies its credential policy to the resulting send.
-            Err(crate::error::NetworkError::RateLimited)
-                if !with_session.is_empty() => {
+            Err(crate::error::NetworkError::RateLimited) if !with_session.is_empty() => {
                 tracing::warn!(
                     recipient = %recipient_id,
                     devices = ?with_session,
@@ -187,7 +202,8 @@ impl SignalService {
                     .any(|b| b.unrestricted_unidentified_access == Some(true));
                 self.record_unrestricted_access(recipient_id, unrestricted);
 
-                let bundles = without_device(device_list.bundles, this_device.filter(|_| !refresh_echo));
+                let bundles =
+                    without_device(device_list.bundles, this_device.filter(|_| !refresh_echo));
                 if bundles.is_empty() {
                     return Ok((Vec::new(), unrestricted));
                 }
@@ -210,7 +226,11 @@ impl SignalService {
                     let address = ProtocolAddress::new(recipient_id.to_string(), device_id_struct);
 
                     if refresh_echo && this_device == Some(device_id) {
-                        self.restore_private_echo(address, Self::convert_prekey_bundle(proto_bundle)?).await?;
+                        self.restore_private_echo(
+                            address,
+                            Self::convert_prekey_bundle(proto_bundle)?,
+                        )
+                        .await?;
                         established_device_ids.push(device_id);
                         continue;
                     }
@@ -247,7 +267,14 @@ impl SignalService {
                                     if device_setup_failure_is_fatal(strict_discovery, &e) {
                                         return Err(e);
                                     }
-                                    if last_error.is_none() || matches!(e, ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })) {
+                                    if last_error.is_none()
+                                        || matches!(
+                                            e,
+                                            ServiceError::Crypto(
+                                                CryptoError::KeyVerificationPending { .. }
+                                            )
+                                        )
+                                    {
                                         last_error = Some(e);
                                     }
                                 }
@@ -294,7 +321,11 @@ impl SignalService {
                 self.record_unrestricted_access(recipient_id, unrestricted);
                 if this_device == Some(device_id) {
                     if refresh_echo {
-                        self.restore_private_echo(self.get_our_address()?, Self::convert_prekey_bundle(single_bundle)?).await?;
+                        self.restore_private_echo(
+                            self.get_our_address()?,
+                            Self::convert_prekey_bundle(single_bundle)?,
+                        )
+                        .await?;
                         return Ok((vec![device_id], unrestricted));
                     }
                     return Ok((Vec::new(), unrestricted));
@@ -307,7 +338,9 @@ impl SignalService {
                     if strict_discovery {
                         self.establish_private_post_device(address, bundle).await?;
                     } else {
-                        self.actor.establish_session(address, bundle).await
+                        self.actor
+                            .establish_session(address, bundle)
+                            .await
                             .inspect_err(|error| self.note_identity_change(error))?;
                     }
                 }
@@ -349,8 +382,13 @@ impl SignalService {
         stale: &[u32],
     ) -> Result<(), ServiceError> {
         self.reconcile_devices_with_source(
-            &mut PreKeySource::Identified(auth_client), recipient_id, missing, extra, stale,
-        ).await
+            &mut PreKeySource::Identified(auth_client),
+            recipient_id,
+            missing,
+            extra,
+            stale,
+        )
+        .await
     }
 
     pub(crate) async fn reconcile_devices_with_source(
@@ -378,13 +416,22 @@ impl SignalService {
     /// device, independently of a particular post or channel.
     pub(crate) fn private_echo_registration(&self) -> Result<Option<u32>, ServiceError> {
         let (key, registration) = self.private_echo_key()?;
-        Ok(self.settings_repo.get::<Option<u32>>(&key)?.unwrap_or(Some(registration)))
+        Ok(self
+            .settings_repo
+            .get::<Option<u32>>(&key)?
+            .unwrap_or(Some(registration)))
     }
 
     fn private_echo_key(&self) -> Result<(String, u32), ServiceError> {
         let address = self.get_our_address()?;
-        let (registration, _) = self.key_store.get_local_identity()?.ok_or(CryptoError::NoIdentity)?;
-        Ok((format!("signal.private-post-echo:{address}:{registration}"), registration))
+        let (registration, _) = self
+            .key_store
+            .get_local_identity()?
+            .ok_or(CryptoError::NoIdentity)?;
+        Ok((
+            format!("signal.private-post-echo:{address}:{registration}"),
+            registration,
+        ))
     }
 
     fn require_private_post_key(&self, peer: &str, key: &[u8]) -> Result<(), ServiceError> {
@@ -406,9 +453,15 @@ impl SignalService {
         bundle: libsignal_protocol::PreKeyBundle,
     ) -> Result<(), ServiceError> {
         let peer = address.name();
-        let key = bundle.identity_key().map_err(|_| CryptoError::InvalidKeyFormat)?.serialize();
+        let key = bundle
+            .identity_key()
+            .map_err(|_| CryptoError::InvalidKeyFormat)?
+            .serialize();
         let pinned = if peer == self.get_our_address()?.name() {
-            let (_, local) = self.key_store.get_local_identity()?.ok_or(CryptoError::NoIdentity)?;
+            let (_, local) = self
+                .key_store
+                .get_local_identity()?
+                .ok_or(CryptoError::NoIdentity)?;
             let local = libsignal_protocol::IdentityKeyPair::try_from(local.as_slice())
                 .map_err(|_| CryptoError::InvalidKeyFormat)?;
             Some(local.identity_key().serialize().to_vec())
@@ -417,7 +470,10 @@ impl SignalService {
         };
         // Match the echo: a bundle contradicting a pinned identity never
         // starts KT or opens a key-change workflow from the repair path.
-        if pinned.as_deref().is_some_and(|pinned| pinned != key.as_ref()) {
+        if pinned
+            .as_deref()
+            .is_some_and(|pinned| pinned != key.as_ref())
+        {
             return Err(CryptoError::InvalidKeyFormat.into());
         }
         self.require_private_post_key(peer, &key)?;
@@ -430,7 +486,10 @@ impl SignalService {
         bundle: libsignal_protocol::PreKeyBundle,
     ) -> Result<(), ServiceError> {
         let (key, _) = self.private_echo_key()?;
-        let registration = self.actor.validate_private_echo_bundle(address, bundle).await?;
+        let registration = self
+            .actor
+            .validate_private_echo_bundle(address, bundle)
+            .await?;
         self.settings_repo.set(&key, &Some(registration))?;
         Ok(())
     }
@@ -448,18 +507,33 @@ impl SignalService {
         // Each device has one disposition. In particular, repeated hints
         // must not produce multiple echo lookups after a peer's session is ready.
         let mut seen = std::collections::HashSet::new();
-        for &device in devices.extra_devices.iter().chain(&devices.stale_devices).chain(&devices.missing_devices) {
+        for &device in devices
+            .extra_devices
+            .iter()
+            .chain(&devices.stale_devices)
+            .chain(&devices.missing_devices)
+        {
             if DeviceId::try_from(device).is_err() || !seen.insert(device) {
-                return Err(crate::error::NetworkError::InvalidRequest("invalid private device mismatch".into()).into());
+                return Err(crate::error::NetworkError::InvalidRequest(
+                    "invalid private device mismatch".into(),
+                )
+                .into());
             }
         }
         self.rotate_after_device_removal(recipient, &devices.extra_devices)?;
-        for &device in devices.extra_devices.iter().chain(&devices.stale_devices).chain(&devices.missing_devices) {
+        for &device in devices
+            .extra_devices
+            .iter()
+            .chain(&devices.stale_devices)
+            .chain(&devices.missing_devices)
+        {
             if is_echo(device) {
                 let (key, _) = self.private_echo_key()?;
                 self.settings_repo.set(&key, &Option::<u32>::None)?;
             } else {
-                self.actor.archive_session_for_resend(recipient.to_owned(), device, None).await?;
+                self.actor
+                    .archive_session_for_resend(recipient.to_owned(), device, None)
+                    .await?;
             }
         }
         for &device in devices.missing_devices.iter().chain(&devices.stale_devices) {
@@ -468,7 +542,8 @@ impl SignalService {
                 self.restore_private_echo(local.clone(), bundle).await?;
             } else {
                 let address = ProtocolAddress::new(
-                    recipient.to_owned(), DeviceId::try_from(device)
+                    recipient.to_owned(),
+                    DeviceId::try_from(device)
                         .map_err(|_| ServiceError::Validation("Invalid device ID".into()))?,
                 );
                 self.establish_private_post_device(address, bundle).await?;
@@ -522,7 +597,10 @@ impl SignalService {
 
     /// Whether this peer has a stored session, including archived ratchets.
     pub(crate) fn has_session_history(&self, recipient_id: &str) -> Result<bool, ServiceError> {
-        Ok(!self.key_store.list_sessions_for_user(recipient_id)?.is_empty())
+        Ok(!self
+            .key_store
+            .list_sessions_for_user(recipient_id)?
+            .is_empty())
     }
 
     /// Devices of `recipient_id` we hold a usable session with, ascending.
@@ -567,7 +645,10 @@ fn without_device(
 /// `UntrustedIdentityKeyError`). Strict discovery fails on anything.
 fn device_setup_failure_is_fatal(strict_discovery: bool, error: &ServiceError) -> bool {
     strict_discovery
-        || matches!(error, ServiceError::Crypto(CryptoError::UntrustedIdentity { .. }))
+        || matches!(
+            error,
+            ServiceError::Crypto(CryptoError::UntrustedIdentity { .. })
+        )
 }
 
 #[cfg(test)]

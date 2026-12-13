@@ -91,11 +91,14 @@ pub fn wire_forward_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     };
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak.upgrade() {
-                            w.global::<crate::ModalHostState>().set_forward_loading(false);
+                            w.global::<crate::ModalHostState>()
+                                .set_forward_loading(false);
                             if sent {
                                 crate::bin_ui::features::back::close(&w, "forward-message");
                                 if ui_ctx.active_conversation() == target {
-                                    crate::bin_ui::features::chat::open::select_conversation(&w, target);
+                                    crate::bin_ui::features::chat::open::select_conversation(
+                                        &w, target,
+                                    );
                                 } else {
                                     w.set_toast_message(chatter_i18n::tr("Contact shared").into());
                                     w.set_toast_variant("success".into());
@@ -112,7 +115,9 @@ pub fn wire_forward_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     });
                     return;
                 }
-                let Some(sources) = sources.filter(|s| !s.is_empty()) else { return; };
+                let Some(sources) = sources.filter(|s| !s.is_empty()) else {
+                    return;
+                };
                 let source = ui_ctx.conversation(ui_ctx.active_conversation());
                 // One at a time, in order: the copies must arrive in the order the
                 // originals were written. A failure does not stop the rest.
@@ -137,7 +142,9 @@ pub fn wire_forward_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             // stayed invisible until the next load (§112k).
                             // Reopen it through the sidebar path to reload.
                             if ui_ctx.active_conversation() == target {
-                                crate::bin_ui::features::chat::open::select_conversation(&w, target);
+                                crate::bin_ui::features::chat::open::select_conversation(
+                                    &w, target,
+                                );
                             } else if failed == 0 {
                                 // The copy lands in another chat; without this
                                 // the sheet just closed and nothing confirmed it.

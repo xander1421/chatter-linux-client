@@ -42,11 +42,11 @@ use crate::events::EventBus;
 use crate::inbox::DomainEvent;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::streaming::heartbeat::{self, IsHeartbeat, Next};
-use chatter_proto::chat_v1::{self, message_event::Event as MsgEventType};
 use crate::services::message::MessageService;
 use crate::services::message::channel_inbound::{ChannelInbound, Ingested};
 use crate::services::sync_service::SyncService;
 use crate::storage::repositories::settings_repo::SettingsRepository;
+use chatter_proto::chat_v1::{self, message_event::Event as MsgEventType};
 
 // Process-wide diagnostic counter; also emitted as a structured metric in logs.
 static RESYNC_REJECTED_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -395,7 +395,10 @@ impl ChannelStreamService {
         &self,
         connected_at: &mut Option<std::time::Instant>,
     ) -> Result<(), crate::error::NetworkError> {
-        let session = self.messages.receive_session().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+        let session = self
+            .messages
+            .receive_session()
+            .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
         let connect_started = std::time::Instant::now();
         let cursor = self.cursor().await?;
         let mut client = self.grpc_pool.message_client();
@@ -457,8 +460,13 @@ impl ChannelStreamService {
         );
 
         tokio::pin!(stream);
-        session.check().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
-        let mut recovery = RecoveryState { session: Some(session), ..Default::default() };
+        session
+            .check()
+            .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+        let mut recovery = RecoveryState {
+            session: Some(session),
+            ..Default::default()
+        };
         let mut retry = tokio::time::interval(RECOVERY_INTERVAL);
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_stream_item = tokio::time::Instant::now();
@@ -522,13 +530,19 @@ impl ChannelStreamService {
                 errors = result.errors.len(),
                 "Channel stream catch-up complete"
             ),
-            Err(error) => tracing::warn!(%error, "Channel stream catch-up could not list local memberships"),
+            Err(error) => {
+                tracing::warn!(%error, "Channel stream catch-up could not list local memberships")
+            }
         }
     }
 
     async fn cursor(&self) -> Result<Option<String>, crate::error::NetworkError> {
         let settings = self.settings_repo.clone();
-        let cursor = self.messages.database.run_blocking(move || settings.get::<String>(CURSOR_KEY)).await
+        let cursor = self
+            .messages
+            .database
+            .run_blocking(move || settings.get::<String>(CURSOR_KEY))
+            .await
             .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
         if let Some(raw) = &cursor {
             validate_global_cursor(raw)?;
@@ -596,23 +610,38 @@ impl ChannelStreamService {
         recovery: &mut RecoveryState,
         force: bool,
     ) -> Result<(), crate::error::NetworkError> {
-        let Some(cursor) = recovery.acknowledgeable() else { return Ok(()) };
-        if recovery.checkpoint_events == 0 { return Ok(()) }
-        if !force && recovery.checkpoint_events < 32
-            && recovery.checkpoint_written_at.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        let Some(cursor) = recovery.acknowledgeable() else {
+            return Ok(());
+        };
+        if recovery.checkpoint_events == 0 {
+            return Ok(());
+        }
+        if !force
+            && recovery.checkpoint_events < 32
+            && recovery
+                .checkpoint_written_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
         {
             return Ok(());
         }
         let cursor = cursor.to_owned();
         let session = match &recovery.session {
             Some(session) => session.clone(),
-            None => self.messages.receive_session().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?,
+            None => self
+                .messages
+                .receive_session()
+                .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?,
         };
         let completion_session = session.clone();
         let settings = self.settings_repo.clone();
-        self.messages.database.run_blocking(move || settings.set_received(CURSOR_KEY, &cursor, &session)).await
+        self.messages
+            .database
+            .run_blocking(move || settings.set_received(CURSOR_KEY, &cursor, &session))
+            .await
             .map_err(|error| crate::error::NetworkError::Unknown(error.to_string()))?;
-        completion_session.check().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+        completion_session
+            .check()
+            .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
         recovery.checkpoint_events = 0;
         recovery.checkpoint_written_at = Some(std::time::Instant::now());
         Ok(())
@@ -628,8 +657,12 @@ impl ChannelStreamService {
             .front()
             .cloned()
             .expect("pending recovery");
-        let session = recovery.session.clone().ok_or_else(|| crate::error::NetworkError::DataLoss("Missing recovery session".into()))?;
-        session.check().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+        let session = recovery.session.clone().ok_or_else(|| {
+            crate::error::NetworkError::DataLoss("Missing recovery session".into())
+        })?;
+        session
+            .check()
+            .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
         let outcome = tokio::time::timeout(
             RECOVERY_BUDGET,
             self.recover_channel_changes(
@@ -687,9 +720,12 @@ impl ChannelStreamService {
                 ));
             }
             let result = if message.deleted_at != 0 {
-                self.apply_delete(&message.id, channel_id, session.clone()).await
+                self.apply_delete(&message.id, channel_id, session.clone())
+                    .await
             } else {
-                self.inbound.ingest_resynced_with_session(message, channel_id, session.clone()).await
+                self.inbound
+                    .ingest_resynced_with_session(message, channel_id, session.clone())
+                    .await
             };
             // Rejected content is terminal for this row, not for the stream.
             // Storage and missing-key failures still hold the checkpoint.
@@ -721,17 +757,21 @@ impl ChannelStreamService {
         let session = match &recovery.session {
             Some(session) => session.clone(),
             None => {
-                let session = self.messages.receive_session().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+                let session = self
+                    .messages
+                    .receive_session()
+                    .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
                 recovery.session = Some(session.clone());
                 session
             }
         };
-        session.check().map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
+        session
+            .check()
+            .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
         // Before anything that reads channel_id: a resync covers several
         // channels and carries none of its own.
         if let Some(MsgEventType::ResyncRequired(resync)) = &event.event {
-            self.handle_resync(cursor, resync, recovery)
-                .await?;
+            self.handle_resync(cursor, resync, recovery).await?;
             return Ok(());
         }
 
@@ -758,7 +798,17 @@ impl ChannelStreamService {
                         "message channel mismatch".into(),
                     ));
                 }
-                applied = require_ingested(self.inbound.ingest_with_session(&msg, channel_id, true, crate::services::message::channel_inbound::PresenceHint::KnownPresent, session.clone()).await);
+                applied = require_ingested(
+                    self.inbound
+                        .ingest_with_session(
+                            &msg,
+                            channel_id,
+                            true,
+                            crate::services::message::channel_inbound::PresenceHint::KnownPresent,
+                            session.clone(),
+                        )
+                        .await,
+                );
             }
             Some(MsgEventType::MessageUpdated(msg)) => {
                 if msg.channel_id != event.channel_id {
@@ -766,9 +816,16 @@ impl ChannelStreamService {
                         "edit channel mismatch".into(),
                     ));
                 }
-                applied = require_ingested(self.inbound.ingest_edit_with_session(&msg, channel_id, session.clone()).await);
+                applied = require_ingested(
+                    self.inbound
+                        .ingest_edit_with_session(&msg, channel_id, session.clone())
+                        .await,
+                );
             }
-            Some(MsgEventType::MessageDeletedId(id)) => match self.apply_delete(&id, channel_id, session.clone()).await {
+            Some(MsgEventType::MessageDeletedId(id)) => match self
+                .apply_delete(&id, channel_id, session.clone())
+                .await
+            {
                 Ok(()) => {}
                 Err(crate::services::message::MessageError::Storage(_)) => {
                     applied = Applied::Pending
@@ -819,10 +876,16 @@ impl ChannelStreamService {
     ) -> Result<Applied, crate::error::NetworkError> {
         let messages = self.messages.clone();
         let event_bus = self.event_bus.clone();
-        self.messages.database.run_blocking(move || {
-            session.check()?;
-            Ok(Self::apply_reaction_unit(&messages, &event_bus, &session, update, channel_id, remove, timestamp))
-        }).await.unwrap_or(Ok(Applied::Pending))
+        self.messages
+            .database
+            .run_blocking(move || {
+                session.check()?;
+                Ok(Self::apply_reaction_unit(
+                    &messages, &event_bus, &session, update, channel_id, remove, timestamp,
+                ))
+            })
+            .await
+            .unwrap_or(Ok(Applied::Pending))
     }
 
     fn apply_reaction_unit(
@@ -843,10 +906,16 @@ impl ChannelStreamService {
             ));
         };
         // A stream must never mutate a target in another conversation.
-        let scope = match messages.channel_reaction_scope(channel_id, &sender_id, update.target_sent_timestamp) {
+        let scope = match messages.channel_reaction_scope(
+            channel_id,
+            &sender_id,
+            update.target_sent_timestamp,
+        ) {
             Ok(scope) => scope,
             Err(crate::services::message::MessageError::Storage(_)) => return Ok(Applied::Pending),
-            Err(crate::services::message::MessageError::InvalidContent(error)) => return Err(crate::error::NetworkError::DataLoss(error)),
+            Err(crate::services::message::MessageError::InvalidContent(error)) => {
+                return Err(crate::error::NetworkError::DataLoss(error));
+            }
             Err(error) => return Err(crate::error::NetworkError::Unknown(error.to_string())),
         };
         match messages.message_repo.get_by_reaction_scope(
@@ -882,7 +951,9 @@ impl ChannelStreamService {
             remove,
         ) {
             Ok(true) => {
-                if session.check().is_err() { return Ok(Applied::Pending); }
+                if session.check().is_err() {
+                    return Ok(Applied::Pending);
+                }
                 let event = if remove {
                     DomainEvent::ReactionRemoved {
                         scope: scope.clone(),
@@ -920,10 +991,19 @@ impl ChannelStreamService {
         let messages = self.messages.clone();
         let event_bus = self.event_bus.clone();
         let message_id = message_id.to_owned();
-        self.messages.database.run_blocking(move || {
-            session.check()?;
-            Ok(Self::apply_delete_unit(&messages, &event_bus, &session, &message_id, channel_id))
-        }).await?
+        self.messages
+            .database
+            .run_blocking(move || {
+                session.check()?;
+                Ok(Self::apply_delete_unit(
+                    &messages,
+                    &event_bus,
+                    &session,
+                    &message_id,
+                    channel_id,
+                ))
+            })
+            .await?
     }
 
     fn apply_delete_unit(
@@ -938,11 +1018,18 @@ impl ChannelStreamService {
                 "invalid deleted message id".into(),
             )
         })?;
-        let existing = match messages.message_repo.delete_received(&id, channel_id, session) {
+        let existing = match messages
+            .message_repo
+            .delete_received(&id, channel_id, session)
+        {
             Ok(existing) => existing,
             Err(crate::error::StorageError::NotFound(_)) => None,
-            Err(crate::error::StorageError::InvalidData(error)) if error == "delete channel mismatch" => {
-                return Err(crate::services::message::MessageError::InvalidContent(error));
+            Err(crate::error::StorageError::InvalidData(error))
+                if error == "delete channel mismatch" =>
+            {
+                return Err(crate::services::message::MessageError::InvalidContent(
+                    error,
+                ));
             }
             Err(error) => return Err(error.into()),
         };
@@ -1220,7 +1307,10 @@ mod global_checkpoints {
         let b = "22222222-2222-2222-2222-222222222222";
         let mut state = RecoveryState::default();
         state.defer(a).unwrap();
-        state.candidate = Some(ValidatedGlobalCursor::parse(format!("v1:{{\"{a}\":\"12-0\",\"{b}\":\"50-0\"}}")).unwrap());
+        state.candidate = Some(
+            ValidatedGlobalCursor::parse(format!("v1:{{\"{a}\":\"12-0\",\"{b}\":\"50-0\"}}"))
+                .unwrap(),
+        );
         assert_eq!(state.acknowledgeable(), None);
         state.channels.rotate_left(1);
         assert_eq!(
@@ -1229,7 +1319,10 @@ mod global_checkpoints {
             "a retry is not an acknowledgement"
         );
         state.channels.pop_front();
-        assert_eq!(state.acknowledgeable(), state.candidate.as_ref().map(|cursor| cursor.0.as_str()));
+        assert_eq!(
+            state.acknowledgeable(),
+            state.candidate.as_ref().map(|cursor| cursor.0.as_str())
+        );
     }
 
     #[test]
@@ -1296,10 +1389,9 @@ mod global_checkpoints {
         );
         assert!(body.contains("require_ingested(self.inbound.ingest"));
         let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(
-            compact
-                .contains("self.handle_reaction(update,channel_id,false,event.timestamp,session.clone()).await?")
-        );
+        assert!(compact.contains(
+            "self.handle_reaction(update,channel_id,false,event.timestamp,session.clone()).await?"
+        ));
     }
 }
 

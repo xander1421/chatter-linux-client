@@ -23,8 +23,8 @@ use crate::domain::ids::ChannelId;
 use crate::domain::verified_state::{StateHash, VerifiedChannel};
 use crate::error::NetworkError;
 use crate::mailbox::token_manager::{MailboxToken, TokenManager};
-use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
 use crate::services::signal::{AnonymousPreKeyRoute, PreKeySource};
+use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
 
 use super::{MessageError, MessageService};
 
@@ -52,18 +52,27 @@ fn budget_exhausted() -> NetworkError {
     NetworkError::InvalidRequest("Private-channel send exceeded its discovery budget".into())
 }
 
-pub(super) fn claim_private_post_credential(tokens: &TokenManager) -> Result<MailboxToken, NetworkError> {
-    PRIVATE_POST_BUDGET.try_with(|budget| {
-        if budget.tokens.get() >= budget.token_limit {
-            return Err(budget_exhausted());
-        }
-        let token = tokens.claim_budgeted_credential(RESERVED_MAILBOX_CREDENTIALS, |conn| {
-            super::channel_send::debit_private_send(Some(conn), "$.private_tokens", 1, budget.token_limit)?;
-            Ok(())
-        })?;
-        budget.tokens.set(budget.tokens.get() + 1);
-        Ok(token)
-    }).map_err(|_| budget_exhausted())?
+pub(super) fn claim_private_post_credential(
+    tokens: &TokenManager,
+) -> Result<MailboxToken, NetworkError> {
+    PRIVATE_POST_BUDGET
+        .try_with(|budget| {
+            if budget.tokens.get() >= budget.token_limit {
+                return Err(budget_exhausted());
+            }
+            let token = tokens.claim_budgeted_credential(RESERVED_MAILBOX_CREDENTIALS, |conn| {
+                super::channel_send::debit_private_send(
+                    Some(conn),
+                    "$.private_tokens",
+                    1,
+                    budget.token_limit,
+                )?;
+                Ok(())
+            })?;
+            budget.tokens.set(budget.tokens.get() + 1);
+            Ok(token)
+        })
+        .map_err(|_| budget_exhausted())?
 }
 
 pub(super) fn private_post_channel_id() -> Result<ChannelId, NetworkError> {
@@ -76,15 +85,22 @@ pub(super) fn charge_private_repairs(count: usize) -> Result<(), NetworkError> {
     if count == 0 || count > MAX_DEVICES_PER_MISMATCH {
         return Err(budget_exhausted());
     }
-    PRIVATE_POST_BUDGET.try_with(|budget| {
-        let total = budget.repairs.get() + count;
-        if total > MAX_REPAIRS_PER_POST {
-            return Err(budget_exhausted());
-        }
-        super::channel_send::debit_private_send(None, "$.private_repairs", count, MAX_REPAIRS_PER_POST)?;
-        budget.repairs.set(total);
-        Ok(())
-    }).map_err(|_| budget_exhausted())?
+    PRIVATE_POST_BUDGET
+        .try_with(|budget| {
+            let total = budget.repairs.get() + count;
+            if total > MAX_REPAIRS_PER_POST {
+                return Err(budget_exhausted());
+            }
+            super::channel_send::debit_private_send(
+                None,
+                "$.private_repairs",
+                count,
+                MAX_REPAIRS_PER_POST,
+            )?;
+            budget.repairs.set(total);
+            Ok(())
+        })
+        .map_err(|_| budget_exhausted())?
 }
 
 #[derive(Clone)]
@@ -120,26 +136,53 @@ impl TokenCache {
 
     fn recently_checked(&self, channel_id: &ChannelId, state_hash: &StateHash, now: u64) -> bool {
         const CHECK_INTERVAL_SECS: u64 = 15 * 60;
-        self.entries.lock().ok().is_some_and(|map| map.get(channel_id).is_some_and(|c| {
-            c.state_hash == *state_hash
-                && c.expiration > now + REFRESH_MARGIN_SECS
-                && now.saturating_sub(c.checked_at) < CHECK_INTERVAL_SECS
-        }))
+        self.entries.lock().ok().is_some_and(|map| {
+            map.get(channel_id).is_some_and(|c| {
+                c.state_hash == *state_hash
+                    && c.expiration > now + REFRESH_MARGIN_SECS
+                    && now.saturating_sub(c.checked_at) < CHECK_INTERVAL_SECS
+            })
+        })
     }
 
-    pub(super) fn put(&self, channel_id: &ChannelId, state_hash: StateHash, expiration: u64, token: Vec<u8>) {
+    pub(super) fn put(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: StateHash,
+        expiration: u64,
+        token: Vec<u8>,
+    ) {
         self.put_endorsed(channel_id, state_hash, expiration, token, Vec::new());
     }
 
     fn put_endorsed(
-        &self, channel_id: &ChannelId, state_hash: StateHash, expiration: u64, token: Vec<u8>, endorsements: Vec<u8>,
+        &self,
+        channel_id: &ChannelId,
+        state_hash: StateHash,
+        expiration: u64,
+        token: Vec<u8>,
+        endorsements: Vec<u8>,
     ) {
         if let Ok(mut map) = self.entries.lock() {
-            map.insert(*channel_id, Cached { state_hash, expiration, checked_at: now_secs(), token, endorsements });
+            map.insert(
+                *channel_id,
+                Cached {
+                    state_hash,
+                    expiration,
+                    checked_at: now_secs(),
+                    token,
+                    endorsements,
+                },
+            );
         }
     }
 
-    fn endorsements(&self, channel_id: &ChannelId, state_hash: &StateHash, now: u64) -> Option<Vec<u8>> {
+    fn endorsements(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+        now: u64,
+    ) -> Option<Vec<u8>> {
         let map = self.entries.lock().ok()?;
         map.get(channel_id)
             .filter(|c| c.state_hash == *state_hash && c.expiration > now + REFRESH_MARGIN_SECS)
@@ -207,7 +250,11 @@ fn invalid(e: impl std::fmt::Display) -> MessageError {
 /// The ACTIVE members of the verified state: the set the server requires a
 /// private-channel send to address, exactly.
 fn active_members(verified: &VerifiedChannel) -> Vec<String> {
-    verified.state.active_members().map(|(id, _)| id.clone()).collect()
+    verified
+        .state
+        .active_members()
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 impl MessageService {
@@ -216,19 +263,29 @@ impl MessageService {
         member: &str,
         devices: &chat_v1::MismatchedDevices,
     ) -> Result<(), crate::error::ServiceError> {
-        self.signal_service.reconcile_private_post_devices(
-            &mut self.private_post_prekeys(), member, devices,
-        ).await
+        self.signal_service
+            .reconcile_private_post_devices(&mut self.private_post_prekeys(), member, devices)
+            .await
     }
 
-    async fn private_post_devices(&self, member: &str, owner: &str) -> Result<Vec<(u32, Option<u32>)>, MessageError> {
-        let mut devices = self.signal_service.session_device_registrations(member).await
+    async fn private_post_devices(
+        &self,
+        member: &str,
+        owner: &str,
+    ) -> Result<Vec<(u32, Option<u32>)>, MessageError> {
+        let mut devices = self
+            .signal_service
+            .session_device_registrations(member)
+            .await
             .map_err(|e| MessageError::from_signal_send(e, "group sessions"))?;
         if member == owner {
             let local = self.current_device_id_or_zero();
             devices.retain(|(device, _)| *device != local);
-            if let Some(registration) = self.signal_service.private_echo_registration()
-                .map_err(|e| MessageError::from_signal_send(e, "private echo registration"))? {
+            if let Some(registration) = self
+                .signal_service
+                .private_echo_registration()
+                .map_err(|e| MessageError::from_signal_send(e, "private echo registration"))?
+            {
                 devices.push((local, Some(registration)));
             }
         }
@@ -237,7 +294,11 @@ impl MessageService {
 
     /// Every `(member, device, registration id)` a private post addresses now
     /// (0: registration unknown), from our sessions.
-    async fn addressed_devices(&self, members: &[String], me: &str) -> Result<HashSet<(String, u32, u32)>, MessageError> {
+    async fn addressed_devices(
+        &self,
+        members: &[String],
+        me: &str,
+    ) -> Result<HashSet<(String, u32, u32)>, MessageError> {
         let mut current = HashSet::new();
         for member in members {
             for (device, registration) in self.private_post_devices(member, me).await? {
@@ -258,7 +319,9 @@ impl MessageService {
         verified: &VerifiedChannel,
     ) -> Result<(), MessageError> {
         let me = self.current_user_id()?.to_string();
-        let current = self.addressed_devices(&active_members(verified), &me).await?;
+        let current = self
+            .addressed_devices(&active_members(verified), &me)
+            .await?;
         self.signal_service
             .rotate_if_holders_gone(channel_id, &current)
             .map(|_| ())
@@ -274,9 +337,11 @@ impl MessageService {
     }
 
     pub(super) fn has_private_channel_endorsements(&self, channel_id: &ChannelId) -> bool {
-        self.group_gate().for_distribution(channel_id).is_ok_and(|verified| {
-            self.has_private_channel_endorsement_at(channel_id, &verified.state_hash)
-        })
+        self.group_gate()
+            .for_distribution(channel_id)
+            .is_ok_and(|verified| {
+                self.has_private_channel_endorsement_at(channel_id, &verified.state_hash)
+            })
     }
 
     pub(super) fn has_private_channel_endorsement_at(
@@ -284,7 +349,9 @@ impl MessageService {
         channel_id: &ChannelId,
         state_hash: &StateHash,
     ) -> bool {
-        self.group_send_tokens.get(channel_id, state_hash, now_secs()).is_some()
+        self.group_send_tokens
+            .get(channel_id, state_hash, now_secs())
+            .is_some()
     }
 
     async fn refresh_group_send_token(
@@ -293,7 +360,10 @@ impl MessageService {
         verified: &VerifiedChannel,
     ) -> Result<bool, MessageError> {
         let now = now_secs();
-        if self.group_send_tokens.recently_checked(channel_id, &verified.state_hash, now) {
+        if self
+            .group_send_tokens
+            .recently_checked(channel_id, &verified.state_hash, now)
+        {
             return Ok(false);
         }
         crate::state::send_session::check_send_session()?;
@@ -307,7 +377,8 @@ impl MessageService {
             // ahead so the sync below actually fetches the changes (a bare
             // sync only acts on a revision some receive path recorded).
             if resp.revision > verified.state.revision {
-                self.group_gate().cross_check(channel_id, false, resp.revision, &[]);
+                self.group_gate()
+                    .cross_check(channel_id, false, resp.revision, &[]);
             }
             self.sync_channel_state_if_behind(channel_id);
             return Err(MessageError::Network(NetworkError::Unavailable));
@@ -329,11 +400,20 @@ impl MessageService {
         )
         .map_err(invalid)?;
         crate::state::send_session::check_send_session()?;
-        self.group_send_tokens.put_endorsed(channel_id, verified.state_hash, expiration, token, resp.endorsements);
+        self.group_send_tokens.put_endorsed(
+            channel_id,
+            verified.state_hash,
+            expiration,
+            token,
+            resp.endorsements,
+        );
         Ok(true)
     }
 
-    fn private_memberships(&self, owner: &crate::domain::UserId) -> Result<Vec<ChannelId>, MessageError> {
+    fn private_memberships(
+        &self,
+        owner: &crate::domain::UserId,
+    ) -> Result<Vec<ChannelId>, MessageError> {
         let mut channels = self.channel_repo.list_channels_for_user(owner)?;
         // A join commits and pins its verified state before saving the
         // channel and its display roster.
@@ -345,7 +425,10 @@ impl MessageService {
         Ok(channels)
     }
 
-    async fn refresh_private_endorsements(&self, owner: crate::domain::UserId) -> Result<(), MessageError> {
+    async fn refresh_private_endorsements(
+        &self,
+        owner: crate::domain::UserId,
+    ) -> Result<(), MessageError> {
         let owner_id = owner.to_string();
         let mut cert_checked = false;
         for channel in self.private_memberships(&owner)? {
@@ -364,7 +447,11 @@ impl MessageService {
             }
             if !cert_checked {
                 cert_checked = true;
-                if let Err(error) = self.signal_service.get_or_request_sender_certificate(&mut self.auth_client()).await {
+                if let Err(error) = self
+                    .signal_service
+                    .get_or_request_sender_certificate(&mut self.auth_client())
+                    .await
+                {
                     tracing::warn!(%error, "Private-channel sender certificate unavailable");
                 }
             }
@@ -375,7 +462,9 @@ impl MessageService {
                     }
                 }
                 Ok(false) => {}
-                Err(error) => tracing::warn!(%channel, %error, "Private-channel endorsements unavailable"),
+                Err(error) => {
+                    tracing::warn!(%channel, %error, "Private-channel endorsements unavailable")
+                }
             }
         }
         Ok(())
@@ -400,31 +489,38 @@ impl MessageService {
     ) -> Result<(), MessageError> {
         use prost::Message as _;
 
-        let named = content.content.as_ref()
+        let named = content
+            .content
+            .as_ref()
             .and_then(crate::services::gateway::inbound::content_channel)
             .and_then(|id| id.parse::<ChannelId>().ok());
         if named != Some(*channel_id) {
-            return Err(MessageError::InvalidContent("Control content must name its channel".into()));
+            return Err(MessageError::InvalidContent(
+                "Control content must name its channel".into(),
+            ));
         }
         let verified = self.group_gate().for_distribution(channel_id)?;
         self.rotate_if_holders_left(channel_id, &verified).await?;
         let distribution = self.create_sender_key_for_channel(channel_id).await?;
         let sent_at = crate::util::time::TimestampNanos::now().as_u64();
         Self::pad_content_to_bucket(&mut content);
-        let (content, rotated) = self.prepare_encrypted_content(
-            channel_id,
-            &content.encode_to_vec(),
-            chat_v1::message::Content::default(),
-            true,
-            sent_at,
-        ).await?;
+        let (content, rotated) = self
+            .prepare_encrypted_content(
+                channel_id,
+                &content.encode_to_vec(),
+                chat_v1::message::Content::default(),
+                true,
+                sent_at,
+            )
+            .await?;
         let request = chat_v1::SendMessageRequest {
             channel_id: channel_id.to_string(),
             content: Some(content),
             client_request_id: uuid::Uuid::new_v4().to_string(),
             ..Default::default()
         };
-        self.submit_private_group(&request, rotated.as_ref().unwrap_or(&distribution), false).await?;
+        self.submit_private_group(&request, rotated.as_ref().unwrap_or(&distribution), false)
+            .await?;
         Ok(())
     }
 
@@ -459,7 +555,11 @@ impl MessageService {
         }
         let contents = match request.content.as_ref().and_then(|c| c.r#type.as_ref()) {
             Some(chat_v1::message::content::Type::Encrypted(e)) => e.ciphertext.clone(),
-            _ => return Err(invalid("a private-channel send must carry sender-key content")),
+            _ => {
+                return Err(invalid(
+                    "a private-channel send must carry sender-key content",
+                ));
+            }
         };
         check_distribution(distribution, &contents)?;
         let members = active_members(&verified);
@@ -467,10 +567,12 @@ impl MessageService {
             return Err(MessageError::NotAuthor);
         }
         super::channel_send::check_prepared_channel_epoch(&verified.state_hash)?;
-        let token = self.group_send_tokens
+        let token = self
+            .group_send_tokens
             .get(&channel_id, &verified.state_hash, now_secs())
             .ok_or(MessageError::PrivateChannelEndorsementsPending)?;
-        self.signal_service.get_cached_sender_certificate()
+        self.signal_service
+            .get_cached_sender_certificate()
             .map_err(|error| MessageError::from_signal_send(error, "Sender certificate"))?
             .ok_or(NetworkError::Unavailable)?;
         let budget = PostBudget {
@@ -481,17 +583,37 @@ impl MessageService {
             tokens: Cell::new(0),
             repairs: Cell::new(0),
         };
-        PRIVATE_POST_BUDGET.scope(budget, self.submit_verified_group(
-            request, distribution, channel_id, verified, me, members, contents, token, retain_resend_targets,
-        )).await
+        PRIVATE_POST_BUDGET
+            .scope(
+                budget,
+                self.submit_verified_group(
+                    request,
+                    distribution,
+                    channel_id,
+                    verified,
+                    me,
+                    members,
+                    contents,
+                    token,
+                    retain_resend_targets,
+                ),
+            )
+            .await
     }
 
-    fn require_private_post_balance(&self, planned: usize, repairs_left: usize) -> Result<(), MessageError> {
+    fn require_private_post_balance(
+        &self,
+        planned: usize,
+        repairs_left: usize,
+    ) -> Result<(), MessageError> {
         if planned == 0 {
             return Ok(());
         }
-        let available = self.token_manager.available_token_count()
-            .map_err(|error| NetworkError::ServerError(error.to_string()))? as usize;
+        let available = self
+            .token_manager
+            .available_token_count()
+            .map_err(|error| NetworkError::ServerError(error.to_string()))?
+            as usize;
         if available < planned + 2 * repairs_left + RESERVED_MAILBOX_CREDENTIALS {
             return Err(NetworkError::AnonymousCredentialsUnavailable.into());
         }
@@ -507,7 +629,8 @@ impl MessageService {
         if !sender_key_precedes(distribution, &current) {
             return Ok(None);
         }
-        self.signal_service.sender_key_holders(channel_id)
+        self.signal_service
+            .sender_key_holders(channel_id)
             .map(Some)
             .map_err(|error| MessageError::from_signal_send(error, "sender key holders"))
     }
@@ -527,16 +650,21 @@ impl MessageService {
     ) -> Result<chat_v1::Message, MessageError> {
         // Do not send a subset of lookups. A cold roster scan covers
         // every member, including accounts whose sessions are already warm.
-        let holders = self.private_post_holders(&channel_id, distribution).await?.unwrap_or_default();
+        let holders = self
+            .private_post_holders(&channel_id, distribution)
+            .await?
+            .unwrap_or_default();
         let now = now_secs();
-        let mut omitted: HashSet<String> = members.iter()
+        let mut omitted: HashSet<String> = members
+            .iter()
             .filter(|member| **member != me && self.no_bundle(&channel_id, member).omitted(now))
             .cloned()
             .collect();
         // A member already left out does not make every post rescan the
         // roster (each scan spends credentials and pops a one-time prekey
         // from every device): it is probed alone, about hourly.
-        let probes: Vec<String> = omitted.iter()
+        let probes: Vec<String> = omitted
+            .iter()
             .filter(|member| self.no_bundle(&channel_id, member).probe_at <= now)
             .cloned()
             .collect();
@@ -544,34 +672,59 @@ impl MessageService {
         let mut fanout = 0;
         for member in members.iter().filter(|m| !omitted.contains(*m)) {
             let devices = self.private_post_devices(member, &me).await?;
-            refresh_roster |= devices.is_empty()
-                || (member == &me && devices.len() == 1 && devices[0].0 == self.current_device_id_or_zero()
-                    && !self.signal_service.has_discovered_private_echo()
-                        .map_err(|error| MessageError::from_signal_send(error, "private echo discovery"))?);
+            refresh_roster |=
+                devices.is_empty()
+                    || (member == &me
+                        && devices.len() == 1
+                        && devices[0].0 == self.current_device_id_or_zero()
+                        && !self.signal_service.has_discovered_private_echo().map_err(
+                            |error| MessageError::from_signal_send(error, "private echo discovery"),
+                        )?);
             if devices.iter().any(|(device, registration)| {
                 !registration.is_some_and(|r| holders.contains(&(member.clone(), *device, r)))
             }) {
                 fanout += 1;
             }
         }
-        let discovered: Vec<String> = members.iter()
-            .filter(|m| if omitted.contains(*m) { probes.contains(*m) } else { refresh_roster })
+        let discovered: Vec<String> = members
+            .iter()
+            .filter(|m| {
+                if omitted.contains(*m) {
+                    probes.contains(*m)
+                } else {
+                    refresh_roster
+                }
+            })
             .cloned()
             .collect();
-        let planned = (if refresh_roster { 3 * (members.len() - omitted.len()) } else { fanout }) + 2 * probes.len();
+        let planned = (if refresh_roster {
+            3 * (members.len() - omitted.len())
+        } else {
+            fanout
+        }) + 2 * probes.len();
         self.require_private_post_balance(planned, MAX_REPAIRS_PER_POST)?;
-        for member in members.iter().filter(|m| !omitted.contains(*m) || probes.contains(*m)) {
-            self.signal_service.require_group_device_ready(member)
-                .map_err(|error| MessageError::from_signal_send(error, "group session discovery"))?;
+        for member in members
+            .iter()
+            .filter(|m| !omitted.contains(*m) || probes.contains(*m))
+        {
+            self.signal_service
+                .require_group_device_ready(member)
+                .map_err(|error| {
+                    MessageError::from_signal_send(error, "group session discovery")
+                })?;
         }
 
         if !discovered.is_empty() {
             let mut prekeys = self.private_post_prekeys();
             let mut blocked = None;
             for member in &discovered {
-                match self.signal_service.require_group_device_sessions(&mut prekeys, member).await
-                    .map_err(|error| MessageError::from_signal_send(error, "group session discovery"))
-                {
+                match self
+                    .signal_service
+                    .require_group_device_sessions(&mut prekeys, member)
+                    .await
+                    .map_err(|error| {
+                        MessageError::from_signal_send(error, "group session discovery")
+                    }) {
                     // No bundle (the server's NotFound, or no device): wait,
                     // then leave the member out.
                     Ok(devices) if devices.is_empty() => {
@@ -581,10 +734,13 @@ impl MessageService {
                         self.missing_bundle(&channel_id, member, &me, now, &mut omitted)?;
                     }
                     Ok(_) => {
-                        self.settings_repo.delete(&no_bundle_key(&channel_id, member))?;
+                        self.settings_repo
+                            .delete(&no_bundle_key(&channel_id, member))?;
                         omitted.remove(member);
                     }
-                    Err(error @ MessageError::RecipientKeyVerifying { .. }) => blocked = Some(error),
+                    Err(error @ MessageError::RecipientKeyVerifying { .. }) => {
+                        blocked = Some(error)
+                    }
                     Err(error) => return Err(error),
                 }
             }
@@ -593,7 +749,11 @@ impl MessageService {
             }
         }
         // Everyone else is addressed; a token for exactly them.
-        let recipients: Vec<String> = members.iter().filter(|m| !omitted.contains(*m)).cloned().collect();
+        let recipients: Vec<String> = members
+            .iter()
+            .filter(|m| !omitted.contains(*m))
+            .cloned()
+            .collect();
         let token = if omitted.is_empty() {
             token
         } else {
@@ -612,18 +772,26 @@ impl MessageService {
                 let devices = self.private_post_devices(member, &me).await?;
                 if devices.into_iter().any(|(device, registration)| {
                     !distributed.contains(&(member.clone(), device))
-                        && !registration.is_some_and(|r| holders.contains(&(member.clone(), device, r)))
+                        && !registration
+                            .is_some_and(|r| holders.contains(&(member.clone(), device, r)))
                 }) {
                     fanout.push(member);
                 }
             }
-            let repairs_left = PRIVATE_POST_BUDGET.with(|post| MAX_REPAIRS_PER_POST - post.repairs.get());
+            let repairs_left =
+                PRIVATE_POST_BUDGET.with(|post| MAX_REPAIRS_PER_POST - post.repairs.get());
             self.require_private_post_balance(fanout.len(), repairs_left)?;
             for member in fanout {
                 let plaintext = self.skdm_plaintext(&channel_id, &verified, distribution, member);
-                let outcome = self.deposit_private_channel_key(
-                    &mut auth_client, &mut message_client, member, &plaintext, &channel_id,
-                ).await;
+                let outcome = self
+                    .deposit_private_channel_key(
+                        &mut auth_client,
+                        &mut message_client,
+                        member,
+                        &plaintext,
+                        &channel_id,
+                    )
+                    .await;
                 if let Some(error) = outcome.error {
                     return Err(error);
                 }
@@ -633,7 +801,10 @@ impl MessageService {
                 for (device, _) in outcome.deposits {
                     distributed.insert((member.clone(), device));
                 }
-                if self.private_post_devices(member, &me).await?.iter()
+                if self
+                    .private_post_devices(member, &me)
+                    .await?
+                    .iter()
                     .any(|(device, _)| !distributed.contains(&(member.clone(), *device)))
                 {
                     return Err(MessageError::Network(NetworkError::Unavailable));
@@ -645,7 +816,11 @@ impl MessageService {
                 .await
                 .map_err(|e| MessageError::from_signal_send(e, "group seal"))?;
             let current = self.group_gate().for_distribution(&channel_id)?;
-            if !current.state.active_members().any(|(member, _)| member == &me) {
+            if !current
+                .state
+                .active_members()
+                .any(|(member, _)| member == &me)
+            {
                 return Err(MessageError::NotAuthor);
             }
             if current.state_hash != verified.state_hash {
@@ -656,7 +831,12 @@ impl MessageService {
             let resp = self
                 .grpc_pool
                 .private_post_client(channel_id)
-                .send_group_message(&request.channel_id, token.clone(), sealed, &request.client_request_id)
+                .send_group_message(
+                    &request.channel_id,
+                    token.clone(),
+                    sealed,
+                    &request.client_request_id,
+                )
                 .await?;
             if resp.success {
                 // Accepted: the server refuses a send unless it addresses the
@@ -664,8 +844,12 @@ impl MessageService {
                 // channel's device list. A holder outside it rotates the next
                 // post. A failure here must not fail (and so resend) this one.
                 let checked = match self.addressed_devices(&recipients, &me).await {
-                    Ok(current) => self.signal_service.rotate_if_holders_gone(&channel_id, &current)
-                        .map_err(|error| MessageError::from_signal_send(error, "sender key holders")),
+                    Ok(current) => self
+                        .signal_service
+                        .rotate_if_holders_gone(&channel_id, &current)
+                        .map_err(|error| {
+                            MessageError::from_signal_send(error, "sender key holders")
+                        }),
                     Err(error) => Err(error),
                 };
                 if let Err(error) = checked {
@@ -673,9 +857,14 @@ impl MessageService {
                 }
                 if retain_resend_targets {
                     use prost::Message as _;
-                    let original = chatter_proto::content_v1::GroupEncrypted::decode(contents.as_slice())
-                        .map_err(invalid)?;
-                    self.snapshot_private_resend_targets(channel_id, original.timestamp, &destinations)?;
+                    let original =
+                        chatter_proto::content_v1::GroupEncrypted::decode(contents.as_slice())
+                            .map_err(invalid)?;
+                    self.snapshot_private_resend_targets(
+                        channel_id,
+                        original.timestamp,
+                        &destinations,
+                    )?;
                 }
                 for member in &omitted {
                     if let Err(error) = self.notice_omitted(&channel_id, member) {
@@ -685,15 +874,26 @@ impl MessageService {
                 return self.sent_group_message(request, resp.server_timestamp);
             }
             if resp.mismatched.is_empty() || round == MAX_RECONCILE_ROUNDS {
-                return Err(invalid("members' devices still mismatched after reconciling"));
+                return Err(invalid(
+                    "members' devices still mismatched after reconciling",
+                ));
             }
-            let count = resp.mismatched.iter().filter_map(|account| account.devices.as_ref())
-                .map(|devices| devices.missing_devices.len() + devices.extra_devices.len() + devices.stale_devices.len())
+            let count = resp
+                .mismatched
+                .iter()
+                .filter_map(|account| account.devices.as_ref())
+                .map(|devices| {
+                    devices.missing_devices.len()
+                        + devices.extra_devices.len()
+                        + devices.stale_devices.len()
+                })
                 .sum();
             charge_private_repairs(count)?;
             for account in &resp.mismatched {
                 if !recipients.contains(&account.user_id) {
-                    return Err(invalid("device mismatch for an account outside the verified channel"));
+                    return Err(invalid(
+                        "device mismatch for an account outside the verified channel",
+                    ));
                 }
                 let d = account.devices.clone().unwrap_or_default();
                 distributed.retain(|(member, _)| member != &account.user_id);
@@ -706,7 +906,11 @@ impl MessageService {
     }
 
     fn no_bundle(&self, channel_id: &ChannelId, member: &str) -> NoBundle {
-        self.settings_repo.get::<NoBundle>(&no_bundle_key(channel_id, member)).ok().flatten().unwrap_or_default()
+        self.settings_repo
+            .get::<NoBundle>(&no_bundle_key(channel_id, member))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Strict discovery found no prekey bundle for `member`. Keep the post
@@ -714,13 +918,19 @@ impl MessageService {
     /// for [`NO_BUNDLE_MISSES`] discoveries or [`NO_BUNDLE_SECS`], then leave
     /// the member out. Our own account always has this device's bundle.
     fn missing_bundle(
-        &self, channel_id: &ChannelId, member: &str, me: &str, now: u64, omitted: &mut HashSet<String>,
+        &self,
+        channel_id: &ChannelId,
+        member: &str,
+        me: &str,
+        now: u64,
+        omitted: &mut HashSet<String>,
     ) -> Result<(), MessageError> {
         if member == me {
             return Err(NetworkError::Unavailable.into());
         }
         let state = self.no_bundle(channel_id, member).missed(now);
-        self.settings_repo.set(&no_bundle_key(channel_id, member), &state)?;
+        self.settings_repo
+            .set(&no_bundle_key(channel_id, member), &state)?;
         if !state.omitted(now) {
             return Err(NetworkError::Unavailable.into());
         }
@@ -731,18 +941,31 @@ impl MessageService {
     /// A group send token for `recipients` only, from the cached endorsements
     /// (issued for every active member; `subset_token` combines the rest).
     fn subset_token(
-        &self, channel_id: &ChannelId, verified: &VerifiedChannel, recipients: &[String], now: u64,
+        &self,
+        channel_id: &ChannelId,
+        verified: &VerifiedChannel,
+        recipients: &[String],
+        now: u64,
     ) -> Result<Vec<u8>, MessageError> {
-        let endorsements = self.group_send_tokens
+        let endorsements = self
+            .group_send_tokens
             .endorsements(channel_id, &verified.state_hash, now)
             .ok_or(NetworkError::Unavailable)?;
         let uuids = |ids: &[String]| -> Result<Vec<uuid::Uuid>, MessageError> {
-            ids.iter().map(|id| uuid::Uuid::parse_str(id)).collect::<Result<_, _>>().map_err(invalid)
+            ids.iter()
+                .map(|id| uuid::Uuid::parse_str(id))
+                .collect::<Result<_, _>>()
+                .map_err(invalid)
         };
         let server = group_send::pinned_server_params().map_err(invalid)?;
         group_send::subset_token(
-            &endorsements, &channel_id.to_string(), &verified.state_hash,
-            &uuids(&active_members(verified))?, &uuids(recipients)?, now, &server,
+            &endorsements,
+            &channel_id.to_string(),
+            &verified.state_hash,
+            &uuids(&active_members(verified))?,
+            &uuids(recipients)?,
+            now,
+            &server,
         )
         .map_err(invalid)
     }
@@ -757,19 +980,33 @@ impl MessageService {
         }
         let user: crate::domain::UserId = member.parse().map_err(invalid)?;
         let mut notice = Message::new_text(
-            *channel_id, ConversationType::Channel, Some(user), String::new(),
+            *channel_id,
+            ConversationType::Channel,
+            Some(user),
+            String::new(),
             crate::util::time::TimestampNanos::now().as_u64(),
         );
         notice.content = MessageContent::System(SystemMessage::NoRegisteredDevice(user));
         notice.is_read = true;
         self.message_repo.insert_or_ignore(&notice)?;
-        self.settings_repo.set(&key, &NoBundle { noticed: true, ..state })?;
-        self.event_bus.emit_domain(crate::events::DomainEvent::MessageReceived { message: notice });
+        self.settings_repo.set(
+            &key,
+            &NoBundle {
+                noticed: true,
+                ..state
+            },
+        )?;
+        self.event_bus
+            .emit_domain(crate::events::DomainEvent::MessageReceived { message: notice });
         Ok(())
     }
 
     /// The journal's record of an accepted anonymous send.
-    fn sent_group_message(&self, request: &chat_v1::SendMessageRequest, server_timestamp: u64) -> Result<chat_v1::Message, MessageError> {
+    fn sent_group_message(
+        &self,
+        request: &chat_v1::SendMessageRequest,
+        server_timestamp: u64,
+    ) -> Result<chat_v1::Message, MessageError> {
         Ok(chat_v1::Message {
             id: request.client_request_id.clone(),
             channel_id: request.channel_id.clone(),
@@ -807,7 +1044,8 @@ pub(crate) fn spawn_private_channel_maintenance<C: super::SendRecoveryClient>(
                     !state.session_ended && client.offline_state().connection_state().is_connected()
                 }) {
                     let messages = client.messages();
-                    let session = crate::state::send_session::SendSession::capture(client.auth_state());
+                    let session =
+                        crate::state::send_session::SendSession::capture(client.auth_state());
                     crate::state::send_session::SEND_SESSION.scope(session, async {
                         if let Err(error) = messages.refresh_private_endorsements(owner).await {
                             tracing::warn!(%error, "Private-channel endorsement refresh failed");
@@ -827,7 +1065,9 @@ fn distribution_position(
     distribution: &chatter_proto::content_v1::SenderKeyDistribution,
 ) -> Option<(u32, u32)> {
     let key = libsignal_protocol::SenderKeyDistributionMessage::try_from(
-        distribution.distribution_message.as_slice()).ok()?;
+        distribution.distribution_message.as_slice(),
+    )
+    .ok()?;
     Some((key.chain_id().ok()?, key.iteration().ok()?))
 }
 
@@ -835,9 +1075,13 @@ fn sender_key_precedes(
     distribution: &chatter_proto::content_v1::SenderKeyDistribution,
     current: &chatter_proto::content_v1::SenderKeyDistribution,
 ) -> bool {
-    match (distribution_position(distribution), distribution_position(current)) {
-        (Some((id, before)), Some((next_id, after))) =>
-            id == next_id && before.checked_add(1) == Some(after),
+    match (
+        distribution_position(distribution),
+        distribution_position(current),
+    ) {
+        (Some((id, before)), Some((next_id, after))) => {
+            id == next_id && before.checked_add(1) == Some(after)
+        }
         _ => false,
     }
 }
@@ -850,12 +1094,14 @@ fn check_distribution(
     let envelope = chatter_proto::content_v1::GroupEncrypted::decode(contents).map_err(invalid)?;
     let post = libsignal_protocol::SenderKeyMessage::try_from(envelope.ciphertext.as_slice())
         .map_err(invalid)?;
-    if distribution_position(distribution).is_some_and(|(chain, iteration)|
-        chain == post.chain_id() && iteration <= post.iteration())
+    if distribution_position(distribution)
+        .is_some_and(|(chain, iteration)| chain == post.chain_id() && iteration <= post.iteration())
     {
         Ok(())
     } else {
-        Err(MessageError::InvalidContent("Private post sender key changed during preparation".into()))
+        Err(MessageError::InvalidContent(
+            "Private post sender key changed during preparation".into(),
+        ))
     }
 }
 
@@ -870,8 +1116,16 @@ mod tests {
         let (h1, h2) = ([1u8; 32], [2u8; 32]);
         cache.put(&ch, h1, 100_000, b"t".to_vec());
         assert_eq!(cache.get(&ch, &h1, 1_000), Some(b"t".to_vec()));
-        assert_eq!(cache.get(&ch, &h2, 1_000), None, "a new verified state needs a new token");
-        assert_eq!(cache.get(&ch, &h1, 100_000 - REFRESH_MARGIN_SECS), None, "refetched before expiry");
+        assert_eq!(
+            cache.get(&ch, &h2, 1_000),
+            None,
+            "a new verified state needs a new token"
+        );
+        assert_eq!(
+            cache.get(&ch, &h1, 100_000 - REFRESH_MARGIN_SECS),
+            None,
+            "refetched before expiry"
+        );
         assert_eq!(cache.get(&ChannelId::new(), &h1, 1_000), None);
     }
 
@@ -884,15 +1138,24 @@ mod tests {
         assert_eq!(once.first_at, t0);
         assert!(!once.omitted(t0));
         let twice = once.missed(t0 + 30);
-        assert_eq!(twice.first_at, t0, "the wait is measured from the first miss");
+        assert_eq!(
+            twice.first_at, t0,
+            "the wait is measured from the first miss"
+        );
         assert!(!twice.omitted(t0 + 30));
         assert!(twice.missed(t0 + 60).omitted(t0 + 60), "third discovery");
         assert!(once.omitted(t0 + NO_BUNDLE_SECS), "ten minutes");
-        assert!(!NoBundle::default().omitted(t0 + NO_BUNDLE_SECS), "never missed");
+        assert!(
+            !NoBundle::default().omitted(t0 + NO_BUNDLE_SECS),
+            "never missed"
+        );
         // Waiting: probed on every post. Left out: next probe in about an hour.
         assert_eq!(twice.probe_at, 0);
         let out = twice.missed(t0 + 60);
-        assert!((t0 + 60 + NO_BUNDLE_PROBE_SECS..t0 + 60 + NO_BUNDLE_PROBE_SECS + NO_BUNDLE_PROBE_JITTER_SECS)
-            .contains(&out.probe_at));
+        assert!(
+            (t0 + 60 + NO_BUNDLE_PROBE_SECS
+                ..t0 + 60 + NO_BUNDLE_PROBE_SECS + NO_BUNDLE_PROBE_JITTER_SECS)
+                .contains(&out.probe_at)
+        );
     }
 }

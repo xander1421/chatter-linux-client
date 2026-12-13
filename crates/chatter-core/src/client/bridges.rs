@@ -57,5 +57,4 @@ impl ChatterClient {
     ) -> crate::services::notification_service::NotificationDetailLevel {
         self.services.notification_service.detail_level()
     }
-
 }

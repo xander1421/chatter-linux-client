@@ -201,12 +201,13 @@ mod tests {
             .set_pinned_message_preview("newer pin".into());
         w.global::<crate::ChatPane>().set_pinned_total_count(7);
         w.global::<crate::ChatPane>().set_loading_messages(false);
-        w.global::<crate::ChatPane>()
-            .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(vec![MessageItemData {
+        w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+            crate::bin_ui::message_model::MessageModel::from(vec![MessageItemData {
                 message_id: "newer-row".into(),
                 content: "newer message".into(),
                 ..Default::default()
-            }])));
+            }]),
+        ));
     }
     fn assert_preserved(w: &MainWindow, client: &ChatterClient) {
         assert_eq!(
@@ -273,14 +274,15 @@ mod tests {
                 .set_pinned_message_preview("old pin".into());
             w.global::<crate::ChatPane>().set_pinned_total_count(1);
             w.global::<crate::ChatPane>().set_loading_messages(true);
-            w.global::<crate::ChatPane>()
-                .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(vec![MessageItemData {
+            w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+                crate::bin_ui::message_model::MessageModel::from(vec![MessageItemData {
                     message_id: "old-row".into(),
                     attachments: ModelRc::new(VecModel::<MessageAttachmentData>::from(vec![
                         display.to_slint(),
                     ])),
                     ..Default::default()
-                }])));
+                }]),
+            ));
         });
     }
     /// Pause the production attachment conversion/decode boundary with an owned frame.

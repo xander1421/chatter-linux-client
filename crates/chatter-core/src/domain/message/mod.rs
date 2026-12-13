@@ -12,13 +12,15 @@ pub use content::{
     AIMessage, CallMessage, CallMessageType, EncryptedContent, EncryptedMessageType,
     MessageContent, MixedContent, ReactionCount, SealedSenderContent,
 };
-pub use conversation::{newest_page_reaching, newest_window_reaching, ConversationType, UnreadAnchor};
+pub use conversation::{
+    ConversationType, UnreadAnchor, newest_page_reaching, newest_window_reaching,
+};
 pub use entity::{
-    format_preview_body, truncate_preview_text, Message, MessageActions, MessageMenu,
-    REMOTE_ACTION_WINDOW_NS,
+    Message, MessageActions, MessageMenu, REMOTE_ACTION_WINDOW_NS, format_preview_body,
+    truncate_preview_text,
 };
 pub use system::SystemMessage;
-pub use thread::{ordered_insert_position, InsertPosition, Thread};
+pub use thread::{InsertPosition, Thread, ordered_insert_position};
 
 #[cfg(test)]
 use crate::domain::ids::{AttachmentId, ChannelId, MessageId, UserId};
@@ -29,7 +31,8 @@ mod tests {
 
     #[test]
     fn labeled_preview_isolates_hebrew_arabic_and_mixed_bodies() {
-        for body in ["שלום עולם", "مرحبا بالعالم", "uni1 שלום עולם مرحبا Привет"] {
+        for body in ["שלום עולם", "مرحبا بالعالم", "uni1 שלום עולם مرحبا Привет"]
+        {
             assert_eq!(
                 format_preview_body("You: ", body, None),
                 format!("You: \u{2068}{body}\u{2069}")
@@ -429,12 +432,18 @@ mod tests {
         );
 
         // Nothing renderable at all still names the row.
-        assert_eq!(text(them, "").sidebar_preview(Some(&me), None, None), "\u{2068}[Message]\u{2069}");
+        assert_eq!(
+            text(them, "").sidebar_preview(Some(&me), None, None),
+            "\u{2068}[Message]\u{2069}"
+        );
 
         // A pin marks every kind, and does not eat the body.
         let mut pinned = text(them, "hello");
         pinned.is_pinned = true;
-        assert_eq!(pinned.sidebar_preview(Some(&me), None, None), "\u{1F4CC} \u{2068}hello\u{2069}");
+        assert_eq!(
+            pinned.sidebar_preview(Some(&me), None, None),
+            "\u{1F4CC} \u{2068}hello\u{2069}"
+        );
     }
 
     #[test]
@@ -528,9 +537,15 @@ mod tests {
 
         let mut refused = bubble("failed", Some("hello"), false, young);
         refused.failure_reason = Some("Message rejected".into());
-        assert!(refused.can_retry_send(), "a refused DM retries with new ciphertext");
+        assert!(
+            refused.can_retry_send(),
+            "a refused DM retries with new ciphertext"
+        );
         refused.conversation_type = ConversationType::Channel;
-        assert!(!refused.can_retry_send(), "a refused channel post never retries");
+        assert!(
+            !refused.can_retry_send(),
+            "a refused channel post never retries"
+        );
         refused.failure_reason = Some("Not delivered".into());
         assert!(refused.can_retry_send());
 

@@ -54,7 +54,9 @@ pub(crate) struct ReceiptBatch<K> {
 
 impl<K: Eq + Hash> Default for ReceiptBatch<K> {
     fn default() -> Self {
-        Self { pending: Mutex::new(HashMap::new()) }
+        Self {
+            pending: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -114,12 +116,17 @@ mod tests {
     #[test]
     fn delay_stays_inside_the_window_and_varies() {
         let delays: Vec<_> = (0..500).map(|_| delivery_receipt_delay()).collect();
-        assert!(delays
-            .iter()
-            .all(|d| (DELIVERY_RECEIPT_DELAY_MIN..=DELIVERY_RECEIPT_DELAY_MAX).contains(d)));
+        assert!(
+            delays
+                .iter()
+                .all(|d| (DELIVERY_RECEIPT_DELAY_MIN..=DELIVERY_RECEIPT_DELAY_MAX).contains(d))
+        );
         let (lo, hi) = (delays.iter().min().unwrap(), delays.iter().max().unwrap());
         // A constant delay is as predictable as none.
-        assert!(*hi - *lo > Duration::from_secs(10), "delay is not random: {lo:?}..{hi:?}");
+        assert!(
+            *hi - *lo > Duration::from_secs(10),
+            "delay is not random: {lo:?}..{hi:?}"
+        );
     }
 
     #[test]
@@ -157,47 +164,109 @@ mod tests {
             .expect("build client");
         let [me, friend, replied, blocked, stranger] = std::array::from_fn(|_| UserId::new());
         let users = client.messages();
-        users.settings_repo.set_string(keys::CURRENT_USER_ID, &me.to_string()).unwrap();
+        users
+            .settings_repo
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
         client.auth_state().set_logged_in(me, 1, "me".into());
         for u in [me, friend, replied, blocked, stranger] {
             users.user_repo.ensure_user_exists(&u).unwrap();
         }
-        for (peer, status) in [(friend, FriendshipStatus::Accepted), (blocked, FriendshipStatus::Blocked)] {
-            users.user_repo.insert_friendship(&Friendship {
-                requester_id: me, addressee_id: peer, status, created_at: chrono::Utc::now(),
-            }).unwrap();
+        for (peer, status) in [
+            (friend, FriendshipStatus::Accepted),
+            (blocked, FriendshipStatus::Blocked),
+        ] {
+            users
+                .user_repo
+                .insert_friendship(&Friendship {
+                    requester_id: me,
+                    addressee_id: peer,
+                    status,
+                    created_at: chrono::Utc::now(),
+                })
+                .unwrap();
         }
         for (peer, sender) in [(replied, me), (blocked, me), (stranger, stranger)] {
-            let m = Message::new_text(ChannelId::from(peer), ConversationType::ServerDm, Some(sender), "hi".into(), 1);
+            let m = Message::new_text(
+                ChannelId::from(peer),
+                ConversationType::ServerDm,
+                Some(sender),
+                "hi".into(),
+                1,
+            );
             client.messages().message_repo.insert(&m).unwrap();
         }
 
         assert!(client.queue_dm_delivery_receipt(stranger, 10).is_none());
         assert!(client.queue_dm_delivery_receipt(blocked, 10).is_none());
         let revision = client.auth_state().get().session_revision;
-        assert_eq!(client.queue_dm_delivery_receipt(friend, 10), Some((revision, friend)));
+        assert_eq!(
+            client.queue_dm_delivery_receipt(friend, 10),
+            Some((revision, friend))
+        );
         // A second DM in the window joins the waiting batch.
         assert_eq!(client.queue_dm_delivery_receipt(friend, 11), None);
-        assert_eq!(client.queue_dm_delivery_receipt(replied, 12), Some((revision, replied)));
-        assert_eq!(client.dm_delivery_receipts.take(&(revision, friend)), vec![10, 11]);
-        assert!(client.dm_delivery_receipts.take(&(revision, stranger)).is_empty());
+        assert_eq!(
+            client.queue_dm_delivery_receipt(replied, 12),
+            Some((revision, replied))
+        );
+        assert_eq!(
+            client.dm_delivery_receipts.take(&(revision, friend)),
+            vec![10, 11]
+        );
+        assert!(
+            client
+                .dm_delivery_receipts
+                .take(&(revision, stranger))
+                .is_empty()
+        );
 
         // Sealed or nothing: we hold no profile key (so no UAK) for `friend`,
         // and an identified receipt would name us. It is dropped before the
         // network — the server here is unreachable, so any send would fail.
-        let receipt = crate::services::gateway::build_delivery_receipt_content_with_channel(vec![10, 11], None);
-        assert!(client.messages().send_friend_dm_content(&friend, receipt).await.is_ok());
+        let receipt = crate::services::gateway::build_delivery_receipt_content_with_channel(
+            vec![10, 11],
+            None,
+        );
+        assert!(
+            client
+                .messages()
+                .send_friend_dm_content(&friend, receipt)
+                .await
+                .is_ok()
+        );
         // Read receipts and typing indicators are sealed-only too.
-        let read = crate::services::gateway::build_read_receipt_content_with_channel(vec![10], None);
-        assert!(client.messages().send_friend_dm_content(&friend, read).await.is_ok());
+        let read =
+            crate::services::gateway::build_read_receipt_content_with_channel(vec![10], None);
+        assert!(
+            client
+                .messages()
+                .send_friend_dm_content(&friend, read)
+                .await
+                .is_ok()
+        );
         let typing = chatter_proto::content_v1::Content {
-            content: Some(chatter_proto::content_v1::content::Content::Typing(Default::default())),
+            content: Some(chatter_proto::content_v1::content::Content::Typing(
+                Default::default(),
+            )),
             ..Default::default()
         };
-        assert!(client.messages().send_friend_dm_content(&friend, typing).await.is_ok());
+        assert!(
+            client
+                .messages()
+                .send_friend_dm_content(&friend, typing)
+                .await
+                .is_ok()
+        );
         // An ordinary message still tries the network (and fails here).
         let text = crate::services::build_data_message_content("hi", vec![], 12);
-        assert!(client.messages().send_friend_dm_content(&friend, text).await.is_err());
+        assert!(
+            client
+                .messages()
+                .send_friend_dm_content(&friend, text)
+                .await
+                .is_err()
+        );
 
         // "Delivery receipts" off: nothing is owed, not even to a friend.
         client.set_delivery_receipts_enabled(false).unwrap();

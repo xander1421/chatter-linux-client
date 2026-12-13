@@ -81,66 +81,63 @@ pub fn start_video_progress_timer(window: &MainWindow) {
         let mut last_progress = f32::NAN;
         let mut last_playing = None;
         let mut last_status = std::time::Instant::now() - Duration::from_millis(250);
-        timer.start(
-            TimerMode::Repeated,
-            Duration::from_millis(16),
-            move || {
-                if let Some(w) = weak_window.upgrade() {
-                    let size = w.window().size();
-                    chatter_core::media::display_frame::set_video_display_bounds(size.width, size.height);
-                    // Take latest frame from buffer and render it
-                    if let Some(frame) = video_state::take_frame() {
-                        let image = slint::Image::from_rgb8(
-                            frame.pixels);
-                        w.global::<crate::ChatPane>().set_video_player_frame(image);
-                    }
-
-                    // Get current state from video player
-                    if let Some((position, duration, is_playing)) =
-                        video_state::get_playback_state()
-                    {
-                        // Clamp position to duration (some videos report timestamps beyond duration)
-                        let clamped_position = position.min(duration);
-                        let progress = if duration > 0.0 {
-                            (clamped_position / duration).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let elapsed = chatter_core::media::format_duration(clamped_position);
-
-                        if last_status.elapsed() >= Duration::from_millis(200) {
-                            let pane = w.global::<crate::ChatPane>();
-                            let progress = progress as f32;
-                            if !last_progress.is_finite() || (progress - last_progress).abs() >= 0.001 {
-                                pane.set_video_player_progress(progress);
-                                last_progress = progress;
-                            }
-                            if elapsed != last_text {
-                                pane.set_video_player_elapsed(elapsed.clone().into());
-                                last_text = elapsed;
-                            }
-                            last_status = std::time::Instant::now();
-                        }
-                        if last_playing != Some(is_playing) {
-                            w.global::<crate::ChatPane>().set_video_player_is_playing(is_playing);
-                            last_playing = Some(is_playing);
-                        }
-
-                        // Check if playback finished (only when not playing and at end)
-                        // Don't stop on progress alone - wait for actual EOS from decoder
-                        if !is_playing && progress >= 0.99 {
-                            // Video ended - stop timer but keep player visible
-                            stop_video_progress_timer();
-                        }
-                    } else {
-                        // Player was stopped/closed
-                        stop_video_progress_timer();
-                        w.global::<crate::ChatPane>()
-                            .set_video_player_visible(false);
-                    }
+        timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            if let Some(w) = weak_window.upgrade() {
+                let size = w.window().size();
+                chatter_core::media::display_frame::set_video_display_bounds(
+                    size.width,
+                    size.height,
+                );
+                // Take latest frame from buffer and render it
+                if let Some(frame) = video_state::take_frame() {
+                    let image = slint::Image::from_rgb8(frame.pixels);
+                    w.global::<crate::ChatPane>().set_video_player_frame(image);
                 }
-            },
-        );
+
+                // Get current state from video player
+                if let Some((position, duration, is_playing)) = video_state::get_playback_state() {
+                    // Clamp position to duration (some videos report timestamps beyond duration)
+                    let clamped_position = position.min(duration);
+                    let progress = if duration > 0.0 {
+                        (clamped_position / duration).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let elapsed = chatter_core::media::format_duration(clamped_position);
+
+                    if last_status.elapsed() >= Duration::from_millis(200) {
+                        let pane = w.global::<crate::ChatPane>();
+                        let progress = progress as f32;
+                        if !last_progress.is_finite() || (progress - last_progress).abs() >= 0.001 {
+                            pane.set_video_player_progress(progress);
+                            last_progress = progress;
+                        }
+                        if elapsed != last_text {
+                            pane.set_video_player_elapsed(elapsed.clone().into());
+                            last_text = elapsed;
+                        }
+                        last_status = std::time::Instant::now();
+                    }
+                    if last_playing != Some(is_playing) {
+                        w.global::<crate::ChatPane>()
+                            .set_video_player_is_playing(is_playing);
+                        last_playing = Some(is_playing);
+                    }
+
+                    // Check if playback finished (only when not playing and at end)
+                    // Don't stop on progress alone - wait for actual EOS from decoder
+                    if !is_playing && progress >= 0.99 {
+                        // Video ended - stop timer but keep player visible
+                        stop_video_progress_timer();
+                    }
+                } else {
+                    // Player was stopped/closed
+                    stop_video_progress_timer();
+                    w.global::<crate::ChatPane>()
+                        .set_video_player_visible(false);
+                }
+            }
+        });
 
         *timer_cell.borrow_mut() = Some(timer);
     });

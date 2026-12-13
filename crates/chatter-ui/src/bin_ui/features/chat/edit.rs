@@ -72,7 +72,9 @@ impl Field {
             }
             Self::Thread => {
                 pane.set_thread_composer_text(text);
-                pane.set_thread_composer_caret_end_seq(pane.get_thread_composer_caret_end_seq() + 1);
+                pane.set_thread_composer_caret_end_seq(
+                    pane.get_thread_composer_caret_end_seq() + 1,
+                );
             }
         }
     }
@@ -104,7 +106,10 @@ impl Field {
         let pane = w.global::<crate::ChatPane>();
         match self {
             Self::Chat => (pane.get_composer_stash_held(), pane.get_composer_stash()),
-            Self::Thread => (pane.get_thread_composer_stash_held(), pane.get_thread_composer_stash()),
+            Self::Thread => (
+                pane.get_thread_composer_stash_held(),
+                pane.get_thread_composer_stash(),
+            ),
         }
     }
 
@@ -163,43 +168,45 @@ pub fn wire_edit_last_requested(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
     let weak_window = window.as_weak();
     let ui_ctx = ui_ctx.clone();
 
-    window.global::<crate::ChatPane>().on_edit_last_requested(move || {
-        let conversation = ui_ctx.active_conversation();
-        if matches!(conversation, ActiveConversation::None) {
-            return;
-        }
-        let owner = HistoryOwner::capture(&ui_ctx, conversation);
-        let handle = ui_ctx.conversation(conversation);
-        let weak = weak_window.clone();
-
-        tokio::spawn(async move {
-            if !owner.is_current() {
+    window
+        .global::<crate::ChatPane>()
+        .on_edit_last_requested(move || {
+            let conversation = ui_ctx.active_conversation();
+            if matches!(conversation, ActiveConversation::None) {
                 return;
             }
-            let Some((sender, timestamp)) = handle.last_editable_own_message().ok().flatten()
-            else {
-                return;
-            };
-            let _ = slint::invoke_from_event_loop(move || {
+            let owner = HistoryOwner::capture(&ui_ctx, conversation);
+            let handle = ui_ctx.conversation(conversation);
+            let weak = weak_window.clone();
+
+            tokio::spawn(async move {
                 if !owner.is_current() {
                     return;
                 }
-                if let Some(w) = weak.upgrade() {
-                    let pane = w.global::<crate::ChatPane>();
-                    if pane.get_composer_is_editing()
-                        || pane.get_composer_is_replying()
-                        || !pane.get_composer_text().is_empty()
-                    {
+                let Some((sender, timestamp)) = handle.last_editable_own_message().ok().flatten()
+                else {
+                    return;
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !owner.is_current() {
                         return;
                     }
-                    pane.invoke_edit_message(
-                        sender.to_string().into(),
-                        timestamp.to_string().into(),
-                    );
-                }
+                    if let Some(w) = weak.upgrade() {
+                        let pane = w.global::<crate::ChatPane>();
+                        if pane.get_composer_is_editing()
+                            || pane.get_composer_is_replying()
+                            || !pane.get_composer_text().is_empty()
+                        {
+                            return;
+                        }
+                        pane.invoke_edit_message(
+                            sender.to_string().into(),
+                            timestamp.to_string().into(),
+                        );
+                    }
+                });
             });
         });
-    });
 }
 
 /// Up in the thread composer: the newest editable own reply of the open
@@ -208,42 +215,44 @@ pub fn wire_thread_edit_last_requested(window: &MainWindow, ui_ctx: &Arc<Chatter
     let weak_window = window.as_weak();
     let ui_ctx = ui_ctx.clone();
 
-    window.global::<crate::ChatPane>().on_thread_edit_last_requested(move || {
-        let Some(thread) = ui_ctx.active_thread() else {
-            return;
-        };
-        let conversation = ui_ctx.active_conversation();
-        let owner = HistoryOwner::capture(&ui_ctx, conversation);
-        let handle = ui_ctx.conversation(conversation);
-        let weak = weak_window.clone();
-
-        tokio::spawn(async move {
-            let Some((sender, timestamp)) = handle
-                .last_editable_own_thread_reply(&thread.root_message_id)
-                .ok()
-                .flatten()
-            else {
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_edit_last_requested(move || {
+            let Some(thread) = ui_ctx.active_thread() else {
                 return;
             };
-            let _ = slint::invoke_from_event_loop(move || {
-                if !owner.is_current() {
+            let conversation = ui_ctx.active_conversation();
+            let owner = HistoryOwner::capture(&ui_ctx, conversation);
+            let handle = ui_ctx.conversation(conversation);
+            let weak = weak_window.clone();
+
+            tokio::spawn(async move {
+                let Some((sender, timestamp)) = handle
+                    .last_editable_own_thread_reply(&thread.root_message_id)
+                    .ok()
+                    .flatten()
+                else {
                     return;
-                }
-                if let Some(w) = weak.upgrade() {
-                    let pane = w.global::<crate::ChatPane>();
-                    if pane.get_thread_composer_is_editing()
-                        || !pane.get_thread_composer_text().is_empty()
-                    {
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !owner.is_current() {
                         return;
                     }
-                    pane.invoke_edit_message(
-                        sender.to_string().into(),
-                        timestamp.to_string().into(),
-                    );
-                }
+                    if let Some(w) = weak.upgrade() {
+                        let pane = w.global::<crate::ChatPane>();
+                        if pane.get_thread_composer_is_editing()
+                            || !pane.get_thread_composer_text().is_empty()
+                        {
+                            return;
+                        }
+                        pane.invoke_edit_message(
+                            sender.to_string().into(),
+                            timestamp.to_string().into(),
+                        );
+                    }
+                });
             });
         });
-    });
 }
 
 /// Wire edit-message callback - enters edit mode by populating composer.
@@ -307,7 +316,11 @@ pub fn wire_edit_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     m.sender_id.as_str() == sender_id_str
                                         && m.timestamp_ns.as_str() == timestamp_ns_str
                                 });
-                            let field = if in_thread { Field::Thread } else { Field::Chat };
+                            let field = if in_thread {
+                                Field::Thread
+                            } else {
+                                Field::Chat
+                            };
                             field.begin(&w, composite_key.into(), text.into());
                             tracing::debug!(
                                 sender_id = %sender_id_str,
@@ -461,17 +474,21 @@ pub fn wire_cancel_edit(window: &MainWindow) {
         });
     });
     let weak_window = window.as_weak();
-    window.global::<crate::ChatPane>().on_thread_cancel_edit(move || {
-        if let Some(w) = weak_window.upgrade() {
-            end_thread_edit(&w);
-        }
-    });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_cancel_edit(move || {
+            if let Some(w) = weak_window.upgrade() {
+                end_thread_edit(&w);
+            }
+        });
 }
 
 /// Leave an edit of a thread reply, giving the panel's composer its draft
 /// back. Closing the panel goes through here before the draft is parked.
 pub(crate) fn end_thread_edit(w: &MainWindow) {
-    if w.global::<crate::ChatPane>().get_thread_composer_is_editing() {
+    if w.global::<crate::ChatPane>()
+        .get_thread_composer_is_editing()
+    {
         next_generation();
         Field::Thread.finish(w, true);
     }
@@ -507,9 +524,18 @@ pub fn apply_message_edit_in_conversation(
     let mut pin_id = message_id.to_string();
     let mut preview_row = crate::MessageItemData::default();
     let kind = ui_ctx.conversation_type_of(&conversation);
-    let members = kind.as_ref().zip(conversation.channel_id())
-        .map(|(kind, id)| ui_ctx.mention_members(kind, &id)).unwrap_or_default();
-    let broadcast = matches!(kind, Some(chatter_core::domain::message::ConversationType::Channel | chatter_core::domain::message::ConversationType::AnonGroup));
+    let members = kind
+        .as_ref()
+        .zip(conversation.channel_id())
+        .map(|(kind, id)| ui_ctx.mention_members(kind, &id))
+        .unwrap_or_default();
+    let broadcast = matches!(
+        kind,
+        Some(
+            chatter_core::domain::message::ConversationType::Channel
+                | chatter_core::domain::message::ConversationType::AnonGroup
+        )
+    );
     crate::bin_ui::converters::apply_edit(&mut preview_row, new_text, &members, broadcast);
     // Text edits do not change sender/time/day or system/call/deleted flags.
     {

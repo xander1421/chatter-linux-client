@@ -220,7 +220,10 @@ pub fn handle_send_error(error: &super::outgoing::SendError, context: &str) -> S
     match error {
         SendError::BeforeSubmission(original) => handle_send_error(original, context),
         SendError::Message(crate::services::message::MessageError::InvalidContent(reason))
-            if reason.contains("too large") => chatter_i18n::tr("Message too long"),
+            if reason.contains("too large") =>
+        {
+            chatter_i18n::tr("Message too long")
+        }
         SendError::Message(crate::services::message::MessageError::Network(
             crate::error::NetworkError::InvalidRequest(reason),
         )) if reason.contains("too large") => chatter_i18n::tr("Message too long"),
@@ -251,7 +254,10 @@ pub fn handle_send_error(error: &super::outgoing::SendError, context: &str) -> S
             ..
         })
         | SendError::AnonDm(crate::services::anon_dm::AnonDmError::RecipientIdentity(
-            crate::error::CryptoError::UntrustedIdentity { new_identity_key: Some(_), .. },
+            crate::error::CryptoError::UntrustedIdentity {
+                new_identity_key: Some(_),
+                ..
+            },
         )) => chatter_i18n::tr("Their safety number changed — accept it above to send"),
         // Not "try again" either: the server could not prove this contact's
         // key, and retrying asks it the same question.
@@ -263,8 +269,7 @@ pub fn handle_send_error(error: &super::outgoing::SendError, context: &str) -> S
             chatter_i18n::tr("Conversation is blocked")
         }
         SendError::AnonDm(crate::services::anon_dm::AnonDmError::RateLimitExceeded(n))
-        | SendError::AnonGroup(crate::services::anon_group::AnonGroupError::RateLimitExceeded(n)) =>
-        {
+        | SendError::AnonGroup(crate::services::anon_group::AnonGroupError::RateLimitExceeded(n)) => {
             chatter_i18n::trf("Slow down — {} messages per minute limit", &[n])
         }
         e if e.is_refused() => chatter_i18n::tr("You can't send messages here"),

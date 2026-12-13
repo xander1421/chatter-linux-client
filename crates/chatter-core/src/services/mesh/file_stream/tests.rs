@@ -790,15 +790,7 @@ use super::inbound::{
 };
 
 fn manifest_with_id(n: u8, total: u64) -> FileManifest {
-    FileManifest::new(
-        [n; 8],
-        None,
-        None,
-        total,
-        1_024,
-        [n; 32],
-    )
-    .expect("valid manifest")
+    FileManifest::new([n; 8], None, None, total, 1_024, [n; 32]).expect("valid manifest")
 }
 
 #[test]
@@ -828,7 +820,13 @@ fn the_spool_refuses_more_than_the_per_sender_cap() {
     let sender = peer("aaaaaaaaaaaaaaaa");
     for n in 0..MAX_ACTIVE_TRANSFERS_PER_SENDER as u8 {
         spool
-            .begin(manifest_with_id(n, 1_024), sender.clone(), "W".into(), 0, 10)
+            .begin(
+                manifest_with_id(n, 1_024),
+                sender.clone(),
+                "W".into(),
+                0,
+                10,
+            )
             .expect("under the cap");
     }
     let over = spool.begin(manifest_with_id(100, 1_024), sender, "W".into(), 0, 10);
@@ -850,10 +848,22 @@ fn the_spool_refuses_past_the_declared_byte_budget() {
     let (mut spool, _dir) = spool();
     let half = MAX_ACTIVE_DECLARED_BYTES / 2;
     spool
-        .begin(manifest_with_id(1, half), peer("aaaaaaaaaaaaaaaa"), "W".into(), 0, 10)
+        .begin(
+            manifest_with_id(1, half),
+            peer("aaaaaaaaaaaaaaaa"),
+            "W".into(),
+            0,
+            10,
+        )
         .expect("first half");
     spool
-        .begin(manifest_with_id(2, half), peer("bbbbbbbbbbbbbbbb"), "W".into(), 0, 10)
+        .begin(
+            manifest_with_id(2, half),
+            peer("bbbbbbbbbbbbbbbb"),
+            "W".into(),
+            0,
+            10,
+        )
         .expect("second half fills the budget exactly");
     let over = spool.begin(
         manifest_with_id(3, 1_024),
@@ -870,9 +880,17 @@ fn a_repeat_manifest_is_not_counted_against_the_caps() {
     let (mut spool, _dir) = spool();
     let sender = peer("aaaaaaaaaaaaaaaa");
     let m = manifest_with_id(1, 1_024);
-    spool.begin(m.clone(), sender.clone(), "W".into(), 0, 10).expect("begin");
     spool
-        .begin(manifest_with_id(2, 1_024), sender.clone(), "W".into(), 0, 10)
+        .begin(m.clone(), sender.clone(), "W".into(), 0, 10)
+        .expect("begin");
+    spool
+        .begin(
+            manifest_with_id(2, 1_024),
+            sender.clone(),
+            "W".into(),
+            0,
+            10,
+        )
         .expect("second");
     assert!(matches!(
         spool.begin(m, sender, "W".into(), 0, 11),
@@ -900,6 +918,9 @@ fn stalled_asks_about_at_most_the_per_tick_cap_and_the_rest_get_the_next_tick() 
     let second = spool.stalled(now, CHUNK_REQUEST_QUIET_SECS, 8);
     assert_eq!(second.len(), 2, "the transfers not asked yet go next");
     for (id, _) in &second {
-        assert!(first.iter().all(|(f, _)| f != id), "no transfer asked twice");
+        assert!(
+            first.iter().all(|(f, _)| f != id),
+            "no transfer asked twice"
+        );
     }
 }

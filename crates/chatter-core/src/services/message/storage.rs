@@ -116,5 +116,4 @@ impl MessageService {
             .flatten()
             .unwrap_or(0)
     }
-
 }

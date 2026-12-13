@@ -137,7 +137,10 @@ impl IdentityKeyStore for ReceiveStore {
         let may_record_archived = self.authenticated_whisper_receive
             && matches!(direction, Direction::Receiving)
             && !super::local_account_matches(local.as_deref(), a.name())?;
-        Ok(self.get_identity(a).await?.is_none_or(|old| old == *key || may_record_archived))
+        Ok(self
+            .get_identity(a)
+            .await?
+            .is_none_or(|old| old == *key || may_record_archived))
     }
 
     async fn record_received_identity(
@@ -152,7 +155,9 @@ impl IdentityKeyStore for ReceiveStore {
         if let Some(pinned) = self.get_identity(address).await? {
             if pinned != *identity {
                 self.changes.borrow_mut().archived_identities.push((
-                    address.name().to_owned(), pinned.serialize().to_vec(), identity.serialize().to_vec(),
+                    address.name().to_owned(),
+                    pinned.serialize().to_vec(),
+                    identity.serialize().to_vec(),
                 ));
             }
         }
@@ -341,8 +346,8 @@ fn control_kind(
     content: &chatter_proto::content_v1::Content,
     depth: usize,
 ) -> Option<crate::storage::receive_artifact::ReceiveKind> {
-    use chatter_proto::content_v1::content::Content as Body;
     use crate::storage::receive_artifact::ReceiveKind as Kind;
+    use chatter_proto::content_v1::content::Content as Body;
     if depth > 4 {
         return None;
     }
@@ -540,10 +545,12 @@ async fn decrypt_durable_inner(
     };
     let mut changes = identities.changes();
     changes.group_scope = result.group_id;
-    changes.prekey_identity = result.prekey_identity.map(|identity|
-        (result.sender_uuid.clone(), identity.serialize().to_vec()));
-    let committed =
-        base.key_store.commit_receive(&key, &changes, artifact.as_ref())?;
+    changes.prekey_identity = result
+        .prekey_identity
+        .map(|identity| (result.sender_uuid.clone(), identity.serialize().to_vec()));
+    let committed = base
+        .key_store
+        .commit_receive(&key, &changes, artifact.as_ref())?;
     if let Some(a) = committed {
         tracing::info!(envelope_id = %a.key.envelope_id, kind = a.kind.as_str(), "secret receive artifact committed");
         return from_artifact(a).map(Some);
@@ -804,7 +811,10 @@ mod tests {
             .unwrap();
         let peer = f.sender_address.name();
         let identity = f.store.key_store.get_identity(peer).unwrap().unwrap();
-        f.store.key_store.mark_peer_verified(peer, &identity).unwrap();
+        f.store
+            .key_store
+            .mark_peer_verified(peer, &identity)
+            .unwrap();
         // Actual receiver reply acknowledges the PreKey session at the sender.
         let reply = libsignal_protocol::message_encrypt(
             b"session reply",
@@ -836,22 +846,45 @@ mod tests {
     async fn inbound_prekey_verification_blocks_a_send_without_changing_session_bytes() {
         let mut f = fixture().await;
         let ciphertext = encrypt(&mut f).await;
-        decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone()).await.unwrap();
+        decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone())
+            .await
+            .unwrap();
         let address = address_to_string(&f.sender_address);
         let before = f.store.key_store.load_session(&address).unwrap().unwrap();
-        let sender_key = f.sender.identity_store.get_identity_key_pair().await.unwrap()
-            .identity_key().serialize();
-        let jobs = f.store.key_store.due_kt_jobs(KtRoute::AnonymousTor, i64::MAX).unwrap();
+        let sender_key = f
+            .sender
+            .identity_store
+            .get_identity_key_pair()
+            .await
+            .unwrap()
+            .identity_key()
+            .serialize();
+        let jobs = f
+            .store
+            .key_store
+            .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+            .unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].key, sender_key.as_ref());
         let error = libsignal_protocol::message_encrypt(
-            b"reply", &f.sender_address, &f.recipient,
-            &mut f.store.clone(), &mut f.store.clone(),
-            std::time::SystemTime::now(), &mut rand::rngs::OsRng.unwrap_err(),
-        ).await.unwrap_err();
-        assert!(matches!(outbound_identity_error(&error),
-            Some(CryptoError::KeyVerificationPending { .. })));
-        assert_eq!(f.store.key_store.load_session(&address).unwrap().unwrap(), before);
+            b"reply",
+            &f.sender_address,
+            &f.recipient,
+            &mut f.store.clone(),
+            &mut f.store.clone(),
+            std::time::SystemTime::now(),
+            &mut rand::rngs::OsRng.unwrap_err(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            outbound_identity_error(&error),
+            Some(CryptoError::KeyVerificationPending { .. })
+        ));
+        assert_eq!(
+            f.store.key_store.load_session(&address).unwrap().unwrap(),
+            before
+        );
     }
 
     #[tokio::test]
@@ -862,23 +895,48 @@ mod tests {
         let peer = f.sender_address.name();
         let old = f.store.key_store.get_identity(peer).unwrap().unwrap();
         let new = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err())
-            .identity_key().serialize();
+            .identity_key()
+            .serialize();
         let address = address_to_string(&f.sender_address);
         let record = f.store.key_store.load_session(&address).unwrap().unwrap();
         let mut archived = SessionRecord::deserialize(&record).unwrap();
         archived.archive_current_state().unwrap();
-        f.store.key_store.store_session(&address, &archived.serialize().unwrap()).unwrap();
+        f.store
+            .key_store
+            .store_session(&address, &archived.serialize().unwrap())
+            .unwrap();
         f.store.key_store.save_identity(peer, &new).unwrap();
 
-        let received = decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone()).await.unwrap();
+        let received = decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone())
+            .await
+            .unwrap();
         assert_eq!(received.msg_type, CiphertextMessageType::Whisper);
         assert_eq!(received.content, f.body);
-        assert_eq!(f.store.key_store.get_identity(peer).unwrap().unwrap(), new.as_ref());
-        let archived_jobs = f.store.key_store.due_kt_jobs(KtRoute::AnonymousTor, i64::MAX).unwrap();
-        assert!(archived_jobs.iter().any(|job| job.archived && job.key == old));
-        assert!(f.store.key_store.get_pending_identity_change(peer).unwrap().is_none());
+        assert_eq!(
+            f.store.key_store.get_identity(peer).unwrap().unwrap(),
+            new.as_ref()
+        );
+        let archived_jobs = f
+            .store
+            .key_store
+            .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+            .unwrap();
+        assert!(
+            archived_jobs
+                .iter()
+                .any(|job| job.archived && job.key == old)
+        );
+        assert!(
+            f.store
+                .key_store
+                .get_pending_identity_change(peer)
+                .unwrap()
+                .is_none()
+        );
 
-        let fresh = decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone()).await.unwrap();
+        let fresh = decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone())
+            .await
+            .unwrap();
         assert_eq!(received.artifact, fresh.artifact);
     }
 
@@ -1109,12 +1167,14 @@ mod tests {
                     chatter_proto::content_v1::AnonGroupMessage {
                         group_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
                         inner_content: Some(Box::new(chatter_proto::content_v1::Content {
-                            content: Some(chatter_proto::content_v1::content::Content::DataMessage(
-                                chatter_proto::content_v1::DataMessage {
-                                    body: "x".repeat(160 * 1024),
-                                    ..Default::default()
-                                },
-                            )),
+                            content: Some(
+                                chatter_proto::content_v1::content::Content::DataMessage(
+                                    chatter_proto::content_v1::DataMessage {
+                                        body: "x".repeat(160 * 1024),
+                                        ..Default::default()
+                                    },
+                                ),
+                            ),
                             timestamp: f.key.server_timestamp_ns,
                             ..Default::default()
                         })),
@@ -1265,10 +1325,10 @@ mod tests {
             &signed,
             &mut kyber,
             |store, message_type, _| {
-            if message_type == CiphertextMessageType::Whisper {
-                store.allow_archived_whisper_receive();
-            }
-        },
+                if message_type == CiphertextMessageType::Whisper {
+                    store.allow_archived_whisper_receive();
+                }
+            },
         )
         .await
         .unwrap();

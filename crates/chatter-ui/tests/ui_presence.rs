@@ -9,12 +9,12 @@ use slint::ComponentHandle;
 fn profile_presence_label_follows_live_presence() {
     use chatter_core::{
         client::ChatterClient,
+        client::ConnectionState,
         domain::{
             ids::UserId,
             user::{PresenceStatus, Profile},
         },
         events::DomainEvent,
-        client::ConnectionState,
         testing::storage::{Database, repositories::UserRepository},
     };
 

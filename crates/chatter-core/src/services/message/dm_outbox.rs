@@ -34,9 +34,9 @@ use crate::domain::{
     message::ConversationType,
 };
 use crate::error::{NetworkError, StorageError};
+use crate::storage::database::Database;
 use chatter_proto::chat_v1::{SealedDelivery, SealedDeviceMessage, SendSealedMessageRequest};
 use chatter_proto::content_v1::Content;
-use crate::storage::database::Database;
 use prost::Message as _;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
@@ -170,8 +170,10 @@ pub(super) enum FirstAttempt {
 
 /// What an attempt's failure means for the entry.
 fn transient(error: &MessageError) -> bool {
-    matches!(error, MessageError::Network(NetworkError::RequestNotSent(_)))
-        || error.permanent_send_failure_reason().is_none()
+    matches!(
+        error,
+        MessageError::Network(NetworkError::RequestNotSent(_))
+    ) || error.permanent_send_failure_reason().is_none()
         || matches!(error, MessageError::Storage(_))
 }
 
@@ -284,7 +286,17 @@ impl MessageService {
                 },
             )
             .optional()?;
-        let Some((peer, device, request_id, content, request, uak, devices, sealed_at, refused_only)) = row
+        let Some((
+            peer,
+            device,
+            request_id,
+            content,
+            request,
+            uak,
+            devices,
+            sealed_at,
+            refused_only,
+        )) = row
         else {
             return Ok(None);
         };
@@ -362,9 +374,9 @@ impl MessageService {
                     // The stored one is kept only when we hold no key, e.g.
                     // the random key of a peer who accepts sealed sender
                     // from anyone.
-                    let uak: Option<[u8; 16]> = self.sealed_access_key(&peer, false).or_else(|| {
-                        entry.uak.as_deref().and_then(|k| k.try_into().ok())
-                    });
+                    let uak: Option<[u8; 16]> = self
+                        .sealed_access_key(&peer, false)
+                        .or_else(|| entry.uak.as_deref().and_then(|k| k.try_into().ok()));
                     return Ok::<_, MessageError>(
                         self.deposit_sealed_ciphertexts(
                             &mut message_client,
@@ -709,8 +721,7 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
                     continue;
                 }
             };
-            let session =
-                crate::state::send_session::SendSession::capture(client.auth_state());
+            let session = crate::state::send_session::SendSession::capture(client.auth_state());
             let fail = |id: &MessageId,
                         generation: &str,
                         conversation: ChannelId,
@@ -909,7 +920,9 @@ mod tests {
         let refused = MessageError::Network(NetworkError::SealedAccessUnavailable);
         assert_eq!(attempt_verdict(&refused), (true, false));
         assert_eq!(
-            attempt_verdict(&MessageError::Network(NetworkError::RequestNotSent("x".into()))),
+            attempt_verdict(&MessageError::Network(NetworkError::RequestNotSent(
+                "x".into()
+            ))),
             (false, false)
         );
         assert_eq!(

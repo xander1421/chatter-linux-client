@@ -41,8 +41,14 @@ impl MessageService {
         group_id: Option<&[u8]>,
     ) -> DepositOutcome {
         self.deposit_sealed_to_all_devices_with_policy(
-            auth_client, message_client, recipient_id, plaintext, group_id, AccessPolicy::FetchIfNeeded,
-        ).await
+            auth_client,
+            message_client,
+            recipient_id,
+            plaintext,
+            group_id,
+            AccessPolicy::FetchIfNeeded,
+        )
+        .await
     }
 
     pub(in crate::services::message) async fn deposit_private_channel_key(
@@ -54,9 +60,14 @@ impl MessageService {
         channel_id: &ChannelId,
     ) -> DepositOutcome {
         self.deposit_sealed_to_all_devices_with_policy(
-            auth_client, message_client, recipient_id, plaintext, Some(channel_id.as_bytes()),
+            auth_client,
+            message_client,
+            recipient_id,
+            plaintext,
+            Some(channel_id.as_bytes()),
             AccessPolicy::AnonymousGroup,
-        ).await
+        )
+        .await
     }
 
     async fn deposit_sealed_to_all_devices_with_policy(
@@ -102,18 +113,26 @@ impl MessageService {
             };
         };
         let reconciled = match policy {
-            AccessPolicy::FetchIfNeeded => self.signal_service
-                .reconcile_devices(auth_client, recipient_id, missing, extra, stale).await,
+            AccessPolicy::FetchIfNeeded => {
+                self.signal_service
+                    .reconcile_devices(auth_client, recipient_id, missing, extra, stale)
+                    .await
+            }
             AccessPolicy::AnonymousGroup => {
-                match super::super::group_send::charge_private_repairs(missing.len() + extra.len() + stale.len()) {
-                    Ok(()) => self.reconcile_private_post_devices(
-                        recipient_id,
-                        &chatter_proto::chat_v1::MismatchedDevices {
-                            missing_devices: missing.clone(),
-                            extra_devices: extra.clone(),
-                            stale_devices: stale.clone(),
-                        },
-                    ).await,
+                match super::super::group_send::charge_private_repairs(
+                    missing.len() + extra.len() + stale.len(),
+                ) {
+                    Ok(()) => {
+                        self.reconcile_private_post_devices(
+                            recipient_id,
+                            &chatter_proto::chat_v1::MismatchedDevices {
+                                missing_devices: missing.clone(),
+                                extra_devices: extra.clone(),
+                                stale_devices: stale.clone(),
+                            },
+                        )
+                        .await
+                    }
                     Err(error) => Err(error.into()),
                 }
             }
@@ -193,14 +212,22 @@ impl MessageService {
             .is_some();
 
         let encrypted = match policy {
-            AccessPolicy::FetchIfNeeded => self.signal_service
-                .encrypt_message_all_devices_bounded_with_access_policy(
-                    auth_client, recipient_id, plaintext, !is_self && !has_profile_key, group_id,
-                ).await,
-            AccessPolicy::AnonymousGroup => self.signal_service
-                .encrypt_group_distribution(
-                    recipient_id, plaintext, group_id,
-                ).await.map(|sealed| (sealed, false)),
+            AccessPolicy::FetchIfNeeded => {
+                self.signal_service
+                    .encrypt_message_all_devices_bounded_with_access_policy(
+                        auth_client,
+                        recipient_id,
+                        plaintext,
+                        !is_self && !has_profile_key,
+                        group_id,
+                    )
+                    .await
+            }
+            AccessPolicy::AnonymousGroup => self
+                .signal_service
+                .encrypt_group_distribution(recipient_id, plaintext, group_id)
+                .await
+                .map(|sealed| (sealed, false)),
         };
         let (sealed, unrestricted) = match encrypted {
             Ok(c) => c,
@@ -285,12 +312,21 @@ impl MessageService {
         }
 
         let sent = match policy {
-            AccessPolicy::FetchIfNeeded => self.send_sealed_batch(
-                message_client, recipient_id, messages, SealedDelivery::AllDevices,
-                recipient_uak.as_ref(), sealed_only, client_request_id,
-            ).await,
+            AccessPolicy::FetchIfNeeded => {
+                self.send_sealed_batch(
+                    message_client,
+                    recipient_id,
+                    messages,
+                    SealedDelivery::AllDevices,
+                    recipient_uak.as_ref(),
+                    sealed_only,
+                    client_request_id,
+                )
+                .await
+            }
             AccessPolicy::AnonymousGroup => {
-                self.send_private_distribution(recipient_id, messages, client_request_id).await
+                self.send_private_distribution(recipient_id, messages, client_request_id)
+                    .await
             }
         };
         let response = match sent {
@@ -371,7 +407,9 @@ impl MessageService {
         // Only a deposit without a UAK goes identified; a rejected one fails.
         let identified = uak.is_none()
             && !sealed_only
-            && !self.current_user_id().is_ok_and(|me| me.to_string() == recipient_id)
+            && !self
+                .current_user_id()
+                .is_ok_and(|me| me.to_string() == recipient_id)
             && !self.shield_mode.load(std::sync::atomic::Ordering::Acquire);
         let mut error = None;
         for _attempt in 0..2 {
@@ -460,10 +498,17 @@ impl MessageService {
         let channel = super::super::group_send::private_post_channel_id()?;
         let mut client = self.grpc_pool.private_post_client(channel);
         let token = super::super::group_send::claim_private_post_credential(&self.token_manager)?;
-        client.send_with_anonymous_credential(
-            request_id, recipient_id, messages, SealedDelivery::AllDevices, 0,
-            &token.public_key, &token.signature,
-        ).await
+        client
+            .send_with_anonymous_credential(
+                request_id,
+                recipient_id,
+                messages,
+                SealedDelivery::AllDevices,
+                0,
+                &token.public_key,
+                &token.signature,
+            )
+            .await
     }
 
     /// One `SendSealedMessage`: with `uak` on the anonymous channel (no
@@ -583,29 +628,26 @@ impl MessageService {
                 )
                 .await
             {
-                Err(e) if e.is_auth_error() => {
-                    match self.sealed_access_key(recipient_id, false) {
-                        Some(fresh) if uak == first && fresh != uak => {
-                            tracing::info!(
-                                recipient = recipient_id,
-                                "Sealed send: UAK rejected; retrying with the newer stored profile key"
-                            );
-                            uak = fresh;
-                            crate::state::send_session::check_send_session().map_err(
-                                |error| NetworkError::InvalidRequest(error.to_string()),
-                            )?;
-                            shield_fence()?;
-                        }
-                        _ => {
-                            tracing::warn!(
-                                recipient = recipient_id,
-                                "Sealed send: UAK from our stored profile key rejected; \
-                                 not delivered (identified fallback refused)"
-                            );
-                            return Err(NetworkError::SealedAccessUnavailable);
-                        }
+                Err(e) if e.is_auth_error() => match self.sealed_access_key(recipient_id, false) {
+                    Some(fresh) if uak == first && fresh != uak => {
+                        tracing::info!(
+                            recipient = recipient_id,
+                            "Sealed send: UAK rejected; retrying with the newer stored profile key"
+                        );
+                        uak = fresh;
+                        crate::state::send_session::check_send_session()
+                            .map_err(|error| NetworkError::InvalidRequest(error.to_string()))?;
+                        shield_fence()?;
                     }
-                }
+                    _ => {
+                        tracing::warn!(
+                            recipient = recipient_id,
+                            "Sealed send: UAK from our stored profile key rejected; \
+                                 not delivered (identified fallback refused)"
+                        );
+                        return Err(NetworkError::SealedAccessUnavailable);
+                    }
+                },
                 other => return other,
             }
         }

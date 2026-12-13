@@ -27,9 +27,9 @@ use crate::inbox::events::InboxEvent;
 use crate::inbox::handlers::DomainEvent;
 use crate::mailbox::anon_dm::AnonDmPollResult;
 use crate::network::validation::MessageDeduplicator;
-use chatter_proto::content_v1::{self, Content};
 use crate::services::pairwise::PairwiseService;
 use crate::storage::MessageRepository;
+use chatter_proto::content_v1::{self, Content};
 
 /// Decide what to do with an anonymous-DM envelope whose decrypt or decode
 /// failed.
@@ -543,37 +543,36 @@ pub async fn process_anon_dm_results(
             );
 
             // Decode Content proto
-            let content: Content = match chatter_proto::protovalidate::decode_inbound(
-                plaintext.as_slice(),
-                "anon_dm",
-            ) {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        conversation_id = %conversation_id,
-                        "Failed to decode Content proto in anonymous DM"
-                    );
-                    // Deterministic in the bytes — this is the v2/v3 format
-                    // change, and retaining it is the infinite redelivery.
-                    if anon_dm_failure_decision(
-                        conversation_id,
-                        msg.server_timestamp,
-                        &format!("Content proto would not decode: {e}"),
-                        message_repo,
-                        domain_tx,
-                    )
-                    .should_ack()
-                    {
-                        deduplicator.mark_processed(&message_id);
-                        processed
-                            .entry(conversation_id)
-                            .or_default()
-                            .push(message_id);
+            let content: Content =
+                match chatter_proto::protovalidate::decode_inbound(plaintext.as_slice(), "anon_dm")
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            conversation_id = %conversation_id,
+                            "Failed to decode Content proto in anonymous DM"
+                        );
+                        // Deterministic in the bytes — this is the v2/v3 format
+                        // change, and retaining it is the infinite redelivery.
+                        if anon_dm_failure_decision(
+                            conversation_id,
+                            msg.server_timestamp,
+                            &format!("Content proto would not decode: {e}"),
+                            message_repo,
+                            domain_tx,
+                        )
+                        .should_ack()
+                        {
+                            deduplicator.mark_processed(&message_id);
+                            processed
+                                .entry(conversation_id)
+                                .or_default()
+                                .push(message_id);
+                        }
+                        continue;
                     }
-                    continue;
-                }
-            };
+                };
 
             // Route based on content type. The routing table itself is
             // `route_anon_dm_content`, so every outcome is one value the ack

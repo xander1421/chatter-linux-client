@@ -322,9 +322,9 @@ impl SectionRepository {
         let mut memberships: HashMap<SectionId, Vec<SectionMembership>> = HashMap::new();
         while let Some(row) = rows.next()? {
             let section_id: String = row.get(0)?;
-            let id = section_id.parse().map_err(|e| {
-                StorageError::InvalidData(format!("Invalid section ID: {}", e))
-            })?;
+            let id = section_id
+                .parse()
+                .map_err(|e| StorageError::InvalidData(format!("Invalid section ID: {}", e)))?;
             let conversation_type = ConversationType::from_str_value(&row.get::<_, String>(2)?)?;
             memberships.entry(id).or_default().push(SectionMembership {
                 conversation_id: row.get(1)?,

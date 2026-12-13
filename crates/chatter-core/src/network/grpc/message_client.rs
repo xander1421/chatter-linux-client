@@ -11,12 +11,12 @@ use crate::error::NetworkError;
 use crate::network::grpc::interceptors::AuthInterceptor;
 use chatter_proto::chat_v1::{
     AcknowledgeMessagesRequest, AcknowledgeMessagesResponse, DeleteMessageRequest,
-    DeleteMessagesRequest, GetDeviceMessagesRequest, GetDeviceMessagesResponse,
-    GetMessagesRequest, GetMessagesResponse, ListPinnedMessagesResponse, Message, MessageEvent,
-    MessageSearchRequest, MessageSearchResponse, MessageSortDirection, MessageUpdate,
-    SealedDelivery, SealedDeviceMessage, SendMessageRequest, SendSealedMessageRequest,
-    SendSealedMessageResponse, StreamGlobalEventsRequest, StreamMessageEventsRequest,
-    StreamMessagesRequest, StreamMessagesResponse, message_service_client::MessageServiceClient,
+    DeleteMessagesRequest, GetDeviceMessagesRequest, GetDeviceMessagesResponse, GetMessagesRequest,
+    GetMessagesResponse, ListPinnedMessagesResponse, Message, MessageEvent, MessageSearchRequest,
+    MessageSearchResponse, MessageSortDirection, MessageUpdate, SealedDelivery,
+    SealedDeviceMessage, SendMessageRequest, SendSealedMessageRequest, SendSealedMessageResponse,
+    StreamGlobalEventsRequest, StreamMessageEventsRequest, StreamMessagesRequest,
+    StreamMessagesResponse, message_service_client::MessageServiceClient,
 };
 
 /// Message service client wrapper.
@@ -130,13 +130,11 @@ impl MessageClient {
     ) -> Result<(), NetworkError> {
         let messages = targets
             .into_iter()
-            .map(
-                |(message_id, channel_id)| DeleteMessageRequest {
-                    message_id,
-                    channel_id,
-                    request_id: uuid::Uuid::new_v4().to_string(),
-                },
-            )
+            .map(|(message_id, channel_id)| DeleteMessageRequest {
+                message_id,
+                channel_id,
+                request_id: uuid::Uuid::new_v4().to_string(),
+            })
             .collect();
         self.inner
             .delete_messages(DeleteMessagesRequest { messages })
@@ -362,7 +360,9 @@ impl MessageClient {
         let request = MessageUpdate {
             message_id: message_id.to_string(),
             channel_id: channel_id.to_string(),
-            update: Some(chatter_proto::chat_v1::message_update::Update::Pinned(false)),
+            update: Some(chatter_proto::chat_v1::message_update::Update::Pinned(
+                false,
+            )),
             updated_at: 0, // Server will set this
         };
 

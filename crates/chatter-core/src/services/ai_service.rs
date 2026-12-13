@@ -11,11 +11,11 @@ use tokio_stream::StreamExt;
 use crate::error::NetworkError;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::grpc::integration_client::IntegrationClient;
+use crate::services::current_user::CurrentUserError;
+use crate::storage::repositories::settings_repo::SettingsRepository;
 use chatter_proto::chat_v1::{
     AvailableModel, Integration, IntegrationConfig, IntegrationEvent, IntegrationType, ModelLimits,
 };
-use crate::services::current_user::CurrentUserError;
-use crate::storage::repositories::settings_repo::SettingsRepository;
 
 /// AI service errors.
 #[derive(Debug, thiserror::Error)]

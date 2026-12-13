@@ -81,9 +81,7 @@ impl GroupCoordinator {
         self.mailbox_manager
             .save_member_mailbox(&channel_id, &member_mailbox)?;
 
-        tracing::info!(
-            "Stored member mailbox address from announcement"
-        );
+        tracing::info!("Stored member mailbox address from announcement");
 
         Ok(())
     }
@@ -117,9 +115,7 @@ impl GroupCoordinator {
         self.mailbox_manager
             .save_member_mailbox(channel_id, &member_mailbox)?;
 
-        tracing::info!(
-            "Stored member mailbox from SKDM ephemeral_reply_to (NDSS '21)"
-        );
+        tracing::info!("Stored member mailbox from SKDM ephemeral_reply_to (NDSS '21)");
 
         Ok(())
     }

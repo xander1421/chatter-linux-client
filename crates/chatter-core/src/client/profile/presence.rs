@@ -36,9 +36,11 @@ impl ChatterClient {
         if reported != crate::domain::user::PresenceStatus::Offline {
             let repo =
                 crate::storage::repositories::UserRepository::new(self.services.database.clone());
-            let stale = repo.last_seen_at(id).ok().flatten().is_none_or(|seen| {
-                chrono::Utc::now().timestamp() - seen > PRESENCE_STALE_SECS
-            });
+            let stale = repo
+                .last_seen_at(id)
+                .ok()
+                .flatten()
+                .is_none_or(|seen| chrono::Utc::now().timestamp() - seen > PRESENCE_STALE_SECS);
             if stale {
                 return crate::domain::user::PresenceStatus::Offline;
             }

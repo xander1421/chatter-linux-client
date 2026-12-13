@@ -131,11 +131,18 @@ fn context_menu_grows_from_message_in_both_themes_and_widths() {
             window.set_menu_open(false);
             assert!(window.get_menu_opacity() > 0.0);
             advance(80);
-            assert_eq!(window.get_menu_opacity(), 1.0, "exit must retain the live backdrop");
+            assert_eq!(
+                window.get_menu_opacity(),
+                1.0,
+                "exit must retain the live backdrop"
+            );
             let closing = frame(&window, &format!("{prefix}-05-closing.png"));
             advance(400);
             let closed = frame(&window, &format!("{prefix}-06-closed.png"));
-            assert!(closing != open && closing != closed, "missing menu contraction");
+            assert!(
+                closing != open && closing != closed,
+                "missing menu contraction"
+            );
         }
     }
 }

@@ -1,7 +1,10 @@
 use super::*;
 
 struct SidebarProjection {
-    latest: std::collections::HashMap<(String, crate::domain::message::ConversationType), crate::domain::message::Message>,
+    latest: std::collections::HashMap<
+        (String, crate::domain::message::ConversationType),
+        crate::domain::message::Message,
+    >,
     unread: std::collections::HashMap<(String, crate::domain::message::ConversationType), u32>,
     mentions: std::collections::HashMap<(String, crate::domain::message::ConversationType), u32>,
     muted: std::collections::HashSet<String>,
@@ -228,7 +231,12 @@ impl ChatterClient {
         &self,
         conv: &crate::domain::section::SectionConversation,
     ) -> crate::ui::sidebar_data::ChatRowSendData {
-        let ids = conv.conversation_id.parse().ok().into_iter().collect::<Vec<_>>();
+        let ids = conv
+            .conversation_id
+            .parse()
+            .ok()
+            .into_iter()
+            .collect::<Vec<_>>();
         let projection = self.section_projection(&ids);
         let mut row = self.section_row_with_projection(conv, &projection);
         self.decorate_draft_rows(std::slice::from_mut(&mut row));
@@ -240,12 +248,25 @@ impl ChatterClient {
     pub fn refresh_section_row(
         self: &std::sync::Arc<Self>,
         mut conversation: crate::domain::section::SectionConversation,
-    ) -> Result<(crate::domain::section::SectionConversation, crate::ui::sidebar_data::ChatRowSendData), crate::error::StorageError> {
+    ) -> Result<
+        (
+            crate::domain::section::SectionConversation,
+            crate::ui::sidebar_data::ChatRowSendData,
+        ),
+        crate::error::StorageError,
+    > {
         let stats = self.services.conversation_repo.conversation_stats_for(
-            &conversation.conversation_id, &conversation.conversation_type)?;
+            &conversation.conversation_id,
+            &conversation.conversation_type,
+        )?;
         conversation.unread_count = stats.unread_count;
         conversation.last_message_at = stats.last_message_at.map(|at| at.timestamp_millis());
-        let ids = conversation.conversation_id.parse().ok().into_iter().collect::<Vec<_>>();
+        let ids = conversation
+            .conversation_id
+            .parse()
+            .ok()
+            .into_iter()
+            .collect::<Vec<_>>();
         let projection = SidebarProjection {
             latest: self.messages().message_repo.sidebar_latest_batch(&ids)?,
             unread: Default::default(),
@@ -253,7 +274,11 @@ impl ChatterClient {
             muted: Default::default(),
         };
         let mut row = self.section_row_with_projection(&conversation, &projection);
-        row.is_muted = self.resolve_row_conversation(&conversation.conversation_id, &conversation.conversation_type)
+        row.is_muted = self
+            .resolve_row_conversation(
+                &conversation.conversation_id,
+                &conversation.conversation_type,
+            )
             .is_some_and(|conv| self.is_conversation_muted(conv).unwrap_or(false));
         self.decorate_draft_rows(std::slice::from_mut(&mut row));
         Ok((conversation, row))
@@ -263,13 +288,23 @@ impl ChatterClient {
     pub async fn refresh_section_row_async(
         self: &std::sync::Arc<Self>,
         conversation: crate::domain::section::SectionConversation,
-    ) -> Result<(crate::domain::section::SectionConversation, crate::ui::sidebar_data::ChatRowSendData, u32), crate::error::StorageError> {
+    ) -> Result<
+        (
+            crate::domain::section::SectionConversation,
+            crate::ui::sidebar_data::ChatRowSendData,
+            u32,
+        ),
+        crate::error::StorageError,
+    > {
         let client = self.clone();
-        self.services.database.run_blocking(move || {
-            let (metadata, row) = client.refresh_section_row(conversation)?;
-            let contribution = client.section_member_unread_badge(&metadata);
-            Ok((metadata, row, contribution))
-        }).await
+        self.services
+            .database
+            .run_blocking(move || {
+                let (metadata, row) = client.refresh_section_row(conversation)?;
+                let contribution = client.section_member_unread_badge(&metadata);
+                Ok((metadata, row, contribution))
+            })
+            .await
     }
 
     /// Shape a full folder snapshot with one message and mention projection
@@ -278,11 +313,22 @@ impl ChatterClient {
         &self,
         sections: &[crate::domain::section::CustomSection],
     ) -> Vec<Vec<crate::ui::sidebar_data::ChatRowSendData>> {
-        let ids = sections.iter().flat_map(|section| &section.conversations)
-            .filter_map(|conv| conv.conversation_id.parse().ok()).collect::<Vec<_>>();
+        let ids = sections
+            .iter()
+            .flat_map(|section| &section.conversations)
+            .filter_map(|conv| conv.conversation_id.parse().ok())
+            .collect::<Vec<_>>();
         let projection = self.section_projection(&ids);
-        let mut rows: Vec<Vec<_>> = sections.iter().map(|section| section.conversations.iter()
-            .map(|conv| self.section_row_with_projection(conv, &projection)).collect()).collect();
+        let mut rows: Vec<Vec<_>> = sections
+            .iter()
+            .map(|section| {
+                section
+                    .conversations
+                    .iter()
+                    .map(|conv| self.section_row_with_projection(conv, &projection))
+                    .collect()
+            })
+            .collect();
         for section in &mut rows {
             self.decorate_draft_rows(section);
         }
@@ -298,7 +344,10 @@ impl ChatterClient {
         use crate::ui::sidebar_data::ChatRowSendData;
 
         let display_name = if conv.conversation_type == CT::ServerDm {
-            conv.conversation_id.parse().ok().map(|peer| self.display_name(&peer))
+            conv.conversation_id
+                .parse()
+                .ok()
+                .map(|peer| self.display_name(&peer))
                 .unwrap_or_else(|| conv.display_name.clone())
         } else {
             conv.display_name.clone()
@@ -310,8 +359,11 @@ impl ChatterClient {
         let is_channel = conv.conversation_type == CT::Channel;
         let mut row = ChatRowSendData {
             unread_count: conv.unread_count,
-            mention_count: projection.mentions.get(&(conv.conversation_id.clone(), conv.conversation_type.clone()))
-                .copied().unwrap_or(0),
+            mention_count: projection
+                .mentions
+                .get(&(conv.conversation_id.clone(), conv.conversation_type.clone()))
+                .copied()
+                .unwrap_or(0),
             is_pinned: conv.is_pinned,
             is_muted: projection.is_muted(&conv.conversation_type, &conv.conversation_id),
             can_leave: match conv.conversation_type {
@@ -342,19 +394,26 @@ impl ChatterClient {
         };
 
         if conv.conversation_type == CT::AnonDm {
-            if let Ok(id) = conv.conversation_id.parse::<crate::domain::anon_dm::AnonDmId>() {
+            if let Ok(id) = conv
+                .conversation_id
+                .parse::<crate::domain::anon_dm::AnonDmId>()
+            {
                 if let Some(dm) = self.get_anon_dm_conversation(&id) {
                     row.display_name = self.anon_dm_peer_name(&dm);
                     row.user_id = dm.peer_id.to_string();
                     row.avatar_bytes = self.anon_dm_avatar(&dm);
-                    row.presence_status = if dm.status == crate::domain::anon_dm::AnonDmStatus::Active {
-                        self.anon_peer_presence().as_str()
-                    } else if dm.initiated_by_us {
-                        "offline"
-                    } else {
-                        "pending"
-                    }.to_string();
-                    let latest = projection.latest.get(&(conv.conversation_id.clone(), CT::AnonDm));
+                    row.presence_status =
+                        if dm.status == crate::domain::anon_dm::AnonDmStatus::Active {
+                            self.anon_peer_presence().as_str()
+                        } else if dm.initiated_by_us {
+                            "offline"
+                        } else {
+                            "pending"
+                        }
+                        .to_string();
+                    let latest = projection
+                        .latest
+                        .get(&(conv.conversation_id.clone(), CT::AnonDm));
                     let (preview, at) = self.sidebar_activity(latest);
                     if dm.status == crate::domain::anon_dm::AnonDmStatus::Pending {
                         if dm.initiated_by_us {
@@ -363,7 +422,8 @@ impl ChatterClient {
                             } else {
                                 preview
                             };
-                            row.label = crate::ui::sidebar_data::ChatRowLabel::OutgoingSecretRequest;
+                            row.label =
+                                crate::ui::sidebar_data::ChatRowLabel::OutgoingSecretRequest;
                         } else {
                             row.last_message = if preview.is_empty() {
                                 chatter_i18n::tr("Message request")
@@ -371,7 +431,8 @@ impl ChatterClient {
                                 preview
                             };
                             row.unread_count = row.unread_count.max(1);
-                            row.label = crate::ui::sidebar_data::ChatRowLabel::IncomingSecretRequest;
+                            row.label =
+                                crate::ui::sidebar_data::ChatRowLabel::IncomingSecretRequest;
                         }
                         row.timestamp_at = Some(at.unwrap_or(dm.created_at));
                     } else {
@@ -384,12 +445,18 @@ impl ChatterClient {
             return row;
         }
         if conv.conversation_type == CT::AnonGroup {
-            if let Ok(id) = conv.conversation_id.parse::<crate::domain::anon_group::AnonGroupId>() {
+            if let Ok(id) = conv
+                .conversation_id
+                .parse::<crate::domain::anon_group::AnonGroupId>()
+            {
                 if let Some(group) = self.get_anon_group(&id) {
                     row.display_name = group.name.clone();
-                    row.is_muted = group.status == crate::domain::anon_group::AnonGroupStatus::Muted;
+                    row.is_muted =
+                        group.status == crate::domain::anon_group::AnonGroupStatus::Muted;
                     row.member_count = self.get_anon_group_members(&id).len() as u32;
-                    let latest = projection.latest.get(&(conv.conversation_id.clone(), CT::AnonGroup));
+                    let latest = projection
+                        .latest
+                        .get(&(conv.conversation_id.clone(), CT::AnonGroup));
                     let (preview, at) = self.sidebar_activity(latest);
                     row.last_message = preview;
                     row.timestamp_at = Some(at.unwrap_or(group.created_at));
@@ -403,7 +470,10 @@ impl ChatterClient {
             return row;
         }
         (row.last_message, row.timestamp_at) = self.sidebar_activity(
-            projection.latest.get(&(conv.conversation_id.clone(), conv.conversation_type.clone())));
+            projection
+                .latest
+                .get(&(conv.conversation_id.clone(), conv.conversation_type.clone())),
+        );
         row.last_activity = row.timestamp_at.clone();
         match conv.conversation_type {
             CT::ServerDm => {
@@ -435,23 +505,45 @@ impl ChatterClient {
     /// `list_dm_sidebar` and the initial-load sidebar builder use it, so
     /// the UI never iterates channels to find DMs.
     pub fn list_regular_dm_sidebar(&self) -> Vec<crate::ui::sidebar_data::ChatRowSendData> {
-        let ids = self.dm_peers().into_iter().map(Into::into).collect::<Vec<_>>();
+        let ids = self
+            .dm_peers()
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>();
         let projection = self.sidebar_projection(&ids);
         self.regular_dm_sidebar_with_projection(&projection)
     }
 
     fn sidebar_projection(&self, ids: &[crate::domain::ids::ChannelId]) -> SidebarProjection {
-        let latest = self.messages().message_repo.sidebar_latest_batch(ids).unwrap_or_default();
-        let unread = self.services.conversation_repo.conversation_stats()
-            .unwrap_or_default().into_iter()
-            .map(|(key, stats)| (key, stats.unread_count)).collect();
+        let latest = self
+            .messages()
+            .message_repo
+            .sidebar_latest_batch(ids)
+            .unwrap_or_default();
+        let unread = self
+            .services
+            .conversation_repo
+            .conversation_stats()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, stats)| (key, stats.unread_count))
+            .collect();
         let mentions = self.sidebar_mention_counts(ids);
-        SidebarProjection { latest, unread, mentions, muted: self.sidebar_muted_settings() }
+        SidebarProjection {
+            latest,
+            unread,
+            mentions,
+            muted: self.sidebar_muted_settings(),
+        }
     }
 
     fn section_projection(&self, ids: &[crate::domain::ids::ChannelId]) -> SidebarProjection {
         SidebarProjection {
-            latest: self.messages().message_repo.sidebar_latest_batch(ids).unwrap_or_default(),
+            latest: self
+                .messages()
+                .message_repo
+                .sidebar_latest_batch(ids)
+                .unwrap_or_default(),
             unread: Default::default(),
             mentions: self.sidebar_mention_counts(ids),
             muted: self.sidebar_muted_settings(),
@@ -462,16 +554,19 @@ impl ChatterClient {
         let all = self.channels().settings_repo.get_all().unwrap_or_default();
         let now = chrono::Utc::now().timestamp();
         // A timed mute (`conv.muted_until.*`) that has run out no longer mutes.
-        let lapsed: std::collections::HashSet<String> = all.iter()
+        let lapsed: std::collections::HashSet<String> = all
+            .iter()
             .filter_map(|(key, value)| {
                 let rest = key.strip_prefix("conv.muted_until.")?;
                 (value.trim().parse::<i64>().ok()? <= now).then(|| format!("conv.muted.{rest}"))
-            }).collect();
+            })
+            .collect();
         all.into_iter()
             .filter_map(|(key, value)| {
                 (value.trim() == "true" && key.starts_with("conv.muted.") && !lapsed.contains(&key))
                     .then_some(key)
-            }).collect()
+            })
+            .collect()
     }
 
     fn sidebar_mention_counts(
@@ -482,10 +577,19 @@ impl ChatterClient {
             return Default::default();
         };
         let mut counts = std::collections::HashMap::new();
-        if let Ok(messages) = self.messages().message_repo.sidebar_unread_mention_candidates(ids) {
+        if let Ok(messages) = self
+            .messages()
+            .message_repo
+            .sidebar_unread_mention_candidates(ids)
+        {
             for message in messages {
-                if message.sender_id != Some(owner) && self.message_mentions_user(&message, &owner) {
-                    *counts.entry((message.conversation_id.to_string(), message.conversation_type))
+                if message.sender_id != Some(owner) && self.message_mentions_user(&message, &owner)
+                {
+                    *counts
+                        .entry((
+                            message.conversation_id.to_string(),
+                            message.conversation_type,
+                        ))
                         .or_insert(0) += 1;
                 }
             }
@@ -589,16 +693,32 @@ impl ChatterClient {
     /// the single source of truth for the sidebar; the UI must not merge two
     /// separate lists (that races and drops fresh DMs).
     pub fn list_dm_sidebar(&self) -> Vec<crate::ui::sidebar_data::ChatRowSendData> {
-        let mut ids = self.dm_peers().into_iter().map(Into::into).collect::<Vec<_>>();
+        let mut ids = self
+            .dm_peers()
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>();
         self.extend_anon_dm_ids(&mut ids);
         let projection = self.sidebar_projection(&ids);
         self.dm_sidebar_with_projection(&projection)
     }
 
     fn extend_anon_dm_ids(&self, ids: &mut Vec<crate::domain::ids::ChannelId>) {
-        ids.extend(self.list_anon_dm_conversations().into_iter().map(|dm| crate::domain::ids::ChannelId::from(dm.id)));
-        ids.extend(self.list_anon_dm_message_requests().into_iter().map(|dm| crate::domain::ids::ChannelId::from(dm.id)));
-        ids.extend(self.list_anon_dm_outgoing_requests().into_iter().map(|dm| crate::domain::ids::ChannelId::from(dm.id)));
+        ids.extend(
+            self.list_anon_dm_conversations()
+                .into_iter()
+                .map(|dm| crate::domain::ids::ChannelId::from(dm.id)),
+        );
+        ids.extend(
+            self.list_anon_dm_message_requests()
+                .into_iter()
+                .map(|dm| crate::domain::ids::ChannelId::from(dm.id)),
+        );
+        ids.extend(
+            self.list_anon_dm_outgoing_requests()
+                .into_iter()
+                .map(|dm| crate::domain::ids::ChannelId::from(dm.id)),
+        );
     }
 
     fn dm_sidebar_with_projection(
@@ -631,7 +751,10 @@ impl ChatterClient {
                 continue;
             }
             let peer_name = self.anon_dm_peer_name(&dm);
-            let latest = projection.latest.get(&(dm.id.to_string(), ConversationType::AnonDm)).cloned();
+            let latest = projection
+                .latest
+                .get(&(dm.id.to_string(), ConversationType::AnonDm))
+                .cloned();
             let last_message = if superseded_peers.contains(&dm.peer_id) {
                 chatter_i18n::trf(
                     "{} started a new secret chat — Accept / Decline",
@@ -663,7 +786,10 @@ impl ChatterClient {
                 continue;
             }
             let display_name = self.anon_dm_peer_name(&dm);
-            let latest = projection.latest.get(&(dm.id.to_string(), ConversationType::AnonDm)).cloned();
+            let latest = projection
+                .latest
+                .get(&(dm.id.to_string(), ConversationType::AnonDm))
+                .cloned();
             // The preview every other row uses: "You: " on our own messages
             // (RC108 O5), typed attachment labels.
             let (last_message, timestamp_at) = match &latest {
@@ -678,7 +804,11 @@ impl ChatterClient {
                 last_message,
                 timestamp_at,
                 unread_count: dm.unread_count,
-                mention_count: projection.mentions.get(&(dm.id.to_string(), ConversationType::AnonDm)).copied().unwrap_or(0),
+                mention_count: projection
+                    .mentions
+                    .get(&(dm.id.to_string(), ConversationType::AnonDm))
+                    .copied()
+                    .unwrap_or(0),
                 last_activity: latest.map(|m| m.created_at),
                 ..ChatRowSendData::new(ConversationType::AnonDm, dm.id.to_string(), display_name)
             });
@@ -690,7 +820,10 @@ impl ChatterClient {
                 continue;
             }
             let peer_name = self.anon_dm_peer_name(&dm);
-            let latest = projection.latest.get(&(dm.id.to_string(), ConversationType::AnonDm)).cloned();
+            let latest = projection
+                .latest
+                .get(&(dm.id.to_string(), ConversationType::AnonDm))
+                .cloned();
             let (last_message, timestamp_at) = match &latest {
                 Some(msg) => {
                     let preview = msg
@@ -704,7 +837,10 @@ impl ChatterClient {
                         .unwrap_or_else(|| chatter_i18n::tr("Message request sent"));
                     (preview, Some(msg.created_at))
                 }
-                None => (chatter_i18n::tr("Waiting for response..."), Some(dm.created_at)),
+                None => (
+                    chatter_i18n::tr("Waiting for response..."),
+                    Some(dm.created_at),
+                ),
             };
             out.push(ChatRowSendData {
                 user_id: dm.peer_id.to_string(),
@@ -731,8 +867,11 @@ impl ChatterClient {
     /// what lives in one.
     pub fn sidebar_rows(&self) -> Vec<crate::ui::sidebar_data::ChatRowSendData> {
         let archived = self.archived_conversation_ids();
-        let mut rows: Vec<_> = self.sidebar_rows_unfiltered().into_iter()
-            .filter(|row| !archived.contains(&row.id)).collect();
+        let mut rows: Vec<_> = self
+            .sidebar_rows_unfiltered()
+            .into_iter()
+            .filter(|row| !archived.contains(&row.id))
+            .collect();
         self.decorate_draft_rows(&mut rows);
         rows
     }
@@ -742,15 +881,21 @@ impl ChatterClient {
         if archived.is_empty() {
             return Vec::new();
         }
-        let mut rows = self.sidebar_rows_unfiltered().into_iter()
-            .filter(|row| archived.contains(&row.id)).collect::<Vec<_>>();
+        let mut rows = self
+            .sidebar_rows_unfiltered()
+            .into_iter()
+            .filter(|row| archived.contains(&row.id))
+            .collect::<Vec<_>>();
         if let Ok(sections) = self.sections().list_sections_with_conversations() {
             let section_rows = self.section_rows(&sections);
             for (section, projected) in sections.iter().zip(section_rows) {
                 for (conversation, row) in section.conversations.iter().zip(projected) {
                     if archived.contains(&conversation.conversation_id)
                         && self.visible_in_mode(&conversation.conversation_type)
-                        && !self.is_blocked_conversation(&conversation.conversation_type, &conversation.conversation_id)
+                        && !self.is_blocked_conversation(
+                            &conversation.conversation_type,
+                            &conversation.conversation_id,
+                        )
                     {
                         rows.push(row);
                     }
@@ -771,14 +916,26 @@ impl ChatterClient {
                 continue;
             }
             let text = drafts.get(&row.id).map_or("", |draft| draft.text.trim());
-            let has_attachment = row.id.parse::<crate::domain::ids::ChannelId>().ok()
-                .is_some_and(|id| chat.attachment_trays.get(&Some(id))
-                    .is_some_and(|tray| !tray.is_empty()));
+            let has_attachment = row
+                .id
+                .parse::<crate::domain::ids::ChannelId>()
+                .ok()
+                .is_some_and(|id| {
+                    chat.attachment_trays
+                        .get(&Some(id))
+                        .is_some_and(|tray| !tray.is_empty())
+                });
             if text.is_empty() && !has_attachment {
                 continue;
             }
-            let body = if text.is_empty() { "📎".to_string() } else {
-                super::plain_sidebar_preview(&crate::domain::message::format_preview_body("", text, Some(100)))
+            let body = if text.is_empty() {
+                "📎".to_string()
+            } else {
+                super::plain_sidebar_preview(&crate::domain::message::format_preview_body(
+                    "",
+                    text,
+                    Some(100),
+                ))
             };
             row.draft_preview = body.clone();
             row.last_message = chatter_i18n::trf("Draft: {}", &[&body]);
@@ -788,14 +945,26 @@ impl ChatterClient {
     fn sidebar_rows_unfiltered(&self) -> Vec<crate::ui::sidebar_data::ChatRowSendData> {
         let channels = self.sidebar_channels();
         let groups = self.sidebar_private_groups();
-        let mut ids = self.dm_peers().into_iter().map(Into::into).collect::<Vec<_>>();
+        let mut ids = self
+            .dm_peers()
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>();
         self.extend_anon_dm_ids(&mut ids);
         ids.extend(channels.iter().map(|c| c.id));
-        ids.extend(groups.iter().map(|g| crate::domain::ids::ChannelId::from(g.id)));
+        ids.extend(
+            groups
+                .iter()
+                .map(|g| crate::domain::ids::ChannelId::from(g.id)),
+        );
         let projection = self.sidebar_projection(&ids);
         let mut rows = self.dm_sidebar_with_projection(&projection);
         rows.extend(channels.iter().map(|c| self.channel_row(c, &projection)));
-        rows.extend(groups.iter().map(|g| self.private_group_row(g, &projection)));
+        rows.extend(
+            groups
+                .iter()
+                .map(|g| self.private_group_row(g, &projection)),
+        );
         crate::ui::sidebar_data::order_chat_rows(&mut rows);
         // The local AI channel leads the list while it is on; it cannot be
         // pinned, so no activity order may bury it.
@@ -818,7 +987,10 @@ impl ChatterClient {
     ) -> crate::ui::sidebar_data::ChatRowSendData {
         use crate::ui::sidebar_data::ChatRowSendData;
         let id = channel.id.to_string();
-        let latest = projection.latest.get(&(id.clone(), channel.conversation_type())).cloned();
+        let latest = projection
+            .latest
+            .get(&(id.clone(), channel.conversation_type()))
+            .cloned();
         let (last_message, _) = self.sidebar_activity(latest.as_ref());
         // A channel with no messages yet orders (and is dated) by when it was
         // created, so a just-created channel leads the list instead of sinking
@@ -830,7 +1002,11 @@ impl ChatterClient {
             last_message,
             timestamp_at: Some(last_activity),
             unread_count: channel.unread_count,
-            mention_count: projection.mentions.get(&(id.clone(), channel.conversation_type())).copied().unwrap_or(0),
+            mention_count: projection
+                .mentions
+                .get(&(id.clone(), channel.conversation_type()))
+                .copied()
+                .unwrap_or(0),
             is_pinned: self.is_conversation_pinned(&id),
             private_channel: channel.channel_type == crate::domain::channel::ChannelType::Private,
             can_leave: self.can_leave_channel(&channel.id),
@@ -851,7 +1027,13 @@ impl ChatterClient {
         projection: &SidebarProjection,
     ) -> crate::ui::sidebar_data::ChatRowSendData {
         use crate::ui::sidebar_data::ChatRowSendData;
-        let latest = projection.latest.get(&(group.id.to_string(), crate::domain::message::ConversationType::AnonGroup)).cloned();
+        let latest = projection
+            .latest
+            .get(&(
+                group.id.to_string(),
+                crate::domain::message::ConversationType::AnonGroup,
+            ))
+            .cloned();
         let (last_message, _) = self.sidebar_activity(latest.as_ref());
         // As for channels: no messages yet = ordered by creation.
         let last_activity = latest.map_or(group.created_at, |m| m.created_at);
@@ -859,8 +1041,22 @@ impl ChatterClient {
             last_message,
             is_muted: group.status == crate::domain::anon_group::AnonGroupStatus::Muted,
             timestamp_at: Some(last_activity),
-            unread_count: projection.unread.get(&(group.id.to_string(), crate::domain::message::ConversationType::AnonGroup)).copied().unwrap_or(0),
-            mention_count: projection.mentions.get(&(group.id.to_string(), crate::domain::message::ConversationType::AnonGroup)).copied().unwrap_or(0),
+            unread_count: projection
+                .unread
+                .get(&(
+                    group.id.to_string(),
+                    crate::domain::message::ConversationType::AnonGroup,
+                ))
+                .copied()
+                .unwrap_or(0),
+            mention_count: projection
+                .mentions
+                .get(&(
+                    group.id.to_string(),
+                    crate::domain::message::ConversationType::AnonGroup,
+                ))
+                .copied()
+                .unwrap_or(0),
             member_count: self.get_anon_group_members(&group.id).len() as u32,
             is_pinned: self.is_conversation_pinned(&group.id.to_string()),
             // Any member may leave; the owner only once someone else owns it

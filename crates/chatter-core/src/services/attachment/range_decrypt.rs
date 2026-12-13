@@ -200,7 +200,11 @@ mod tests {
                 &plaintext[off..end]
             };
             assert_eq!(got.as_slice(), want, "mismatch at off={off} len={len}");
-            assert_eq!(&into[..filled], want, "direct read mismatch at off={off} len={len}");
+            assert_eq!(
+                &into[..filled],
+                want,
+                "direct read mismatch at off={off} len={len}"
+            );
         }
 
         // A spread of deterministic pseudo-random windows (no rng dep).

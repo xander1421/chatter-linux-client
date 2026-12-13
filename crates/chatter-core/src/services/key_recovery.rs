@@ -116,9 +116,9 @@ impl KeyRecoveryNeed {
             Self::RateLimited => chatter_i18n::tr(
                 "Too many recovery attempts. Wait before trying your PIN again — your backup is still intact.",
             ),
-            Self::LocalCryptoFailure => chatter_i18n::tr(
-                "This device could not process your key backup. Try again.",
-            ),
+            Self::LocalCryptoFailure => {
+                chatter_i18n::tr("This device could not process your key backup. Try again.")
+            }
             Self::Unavailable => chatter_i18n::tr(
                 "Could not reach the key backup service. Your keys are still safe; try again when you are online.",
             ),
@@ -144,9 +144,9 @@ pub fn classify_restore_failure(err: &SvrBackupError) -> KeyRecoveryNeed {
         SvrBackupError::BackupDestroyed => KeyRecoveryNeed::BackupDestroyed,
         SvrBackupError::RateLimited => KeyRecoveryNeed::RateLimited,
         SvrBackupError::Crypto(_) => KeyRecoveryNeed::LocalCryptoFailure,
-        SvrBackupError::Network(_)
-        | SvrBackupError::Storage(_)
-        | SvrBackupError::Generic(_) => KeyRecoveryNeed::Unavailable,
+        SvrBackupError::Network(_) | SvrBackupError::Storage(_) | SvrBackupError::Generic(_) => {
+            KeyRecoveryNeed::Unavailable
+        }
     }
 }
 
@@ -157,9 +157,9 @@ mod tests {
 
     #[test]
     fn unreadable_backup_never_reports_a_wrong_pin_or_authorises_a_reset() {
-        let need = classify_restore_failure(&SvrBackupError::UnreadableBackup(CryptoError::Protocol(
-            "decrypt failed".into(),
-        )));
+        let need = classify_restore_failure(&SvrBackupError::UnreadableBackup(
+            CryptoError::Protocol("decrypt failed".into()),
+        ));
         assert_eq!(need, KeyRecoveryNeed::UnreadableBackup);
         assert!(need.is_retryable());
     }

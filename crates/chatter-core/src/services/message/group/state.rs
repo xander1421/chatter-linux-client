@@ -122,11 +122,22 @@ impl GroupStateGate {
         peer_revision: u64,
         peer_hash: &[u8],
     ) -> Option<PeerStateCheck> {
-        self.cross_check_admitted(channel_id, sender_is_member, peer_revision, peer_hash, None).ok().flatten()
+        self.cross_check_admitted(channel_id, sender_is_member, peer_revision, peer_hash, None)
+            .ok()
+            .flatten()
     }
 
-    pub(crate) fn cross_check_admitted(&self, channel_id: &ChannelId, sender_is_member: bool, peer_revision: u64, peer_hash: &[u8], session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<Option<PeerStateCheck>, crate::error::StorageError> {
-        if let Some(session) = session { session.check()?; }
+    pub(crate) fn cross_check_admitted(
+        &self,
+        channel_id: &ChannelId,
+        sender_is_member: bool,
+        peer_revision: u64,
+        peer_hash: &[u8],
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<Option<PeerStateCheck>, crate::error::StorageError> {
+        if let Some(session) = session {
+            session.check()?;
+        }
         let check = match self.load(channel_id) {
             None if peer_revision == 0 => return Ok(None),
             None => PeerStateCheck::PeerAhead,
@@ -153,8 +164,13 @@ impl GroupStateGate {
             PeerStateCheck::Fork if sender_is_member => {
                 tracing::error!(%channel_id, peer_revision,
                     "Membership FORK: a member's state hash differs from ours; channel send-blocked");
-                if let Err(e) = self.repo.set_status_admitted(channel_id, VerificationStatus::Fork, session) {
-                    if session.is_some() { return Err(e); }
+                if let Err(e) =
+                    self.repo
+                        .set_status_admitted(channel_id, VerificationStatus::Fork, session)
+                {
+                    if session.is_some() {
+                        return Err(e);
+                    }
                     tracing::warn!(%channel_id, error = %e, "Could not record membership fork");
                 }
             }
@@ -170,21 +186,31 @@ impl GroupStateGate {
                         None => self.settings.set(&key, &peer_revision),
                     };
                     if let Err(e) = result {
-                        if session.is_some() { return Err(e); }
+                        if session.is_some() {
+                            return Err(e);
+                        }
                         tracing::warn!(%channel_id, error = %e, "Could not record a peer's newer revision");
                     }
                 }
             }
             PeerStateCheck::InSync | PeerStateCheck::PeerBehind => {}
         }
-        if let Some(session) = session { session.check()?; }
+        if let Some(session) = session {
+            session.check()?;
+        }
         Ok(Some(check))
     }
 
-    fn take_peer_ahead_received(&self, channel_id: &ChannelId, session: &crate::state::receive_session::ReceiveSession) -> Result<Option<u64>, crate::error::StorageError> {
+    fn take_peer_ahead_received(
+        &self,
+        channel_id: &ChannelId,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<Option<u64>, crate::error::StorageError> {
         session.check()?;
         let key = Self::peer_ahead_key(channel_id);
-        let Some(revision) = self.settings.get::<u64>(&key)? else { return Ok(None) };
+        let Some(revision) = self.settings.get::<u64>(&key)? else {
+            return Ok(None);
+        };
         self.settings.delete_received(&key, session)?;
         Ok(Some(revision))
     }
@@ -234,24 +260,47 @@ impl MessageService {
         tokio::spawn(async move { sync.fetch_channel_changes(channel_id, peer_revision).await });
     }
 
-    pub(crate) fn sync_channel_state_if_behind_received(&self, channel_id: &ChannelId, session: &crate::state::receive_session::ReceiveSession) -> Result<(), crate::error::StorageError> {
+    pub(crate) fn sync_channel_state_if_behind_received(
+        &self,
+        channel_id: &ChannelId,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<(), crate::error::StorageError> {
         session.check()?;
-        let Some(sync) = self.channel_state_sync.read().clone() else { return Ok(()) };
-        let Some(peer_revision) = self.group_gate().take_peer_ahead_received(channel_id, session)? else { return Ok(()) };
+        let Some(sync) = self.channel_state_sync.read().clone() else {
+            return Ok(());
+        };
+        let Some(peer_revision) = self
+            .group_gate()
+            .take_peer_ahead_received(channel_id, session)?
+        else {
+            return Ok(());
+        };
         session.check()?;
         let channel_id = *channel_id;
         let session = session.clone();
         tokio::spawn(async move {
-            if session.check().is_err() { return; }
+            if session.check().is_err() {
+                return;
+            }
             sync.fetch_channel_changes(channel_id, peer_revision).await;
             let _ = session.check();
         });
         Ok(())
     }
 
-    pub(crate) fn check_group_stamp_received(&self, channel_id: &ChannelId, dm: &chatter_proto::content_v1::DataMessage, session: &crate::state::receive_session::ReceiveSession) -> Result<(), crate::error::StorageError> {
-        self.group_gate().cross_check_admitted(channel_id, true, dm.group_state_revision, &dm.group_state_hash, Some(session))?;
+    pub(crate) fn check_group_stamp_received(
+        &self,
+        channel_id: &ChannelId,
+        dm: &chatter_proto::content_v1::DataMessage,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<(), crate::error::StorageError> {
+        self.group_gate().cross_check_admitted(
+            channel_id,
+            true,
+            dm.group_state_revision,
+            &dm.group_state_hash,
+            Some(session),
+        )?;
         self.sync_channel_state_if_behind_received(channel_id, session)
     }
-
 }

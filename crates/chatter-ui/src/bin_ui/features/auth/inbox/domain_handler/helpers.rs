@@ -209,8 +209,7 @@ pub(super) fn handle_pin_ui_update(
             w.global::<crate::ChatPane>().set_has_pinned_messages(true);
             w.global::<crate::ChatPane>()
                 .set_pinned_message_preview(preview.into());
-            w.global::<crate::ChatPane>()
-                .set_pinned_current_index(1);
+            w.global::<crate::ChatPane>().set_pinned_current_index(1);
         }
 
         crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &refresh_ctx);

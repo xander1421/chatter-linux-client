@@ -111,7 +111,8 @@ impl SearchIndex {
                    AND (?4 IS NULL OR m.sent_at < ?4)
                  ORDER BY m.sent_at DESC LIMIT ?5 OFFSET ?6",
             )?;
-            let mut rows = stmt.query(params![sender, conversation, since, until, limit, offset])?;
+            let mut rows =
+                stmt.query(params![sender, conversation, since, until, limit, offset])?;
             return collect_results(&mut rows);
         }
         let conn = self.db.read_connection()?;

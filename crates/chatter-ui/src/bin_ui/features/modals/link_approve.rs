@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use slint::ComponentHandle;
 
 use chatter_core::client::ChatterClient;
-use chatter_core::prelude::SecretString;
 use chatter_core::prelude::PendingDeviceLink;
+use chatter_core::prelude::SecretString;
 
 use crate::MainWindow;
 
@@ -186,10 +186,9 @@ fn wire_submit(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pendin
                 Some(t) => t,
                 None => {
                     if let Some(w) = weak.upgrade() {
-                        w.global::<crate::AuthFlow>()
-                            .set_link_approve_error(
-                                chatter_i18n::tr("Paste a link URL first.").into(),
-                            );
+                        w.global::<crate::AuthFlow>().set_link_approve_error(
+                            chatter_i18n::tr("Paste a link URL first.").into(),
+                        );
                     }
                     return;
                 }

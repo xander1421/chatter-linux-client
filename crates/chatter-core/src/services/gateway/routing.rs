@@ -145,20 +145,19 @@ impl MessageGateway {
             {
                 DecryptResult::Plaintext(plaintext) => {
                     // Check if this is a GroupMailboxAddress announcement
-                    if let Ok(content) =
-                        chatter_proto::protovalidate::decode_inbound_content(
-                            plaintext.as_slice(),
-                            "sender_key_control",
-                        )
-                    {
+                    if let Ok(content) = chatter_proto::protovalidate::decode_inbound_content(
+                        plaintext.as_slice(),
+                        "sender_key_control",
+                    ) {
                         if let Some(content::Content::GroupMailboxAddress(announcement)) =
                             content.content
                         {
                             // The announcement must name the channel whose
                             // sender key (and membership gate) it came under.
-                            let outer = GroupEncrypted::decode(encrypted_data.ciphertext.as_slice())
-                                .ok()
-                                .and_then(|ge| ge.channel_id.parse::<ChannelId>().ok());
+                            let outer =
+                                GroupEncrypted::decode(encrypted_data.ciphertext.as_slice())
+                                    .ok()
+                                    .and_then(|ge| ge.channel_id.parse::<ChannelId>().ok());
                             let named = announcement.channel_id.parse::<ChannelId>().ok();
                             if named.is_none() || named != outer {
                                 return Err(ServiceError::Validation(

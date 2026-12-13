@@ -92,8 +92,11 @@ pub(super) fn wire_moderation(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 let weak_err = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_err.upgrade() {
-                        if w.global::<crate::ModalHostState>().get_channel_settings_id()
-                            == channel_id.to_string().as_str() && settings_on_stack(&w) {
+                        if w.global::<crate::ModalHostState>()
+                            .get_channel_settings_id()
+                            == channel_id.to_string().as_str()
+                            && settings_on_stack(&w)
+                        {
                             w.global::<crate::ModalHostState>()
                                 .set_channel_settings_error(error.into());
                         }
@@ -180,8 +183,11 @@ pub(super) fn wire_transfer_ownership(window: &MainWindow, ui_ctx: &Arc<ChatterC
                         }
                         Err(e) => {
                             tracing::warn!(%channel_uuid, error = %e, "Ownership transfer failed");
-                            if w.global::<crate::ModalHostState>().get_channel_settings_id()
-                                == channel_id.as_str() && settings_on_stack(&w) {
+                            if w.global::<crate::ModalHostState>()
+                                .get_channel_settings_id()
+                                == channel_id.as_str()
+                                && settings_on_stack(&w)
+                            {
                                 w.global::<crate::ModalHostState>()
                                     .set_channel_settings_error(
                                         chatter_i18n::tr(
@@ -248,8 +254,11 @@ fn change_group_block(
             tracing::warn!(error = %e, "Group block change failed");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = weak.upgrade() {
-                    if w.global::<crate::ModalHostState>().get_channel_settings_id()
-                        == group_id.to_string().as_str() && settings_on_stack(&w) {
+                    if w.global::<crate::ModalHostState>()
+                        .get_channel_settings_id()
+                        == group_id.to_string().as_str()
+                        && settings_on_stack(&w)
+                    {
                         w.global::<crate::ModalHostState>()
                             .set_channel_settings_error(
                                 chatter_i18n::tr("Couldn't change the block. Please try again.")

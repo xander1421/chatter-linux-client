@@ -181,9 +181,8 @@ fn begin(w: &MainWindow, owner: Owner, save: bool) -> Option<(Request, Option<Ve
 fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     const INPUT_CAP: u64 = 32 * 1024 * 1024;
-    let file =
-        std::fs::File::open(path)
-            .map_err(|_| chatter_i18n::tr("Unable to read selected avatar."))?;
+    let file = std::fs::File::open(path)
+        .map_err(|_| chatter_i18n::tr("Unable to read selected avatar."))?;
     let mut data = Vec::new();
     file.take(INPUT_CAP + 1)
         .read_to_end(&mut data)
@@ -194,8 +193,8 @@ fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
     normalize(&data)
 }
 fn normalize(data: &[u8]) -> Result<Vec<u8>, String> {
-    let bytes = chatter_core::media::ImageProcessor::process_avatar_from_memory(data)
-        .map_err(|_| {
+    let bytes =
+        chatter_core::media::ImageProcessor::process_avatar_from_memory(data).map_err(|_| {
             chatter_i18n::tr("Unable to use this avatar. Choose a valid, smaller image.")
         })?;
     // Server profile admission caps the encrypted blob at the anonymous wire
@@ -387,12 +386,15 @@ pub(super) fn wire(window: &MainWindow, ctx: &Arc<ChatterClient>) {
             let (weak, client) = (weak.clone(), client.clone());
             tokio::spawn(async move {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                let picked = crate::bin_ui::ui_helpers::picker_or_cancel(&weak, chatter_core::media::FilePicker::pick_file(
-                    chatter_core::media::FilePickerConfig::new()
-                        .with_title(chatter_i18n::tr("Select profile picture"))
-                        .with_filter(chatter_core::media::FileFilter::images()),
-                )
-                .await);
+                let picked = crate::bin_ui::ui_helpers::picker_or_cancel(
+                    &weak,
+                    chatter_core::media::FilePicker::pick_file(
+                        chatter_core::media::FilePickerConfig::new()
+                            .with_title(chatter_i18n::tr("Select profile picture"))
+                            .with_filter(chatter_core::media::FileFilter::images()),
+                    )
+                    .await,
+                );
                 #[cfg(target_os = "android")]
                 let picked = crate::platform::android::file_picker::pick_files(&["image/*"])
                     .await

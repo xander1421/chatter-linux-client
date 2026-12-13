@@ -9,7 +9,9 @@ pub(super) fn wire_pin(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     window
         .global::<crate::SettingsPane>()
         .on_settings_change_pin(move |current_pin: SharedString, new_pin: SharedString| {
-            let Some(window) = weak_window.upgrade() else { return };
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
             let settings = window.global::<crate::SettingsPane>();
             if settings.get_settings_change_pin_loading() {
                 return;
@@ -71,7 +73,9 @@ pub(super) fn wire_pin(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     window
         .global::<crate::SettingsPane>()
         .on_settings_retry_backup(move |pin: SharedString| {
-            let Some(window) = weak_window.upgrade() else { return };
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
             let settings = window.global::<crate::SettingsPane>();
             if settings.get_settings_backup_retry_loading() {
                 return;

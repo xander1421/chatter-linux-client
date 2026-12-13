@@ -3,8 +3,12 @@ use super::Migration;
 pub struct V142ChannelDeliveryOutbox;
 
 impl Migration for V142ChannelDeliveryOutbox {
-    fn version(&self) -> u32 { 142 }
-    fn description(&self) -> &'static str { "Durable bounded channel delivery dispatch" }
+    fn version(&self) -> u32 {
+        142
+    }
+    fn description(&self) -> &'static str {
+        "Durable bounded channel delivery dispatch"
+    }
     fn up(&self) -> &'static str {
         "CREATE TABLE channel_delivery_outbox (
             owner_id TEXT NOT NULL,

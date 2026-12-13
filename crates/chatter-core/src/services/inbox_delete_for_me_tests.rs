@@ -162,9 +162,10 @@ fn same_id_different_storage_kinds_refuse_even_supported_and_unsupported_collisi
         let first = f.insert(id, CT::Channel, f.own, 100);
         let second = f.insert(id, other_kind, f.own, 100);
         let mut rx = f.bus.subscribe_domain();
-        assert!(f
-            .admit(Some(f.own), f.own, &id.to_string(), &f.own.to_string(), 100)
-            .is_err());
+        assert!(
+            f.admit(Some(f.own), f.own, &id.to_string(), &f.own.to_string(), 100)
+                .is_err()
+        );
         assert!(rx.try_recv().is_err());
         for message in [first, second] {
             assert!(f.repo.get(&message.id).unwrap().is_some());
@@ -185,15 +186,16 @@ fn saved_requires_own_id_and_author_and_unsupported_kinds_never_delete() {
         (ChannelId::new(), CT::MeshDm, f.own),
     ] {
         let target = f.insert(id, kind, author, 100);
-        assert!(f
-            .admit(
+        assert!(
+            f.admit(
                 Some(f.own),
                 f.own,
                 &id.to_string(),
                 &author.to_string(),
                 100
             )
-            .is_err());
+            .is_err()
+        );
         assert!(rx.try_recv().is_err());
         assert!(f.repo.get(&target.id).unwrap().is_some());
     }

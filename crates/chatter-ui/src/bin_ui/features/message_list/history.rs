@@ -9,8 +9,8 @@ use chatter_core::client::ChatterClient;
 use chatter_core::domain::ids::MessageId;
 use chatter_core::media::performance_trace as viewport_trace;
 
-use crate::MainWindow;
 use super::jump::{install_and_jump, report_jump_unavailable_later};
+use crate::MainWindow;
 use chatter_core::client::PageAnchor;
 
 /// Retain a viewport window, leaving all messages durable in core storage.
@@ -83,12 +83,7 @@ pub(super) fn maintain_history_window(
     } else {
         (first.max(0) as usize, last as usize)
     };
-    let range = chatter_core::ui::retained_history_range(
-        count,
-        first_eff,
-        last_eff,
-        &protected,
-    );
+    let range = chatter_core::ui::retained_history_range(count, first_eff, last_eff, &protected);
     viewport_trace::counter(c"Chatter history rows before", count as i64);
     viewport_trace::counter(c"Chatter history retain begin", range.start as i64);
     viewport_trace::counter(c"Chatter history retain end", range.end as i64);
@@ -168,9 +163,12 @@ pub(super) fn load_history(w: &MainWindow, ui_ctx: &Arc<ChatterClient>, load: Hi
         return;
     };
     let jump = matches!(load, HistoryLoad::Reaching(_));
-    let Some(owner) = crate::bin_ui::features::history_owner::HistoryOwner::admit_older(ui_ctx, conversation) else {
+    let Some(owner) =
+        crate::bin_ui::features::history_owner::HistoryOwner::admit_older(ui_ctx, conversation)
+    else {
         if matches!(load, HistoryLoad::Newest) {
-            let request = crate::bin_ui::features::history_owner::HistoryOwner::capture(ui_ctx, conversation);
+            let request =
+                crate::bin_ui::features::history_owner::HistoryOwner::capture(ui_ctx, conversation);
             let weak = w.as_weak();
             let client = ui_ctx.clone();
             slint::Timer::single_shot(std::time::Duration::from_millis(16), move || {

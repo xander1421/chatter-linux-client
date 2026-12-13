@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ai_protocol::{
-    AvailableModel, BackendError, ChatMessage, ChatResponse, GenerateParams, LocalAIBackend,
-};
 use super::ollama::OllamaBackend;
 use super::openai_compat::OpenAiCompatBackend;
 use super::settings::LocalAISettings;
+use crate::ai_protocol::{
+    AvailableModel, BackendError, ChatMessage, ChatResponse, GenerateParams, LocalAIBackend,
+};
 
 /// Timeout for a single provider probe.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);

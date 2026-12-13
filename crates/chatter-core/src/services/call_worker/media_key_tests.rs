@@ -617,4 +617,3 @@ mod media_key_install_failure_tests {
         assert!(!room.is_connected());
     }
 }
-

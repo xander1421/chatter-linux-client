@@ -8,8 +8,8 @@ use crate::domain::ids::{AttachmentId, ChannelId, IntegrationId, MessageId};
 use crate::domain::message::{
     ConversationType, Message, MessageContent, MixedContent, ReactionCount,
 };
-use chatter_proto::chat_v1;
 use crate::util::time::TimestampNanos;
+use chatter_proto::chat_v1;
 
 use super::MessageError;
 
@@ -246,8 +246,10 @@ pub fn proto_content_to_domain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::repositories::channel_repo::{ChannelRepository, conversation_type_for_channel};
     use crate::domain::ids::ChannelId;
+    use crate::storage::repositories::channel_repo::{
+        ChannelRepository, conversation_type_for_channel,
+    };
 
     /// F13: a server channel with `require_encryption` (the default) is still a
     /// `Channel`. Filing its received messages under `AnonGroup` made them

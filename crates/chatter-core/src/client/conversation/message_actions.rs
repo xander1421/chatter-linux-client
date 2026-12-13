@@ -84,7 +84,9 @@ impl ConversationHandle {
                     self.active_channel_id().as_deref(),
                 );
                 self.dispatch_content(content).await?;
-                self.client.messages().set_message_pinned(&msg.id, new_pinned)?;
+                self.client
+                    .messages()
+                    .set_message_pinned(&msg.id, new_pinned)?;
                 Ok(())
             }
         }
@@ -134,19 +136,16 @@ impl ConversationHandle {
             ));
         }
         let now_ns = crate::util::time::TimestampNanos::now().as_u64();
-        match crate::state::send_session::SEND_SESSION.sync_scope(
-            saved_session.clone(),
-            || {
-                SavedSyncRepository::new(repo.db()).apply_local_pin(
-                    scope,
-                    &own,
-                    target_sent_timestamp,
-                    &row.id,
-                    row.is_pinned,
-                    now_ns,
-                )
-            },
-        )? {
+        match crate::state::send_session::SEND_SESSION.sync_scope(saved_session.clone(), || {
+            SavedSyncRepository::new(repo.db()).apply_local_pin(
+                scope,
+                &own,
+                target_sent_timestamp,
+                &row.id,
+                row.is_pinned,
+                now_ns,
+            )
+        })? {
             PinWrite::Applied { .. } => {}
             PinWrite::NoRow | PinWrite::Stale => {
                 return Err(ConversationError::Other(
@@ -557,9 +556,9 @@ impl ConversationHandle {
             };
         }
 
-        let keep_attempting = self.storage_scope().is_ok_and(|scope| {
-            scope.kind == ConversationType::SavedMessages
-        });
+        let keep_attempting = self
+            .storage_scope()
+            .is_ok_and(|scope| scope.kind == ConversationType::SavedMessages);
         let mut result = SelectedDeleteResult::default();
         for (index, ((author, timestamp), id)) in targets.iter().zip(ids).enumerate() {
             let deletion = if self.require_deletion_session(&account, revision).is_err() {
@@ -860,9 +859,8 @@ impl ConversationHandle {
         if matches!(self.conversation, ActiveConversation::Channel(_))
             && self.storage_scope()?.kind == ConversationType::SavedMessages
         {
-            let session = crate::state::send_session::SendSession::capture(
-                self.client.auth_state(),
-            );
+            let session =
+                crate::state::send_session::SendSession::capture(self.client.auth_state());
             let auth = self.client.auth_state().get();
             let owner = auth
                 .current_user_id

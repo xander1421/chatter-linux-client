@@ -66,7 +66,9 @@ impl ConversationHandle {
     pub fn mute_for(&self, seconds: Option<u64>) -> ConversationResult {
         self.mute_conversation(true)?;
         if let (Some(seconds), Some(key)) = (seconds, mute_until_key(&self.conversation)) {
-            let until = chrono::Utc::now().timestamp().saturating_add(seconds as i64);
+            let until = chrono::Utc::now()
+                .timestamp()
+                .saturating_add(seconds as i64);
             self.client
                 .channels()
                 .settings_repo
@@ -94,7 +96,12 @@ impl ConversationHandle {
             ActiveConversation::AnonGroup(id) => format!("conv.notification.anon_group.{id}"),
             _ => return Err(ConversationError::NoConversation),
         };
-        Ok(self.client.channels().settings_repo.get(&key)?.unwrap_or(NotificationPreference::All))
+        Ok(self
+            .client
+            .channels()
+            .settings_repo
+            .get(&key)?
+            .unwrap_or(NotificationPreference::All))
     }
 
     pub fn set_notification_preference(
@@ -106,7 +113,10 @@ impl ConversationHandle {
             ActiveConversation::AnonGroup(id) => format!("conv.notification.anon_group.{id}"),
             _ => return Err(ConversationError::NoConversation),
         };
-        self.client.channels().settings_repo.set(&key, &preference)?;
+        self.client
+            .channels()
+            .settings_repo
+            .set(&key, &preference)?;
         Ok(())
     }
 
@@ -480,15 +490,16 @@ impl ConversationHandle {
                     .current_user_id()
                     .map_err(|e| ConversationError::Other(e.to_string()))?;
                 let sent_at = crate::util::time::TimestampNanos::now().as_u64();
-                let Some((notice, timer)) = crate::services::disappearing::change_secret_chat_timer(
-                    &service.settings_repo,
-                    &service.message_repo,
-                    crate::services::disappearing::SecretChat::Dm(*id),
-                    &me,
-                    seconds,
-                    sent_at,
-                )
-                .map_err(|e| ConversationError::Other(e.to_string()))?
+                let Some((notice, timer)) =
+                    crate::services::disappearing::change_secret_chat_timer(
+                        &service.settings_repo,
+                        &service.message_repo,
+                        crate::services::disappearing::SecretChat::Dm(*id),
+                        &me,
+                        seconds,
+                        sent_at,
+                    )
+                    .map_err(|e| ConversationError::Other(e.to_string()))?
                 else {
                     return Ok(());
                 };
@@ -539,18 +550,21 @@ impl ConversationHandle {
                     .is_member(id, &me)
                     .map_err(|e| ConversationError::Other(e.to_string()))?
                 {
-                    return Err(ConversationError::Other("not a member of this group".into()));
+                    return Err(ConversationError::Other(
+                        "not a member of this group".into(),
+                    ));
                 }
                 let sent_at = crate::util::time::TimestampNanos::now().as_u64();
-                let Some((notice, timer)) = crate::services::disappearing::change_secret_chat_timer(
-                    &service.settings_repo,
-                    &service.message_service.message_repo,
-                    crate::services::disappearing::SecretChat::Group(*id),
-                    &me,
-                    seconds,
-                    sent_at,
-                )
-                .map_err(|e| ConversationError::Other(e.to_string()))?
+                let Some((notice, timer)) =
+                    crate::services::disappearing::change_secret_chat_timer(
+                        &service.settings_repo,
+                        &service.message_service.message_repo,
+                        crate::services::disappearing::SecretChat::Group(*id),
+                        &me,
+                        seconds,
+                        sent_at,
+                    )
+                    .map_err(|e| ConversationError::Other(e.to_string()))?
                 else {
                     return Ok(());
                 };

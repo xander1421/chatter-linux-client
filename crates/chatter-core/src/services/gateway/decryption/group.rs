@@ -57,7 +57,9 @@ impl MessageGateway {
         let profile_changed = self.store_skdm_profile_key(sender_id, skdm.profile_key.as_deref());
         // Receiving a private distribution cannot trigger a profile lookup or
         // handshake directed at its sender.
-        Ok(Some(profile_changed && self.channel_repo.is_routed_public(channel_id)))
+        Ok(Some(
+            profile_changed && self.channel_repo.is_routed_public(channel_id),
+        ))
     }
 
     /// Process an incoming sender key (group) encrypted message.
@@ -187,7 +189,10 @@ impl MessageGateway {
             }
             Err(ServiceError::Crypto(crate::error::CryptoError::MissingSenderKey)) => {
                 tracing::debug!(%sender_id, %channel_id, "Waiting for the sender-key distribution");
-                Ok(DecryptResult::NeedsSenderKey { channel_id, sender_id: *sender_id })
+                Ok(DecryptResult::NeedsSenderKey {
+                    channel_id,
+                    sender_id: *sender_id,
+                })
             }
             Err(error) => {
                 tracing::warn!(%sender_id, %channel_id, %error, "Group decryption failed");

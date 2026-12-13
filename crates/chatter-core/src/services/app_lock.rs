@@ -224,7 +224,10 @@ fn boot_clock() -> Option<Duration> {
         // Apple's CLOCK_MONOTONIC keeps counting while the device sleeps.
         #[cfg(target_vendor = "apple")]
         const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
-        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
         // SAFETY: `ts` is a valid, writable timespec.
         if unsafe { libc::clock_gettime(CLOCK, &mut ts) } != 0 {
             return None;
@@ -787,7 +790,9 @@ mod tests {
         // since this boot counts, so 5 s in, 25 s remain.
         let rebooted = AppLock::new(lock.settings.clone());
         assert_eq!(
-            rebooted.attempt_unlock_at(PIN, Duration::from_secs(5)).unwrap(),
+            rebooted
+                .attempt_unlock_at(PIN, Duration::from_secs(5))
+                .unwrap(),
             UnlockAttempt::Throttled {
                 retry_after: Duration::from_secs(25)
             }
@@ -795,13 +800,17 @@ mod tests {
         // A later boot whose clock passed the stamp counts only the
         // difference, which is less than the real time since the failure.
         assert_eq!(
-            rebooted.attempt_unlock_at(PIN, t0 + Duration::from_secs(29)).unwrap(),
+            rebooted
+                .attempt_unlock_at(PIN, t0 + Duration::from_secs(29))
+                .unwrap(),
             UnlockAttempt::Throttled {
                 retry_after: Duration::from_secs(1)
             }
         );
         assert_eq!(
-            rebooted.attempt_unlock_at(PIN, t0 + Duration::from_secs(30)).unwrap(),
+            rebooted
+                .attempt_unlock_at(PIN, t0 + Duration::from_secs(30))
+                .unwrap(),
             UnlockAttempt::Unlocked
         );
 
@@ -821,9 +830,12 @@ mod tests {
                 retry_after: MAX_BACKOFF
             }
         );
-        assert_eq!(lock.attempt_unlock_with("111111", None).unwrap(), UnlockAttempt::Throttled {
-            retry_after: MAX_BACKOFF
-        });
+        assert_eq!(
+            lock.attempt_unlock_with("111111", None).unwrap(),
+            UnlockAttempt::Throttled {
+                retry_after: MAX_BACKOFF
+            }
+        );
         // Nothing was recorded, and the lock is still engaged.
         assert_eq!(lock.stored().unwrap().unwrap().failed_attempts, 0);
         assert!(lock.is_locked());
@@ -886,7 +898,10 @@ mod tests {
     fn timeout_keys_round_trip_and_match_serde() {
         for t in LockTimeout::ALL {
             assert_eq!(LockTimeout::from_key(t.key()), Some(t));
-            assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{}\"", t.key()));
+            assert_eq!(
+                serde_json::to_string(&t).unwrap(),
+                format!("\"{}\"", t.key())
+            );
         }
         assert_eq!(LockTimeout::from_key("never"), None);
     }

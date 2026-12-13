@@ -208,11 +208,12 @@ fn wire_paste_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                     if let Some(w) = weak.upgrade() {
                         let state = w.global::<crate::ModalHostState>();
                         state.set_friends_code_input(trimmed.into());
-                        state.set_friends_code_caret_end_seq(state.get_friends_code_caret_end_seq() + 1);
-                        w.global::<crate::ModalHostState>()
-                            .set_friends_code_status(
-                                chatter_i18n::tr("Pasted from clipboard").into(),
-                            );
+                        state.set_friends_code_caret_end_seq(
+                            state.get_friends_code_caret_end_seq() + 1,
+                        );
+                        w.global::<crate::ModalHostState>().set_friends_code_status(
+                            chatter_i18n::tr("Pasted from clipboard").into(),
+                        );
                     }
                 });
             });
@@ -340,16 +341,12 @@ fn wire_share_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                             &code,
                             false,
                         ) {
-                            Ok(()) => w
-                                .global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Copied to clipboard!").into(),
-                                ),
-                            Err(_) => w
-                                .global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Couldn't share — use Copy").into(),
-                                ),
+                            Ok(()) => w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Copied to clipboard!").into(),
+                            ),
+                            Err(_) => w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Couldn't share — use Copy").into(),
+                            ),
                         }
                     }
                 }
@@ -433,10 +430,9 @@ fn wire_copy_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                     ) {
                         Ok(()) => {
                             tracing::info!("Copied friend code to clipboard");
-                            w.global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Copied to clipboard!").into(),
-                                );
+                            w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Copied to clipboard!").into(),
+                            );
                         }
                         Err(e) => {
                             tracing::error!("Failed to copy friend code to clipboard: {}", e);
@@ -465,10 +461,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
             let code_str = code.to_string();
             if code_str.trim().is_empty() {
                 if let Some(w) = weak.upgrade() {
-                    w.global::<crate::ModalHostState>()
-                        .set_friends_code_status(
-                            chatter_i18n::tr("Enter a friend code first.").into(),
-                        );
+                    w.global::<crate::ModalHostState>().set_friends_code_status(
+                        chatter_i18n::tr("Enter a friend code first.").into(),
+                    );
                 }
                 return;
             }
@@ -530,10 +525,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                                     .set_friends_code_input("".into());
                                 w.global::<crate::ModalHostState>()
                                     .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(
-                                        chatter_i18n::tr("Friend request sent!").into(),
-                                    );
+                                w.global::<crate::ModalHostState>().set_friends_code_status(
+                                    chatter_i18n::tr("Friend request sent!").into(),
+                                );
                             }
                         });
                     }
@@ -549,10 +543,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                                     .set_friends_code_input("".into());
                                 w.global::<crate::ModalHostState>()
                                     .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(
-                                        chatter_i18n::tr("Secret chat started!").into(),
-                                    );
+                                w.global::<crate::ModalHostState>().set_friends_code_status(
+                                    chatter_i18n::tr("Secret chat started!").into(),
+                                );
                                 crate::bin_ui::features::back::reset_to_chats(&w);
                                 w.global::<crate::SidebarPane>()
                                     .invoke_dm_selected(dm_id.to_string().into());

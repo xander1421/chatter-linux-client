@@ -81,10 +81,15 @@ impl UserService {
         user_ids
             .iter()
             .map(|user_id| {
-                let (contact_name, profile_name, username) = sources.get(user_id).cloned().unwrap_or_default();
+                let (contact_name, profile_name, username) =
+                    sources.get(user_id).cloned().unwrap_or_default();
                 (
                     *user_id,
-                    contact_name.filter(|name| !name.is_empty()).unwrap_or_else(|| self.resolve_display_name(user_id, profile_name, username)),
+                    contact_name
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| {
+                            self.resolve_display_name(user_id, profile_name, username)
+                        }),
                 )
             })
             .collect()

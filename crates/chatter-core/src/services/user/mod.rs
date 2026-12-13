@@ -27,12 +27,12 @@ use crate::domain::user::{Friendship, FriendshipStatus, Profile, StatusMessage, 
 use crate::error::{CryptoError, NetworkError, StorageError};
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::grpc::user_client::UserClient;
-use chatter_proto::chat_v1::{FriendStatus, UserProfile, friend_requests_filter, user_event};
 use crate::services::current_user::CurrentUserError;
 use crate::storage::repositories::anon_dm_repo::AnonDmRepository;
 use crate::storage::repositories::anon_group_repo::AnonGroupRepository;
 use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
 use crate::storage::repositories::user_repo::UserRepository;
+use chatter_proto::chat_v1::{FriendStatus, UserProfile, friend_requests_filter, user_event};
 
 pub(crate) mod conversions;
 #[cfg(test)]
@@ -79,7 +79,10 @@ pub fn decrypt_friend_display_name(
             // authenticated message restates the sender's current profile key.
             tracing::warn!(%friend_id, "stored friend profile key does not decrypt their profile name");
             let placeholder = friend_display_name_placeholder(friend_id);
-            return Some(chatter_i18n::trf("{} (profile unavailable)", &[&placeholder]));
+            return Some(chatter_i18n::trf(
+                "{} (profile unavailable)",
+                &[&placeholder],
+            ));
         }
     };
     (!name.is_empty()).then_some(name)

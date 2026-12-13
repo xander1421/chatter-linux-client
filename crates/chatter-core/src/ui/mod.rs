@@ -20,9 +20,9 @@ pub use shared_content_data::{SharedContentItemData, SharedTabData, shared_tabs}
 // Presentation rules owned by the services that produce the data. The UI
 // calls these to label, order or validate what it shows, so the rule lives
 // once in core instead of being copied into chatter-ui.
+pub use crate::services::gateway::shared::truncate_preview;
 #[cfg(feature = "jarvis")]
 pub use crate::services::jarvis::parse_slash_command;
-pub use crate::services::gateway::shared::truncate_preview;
 pub use crate::services::media_gallery::ordered_media;
 #[cfg(feature = "mesh")]
 pub use crate::services::mesh::mapping::wire_message_id;

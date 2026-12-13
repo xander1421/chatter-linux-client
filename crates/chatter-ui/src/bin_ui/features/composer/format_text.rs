@@ -61,7 +61,9 @@ pub(crate) fn mention_query(text: &str) -> &str {
 }
 
 pub(crate) fn wire_format_text(window: &MainWindow) {
-    window.global::<TextFormat>().on_mention_query(|text| mention_query(&text).into());
+    window
+        .global::<TextFormat>()
+        .on_mention_query(|text| mention_query(&text).into());
     window
         .global::<TextFormat>()
         .on_replace(|text, replacement, start, end| {

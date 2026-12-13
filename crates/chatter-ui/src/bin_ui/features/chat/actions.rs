@@ -165,11 +165,7 @@ pub(super) fn open_forward_modal(
 
 /// Open the existing destination picker for a locally shaped contact card.
 /// The source model carries a tagged text payload while this picker is open.
-pub(crate) fn open_contact_share_modal(
-    w: &MainWindow,
-    ui_ctx: &Arc<ChatterClient>,
-    text: String,
-) {
+pub(crate) fn open_contact_share_modal(w: &MainWindow, ui_ctx: &Arc<ChatterClient>, text: String) {
     let state = w.global::<crate::ModalHostState>();
     state.set_forward_contact_share(true);
     state.set_forward_contact_name(state.get_profile_display_name());
@@ -177,7 +173,9 @@ pub(crate) fn open_contact_share_modal(
     w.global::<crate::ModalHostState>()
         .set_forward_message_preview(text.clone().into());
     w.global::<crate::ModalHostState>()
-        .set_forward_sources(ModelRc::new(VecModel::from(vec![format!("contact:{text}").into()])));
+        .set_forward_sources(ModelRc::new(VecModel::from(vec![
+            format!("contact:{text}").into(),
+        ])));
     w.global::<crate::ModalHostState>()
         .set_forward_search_text("".into());
     let targets = forward_targets(w, ui_ctx, "");
@@ -267,16 +265,24 @@ fn forward_targets(w: &MainWindow, ui_ctx: &Arc<ChatterClient>, query: &str) -> 
     // A contact card or a share-sheet payload constrains no source messages, so
     // either one picks from the unconstrained, mode-scoped destination list.
     if contact_share_text(w).is_some() || is_share_in(w) {
-        return ui_ctx.share_contact_destinations(query).into_iter().map(|d| ForwardTarget {
-            avatar_source: crate::bin_ui::features::modals::target_avatar(ui_ctx, &d.kind, &d.id),
-            is_anonymous: matches!(d.kind,
-                chatter_core::domain::message::ConversationType::AnonDm
-                | chatter_core::domain::message::ConversationType::AnonGroup),
-            id: d.id.into(),
-            name: d.name.into(),
-            target_type: d.kind.as_str().into(),
-            private_channel: d.private_channel,
-        }).collect();
+        return ui_ctx
+            .share_contact_destinations(query)
+            .into_iter()
+            .map(|d| ForwardTarget {
+                avatar_source: crate::bin_ui::features::modals::target_avatar(
+                    ui_ctx, &d.kind, &d.id,
+                ),
+                is_anonymous: matches!(
+                    d.kind,
+                    chatter_core::domain::message::ConversationType::AnonDm
+                        | chatter_core::domain::message::ConversationType::AnonGroup
+                ),
+                id: d.id.into(),
+                name: d.name.into(),
+                target_type: d.kind.as_str().into(),
+                private_channel: d.private_channel,
+            })
+            .collect();
     }
     let Some(sources) = forward_sources(w) else {
         return Vec::new();

@@ -17,7 +17,9 @@ impl ChatterClient {
         let revision = auth.current_user_id.map(|_| auth.session_revision);
         self.ctx.init_call_service(revision);
         let Some(revision) = revision else { return };
-        let Some(worker) = self.call_service().get() else { return };
+        let Some(worker) = self.call_service().get() else {
+            return;
+        };
         worker.incoming_presentation_state().begin_session(revision);
 
         // The authenticated notification stream may have started while no
@@ -457,9 +459,11 @@ mod session_tests {
             .unwrap();
             client.test_logout_after_retirement().await.unwrap();
             assert!(client.authed_notif_session.lock().is_none());
-            assert!(!client
-                .authed_notif_started
-                .load(std::sync::atomic::Ordering::SeqCst));
+            assert!(
+                !client
+                    .authed_notif_started
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            );
             assert!(client.call_notification_bridge.lock().is_none());
             assert!(client.notif_stream_handle.lock().is_none());
             client.auth_state().set_logged_out();
@@ -519,12 +523,14 @@ mod session_tests {
         assert!(client.call_notification_bridge.lock().is_some());
         assert_eq!(*client.authed_notif_session.lock(), Some(retired));
         assert!(!client.auth_state().is_logged_in());
-        assert!(worker
-            .incoming_presentation_snapshot()
-            .await
-            .unwrap()
-            .presentations
-            .is_empty());
+        assert!(
+            worker
+                .incoming_presentation_snapshot()
+                .await
+                .unwrap()
+                .presentations
+                .is_empty()
+        );
         // Invalid PIN is handled before any connection attempt, proving the
         // real registration entry passes its guard despite retained cleanup.
         assert!(matches!(
@@ -605,7 +611,9 @@ pub(crate) fn spawn_notification_listener(
     // name in context, mute, what is on screen.
     client: std::sync::Weak<crate::client::ChatterClient>,
     user_service: std::sync::Arc<crate::services::user::UserService>,
-    notification_service: std::sync::Arc<crate::services::notification_service::NotificationService>,
+    notification_service: std::sync::Arc<
+        crate::services::notification_service::NotificationService,
+    >,
 ) -> tokio::task::JoinHandle<()> {
     use crate::domain::notification::NotificationPriority;
     use crate::inbox::handlers::DomainEvent;
@@ -647,7 +655,12 @@ pub(crate) fn spawn_notification_listener(
                     match conversation_preference(&client, message) {
                         NotificationPreference::None => continue,
                         NotificationPreference::Mentions
-                            if !me.as_ref().is_some_and(|id| client.message_mentions_user(message, id)) => continue,
+                            if !me
+                                .as_ref()
+                                .is_some_and(|id| client.message_mentions_user(message, id)) =>
+                        {
+                            continue;
+                        }
                         _ => {}
                     }
 
@@ -732,7 +745,12 @@ pub(crate) fn spawn_notification_listener(
                         continue;
                     };
                     let (on_screen, muted) = conversation_attention(&client, &target);
-                    if on_screen || muted || client.do_not_disturb() || conversation_preference(&client, &target) != crate::domain::channel::NotificationPreference::All {
+                    if on_screen
+                        || muted
+                        || client.do_not_disturb()
+                        || conversation_preference(&client, &target)
+                            != crate::domain::channel::NotificationPreference::All
+                    {
                         continue;
                     }
                     let reaction = chatter_i18n::trf("Reacted {}", &[&emoji]);
@@ -841,5 +859,7 @@ fn conversation_preference(
         &message.conversation_type,
         message.sender_id,
     );
-    client.conversation_notification_preference(conversation).unwrap_or_default()
+    client
+        .conversation_notification_preference(conversation)
+        .unwrap_or_default()
 }

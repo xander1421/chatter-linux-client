@@ -456,8 +456,13 @@ fn group_transient_failure_is_not_acked() {
 fn group_mailbox_sends_no_repair_report_or_resend_to_a_member() {
     let (_d, repo) = repo();
     let group = ChannelId::new();
-    let decision =
-        super::group::group_desync_decision(group, UserId::new(), 1_777_000_000_000_000_000, &repo, None);
+    let decision = super::group::group_desync_decision(
+        group,
+        UserId::new(),
+        1_777_000_000_000_000_000,
+        &repo,
+        None,
+    );
     assert_eq!(decision, AckDecision::Ack);
     assert_eq!(
         markers(&repo, &group, ConversationType::Channel),
@@ -983,7 +988,14 @@ fn anon_dm_decrypt_failure_retains_transient_and_marks_identity_change() {
     });
     assert_eq!(
         super::anon_dm::anon_dm_decrypt_failure_decision(
-            &changed, conversation, Some(peer), ts, "envelope-2", &budget, &repo, None,
+            &changed,
+            conversation,
+            Some(peer),
+            ts,
+            "envelope-2",
+            &budget,
+            &repo,
+            None,
         ),
         AckDecision::Ack
     );

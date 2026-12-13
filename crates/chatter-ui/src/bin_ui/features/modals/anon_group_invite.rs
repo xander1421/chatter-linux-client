@@ -13,7 +13,9 @@ static INVITE_REFRESH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Refresh the requests model and badge from durable core storage.
 pub fn refresh_group_invites(weak: &Weak<MainWindow>, ui_ctx: &Arc<ChatterClient>) {
-    let generation = INVITE_REFRESH_GENERATION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let generation = INVITE_REFRESH_GENERATION
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1);
     let weak = weak.clone();
     let ui_ctx = ui_ctx.clone();
     tokio::spawn(async move {
@@ -29,7 +31,8 @@ pub fn refresh_group_invites(weak: &Weak<MainWindow>, ui_ctx: &Arc<ChatterClient
             let items: Vec<(String, String, String)> = invites
                 .into_iter()
                 .map(|invite| {
-                    let inviter_name = ui_ctx.contact_name(&invite.inviter_id)
+                    let inviter_name = ui_ctx
+                        .contact_name(&invite.inviter_id)
                         .filter(|name| !name.is_empty())
                         .or(invite.inviter_display_name)
                         .unwrap_or_else(|| {
@@ -39,7 +42,8 @@ pub fn refresh_group_invites(weak: &Weak<MainWindow>, ui_ctx: &Arc<ChatterClient
                 })
                 .collect();
             Some((count, items))
-        }).await;
+        })
+        .await;
         let (count, items) = match result {
             Ok(Some(items)) => items,
             Ok(None) => return,
@@ -155,11 +159,10 @@ pub fn wire_group_invite_callbacks(window: &MainWindow, ui_ctx: &Arc<ChatterClie
                                         .set_group_invite_decision("".into());
                                     w.global::<crate::ModalHostState>()
                                         .set_group_invite_error_id(group_id_str);
-                                    w.global::<crate::ModalHostState>()
-                                        .set_group_invite_error(
-                                            chatter_i18n::tr("Could not join the group. Try again.")
-                                                .into(),
-                                        );
+                                    w.global::<crate::ModalHostState>().set_group_invite_error(
+                                        chatter_i18n::tr("Could not join the group. Try again.")
+                                            .into(),
+                                    );
                                 }
                             });
                         }
@@ -206,13 +209,12 @@ pub fn wire_group_invite_callbacks(window: &MainWindow, ui_ctx: &Arc<ChatterClie
                                 tracing::error!(%error, "Failed to decline group invitation");
                                 w.global::<crate::ModalHostState>()
                                     .set_group_invite_error_id(group_id_str);
-                                w.global::<crate::ModalHostState>()
-                                    .set_group_invite_error(
-                                        chatter_i18n::tr(
-                                            "Could not decline the invitation. Try again.",
-                                        )
-                                        .into(),
-                                    );
+                                w.global::<crate::ModalHostState>().set_group_invite_error(
+                                    chatter_i18n::tr(
+                                        "Could not decline the invitation. Try again.",
+                                    )
+                                    .into(),
+                                );
                             }
                         }
                     });

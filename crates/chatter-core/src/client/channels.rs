@@ -33,24 +33,43 @@ fn sort_channel_member_roster(members: &mut [crate::domain::channel::MemberWithP
     members.sort_by(|a, b| {
         rank(a.membership.role)
             .cmp(&rank(b.membership.role))
-            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
-            .then_with(|| a.membership.user_id.to_string().cmp(&b.membership.user_id.to_string()))
+            .then_with(|| {
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
+            })
+            .then_with(|| {
+                a.membership
+                    .user_id
+                    .to_string()
+                    .cmp(&b.membership.user_id.to_string())
+            })
     });
 }
 
 /// User-facing wording for a channel lifecycle event.
 pub enum ChannelEventNotice<'a> {
-    Moderation { action: &'a str, reason: Option<&'a str> },
-    OperationFailed { code: &'a str, message: &'a str },
+    Moderation {
+        action: &'a str,
+        reason: Option<&'a str>,
+    },
+    OperationFailed {
+        code: &'a str,
+        message: &'a str,
+    },
 }
 
 impl ChatterClient {
     pub fn channel_event_notice(event: ChannelEventNotice<'_>) -> String {
         match event {
             ChannelEventNotice::Moderation { action, reason } => match (action, reason) {
-                ("BAN", Some(r)) => chatter_i18n::trf("You were banned from this channel: {}", &[&r]),
+                ("BAN", Some(r)) => {
+                    chatter_i18n::trf("You were banned from this channel: {}", &[&r])
+                }
                 ("BAN", None) => chatter_i18n::tr("You were banned from this channel."),
-                ("KICK", Some(r)) => chatter_i18n::trf("You were removed from this channel: {}", &[&r]),
+                ("KICK", Some(r)) => {
+                    chatter_i18n::trf("You were removed from this channel: {}", &[&r])
+                }
                 ("KICK", None) => chatter_i18n::tr("You were removed from this channel."),
                 ("MUTE", _) => chatter_i18n::tr("You were muted in this channel."),
                 ("UNMUTE", _) => chatter_i18n::tr("You were unmuted in this channel."),
@@ -58,8 +77,11 @@ impl ChatterClient {
                 _ => chatter_i18n::tr("A moderation action was applied to your account."),
             },
             ChannelEventNotice::OperationFailed { code, message } => {
-                if message.is_empty() { chatter_i18n::trf("Channel operation failed ({}).", &[&code]) }
-                else { chatter_i18n::trf("Channel operation failed: {}", &[&message]) }
+                if message.is_empty() {
+                    chatter_i18n::trf("Channel operation failed ({}).", &[&code])
+                } else {
+                    chatter_i18n::trf("Channel operation failed: {}", &[&message])
+                }
             }
         }
     }
@@ -176,7 +198,9 @@ impl ChatterClient {
                 initial_members,
             )
             .await?;
-        self.services.channel_event_service.record_own_create(&channel.id);
+        self.services
+            .channel_event_service
+            .record_own_create(&channel.id);
         // The global message stream subscribes from the server's membership
         // list; nudge it so the channel we just created is picked up now
         // rather than at the next reconnect.
@@ -231,7 +255,9 @@ impl ChatterClient {
         password: Option<&str>,
     ) -> Result<Channel, crate::services::channel::ChannelError> {
         let channel = self.channels().join_channel(channel_id, password).await?;
-        self.services.channel_event_service.record_own_join(channel_id);
+        self.services
+            .channel_event_service
+            .record_own_join(channel_id);
         self.resubscribe_channel_messages();
 
         // Pull SKDMs from existing members so we can decrypt their next
@@ -372,9 +398,9 @@ impl ChatterClient {
     pub fn can_rejoin_channel(&self, channel_id: &crate::domain::ids::ChannelId) -> bool {
         self.is_former_channel(channel_id)
             && self.former_channel_state(channel_id) == Some(false)
-            && self.get_channel_local(channel_id).is_some_and(|c| {
-                c.channel_type == crate::domain::channel::ChannelType::Public
-            })
+            && self
+                .get_channel_local(channel_id)
+                .is_some_and(|c| c.channel_type == crate::domain::channel::ChannelType::Public)
     }
 
     /// Whether this device holds our membership of the channel: a search hit
@@ -471,9 +497,9 @@ impl ChatterClient {
         let Some(bans) = self.channels().list_banned_users(channel_id).await? else {
             return Ok(None);
         };
-        let names = self.users().get_display_names(
-            &bans.iter().map(|ban| ban.user_id).collect::<Vec<_>>(),
-        );
+        let names = self
+            .users()
+            .get_display_names(&bans.iter().map(|ban| ban.user_id).collect::<Vec<_>>());
         Ok(Some(
             bans.into_iter()
                 .map(|b| crate::domain::channel::BannedMember {

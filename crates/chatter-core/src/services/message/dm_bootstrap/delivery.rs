@@ -52,7 +52,12 @@ impl MessageService {
                 crate::services::gateway::submission::mark_submission_started()?;
                 match self
                     .signal_service
-                    .encrypt_message_with_existing_session(auth_client, &peer_id_str, peer_device_id, payload)
+                    .encrypt_message_with_existing_session(
+                        auth_client,
+                        &peer_id_str,
+                        peer_device_id,
+                        payload,
+                    )
                     .await
                 {
                     Ok(sealed_body) => messages.push(SealedDeviceMessage {
@@ -122,9 +127,11 @@ impl MessageService {
                     stale,
                 }) => {
                     if missing.len() + extra.len() + stale.len() > 8 {
-                        return Err(MessageError::Network(crate::error::NetworkError::InvalidRequest(
-                            "Too many mailbox bootstrap device mismatches".into(),
-                        )));
+                        return Err(MessageError::Network(
+                            crate::error::NetworkError::InvalidRequest(
+                                "Too many mailbox bootstrap device mismatches".into(),
+                            ),
+                        ));
                     }
                     tracing::info!(peer_id = %peer_id, ?missing, ?extra, ?stale, "DM bootstrap: peer's devices changed");
                     for &peer_device_id in &extra {

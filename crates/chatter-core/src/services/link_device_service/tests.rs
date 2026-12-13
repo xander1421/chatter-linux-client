@@ -296,7 +296,9 @@ fn linked_device_adopts_the_primarys_privacy_settings() {
     };
     let (_p, primary) = open();
     primary.set_bool(keys::SEND_READ_RECEIPTS, false).unwrap();
-    primary.set_bool(keys::SEND_DELIVERY_RECEIPTS, false).unwrap();
+    primary
+        .set_bool(keys::SEND_DELIVERY_RECEIPTS, false)
+        .unwrap();
     let sent = current(&primary);
     let provision = ProvisionMessage {
         read_receipts: sent.read_receipts,

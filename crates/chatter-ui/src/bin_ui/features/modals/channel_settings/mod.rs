@@ -4,15 +4,18 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use chatter_core::client::{member_roster_rows, ChatterClient, InviteCandidate, MemberRosterRow};
+use chatter_core::client::{ChatterClient, InviteCandidate, MemberRosterRow, member_roster_rows};
 use chatter_core::domain::ChannelType;
-use chatter_core::domain::channel::NotificationPreference;
 use chatter_core::domain::anon_group::AnonGroupId;
+use chatter_core::domain::channel::NotificationPreference;
 use chatter_core::domain::ids::{ChannelId, UserId};
 use chatter_core::domain::message::ConversationType;
 use chatter_core::state::ActiveConversation;
 
-use crate::{BannedMemberData, ChannelMemberData, ChannelRosterRowData, InviteUser, MainWindow, PrivateGroupFriend};
+use crate::{
+    BannedMemberData, ChannelMemberData, ChannelRosterRowData, InviteUser, MainWindow,
+    PrivateGroupFriend,
+};
 
 // UI-thread owned staging. Native picker cache files are never uploaded until Save.
 // Model identity retires a picker after any modal navigation, including closing
@@ -117,12 +120,10 @@ fn finish_icon_request(
                     }
                     Err(error) => w
                         .global::<crate::ModalHostState>()
-                        .set_channel_settings_error(
-                            {
-                    tracing::warn!(%error, "channel icon could not be opened");
-                    chatter_i18n::tr("Couldn't open that image. Try another one.").into()
-                },
-                        ),
+                        .set_channel_settings_error({
+                            tracing::warn!(%error, "channel icon could not be opened");
+                            chatter_i18n::tr("Couldn't open that image. Try another one.").into()
+                        }),
                 }
             }
             Ok(None) => {
@@ -343,7 +344,9 @@ fn present_local_channel_settings(w: &MainWindow, settings: &LocalChannelSetting
     w.global::<crate::ModalHostState>()
         .set_channel_settings_muted(settings.muted);
     w.global::<crate::ModalHostState>()
-        .set_channel_settings_notification_pref(preference_label(settings.notification_preference).into());
+        .set_channel_settings_notification_pref(
+            preference_label(settings.notification_preference).into(),
+        );
     w.global::<crate::ModalHostState>()
         .set_channel_settings_type(settings.channel_type.into());
     w.global::<crate::ModalHostState>()
@@ -961,15 +964,13 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     w.global::<crate::ModalHostState>()
                                         .set_channel_settings_saving(false);
                                     w.global::<crate::ModalHostState>()
-                                        .set_channel_settings_error(
-                                            {
-                                                tracing::warn!(error = %e, "channel icon unreadable");
-                                                chatter_i18n::tr(
-                                                    "Couldn't open that image. Try another one.",
-                                                )
-                                                .into()
-                                            },
-                                        );
+                                        .set_channel_settings_error({
+                                            tracing::warn!(error = %e, "channel icon unreadable");
+                                            chatter_i18n::tr(
+                                                "Couldn't open that image. Try another one.",
+                                            )
+                                            .into()
+                                        });
                                 }
                             });
                             return;
@@ -1012,7 +1013,9 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 .set_channel_settings_saving(false);
                             w.global::<crate::ModalHostState>()
                                 .set_channel_settings_error(match &e {
-                                    chatter_core::client::ChannelError::InvalidInput(message) => message.clone().into(),
+                                    chatter_core::client::ChannelError::InvalidInput(message) => {
+                                        message.clone().into()
+                                    }
                                     _ => e.user_message().into(),
                                 });
                         }
@@ -1043,7 +1046,10 @@ fn wire_pick_icon(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     let config = chatter_core::media::FilePickerConfig::new()
                         .with_title(chatter_i18n::tr("Select channel icon"))
                         .with_filter(chatter_core::media::FileFilter::images());
-                    crate::bin_ui::ui_helpers::picker_or_cancel(&weak, chatter_core::media::FilePicker::pick_file(config).await)
+                    crate::bin_ui::ui_helpers::picker_or_cancel(
+                        &weak,
+                        chatter_core::media::FilePicker::pick_file(config).await,
+                    )
                 };
                 #[cfg(target_os = "android")]
                 let picked = crate::platform::android::file_picker::pick_files(&["image/*"])
@@ -1128,9 +1134,15 @@ fn wire_notification_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 let stored = ui_ctx.ai_enabled_for(&channel_id);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
-                    if w.global::<crate::ModalHostState>().get_channel_settings_id() != channel_id.as_str()
-                        || !settings_on_stack(&w) { return; }
-                    w.global::<crate::ModalHostState>().set_channel_settings_ai_enabled(stored);
+                    if w.global::<crate::ModalHostState>()
+                        .get_channel_settings_id()
+                        != channel_id.as_str()
+                        || !settings_on_stack(&w)
+                    {
+                        return;
+                    }
+                    w.global::<crate::ModalHostState>()
+                        .set_channel_settings_ai_enabled(stored);
                     if let Err(error) = result {
                         tracing::warn!(%error, "Could not save conversation AI setting");
                         w.global::<crate::ModalHostState>()
@@ -1165,7 +1177,9 @@ fn wire_notification_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
             let (conv, settings_id) = match weak.upgrade() {
                 Some(w) => (
                     settings_conversation(&w, &ui_ctx),
-                    w.global::<crate::ModalHostState>().get_channel_settings_id().to_string(),
+                    w.global::<crate::ModalHostState>()
+                        .get_channel_settings_id()
+                        .to_string(),
                 ),
                 None => return,
             };
@@ -1177,9 +1191,13 @@ fn wire_notification_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                     // manage to persist (same as the AI toggle above).
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak.upgrade() {
-                            if w.global::<crate::ModalHostState>().get_channel_settings_id() == settings_id.as_str()
-                                && settings_on_stack(&w) {
-                                w.global::<crate::ModalHostState>().set_channel_settings_muted(!muted);
+                            if w.global::<crate::ModalHostState>()
+                                .get_channel_settings_id()
+                                == settings_id.as_str()
+                                && settings_on_stack(&w)
+                            {
+                                w.global::<crate::ModalHostState>()
+                                    .set_channel_settings_muted(!muted);
                                 w.global::<crate::ModalHostState>()
                                     .set_channel_settings_error(
                                         chatter_i18n::tr("Couldn't save mute setting").into(),
@@ -1237,8 +1255,13 @@ fn wire_member_management(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .await;
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
-                    if w.global::<crate::ModalHostState>().get_channel_settings_id()
-                        != channel_id.as_str() || !settings_on_stack(&w) { return; }
+                    if w.global::<crate::ModalHostState>()
+                        .get_channel_settings_id()
+                        != channel_id.as_str()
+                        || !settings_on_stack(&w)
+                    {
+                        return;
+                    }
                     match result {
                         Ok(m) => {
                             w.global::<crate::ModalHostState>()

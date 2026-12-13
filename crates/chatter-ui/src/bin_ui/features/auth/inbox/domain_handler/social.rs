@@ -220,7 +220,8 @@ pub(super) fn handle_presence_changed(
     let presence_str = presence.as_str();
 
     let presence_slint: slint::SharedString = presence_str.into();
-    let last_seen_label: slint::SharedString = ui_ctx.peer_last_seen(&user_id)
+    let last_seen_label: slint::SharedString = ui_ctx
+        .peer_last_seen(&user_id)
         .map(|(_, at)| chatter_core::ui::format::last_seen_label(presence, at))
         .unwrap_or_default()
         .into();
@@ -452,11 +453,13 @@ pub(super) fn handle_user_profile_updated(
     // surfaces, the open header and the profile sheet.
     let avatar_decoded: Option<(u32, u32, Vec<u8>)> = avatar_bytes.as_ref().and_then(|b| {
         // Synced bytes: capped like every other received image.
-        chatter_core::media::ImageProcessor::decode_untrusted(b).ok().map(|img| {
-            let rgba = img.to_rgba8();
-            let (aw, ah) = rgba.dimensions();
-            (aw, ah, rgba.into_raw())
-        })
+        chatter_core::media::ImageProcessor::decode_untrusted(b)
+            .ok()
+            .map(|img| {
+                let rgba = img.to_rgba8();
+                let (aw, ah) = rgba.dimensions();
+                (aw, ah, rgba.into_raw())
+            })
     });
 
     let _ = slint::invoke_from_event_loop(move || {
@@ -525,7 +528,8 @@ pub(super) fn handle_user_profile_updated(
             };
             row.sender_name = name.clone().into();
             row.sender_initials = chatter_core::ui::message_row::initials_from_name(&name).into();
-            (row.content, row.rich_content) = crate::bin_ui::converters::body_fields(&content, &[], false);
+            (row.content, row.rich_content) =
+                crate::bin_ui::converters::body_fields(&content, &[], false);
             messages.set_row_data(i, row);
         }
 

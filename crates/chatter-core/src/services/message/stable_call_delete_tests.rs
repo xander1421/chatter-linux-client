@@ -4,10 +4,10 @@ use crate::domain::anon_dm::{AnonDm, AnonDmStatus};
 use crate::domain::call::{CallDirection, CallHistoryEntry, CallResult};
 use crate::domain::ids::MessageId;
 use crate::events::DomainEvent;
-use chatter_proto::content_v1::{self, Content};
 use crate::services::call_history_recorder::{dm_call_bubble, file_dm_bubble};
 use crate::services::gateway::builders::build_stored_dm_delete_content;
 use crate::storage::repositories::CallHistoryRepository;
+use chatter_proto::content_v1::{self, Content};
 
 fn entry(
     id: uuid::Uuid,
@@ -97,9 +97,7 @@ async fn normal_receive_from_mailbox(
         );
     }
     if let Ok(event) = rx.try_recv() {
-        f.client.inbox_event_processor()
-            .process(&event)
-            .await;
+        f.client.inbox_event_processor().process(&event).await;
     }
 }
 

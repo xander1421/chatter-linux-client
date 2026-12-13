@@ -141,11 +141,11 @@ pub(crate) fn replay(
 mod tests {
     use super::*;
     use crate::domain::message::Message as ChatMessage;
-    use chatter_proto::content_v1::{self, content::Content as Body};
     use crate::storage::{
         Database,
         receive_artifact::{self, ReceiveKey},
     };
+    use chatter_proto::content_v1::{self, content::Content as Body};
     use prost::Message;
     use rusqlite::params;
 

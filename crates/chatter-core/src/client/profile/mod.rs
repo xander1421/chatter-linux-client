@@ -46,9 +46,9 @@ impl FriendCodeConnectionError {
         match self {
             Self::FriendRequest(error) => error.user_message(),
             Self::InvalidCode => chatter_i18n::tr("This code isn't valid."),
-            Self::UsernameInsteadOfCode => chatter_i18n::tr(
-                "That's a username — ask for a friend code or username link.",
-            ),
+            Self::UsernameInsteadOfCode => {
+                chatter_i18n::tr("That's a username — ask for a friend code or username link.")
+            }
             Self::ServerCodeInShield => chatter_i18n::tr(
                 "Server-managed friend codes can't be used in Shield mode. Ask for a private code.",
             ),

@@ -29,7 +29,10 @@ fn settle_on(w: &MainWindow, what: &str, probe: impl Fn(&MainWindow) -> Option<(
         if now.is_some() && now == last {
             return;
         }
-        assert!(std::time::Instant::now() < deadline, "{what} never settled ({now:?})");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what} never settled ({now:?})"
+        );
         last = now;
     }
 }
@@ -68,7 +71,11 @@ fn scroll_to_label(w: &MainWindow, label: &str) {
     };
     scroll(10000.0);
     // Wholly on screen: a control cut by the window edge takes no tap there.
-    let bottom = w.window().size().to_logical(w.window().scale_factor()).height;
+    let bottom = w
+        .window()
+        .size()
+        .to_logical(w.window().scale_factor())
+        .height;
     for _ in 0..20 {
         if ElementHandle::find_by_accessible_label(w, label).any(|e| {
             let y = e.absolute_position().y;
@@ -114,7 +121,8 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
         .unwrap()
         .database_path();
     let db =
-        chatter_core::testing::storage::Database::open(&db_path, "settings-affordance-fixture").unwrap();
+        chatter_core::testing::storage::Database::open(&db_path, "settings-affordance-fixture")
+            .unwrap();
     // Reproduce repository failure without mocking the setters or corrupting a DB.
     db.connection()
         .unwrap()
@@ -166,7 +174,9 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
     w.window().set_size(slint::LogicalSize::new(360.0, 740.0));
     w.show().unwrap();
     finish_view_handoff(&w);
-    settle_on(&w, "the phone chat push", |w| settled_label(w, "Message input"));
+    settle_on(&w, "the phone chat push", |w| {
+        settled_label(w, "Message input")
+    });
     w.set_toast_visible(false);
     w.global::<chatter_ui::ChatPane>()
         .set_composer_gif_picker_visible(true);
@@ -260,7 +270,9 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
             },
         ])));
     chatter_ui::bin_ui::features::back::push(&w, "channel-settings");
-    settle_on(&w, "the channel settings sheet", |w| settled_label(w, "Group settings"));
+    settle_on(&w, "the channel settings sheet", |w| {
+        settled_label(w, "Group settings")
+    });
     assert!(
         ElementHandle::find_by_accessible_label(&w, "Group settings")
             .next()
@@ -285,12 +297,18 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
             .set_channel_settings_type("private-group".into());
         pump(&w);
         assert!(
-            ElementHandle::find_by_accessible_label(&w, "Group icon").next().is_none(),
+            ElementHandle::find_by_accessible_label(&w, "Group icon")
+                .next()
+                .is_none(),
             "a secret group drew the vector fallback"
         );
         assert!(
-            ElementHandle::find_by_accessible_label(&w, "Avatar for Scoped group")
-                .any(|e| (e.size().width - 80.0).abs() < 0.5),
+            ElementHandle::find_by_accessible_label(&w, "Avatar for Scoped group").any(|e| (e
+                .size()
+                .width
+                - 80.0)
+                .abs()
+                < 0.5),
             "secret group avatar"
         );
         for (kind, label) in [
@@ -377,8 +395,14 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
     // The closed sheet fades out on top for sheet-duration + 40ms
     // (app_modal_transitions.slint) and covers the page's scroll until then.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while ElementHandle::find_by_element_type_name(&w, "ChannelSettingsModal").next().is_some() {
-        assert!(std::time::Instant::now() < deadline, "channel settings never unmounted");
+    while ElementHandle::find_by_element_type_name(&w, "ChannelSettingsModal")
+        .next()
+        .is_some()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "channel settings never unmounted"
+        );
         pump(&w);
     }
     // Android file backup goes through the system document picker (SAF).
@@ -399,10 +423,9 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
     w.set_is_mobile_platform(false);
     pump(&w);
     scroll_to_label(&w, "File backup passphrase");
-    let passphrase =
-        ElementHandle::find_by_accessible_label(&w, "File backup passphrase")
-            .next()
-            .expect("file backup passphrase input");
+    let passphrase = ElementHandle::find_by_accessible_label(&w, "File backup passphrase")
+        .next()
+        .expect("file backup passphrase input");
     click(&w, &passphrase);
     w.window()
         .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: "x".into() });

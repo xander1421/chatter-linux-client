@@ -16,7 +16,12 @@ impl AnonGroupRepository {
             params![group.to_string(), invitee.to_string(), Utc::now().to_rfc3339()],
             |row| row.get(0),
         ).optional()?;
-        epoch.map(|value| u64::try_from(value).map_err(|_| StorageError::InvalidData("Invalid invitation epoch".into()))).transpose()
+        epoch
+            .map(|value| {
+                u64::try_from(value)
+                    .map_err(|_| StorageError::InvalidData("Invalid invitation epoch".into()))
+            })
+            .transpose()
     }
 
     /// An authenticated invitee can withdraw only its exact pending admission.
@@ -42,17 +47,26 @@ impl AnonGroupRepository {
                 AnonGroupRole::Owner.to_i32(), epoch, Utc::now().to_rfc3339()],
             |row| row.get(0),
         )?;
-        if !matches { return Ok(false); }
-        let removed_at = Utc::now().timestamp_nanos_opt().unwrap_or(0).max(epoch.checked_add(1)
-            .ok_or_else(|| StorageError::InvalidData("Invitation clock exhausted".into()))?);
+        if !matches {
+            return Ok(false);
+        }
+        let removed_at = Utc::now().timestamp_nanos_opt().unwrap_or(0).max(
+            epoch
+                .checked_add(1)
+                .ok_or_else(|| StorageError::InvalidData("Invitation clock exhausted".into()))?,
+        );
         tx.execute("UPDATE anon_group_member_order SET removed_at=?3,changed_at=?3 WHERE group_id=?1 AND user_id=?2",
             params![group.to_string(),invitee.to_string(),removed_at])?;
         tx.execute("UPDATE anon_group_members SET is_active=0,mailbox_pk=NULL,device_id=NULL WHERE group_id=?1 AND user_id=?2",
             params![group.to_string(),invitee.to_string()])?;
-        tx.execute("DELETE FROM anon_group_pending WHERE group_id=?1 AND user_id=?2",
-            params![group.to_string(),invitee.to_string()])?;
-        tx.execute("DELETE FROM pending_anon_group_messages WHERE group_id=?1 AND recipient_user_id=?2",
-            params![group.to_string(),invitee.to_string()])?;
+        tx.execute(
+            "DELETE FROM anon_group_pending WHERE group_id=?1 AND user_id=?2",
+            params![group.to_string(), invitee.to_string()],
+        )?;
+        tx.execute(
+            "DELETE FROM pending_anon_group_messages WHERE group_id=?1 AND recipient_user_id=?2",
+            params![group.to_string(), invitee.to_string()],
+        )?;
         tx.commit()?;
         Ok(true)
     }

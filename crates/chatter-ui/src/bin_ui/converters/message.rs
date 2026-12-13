@@ -11,8 +11,8 @@ use super::attachment::{
     AttachmentDisplayData, assign_album_positions, attachment_to_display_data,
     standalone_attachment_indices,
 };
-use chatter_core::ui::markdown::{MarkdownBlock, StyledParagraph, parse_blocks, strip_markdown};
 use super::utils::reaction_counts_to_entries;
+use chatter_core::ui::markdown::{MarkdownBlock, StyledParagraph, parse_blocks, strip_markdown};
 
 /// A message body as a row renders it: `rich_content` is the blocks the
 /// bubble draws (inline runs as one `StyledText` each, fenced code blocks on
@@ -282,7 +282,8 @@ impl MessageDisplayData {
             reply_to_duration: self.row.reply_to_duration.clone().into(),
             reply_to_filename: self.row.reply_to_filename.clone().into(),
             reply_to_waveform: ModelRc::new(VecModel::from(
-                self.row.reply_to_waveform
+                self.row
+                    .reply_to_waveform
                     .iter()
                     .copied()
                     .map(chatter_core::ui::format::waveform_bar)
@@ -433,7 +434,9 @@ mod tests {
 
     #[test]
     fn delayed_media_hydration_preserves_current_delivery_transfers_and_deleted_rows() {
-        let _serial = crate::bin_ui::decode_cache::TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let _serial = crate::bin_ui::decode_cache::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         use chatter_core::domain::{
             attachment::{Attachment, FileMetadata},
             ids::{AttachmentId, ChannelId},
@@ -580,14 +583,12 @@ mod tests {
             .unwrap_or_else(|p| p.into_inner());
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let work = tokio::spawn(chatter_core::media::run_attachment_work(
-            move || {
-                entered_tx.send(()).unwrap();
-                release_rx
-                    .recv_timeout(std::time::Duration::from_secs(10))
-                    .unwrap();
-            },
-        ));
+        let work = tokio::spawn(chatter_core::media::run_attachment_work(move || {
+            entered_tx.send(()).unwrap();
+            release_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+        }));
         entered_rx.await.unwrap();
         let message = Message::new_text(
             chatter_core::domain::ids::ChannelId::new(),

@@ -15,13 +15,13 @@
 //! - **JarvisState** (`jarvis` feature): Jarvis conversation history
 
 pub mod auth_state;
-pub(crate) mod receive_session;
-pub(crate) mod send_session;
 pub mod chat_state;
 #[cfg(feature = "jarvis")]
 pub mod jarvis_state;
 pub mod message_state;
 pub mod offline_state;
+pub(crate) mod receive_session;
+pub(crate) mod send_session;
 pub mod store;
 pub mod user_state;
 

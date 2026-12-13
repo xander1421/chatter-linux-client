@@ -62,7 +62,10 @@ impl ChatterClient {
     /// reopened. Private-group messages live in their own store and are left
     /// to the group's pin events.
     pub fn prune_deleted_pins(&self) -> bool {
-        if matches!(self.active_conversation(), crate::state::ActiveConversation::AnonGroup(_)) {
+        if matches!(
+            self.active_conversation(),
+            crate::state::ActiveConversation::AnonGroup(_)
+        ) {
             return false;
         }
         let gone: Vec<_> = self
@@ -89,7 +92,10 @@ impl ChatterClient {
         };
         let mut messages = match conversation {
             crate::state::ActiveConversation::AnonDm(id) => self.list_anon_dm_pinned(&id),
-            _ => self.messages().get_pinned_messages_local(&id, &kind).unwrap_or_default(),
+            _ => self
+                .messages()
+                .get_pinned_messages_local(&id, &kind)
+                .unwrap_or_default(),
         };
         messages.sort_by_key(|message| message.sent_at);
         messages
@@ -109,7 +115,8 @@ impl ChatterClient {
         let Ok(id) = id.parse() else {
             return Vec::new();
         };
-        let pins = self.load_pinned_for_channel(&id, &kind)
+        let pins = self
+            .load_pinned_for_channel(&id, &kind)
             .await
             .unwrap_or_default();
         let messages: Vec<_> = pins

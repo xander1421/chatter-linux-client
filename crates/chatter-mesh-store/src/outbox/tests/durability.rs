@@ -8,9 +8,11 @@ fn nothing_plaintext_reaches_storage() {
     let mut store = OutboxStore::new(storage.clone(), Arc::new(TestSealer::new()));
     store.load().expect("cold load");
     let secret = "meet me at the usual place";
-    assert!(store
-        .enqueue(&peer("aa"), QueuedMessage::new(secret, "nick", "m1", 100))
-        .is_none());
+    assert!(
+        store
+            .enqueue(&peer("aa"), QueuedMessage::new(secret, "nick", "m1", 100))
+            .is_none()
+    );
     store.persist().expect("persist");
 
     let blob = storage

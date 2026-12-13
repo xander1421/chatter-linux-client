@@ -88,7 +88,8 @@ fn multiline_markdown_previews_stay_inside_each_row() {
         mock_time: true,
         threading: false,
         renderer_name: Some("software".into()),
-    }))).unwrap();
+    })))
+    .unwrap();
     for phone in [true, false] {
         for theme in ["light", "dark"] {
             let window = SidebarHarness::new().unwrap();
@@ -118,13 +119,17 @@ fn advance(ms: u64) {
 fn frame(window: &SidebarHarness, name: &str) -> Vec<u8> {
     let pixels = window.window().take_snapshot().unwrap();
     assert_eq!(pixels.height(), 500);
-    if let Some(dir) = std::env::var_os("U5c_CAPTURE_DIR")
-        .or_else(|| std::env::var_os("SIDEBAR_CAPTURE_DIR"))
+    if let Some(dir) =
+        std::env::var_os("U5c_CAPTURE_DIR").or_else(|| std::env::var_os("SIDEBAR_CAPTURE_DIR"))
     {
         image::save_buffer(
-            std::path::Path::new(&dir).join(name), pixels.as_bytes(),
-            pixels.width(), pixels.height(), image::ColorType::Rgba8,
-        ).unwrap();
+            std::path::Path::new(&dir).join(name),
+            pixels.as_bytes(),
+            pixels.width(),
+            pixels.height(),
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
     }
     pixels.as_bytes().to_vec()
 }
@@ -133,14 +138,22 @@ fn swipe_first_row(window: &SidebarHarness, phone: bool) {
     use slint::platform::{PointerEventButton, WindowEvent};
     let start = slint::LogicalPosition::new(if phone { 340.0 } else { 300.0 }, 82.0);
     let end = slint::LogicalPosition::new(start.x - 190.0, start.y);
-    window.window().dispatch_event(WindowEvent::PointerMoved { position: start });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerMoved { position: start });
     window.window().dispatch_event(WindowEvent::PointerPressed {
-        position: start, button: PointerEventButton::Left,
+        position: start,
+        button: PointerEventButton::Left,
     });
-    window.window().dispatch_event(WindowEvent::PointerMoved { position: end });
-    window.window().dispatch_event(WindowEvent::PointerReleased {
-        position: end, button: PointerEventButton::Left,
-    });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerMoved { position: end });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: end,
+            button: PointerEventButton::Left,
+        });
 }
 
 #[test]
@@ -149,7 +162,8 @@ fn sidebar_frames_show_spring_states_in_both_themes_and_widths() {
         mock_time: true,
         threading: false,
         renderer_name: Some("software".into()),
-    }))).unwrap();
+    })))
+    .unwrap();
     for phone in [true, false] {
         for theme in ["light", "dark"] {
             let window = SidebarHarness::new().unwrap();
@@ -169,18 +183,30 @@ fn sidebar_frames_show_spring_states_in_both_themes_and_widths() {
             let entering = frame(&window, &format!("{prefix}-02-entering.png"));
             advance(500);
             let settled = frame(&window, &format!("{prefix}-03-settled.png"));
-            assert!(before != settled, "sidebar state should be visible in {prefix}");
-            assert!(entering != settled, "sidebar arrival should animate in {prefix}");
+            assert!(
+                before != settled,
+                "sidebar state should be visible in {prefix}"
+            );
+            assert!(
+                entering != settled,
+                "sidebar arrival should animate in {prefix}"
+            );
             window.set_menu_open(false);
             advance(80);
             let closing = frame(&window, &format!("{prefix}-03-closing.png"));
             advance(400);
             let unswiped = frame(&window, &format!("{prefix}-04-rest.png"));
-            assert!(closing != settled && closing != unswiped, "missing Create exit in {prefix}");
+            assert!(
+                closing != settled && closing != unswiped,
+                "missing Create exit in {prefix}"
+            );
             swipe_first_row(&window, phone);
             advance(400);
             let swiped = frame(&window, &format!("{prefix}-05-swipe.png"));
-            assert!(unswiped != swiped, "swipe actions should be visible in {prefix}");
+            assert!(
+                unswiped != swiped,
+                "swipe actions should be visible in {prefix}"
+            );
         }
     }
 }
@@ -192,7 +218,8 @@ fn dragging_chat_rows_past_scroll_slop_clears_press_highlight() {
         mock_time: true,
         threading: false,
         renderer_name: Some("software".into()),
-    }))).unwrap();
+    })))
+    .unwrap();
     let window = SidebarHarness::new().unwrap();
     window.set_phone(true);
     window.invoke_theme("light".into());
@@ -205,16 +232,25 @@ fn dragging_chat_rows_past_scroll_slop_clears_press_highlight() {
         let start = slint::LogicalPosition::new(210.0, y);
         let end = slint::LogicalPosition::new(210.0, y + 34.0);
         window.window().dispatch_event(WindowEvent::PointerPressed {
-            position: start, button: PointerEventButton::Left,
+            position: start,
+            button: PointerEventButton::Left,
         });
         advance(32);
-        window.window().dispatch_event(WindowEvent::PointerMoved { position: end });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position: end });
         advance(32);
-        window.window().dispatch_event(WindowEvent::PointerReleased {
-            position: end, button: PointerEventButton::Left,
-        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position: end,
+                button: PointerEventButton::Left,
+            });
         advance(500);
     }
     let after = frame(&window, "drag-02-released.png");
-    assert_eq!(before, after, "touch drag left a row painted as pressed or hovered");
+    assert_eq!(
+        before, after,
+        "touch drag left a row painted as pressed or hovered"
+    );
 }

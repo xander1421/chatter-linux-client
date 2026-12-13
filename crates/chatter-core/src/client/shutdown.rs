@@ -121,5 +121,4 @@ impl ChatterClient {
 
         self.started.store(false, Ordering::SeqCst);
     }
-
 }

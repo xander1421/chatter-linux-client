@@ -700,9 +700,7 @@ async fn test_anon_dm_message_with_attachment() {
 async fn test_anon_dm_message_with_reaction() {
     skip_if_no_server!();
 
-    use chatter_proto::content_v1::{
-        self, AnonDmMessage as ProtoAnonDmMessage, Content, Reaction,
-    };
+    use chatter_proto::content_v1::{self, AnonDmMessage as ProtoAnonDmMessage, Content, Reaction};
     use prost::Message;
 
     let conversation_id = uuid::Uuid::new_v4().as_bytes().to_vec();

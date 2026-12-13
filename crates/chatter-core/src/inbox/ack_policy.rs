@@ -471,11 +471,17 @@ impl RetryBudget {
         // Eviction resets only a retry budget, never ACKs or skips server mail.
         // This bounds process memory even when an envelope disappears upstream.
         if attempts.len() >= 4096 && !attempts.contains_key(envelope_id) {
-            if let Some(oldest) = attempts.iter().min_by_key(|(_, value)| value.1).map(|(id, _)| id.clone()) {
+            if let Some(oldest) = attempts
+                .iter()
+                .min_by_key(|(_, value)| value.1)
+                .map(|(id, _)| id.clone())
+            {
                 attempts.remove(&oldest);
             }
         }
-        let entry = attempts.entry(envelope_id.to_string()).or_insert((0, now_ns, 0));
+        let entry = attempts
+            .entry(envelope_id.to_string())
+            .or_insert((0, now_ns, 0));
         entry.0 = entry.0.saturating_add(1);
         let delay_ns = (2_000_000_000u64 << entry.0.saturating_sub(1).min(4)).min(30_000_000_000);
         entry.2 = now_ns.saturating_add(delay_ns);
@@ -484,13 +490,18 @@ impl RetryBudget {
 
     /// A cooldown is not an ACK: callers keep the cursor below this envelope.
     pub fn should_attempt(&self, envelope_id: &str, now_ns: u64) -> bool {
-        self.attempts.lock().get(envelope_id).is_none_or(|entry| now_ns >= entry.2)
+        self.attempts
+            .lock()
+            .get(envelope_id)
+            .is_none_or(|entry| now_ns >= entry.2)
     }
 
     /// Successfully applied mail may have supplied the missing key material.
     /// Reset timing only, retaining the original attempt/age loss budget.
     pub fn retry_after_progress(&self) {
-        for entry in self.attempts.lock().values_mut() { entry.2 = 0; }
+        for entry in self.attempts.lock().values_mut() {
+            entry.2 = 0;
+        }
     }
 
     /// Drop the counter — call this whenever the envelope is acked, so the map
@@ -793,7 +804,6 @@ mod tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod cooldown_tests {

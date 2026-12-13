@@ -111,7 +111,11 @@ impl UserRepository {
     }
 
     /// Read this account's local override for a peer.
-    pub fn contact_name(&self, owner: &UserId, peer: &UserId) -> Result<Option<String>, StorageError> {
+    pub fn contact_name(
+        &self,
+        owner: &UserId,
+        peer: &UserId,
+    ) -> Result<Option<String>, StorageError> {
         let conn = self.db.read_connection()?;
         conn.query_row(
             "SELECT name FROM contact_names WHERE owner_id = ?1 AND peer_id = ?2",
@@ -123,7 +127,12 @@ impl UserRepository {
     }
 
     /// An empty name removes the local override. No profile or server row is changed.
-    pub fn set_contact_name(&self, owner: &UserId, peer: &UserId, name: &str) -> Result<(), StorageError> {
+    pub fn set_contact_name(
+        &self,
+        owner: &UserId,
+        peer: &UserId,
+        name: &str,
+    ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         if name.is_empty() {
             conn.execute(
@@ -146,8 +155,10 @@ impl UserRepository {
         &self,
         owner: Option<&UserId>,
         ids: &[UserId],
-    ) -> Result<std::collections::HashMap<UserId, (Option<String>, Option<String>, Option<String>)>, StorageError>
-    {
+    ) -> Result<
+        std::collections::HashMap<UserId, (Option<String>, Option<String>, Option<String>)>,
+        StorageError,
+    > {
         let mut out = std::collections::HashMap::with_capacity(ids.len());
         let conn = self.db.read_connection()?;
         for chunk in ids.chunks(500) {
@@ -184,7 +195,8 @@ impl UserRepository {
     pub fn roster_profile_sources(
         &self,
         ids: &[UserId],
-    ) -> Result<std::collections::HashMap<UserId, (Option<String>, Option<Vec<u8>>)>, StorageError> {
+    ) -> Result<std::collections::HashMap<UserId, (Option<String>, Option<Vec<u8>>)>, StorageError>
+    {
         let mut out = std::collections::HashMap::with_capacity(ids.len());
         let conn = self.db.read_connection()?;
         for chunk in ids.chunks(500) {
@@ -506,8 +518,15 @@ impl UserRepository {
              SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
                  SELECT 1 FROM user_block_intervals
                  WHERE owner_id = ?1 AND peer_id = ?2 AND ended_at_ns IS NULL)",
-            params![owner.to_string(), peer.to_string(), Utc::now().timestamp_nanos_opt()
-                .ok_or_else(|| StorageError::InvalidData("block timestamp out of range".into()))?],
+            params![
+                owner.to_string(),
+                peer.to_string(),
+                Utc::now()
+                    .timestamp_nanos_opt()
+                    .ok_or_else(|| StorageError::InvalidData(
+                        "block timestamp out of range".into()
+                    ))?
+            ],
         )?;
         Ok(())
     }
@@ -517,14 +536,28 @@ impl UserRepository {
         conn.execute(
             "UPDATE user_block_intervals SET ended_at_ns = ?3
              WHERE owner_id = ?1 AND peer_id = ?2 AND ended_at_ns IS NULL",
-            params![owner.to_string(), peer.to_string(), Utc::now().timestamp_nanos_opt()
-                .ok_or_else(|| StorageError::InvalidData("unblock timestamp out of range".into()))?],
+            params![
+                owner.to_string(),
+                peer.to_string(),
+                Utc::now()
+                    .timestamp_nanos_opt()
+                    .ok_or_else(|| StorageError::InvalidData(
+                        "unblock timestamp out of range".into()
+                    ))?
+            ],
         )?;
         Ok(())
     }
 
-    pub fn was_blocked_at(&self, owner: &UserId, peer: &UserId, sent_at_ns: u64) -> Result<bool, StorageError> {
-        let Ok(sent_at_ns) = i64::try_from(sent_at_ns) else { return Ok(false); };
+    pub fn was_blocked_at(
+        &self,
+        owner: &UserId,
+        peer: &UserId,
+        sent_at_ns: u64,
+    ) -> Result<bool, StorageError> {
+        let Ok(sent_at_ns) = i64::try_from(sent_at_ns) else {
+            return Ok(false);
+        };
         let conn = self.db.read_connection()?;
         let exists: i64 = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM user_block_intervals
@@ -704,17 +737,27 @@ impl UserRepository {
         self.set_friend_profile_key_admitted(user_id, friend_id, key, None)
     }
 
-    pub(crate) fn set_friend_profile_key_admitted(&self, user_id: &UserId, friend_id: &UserId, key: &[u8; 32], session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<bool, StorageError> {
+    pub(crate) fn set_friend_profile_key_admitted(
+        &self,
+        user_id: &UserId,
+        friend_id: &UserId,
+        key: &[u8; 32],
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<bool, StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
-        if let Some(session) = session { session.check_owner(&tx)?; }
+        if let Some(session) = session {
+            session.check_owner(&tx)?;
+        }
         let changed = tx.execute(
             "INSERT INTO peer_profile_keys (user_id, peer_id, profile_key) VALUES (?1, ?2, ?3) \
              ON CONFLICT (user_id, peer_id) DO UPDATE SET profile_key = excluded.profile_key \
              WHERE profile_key IS NOT excluded.profile_key",
             params![user_id.to_string(), friend_id.to_string(), key.as_slice()],
         )?;
-        if let Some(session) = session { session.check()?; }
+        if let Some(session) = session {
+            session.check()?;
+        }
         tx.commit()?;
         Ok(changed > 0)
     }

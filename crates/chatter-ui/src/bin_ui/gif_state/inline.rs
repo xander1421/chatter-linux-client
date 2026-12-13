@@ -50,7 +50,9 @@ fn trace_playback_phase(phase: u8) {
             1 => tracing::info!(target: "gif_playback::index_empty", "index_empty"),
             2 => tracing::info!(target: "gif_playback::index_ready", "index_ready"),
             4 => tracing::info!(target: "gif_playback::decode_requested", "decode_requested"),
-            8 => tracing::info!(target: "gif_playback::animation_registered", "animation_registered"),
+            8 => {
+                tracing::info!(target: "gif_playback::animation_registered", "animation_registered")
+            }
             32 => tracing::info!(target: "gif_playback::frame_written", "frame_written"),
             64 => tracing::info!(target: "gif_playback::preview_written", "preview_written"),
             _ => {}
@@ -180,7 +182,10 @@ pub(super) fn insert_inline_gif(att_id: String, state: InlineGifState) {
     INLINE_GIFS.with(|gifs| {
         gifs.borrow_mut().insert(att_id, state);
         if trace::enabled() {
-            trace::counter(c"chatter.media.gif.inline_entries", gifs.borrow().len() as i64);
+            trace::counter(
+                c"chatter.media.gif.inline_entries",
+                gifs.borrow().len() as i64,
+            );
         }
     });
 }
@@ -276,7 +281,10 @@ pub fn unregister_inline_gif(attachment_id: &str) {
     INLINE_GIFS.with(|gifs| {
         gifs.borrow_mut().remove(attachment_id);
         if trace::enabled() {
-            trace::counter(c"chatter.media.gif.inline_entries", gifs.borrow().len() as i64);
+            trace::counter(
+                c"chatter.media.gif.inline_entries",
+                gifs.borrow().len() as i64,
+            );
         }
     });
     INLINE_LRU.with(|lru| {
@@ -376,7 +384,10 @@ fn tick_inline_gifs(elapsed_ms: u64) {
         }
     }
     if trace::enabled() {
-        trace::counter(c"chatter.media.gif.inline_visible_targets", shown.len() as i64);
+        trace::counter(
+            c"chatter.media.gif.inline_visible_targets",
+            shown.len() as i64,
+        );
     }
     if shown.is_empty() {
         let has_targets = ANIMATED.with(|targets| !targets.borrow().is_empty());
@@ -791,9 +802,7 @@ pub(crate) fn register_gif_attachment_guarded(
                 return;
             }
             use image::AnimationDecoder;
-            let reader = std::io::BufReader::new(
-                chatter_core::media::CbcRangeReader::new(range),
-            );
+            let reader = std::io::BufReader::new(chatter_core::media::CbcRangeReader::new(range));
             let setup = trace::section(c"chatter.media.gif.decoder_setup");
             let decoder = match chatter_core::media::gif::bounded_gif_decoder(reader) {
                 Ok(decoder) => decoder,

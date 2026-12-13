@@ -257,7 +257,8 @@ pub(crate) fn wire_message_requests_clicked(window: &MainWindow, ui_ctx: &Arc<Ch
                                 username: chatter_i18n::tr("Private").into(),
                                 avatar_source: slint::Image::default(),
                                 has_avatar: false,
-                                sent_at: chatter_core::util::time::format_date_time(dm.created_at).into(),
+                                sent_at: chatter_core::util::time::format_date_time(dm.created_at)
+                                    .into(),
                                 note: "".into(),
                             }
                         })

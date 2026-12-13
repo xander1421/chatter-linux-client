@@ -17,7 +17,12 @@ use chatter_proto::content_v1::content::Content as Kind;
 use super::removal::tests::fixture;
 
 const fn timer(seconds: u32, version: u32) -> DmTimer {
-    DmTimer { seconds, version, enabled_until: 0, activation_seconds: 0 }
+    DmTimer {
+        seconds,
+        version,
+        enabled_until: 0,
+        activation_seconds: 0,
+    }
 }
 
 /// A member's post stating `t`.
@@ -36,7 +41,11 @@ async fn a_members_timer_change_applies_and_files_a_visible_notice() {
     let chat = SecretChat::Group(f.group_id);
 
     let events = svc
-        .process_incoming_content(&f.group_id, &f.mallory, &timer_update_content(timer(30, 2), 1_000))
+        .process_incoming_content(
+            &f.group_id,
+            &f.mallory,
+            &timer_update_content(timer(30, 2), 1_000),
+        )
         .unwrap();
     assert_eq!(secret_chat_state(&svc.settings_repo, chat), timer(30, 2));
     let [DomainEvent::MessageReceived { message }] = events.as_slice() else {
@@ -50,11 +59,18 @@ async fn a_members_timer_change_applies_and_files_a_visible_notice() {
     ));
     // A secret chat shows the notice as a row; nothing else was stored.
     assert!(!crate::domain::disappearing::is_timer_notice(message));
-    assert_eq!(svc.get_messages_asc(&f.group_id, None, 50).unwrap().len(), 1);
+    assert_eq!(
+        svc.get_messages_asc(&f.group_id, None, 50).unwrap().len(),
+        1
+    );
 
     // A stale (lower-version) update from another member is ignored.
     let stale = svc
-        .process_incoming_content(&f.group_id, &f.owner, &timer_update_content(timer(0, 1), 2_000))
+        .process_incoming_content(
+            &f.group_id,
+            &f.owner,
+            &timer_update_content(timer(0, 1), 2_000),
+        )
         .unwrap();
     assert!(stale.is_empty());
     assert_eq!(secret_chat_state(&svc.settings_repo, chat).seconds, 30);
@@ -169,8 +185,11 @@ async fn a_new_private_group_starts_at_one_day_and_its_first_post_states_it() {
     // The first post states the day timer and its row is armed with it.
     let sent_at = 10_000;
     let mut post = crate::services::gateway::builders::build_text_content("hi", sent_at);
-    let row = svc.store_text_message(&group.id, &me, "hi", sent_at).unwrap();
-    svc.apply_group_timer(&group.id, &mut post, &row, sent_at).unwrap();
+    let row = svc
+        .store_text_message(&group.id, &me, "hi", sent_at)
+        .unwrap();
+    svc.apply_group_timer(&group.id, &mut post, &row, sent_at)
+        .unwrap();
     let Some(Kind::DataMessage(data)) = post.content.as_ref() else {
         panic!("data message");
     };
@@ -208,7 +227,10 @@ async fn a_join_ack_tells_the_joiner_the_groups_timer_once() {
         .join_timer_update(&owner.group_id, admitted_at)
         .unwrap()
         .expect("a timer to tell");
-    assert!(update.timestamp >= admitted_at, "not before the joiner's admission");
+    assert!(
+        update.timestamp >= admitted_at,
+        "not before the joiner's admission"
+    );
     let Some(Kind::AnonGroupMessage(wrapped)) = update.content.as_ref() else {
         panic!("a group message, got {update:?}");
     };
@@ -233,12 +255,23 @@ async fn a_join_ack_tells_the_joiner_the_groups_timer_once() {
         .process_incoming_content(&joiner.group_id, &joiner.owner, &inner)
         .unwrap();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(secret_chat_state(&jsvc.settings_repo, SecretChat::Group(joiner.group_id)), day);
+    assert_eq!(
+        secret_chat_state(&jsvc.settings_repo, SecretChat::Group(joiner.group_id)),
+        day
+    );
     let again = jsvc
         .process_incoming_content(&joiner.group_id, &joiner.owner, &inner)
         .unwrap();
-    assert!(again.is_empty(), "same version: no second notice, got {again:?}");
-    assert_eq!(jsvc.get_messages_asc(&joiner.group_id, None, 50).unwrap().len(), 1);
+    assert!(
+        again.is_empty(),
+        "same version: no second notice, got {again:?}"
+    );
+    assert_eq!(
+        jsvc.get_messages_asc(&joiner.group_id, None, 50)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// A joiner that has not yet learned the group's timer holds its post, and
@@ -253,35 +286,60 @@ async fn a_joiners_post_waits_for_the_timer_and_is_armed_at_release() {
     assert!(!secret_chat_timer_known(&svc.settings_repo, chat));
 
     let (row, sent_at) = svc.send_text(&f.group_id, "early").await.unwrap();
-    let held = super::send_ledger::held_posts(&svc.message_service.database, &f.group_id.to_string()).unwrap();
-    assert_eq!(held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [row.as_str()]);
+    let held =
+        super::send_ledger::held_posts(&svc.message_service.database, &f.group_id.to_string())
+            .unwrap();
+    assert_eq!(
+        held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        [row.as_str()]
+    );
     let ephemeral = EphemeralRepository::new(svc.settings_repo.database().clone());
     let id = row.as_str().parse().unwrap();
-    assert!(ephemeral.get(&id).unwrap().is_none(), "nothing to arm before the timer is known");
+    assert!(
+        ephemeral.get(&id).unwrap().is_none(),
+        "nothing to arm before the timer is known"
+    );
     // The bubble says why it waits.
     let stored = svc.message_service.message_repo.get(&id).unwrap().unwrap();
     assert_eq!(
-        crate::services::message::display_delivery_status(&stored.delivery_status, stored.failure_reason.as_deref()),
+        crate::services::message::display_delivery_status(
+            &stored.delivery_status,
+            stored.failure_reason.as_deref()
+        ),
         "waiting-group-settings"
     );
 
     // Released while the timer is still unknown: it keeps waiting.
     svc.retry_held_posts_for_group(&f.group_id).await.unwrap();
-    assert_eq!(super::send_ledger::held_posts(&svc.message_service.database, &f.group_id.to_string()).unwrap().len(), 1);
+    assert_eq!(
+        super::send_ledger::held_posts(&svc.message_service.database, &f.group_id.to_string())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // Learning the timer releases the held post at once (the inbox
     // processor calls this after every group message). No server here:
     // release stamps and arms it, clears the waiting reason, and delivery
     // then stays pending.
     let was_known = svc.group_timer_known(&f.group_id);
-    svc.process_incoming_content(&f.group_id, &f.owner, &timer_update_content(timer(30, 2), 1_000))
-        .unwrap();
+    svc.process_incoming_content(
+        &f.group_id,
+        &f.owner,
+        &timer_update_content(timer(30, 2), 1_000),
+    )
+    .unwrap();
     assert!(secret_chat_timer_known(&svc.settings_repo, chat));
-    let _ = svc.release_held_if_timer_learned(&f.group_id, was_known).await;
+    let _ = svc
+        .release_held_if_timer_learned(&f.group_id, was_known)
+        .await;
     let armed = ephemeral.get(&id).unwrap().expect("armed at release");
     assert_eq!(armed.ttl.as_secs(), 30);
     let stored = svc.message_service.message_repo.get(&id).unwrap().unwrap();
-    assert_ne!(stored.failure_reason.as_deref(), Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS));
+    assert_ne!(
+        stored.failure_reason.as_deref(),
+        Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS)
+    );
 
     let me = svc.current_user_id().unwrap().to_string();
     let (_, unstamped) = &held[0];

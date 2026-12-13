@@ -91,9 +91,7 @@ impl ChatState {
 
     /// Forget `user_id`'s typing-start time in `channel_id` (they stopped).
     pub fn forget_typing_started(&self, channel_id: ChannelId, user_id: UserId) {
-        self.typing_started_at
-            .lock()
-            .remove(&(channel_id, user_id));
+        self.typing_started_at.lock().remove(&(channel_id, user_id));
     }
 
     /// Set the list of users typing in a channel.
@@ -236,7 +234,7 @@ impl ChatState {
 
 #[cfg(test)]
 mod tests {
-    use super::{typing_is_fresh, TYPING_STALE};
+    use super::{TYPING_STALE, typing_is_fresh};
     use std::time::{Duration, Instant};
 
     #[test]

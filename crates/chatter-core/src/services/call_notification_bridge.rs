@@ -451,7 +451,12 @@ mod tests {
         assert!(bridge.stop().await);
         assert_eq!(
             *log.0.lock(),
-            ["show joined", "cancel joined", "show withdrawn", "cancel withdrawn"]
+            [
+                "show joined",
+                "cancel joined",
+                "show withdrawn",
+                "cancel withdrawn"
+            ]
         );
         worker.shutdown();
     }

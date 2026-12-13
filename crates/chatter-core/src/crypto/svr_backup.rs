@@ -14,7 +14,7 @@
 //! Wire format for encrypted backup:
 //!   nonce(12) || ciphertext || tag(16)
 
-use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use libsignal_core::Aci;
 use zeroize::Zeroize;
 

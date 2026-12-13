@@ -104,7 +104,11 @@ async fn private_membership_hash_changes_wake_endorsement_maintenance() {
 
     let duplicate = server.log.lock()[1].clone();
     log.ingest(&ch, &duplicate).await.unwrap();
-    assert!(tokio::time::timeout(no_wait, log.wait_for_private_membership_change()).await.is_err());
+    assert!(
+        tokio::time::timeout(no_wait, log.wait_for_private_membership_change())
+            .await
+            .is_err()
+    );
 }
 
 /// Everything the authoring path produces is accepted by the verifier on

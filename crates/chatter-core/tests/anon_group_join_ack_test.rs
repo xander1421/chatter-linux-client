@@ -49,8 +49,8 @@
 //! by the group polling handler to emit `InboxEvent::AnonGroupJoinAck`,
 //! which calls `anon_group_service.handle_join_ack()`.
 
-use chatter_proto::content_v1::{self, AnonGroupJoinAck, Content};
 use chatter_core::testing::services::gateway::SealedSenderResult;
+use chatter_proto::content_v1::{self, AnonGroupJoinAck, Content};
 use prost::Message;
 
 /// Test that AnonGroupJoinAck content is correctly identified.

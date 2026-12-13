@@ -360,8 +360,8 @@ pub(crate) async fn shared_bootstrap(
                     let mut interval = tokio::time::interval(Duration::from_secs(2));
                     loop {
                         interval.tick().await;
-                        let percent = (progress_client.bootstrap_status().as_frac() * 100.0)
-                            .round() as usize;
+                        let percent =
+                            (progress_client.bootstrap_status().as_frac() * 100.0).round() as usize;
                         BOOTSTRAP_PERCENT.store(percent.min(100), Ordering::Release);
                     }
                 });

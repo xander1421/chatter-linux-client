@@ -68,11 +68,16 @@ fn update_banner_changes_action_across_download_and_restart() {
     // The phone dock sits at the foot of a 740px window. Both the update
     // heading and its action must remain above it in every updater state.
     window.set_is_mobile_platform(true);
-    window.window().set_size(slint::LogicalSize::new(360.0, 740.0));
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(360.0, 740.0));
     pump(&window);
     for label in ["Update failed", "Retry", "Dismiss update"] {
         let (top, height) = bounds(&window, label);
-        assert!(top >= 0.0 && top + height < 676.0, "{label} behind the dock: {top}+{height}");
+        assert!(
+            top >= 0.0 && top + height < 676.0,
+            "{label} behind the dock: {top}+{height}"
+        );
     }
     let sidebar = window.global::<SidebarPane>();
     chat.set_channel_name("Phone DM".into());
@@ -114,6 +119,9 @@ fn update_banner_changes_action_across_download_and_restart() {
     pump(&window);
     for label in ["Update available", "Update"] {
         let (top, height) = bounds(&window, label);
-        assert!(top >= 0.0 && top + height < 676.0, "{label} behind the dock: {top}+{height}");
+        assert!(
+            top >= 0.0 && top + height < 676.0,
+            "{label} behind the dock: {top}+{height}"
+        );
     }
 }

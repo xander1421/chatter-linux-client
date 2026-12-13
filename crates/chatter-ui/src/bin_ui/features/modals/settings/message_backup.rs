@@ -21,7 +21,9 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     }
 
     fn begin_message_backup(weak: &slint::Weak<MainWindow>) -> bool {
-        let Some(window) = weak.upgrade() else { return false };
+        let Some(window) = weak.upgrade() else {
+            return false;
+        };
         let settings = window.global::<crate::SettingsPane>();
         if settings.get_settings_message_backup_busy() {
             return false;
@@ -58,7 +60,10 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 #[cfg(target_os = "ios")]
                 {
                     let _ = (ui_ctx, passphrase);
-                    set_message_backup_status(&weak, "File backup export is not available on iPhone yet.".into());
+                    set_message_backup_status(
+                        &weak,
+                        "File backup export is not available on iPhone yet.".into(),
+                    );
                 }
                 #[cfg(target_os = "android")]
                 {
@@ -92,10 +97,9 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     match backup_document::create().await {
                         Ok(true) => {
                             let status = match backup_document::write_document(staged.path()) {
-                                Ok(()) => chatter_i18n::trf(
-                                    "Backup exported ({} rows)",
-                                    &[&stats.rows],
-                                ),
+                                Ok(()) => {
+                                    chatter_i18n::trf("Backup exported ({} rows)", &[&stats.rows])
+                                }
                                 Err(_) => chatter_i18n::tr("Could not save the backup file."),
                             };
                             set_message_backup_status(&weak, status);
@@ -110,32 +114,32 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 {
                     use chatter_core::media::{FileFilter, FilePicker, FilePickerConfig};
-                    let Some(path) = crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::save_file(
-                        FilePickerConfig::new()
-                            .with_title(chatter_i18n::tr("Export message backup"))
-                            .with_filter(FileFilter::new(
-                                chatter_i18n::tr("Chatter backup"),
-                                vec!["chbk"],
-                            ))
-                            .with_default_path(
-                                dirs::document_dir()
-                                    .or_else(dirs::home_dir)
-                                    .unwrap_or_default()
-                                    .join(format!(
-                                        "chatter-backup-{}.chbk",
-                                        chrono::Local::now().format("%Y-%m-%d")
-                                    )),
-                            ),
-                    )
-                    .await)
-                    else {
+                    let Some(path) = crate::bin_ui::ui_helpers::picker_or_cancel(
+                        &weak,
+                        FilePicker::save_file(
+                            FilePickerConfig::new()
+                                .with_title(chatter_i18n::tr("Export message backup"))
+                                .with_filter(FileFilter::new(
+                                    chatter_i18n::tr("Chatter backup"),
+                                    vec!["chbk"],
+                                ))
+                                .with_default_path(
+                                    dirs::document_dir()
+                                        .or_else(dirs::home_dir)
+                                        .unwrap_or_default()
+                                        .join(format!(
+                                            "chatter-backup-{}.chbk",
+                                            chrono::Local::now().format("%Y-%m-%d")
+                                        )),
+                                ),
+                        )
+                        .await,
+                    ) else {
                         cancel_message_backup(&weak);
                         return; // user cancelled
                     };
                     let status = match ui_ctx.export_message_backup(&path, &passphrase).await {
-                        Ok(stats) => {
-                            chatter_i18n::trf("Backup exported ({} rows)", &[&stats.rows])
-                        }
+                        Ok(stats) => chatter_i18n::trf("Backup exported ({} rows)", &[&stats.rows]),
                         Err(_) => chatter_i18n::tr(
                             "Could not export backup. Check available storage and retry.",
                         ),
@@ -161,7 +165,10 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 #[cfg(target_os = "ios")]
                 {
                     let _ = (ui_ctx, passphrase);
-                    set_message_backup_status(&weak, "File backup restore is not available on iPhone yet.".into());
+                    set_message_backup_status(
+                        &weak,
+                        "File backup restore is not available on iPhone yet.".into(),
+                    );
                 }
                 #[cfg(target_os = "android")]
                 {
@@ -183,16 +190,18 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 {
                     use chatter_core::media::{FileFilter, FilePicker, FilePickerConfig};
-                    let Some(path) = crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::pick_file(
-                        FilePickerConfig::new()
-                            .with_title(chatter_i18n::tr("Restore message backup"))
-                            .with_filter(FileFilter::new(
-                                chatter_i18n::tr("Chatter backup"),
-                                vec!["chbk"],
-                            )),
-                    )
-                    .await)
-                    else {
+                    let Some(path) = crate::bin_ui::ui_helpers::picker_or_cancel(
+                        &weak,
+                        FilePicker::pick_file(
+                            FilePickerConfig::new()
+                                .with_title(chatter_i18n::tr("Restore message backup"))
+                                .with_filter(FileFilter::new(
+                                    chatter_i18n::tr("Chatter backup"),
+                                    vec!["chbk"],
+                                )),
+                        )
+                        .await,
+                    ) else {
                         cancel_message_backup(&weak);
                         return; // user cancelled
                     };
@@ -256,9 +265,9 @@ fn message_restore_status(result: Result<ImportSummary, ClientError>) -> String 
             &[&summary.rows_inserted, &summary.rows_skipped],
         ),
         Err(error) => match error.backup_version_mismatch() {
-            Some(Ordering::Less) => chatter_i18n::tr(
-                "This backup was made by an older version and can't be restored",
-            ),
+            Some(Ordering::Less) => {
+                chatter_i18n::tr("This backup was made by an older version and can't be restored")
+            }
             Some(Ordering::Greater) => chatter_i18n::tr(
                 "This backup was made by a newer version of Chatter. Update the app to restore it.",
             ),

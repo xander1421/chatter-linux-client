@@ -54,15 +54,23 @@ const DEV_RELEASE_UPDATE_PUBLIC_KEY_BYTES: [u8; 32] = [
 pub const RELEASE_UPDATE_PUBLIC_KEY_BYTES: [u8; 32] = DEV_RELEASE_UPDATE_PUBLIC_KEY_BYTES;
 
 #[cfg(not(feature = "dev-trust-root"))]
-pub const RELEASE_UPDATE_PUBLIC_KEY_BYTES: [u8; 32] =
-    match option_env!("CHATTER_RELEASE_UPDATE_PUBLIC_KEY_HEX") {
-        Some(hex) => decode_hex32(hex),
-        None if cfg!(test) || cfg!(feature = "insecure-test-anchors") =>
-            DEV_RELEASE_UPDATE_PUBLIC_KEY_BYTES,
-        None => panic!("no release-update public key is baked into this build; provision CHATTER_RELEASE_UPDATE_PUBLIC_KEY_HEX or use --features dev-trust-root for local development"),
-    };
+pub const RELEASE_UPDATE_PUBLIC_KEY_BYTES: [u8; 32] = match option_env!(
+    "CHATTER_RELEASE_UPDATE_PUBLIC_KEY_HEX"
+) {
+    Some(hex) => decode_hex32(hex),
+    None if cfg!(test) || cfg!(feature = "insecure-test-anchors") => {
+        DEV_RELEASE_UPDATE_PUBLIC_KEY_BYTES
+    }
+    None => panic!(
+        "no release-update public key is baked into this build; provision CHATTER_RELEASE_UPDATE_PUBLIC_KEY_HEX or use --features dev-trust-root for local development"
+    ),
+};
 
-#[cfg(all(not(feature = "dev-trust-root"), not(test), not(feature = "insecure-test-anchors")))]
+#[cfg(all(
+    not(feature = "dev-trust-root"),
+    not(test),
+    not(feature = "insecure-test-anchors")
+))]
 const _: () = {
     let mut same = true;
     let mut i = 0;
@@ -72,7 +80,10 @@ const _: () = {
         }
         i += 1;
     }
-    assert!(!same, "production update key is the public development key; use a provisioned release-update key");
+    assert!(
+        !same,
+        "production update key is the public development key; use a provisioned release-update key"
+    );
 };
 
 // ─── Group send endorsement server key ─────────────────────────────────────
@@ -90,17 +101,28 @@ const DEV_GROUP_SEND_PUBLIC_PARAMS_HEX: &str = "0054dd0b149bef604f602b36a8509175
 pub const GROUP_SEND_PUBLIC_PARAMS_HEX: &str = DEV_GROUP_SEND_PUBLIC_PARAMS_HEX;
 
 #[cfg(not(feature = "dev-trust-root"))]
-pub const GROUP_SEND_PUBLIC_PARAMS_HEX: &str =
-    match option_env!("CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX") {
-        Some(hex) => hex,
-        None if cfg!(test) || cfg!(feature = "insecure-test-anchors") =>
-            DEV_GROUP_SEND_PUBLIC_PARAMS_HEX,
-        None => panic!("no group send public params are baked into this build; provision CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX or use --features dev-trust-root for local development"),
-    };
+pub const GROUP_SEND_PUBLIC_PARAMS_HEX: &str = match option_env!(
+    "CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX"
+) {
+    Some(hex) => hex,
+    None if cfg!(test) || cfg!(feature = "insecure-test-anchors") => {
+        DEV_GROUP_SEND_PUBLIC_PARAMS_HEX
+    }
+    None => panic!(
+        "no group send public params are baked into this build; provision CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX or use --features dev-trust-root for local development"
+    ),
+};
 
-#[cfg(all(not(feature = "dev-trust-root"), not(test), not(feature = "insecure-test-anchors")))]
+#[cfg(all(
+    not(feature = "dev-trust-root"),
+    not(test),
+    not(feature = "insecure-test-anchors")
+))]
 const _: () = {
-    let (a, b) = (GROUP_SEND_PUBLIC_PARAMS_HEX.as_bytes(), DEV_GROUP_SEND_PUBLIC_PARAMS_HEX.as_bytes());
+    let (a, b) = (
+        GROUP_SEND_PUBLIC_PARAMS_HEX.as_bytes(),
+        DEV_GROUP_SEND_PUBLIC_PARAMS_HEX.as_bytes(),
+    );
     let mut same = a.len() == b.len();
     let mut i = 0;
     while same && i < a.len() {
@@ -110,7 +132,10 @@ const _: () = {
         }
         i += 1;
     }
-    assert!(!same, "production group send params are the public development params; provision CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX");
+    assert!(
+        !same,
+        "production group send params are the public development params; provision CHATTER_GROUP_SEND_PUBLIC_PARAMS_HEX"
+    );
 };
 
 // ─── Release transparency (Sigstore Rekor) ─────────────────────────────────

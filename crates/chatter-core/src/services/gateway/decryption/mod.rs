@@ -240,7 +240,10 @@ impl MessageGateway {
         pending: super::inbound::PairwiseChannelContent,
     ) -> Result<SealedSenderResult, ServiceError> {
         let super::inbound::PairwiseChannelContent {
-            channel_id, sender_id, sender_device_id, content,
+            channel_id,
+            sender_id,
+            sender_device_id,
+            content,
         } = pending;
         if sender_is_blocked(&self.user_repo, &self.settings_repo, &sender_id)? {
             return Ok(SealedSenderResult::DroppedBlockedSender { sender_id });
@@ -252,7 +255,10 @@ impl MessageGateway {
             None => {
                 return Ok(SealedSenderResult::AwaitingChannelMembership(
                     super::inbound::PairwiseChannelContent {
-                        channel_id, sender_id, sender_device_id, content,
+                        channel_id,
+                        sender_id,
+                        sender_device_id,
+                        content,
                     },
                 ));
             }
@@ -262,9 +268,17 @@ impl MessageGateway {
                 self.store_data_message(data, Some(sender_id)).await
             }
             Some(content::Content::GroupMailboxAddress(announcement)) => {
-                Ok(SealedSenderResult::MailboxAnnouncement { sender_id, channel_id, announcement })
+                Ok(SealedSenderResult::MailboxAnnouncement {
+                    sender_id,
+                    channel_id,
+                    announcement,
+                })
             }
-            _ => Ok(SealedSenderResult::ControlContent { sender_id, sender_device_id, content }),
+            _ => Ok(SealedSenderResult::ControlContent {
+                sender_id,
+                sender_device_id,
+                content,
+            }),
         }
     }
 
@@ -273,14 +287,22 @@ impl MessageGateway {
         sender_id: UserId,
         sender_device_id: u32,
     ) -> Result<Option<super::inbound::PairwiseChannelContent>, ServiceError> {
-        let Some(channel) = content.content.as_ref()
+        let Some(channel) = content
+            .content
+            .as_ref()
             .and_then(super::inbound::content_channel)
-            .filter(|channel| !channel.is_empty()) else { return Ok(None) };
-        let channel_id = channel.parse().map_err(|e| {
-            ServiceError::Validation(format!("Invalid pairwise channel ID: {e}"))
-        })?;
+            .filter(|channel| !channel.is_empty())
+        else {
+            return Ok(None);
+        };
+        let channel_id = channel
+            .parse()
+            .map_err(|e| ServiceError::Validation(format!("Invalid pairwise channel ID: {e}")))?;
         Ok(Some(super::inbound::PairwiseChannelContent {
-            channel_id, sender_id, sender_device_id, content: Box::new(content.clone()),
+            channel_id,
+            sender_id,
+            sender_device_id,
+            content: Box::new(content.clone()),
         }))
     }
 
@@ -317,12 +339,13 @@ impl MessageGateway {
         );
 
         // First try to parse as Content proto (preferred, contains KeyExchange)
-        if let Ok(content_proto) = chatter_proto::protovalidate::decode_inbound_content(
-            plaintext,
-            "sealed_sender",
-        ) {
+        if let Ok(content_proto) =
+            chatter_proto::protovalidate::decode_inbound_content(plaintext, "sealed_sender")
+        {
             if let Some(pending) = Self::pairwise_channel(
-                &content_proto, sender_id, u32::from(sender_address.device_id()),
+                &content_proto,
+                sender_id,
+                u32::from(sender_address.device_id()),
             )? {
                 return self.route_pairwise_channel(pending).await;
             }

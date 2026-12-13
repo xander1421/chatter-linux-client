@@ -226,7 +226,11 @@ impl MentionExtractor {
     /// Resolve visible mention ranges against actual conversation members.
     /// The input is a rendered paragraph, so markdown code can be excluded by
     /// the caller without duplicating mention parsing in the presentation layer.
-    pub fn resolve_mentions(text: &str, members: &[MentionMember], broadcast: bool) -> Vec<Mention> {
+    pub fn resolve_mentions(
+        text: &str,
+        members: &[MentionMember],
+        broadcast: bool,
+    ) -> Vec<Mention> {
         let mut found = Vec::new();
         if broadcast {
             found.extend(Self::extract_mentions(text).into_iter().filter(|m| {
@@ -236,14 +240,25 @@ impl MentionExtractor {
         }
         for member in members {
             for name in &member.names {
-                if name.is_empty() { continue; }
+                if name.is_empty() {
+                    continue;
+                }
                 let needle = format!("@{name}");
                 for (start, _) in text.match_indices(|c: char| c == '@') {
-                    let Some(candidate) = text.get(start..start + needle.len()) else { continue; };
-                    if !candidate.eq_ignore_ascii_case(&needle) { continue; }
+                    let Some(candidate) = text.get(start..start + needle.len()) else {
+                        continue;
+                    };
+                    if !candidate.eq_ignore_ascii_case(&needle) {
+                        continue;
+                    }
                     let end = start + needle.len();
                     if mention_boundaries(text, start, end) {
-                        found.push(Mention::user(member.user_id, candidate.to_string(), start, end));
+                        found.push(Mention::user(
+                            member.user_id,
+                            candidate.to_string(),
+                            start,
+                            end,
+                        ));
                     }
                 }
             }
@@ -253,13 +268,20 @@ impl MentionExtractor {
         found.sort_by_key(|m| (m.start_offset, std::cmp::Reverse(m.length())));
         let mut resolved: Vec<Mention> = Vec::new();
         for mention in &found {
-            if mention.target_id.is_some() && found.iter().any(|other| other.start_offset == mention.start_offset
-                && other.end_offset == mention.end_offset
-                && other.target_id.is_some() && other.target_id != mention.target_id)
+            if mention.target_id.is_some()
+                && found.iter().any(|other| {
+                    other.start_offset == mention.start_offset
+                        && other.end_offset == mention.end_offset
+                        && other.target_id.is_some()
+                        && other.target_id != mention.target_id
+                })
             {
                 continue;
             }
-            if resolved.last().is_none_or(|last| last.end_offset <= mention.start_offset) {
+            if resolved
+                .last()
+                .is_none_or(|last| last.end_offset <= mention.start_offset)
+            {
                 resolved.push(mention.clone());
             }
         }
@@ -607,7 +629,10 @@ mod tests {
         }];
         let text = "é @Alpha One, @Alpha @Nobody mail@Alpha.org @here";
         let mentions = MentionExtractor::resolve_mentions(text, &members, true);
-        let displays: Vec<_> = mentions.iter().map(|m| &text[m.start_offset..m.end_offset]).collect();
+        let displays: Vec<_> = mentions
+            .iter()
+            .map(|m| &text[m.start_offset..m.end_offset])
+            .collect();
         assert_eq!(displays, ["@Alpha One", "@Alpha", "@here"]);
         assert_eq!(mentions[0].target_id, Some(user_id.to_string()));
         assert_eq!(mentions[2].target_id, None);

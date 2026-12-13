@@ -498,7 +498,8 @@ impl AttachmentService {
             return Err(no_tor());
         }
 
-        let mut response = self.cdn_client()?
+        let mut response = self
+            .cdn_client()?
             .get(url)
             .send()
             .await
@@ -549,7 +550,8 @@ impl AttachmentService {
         }
 
         let content_length = body.len();
-        let response = self.cdn_client()?
+        let response = self
+            .cdn_client()?
             .put(url)
             .header("Content-Type", content_type)
             .header("Content-Length", content_length)
@@ -629,7 +631,11 @@ impl AttachmentService {
         self.create_from_pointers_admitted(pointers, None)
     }
 
-    pub(crate) fn create_from_pointers_admitted(&self, pointers: &[AttachmentPointer], session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<Vec<AttachmentId>, crate::error::StorageError> {
+    pub(crate) fn create_from_pointers_admitted(
+        &self,
+        pointers: &[AttachmentPointer],
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<Vec<AttachmentId>, crate::error::StorageError> {
         use crate::domain::attachment::{Attachment, AttachmentStatus, FileMetadata};
 
         let mut ids = Vec::with_capacity(pointers.len());
@@ -713,7 +719,9 @@ impl AttachmentService {
                 private_channel: self.private_channel,
             };
 
-            let inserted = self.attachment_repo.insert_or_raise_secret_admitted(&attachment, session)?;
+            let inserted = self
+                .attachment_repo
+                .insert_or_raise_secret_admitted(&attachment, session)?;
             ids.push(att_id);
             if self.secret_chat {
                 // Nothing about a secret chat's file reaches the log.

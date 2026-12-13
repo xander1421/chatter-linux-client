@@ -219,8 +219,12 @@ impl Message {
         // `durable_channel_retry` refuses a fresh post, so Retry would only
         // ever fail.
         let channel_refused = self.conversation_type == ConversationType::Channel
-            && matches!(reason, Some("Message rejected" | "Not allowed" | "You are muted"));
-        self.delivery_status == "failed" && !self.is_deleted
+            && matches!(
+                reason,
+                Some("Message rejected" | "Not allowed" | "You are muted")
+            );
+        self.delivery_status == "failed"
+            && !self.is_deleted
             && reason != Some("Message too long")
             && !channel_refused
     }
@@ -417,10 +421,7 @@ impl Message {
         let max = (!text.is_empty()).then_some(200);
         let isolated = format_preview_body("", &body, max);
         if is_own && self.conversation_type != ConversationType::SavedMessages {
-            format!(
-                "{pin}{}",
-                chatter_i18n::trf("You: {}", &[&isolated])
-            )
+            format!("{pin}{}", chatter_i18n::trf("You: {}", &[&isolated]))
         } else if matches!(
             &self.conversation_type,
             ConversationType::Channel | ConversationType::AnonGroup | ConversationType::Mesh

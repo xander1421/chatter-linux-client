@@ -149,7 +149,6 @@ impl MessageService {
         device_id: u32,
         sent_at: u64,
     ) -> bool {
-
         if self.settings_repo.current_user_id().ok() != Some(user_id) {
             let mut retired = self.retired_peer_devices.lock();
             retired.retain(|_, at| at.elapsed() < PENDING_GROUP_DECRYPT_TTL);

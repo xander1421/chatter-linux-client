@@ -310,7 +310,9 @@ impl AudioPlayer {
             self.output_failed = failed;
             self.stream = Some(stream);
             #[cfg(target_os = "ios")]
-            { self.audio_session = Some(audio_session); }
+            {
+                self.audio_session = Some(audio_session);
+            }
         }
         let sink = Player::connect_new(
             self.stream

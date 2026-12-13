@@ -200,13 +200,17 @@ async fn reconcile_at(
     if check_signature(verifier, peer).is_err() {
         return Ok(Verdict::Invalid);
     }
-    let pin = match with_deadline(step, Pin::load_at(client, settings, scope, verifier, now)).await {
+    let pin = match with_deadline(step, Pin::load_at(client, settings, scope, verifier, now)).await
+    {
         Ok(pin) => pin,
         Err(KtError::Storage(error)) => return Err(error.into()),
         Err(KtError::PinChanged) => return Err(KtError::PinChanged),
         Err(_) => return Ok(Verdict::Undecided),
     };
-    for known in [pin.last_head(), Some(&pin.distinguished.head)].into_iter().flatten() {
+    for known in [pin.last_head(), Some(&pin.distinguished.head)]
+        .into_iter()
+        .flatten()
+    {
         if known == peer {
             return Ok(Verdict::Consistent);
         }

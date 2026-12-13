@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{ChatterClient, ClientError, RecoveryResult};
 use crate::network::grpc::client_pool::TransportMode;
-use crate::services::auth_service::{prove_password, AuthError, LoginResult, PendingRecoveryCodes};
+use crate::services::auth_service::{AuthError, LoginResult, PendingRecoveryCodes, prove_password};
 use crate::services::key_recovery::{KeyRecoveryNeed, classify_restore_failure};
 use crate::services::signal::kt_anchor::{self, OwnIdentityAtSignIn, OwnIdentityCheck};
 use crate::services::svr_backup_service::{RestoreResult, SvrBackupError, SvrBackupService};
@@ -314,7 +314,8 @@ impl ChatterClient {
                 .map_err(publish_key_material_error)?;
             self.auth().commit_login(&result)?;
             Ok::<(), ClientError>(())
-        }.await;
+        }
+        .await;
         if let Err(error) = publish {
             if matches!(
                 error,
@@ -504,7 +505,10 @@ impl ChatterClient {
                 Err(error) if !matches!(error, ClientError::DeviceReplaced) => return Err(error),
                 _ => {
                     return Err(ClientError::Validation(
-                        chatter_i18n::tr("Sign in again to finish publishing your encryption keys.").into(),
+                        chatter_i18n::tr(
+                            "Sign in again to finish publishing your encryption keys.",
+                        )
+                        .into(),
                     ));
                 }
             }
@@ -1280,7 +1284,10 @@ impl ChatterClient {
         let key_pair = libsignal_protocol::IdentityKeyPair::new(published, private_key);
         let registration_id = (rand::random::<u32>() % 0x3FFF) + 1;
         let settings = &self.signal().settings_repo;
-        let mut conn = settings.database().connection().map_err(AuthError::Storage)?;
+        let mut conn = settings
+            .database()
+            .connection()
+            .map_err(AuthError::Storage)?;
         let tx = conn
             .transaction()
             .map_err(StorageError::from)
@@ -1299,8 +1306,12 @@ impl ChatterClient {
         SettingsRepository::set_bytes_with_connection(&tx, keys::PROFILE_KEY, &backup.profile_key)
             .map_err(AuthError::Storage)?;
         if backup.full_username.contains('.') {
-            SettingsRepository::set_with_connection(&tx, keys::FULL_USERNAME, &backup.full_username)
-                .map_err(AuthError::Storage)?;
+            SettingsRepository::set_with_connection(
+                &tx,
+                keys::FULL_USERNAME,
+                &backup.full_username,
+            )
+            .map_err(AuthError::Storage)?;
         }
         tx.commit()
             .map_err(StorageError::from)
@@ -1347,7 +1358,8 @@ impl ChatterClient {
 
     #[cfg(test)]
     pub(crate) async fn test_logout_after_retirement(&self) -> Result<(), ClientError> {
-        self.logout_with_retirement(std::future::ready(Ok(()))).await
+        self.logout_with_retirement(std::future::ready(Ok(())))
+            .await
     }
 
     pub(super) async fn logout_with_retirement(
@@ -1677,9 +1689,12 @@ mod tests {
         key_store.store_session("peer:1", &[1, 2, 3]).unwrap();
         let settings = &client.auth().settings_repo;
         settings.set(keys::CURRENT_DEVICE_ID, &23u32).unwrap();
-        settings.set_string(keys::SENDER_CERTIFICATE, "staged").unwrap();
+        settings
+            .set_string(keys::SENDER_CERTIFICATE, "staged")
+            .unwrap();
 
-        let pair = libsignal_protocol::IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+        let pair =
+            libsignal_protocol::IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
         let mut backup = RestoreResult {
             identity_keypair: [0; 64],
             profile_key: [5; 32],
@@ -1688,14 +1703,34 @@ mod tests {
         };
         backup.identity_keypair[..32].copy_from_slice(&pair.private_key().serialize());
         backup.identity_keypair[32..].copy_from_slice(pair.public_key().public_key_bytes());
-        client.install_verified_svr_backup(*pair.identity_key(), &backup, true).unwrap();
+        client
+            .install_verified_svr_backup(*pair.identity_key(), &backup, true)
+            .unwrap();
 
         assert!(key_store.session_peer_ids().unwrap().is_empty());
-        assert!(settings.get_string(keys::SENDER_CERTIFICATE).unwrap().is_none());
-        assert_eq!(settings.get::<u32>(keys::CURRENT_DEVICE_ID).unwrap(), Some(23));
-        assert_eq!(settings.get_bytes(keys::PROFILE_KEY).unwrap().unwrap(), backup.profile_key);
-        assert_eq!(client.signal().get_identity_public_key().await.unwrap().as_slice(),
-            pair.identity_key().serialize().as_ref());
+        assert!(
+            settings
+                .get_string(keys::SENDER_CERTIFICATE)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            settings.get::<u32>(keys::CURRENT_DEVICE_ID).unwrap(),
+            Some(23)
+        );
+        assert_eq!(
+            settings.get_bytes(keys::PROFILE_KEY).unwrap().unwrap(),
+            backup.profile_key
+        );
+        assert_eq!(
+            client
+                .signal()
+                .get_identity_public_key()
+                .await
+                .unwrap()
+                .as_slice(),
+            pair.identity_key().serialize().as_ref()
+        );
     }
 
     #[tokio::test]

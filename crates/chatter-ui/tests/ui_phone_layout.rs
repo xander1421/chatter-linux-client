@@ -85,7 +85,12 @@ fn settle_chat_push(w: &MainWindow) {
         slint::run_event_loop().unwrap();
         let now = x(w);
         // On screen (the offscreen mount sits a window-width right) and still.
-        let half = w.window().size().to_logical(w.window().scale_factor()).width / 2.0;
+        let half = w
+            .window()
+            .size()
+            .to_logical(w.window().scale_factor())
+            .width
+            / 2.0;
         if now.is_some_and(|x| x < half) && now == last {
             return;
         }
@@ -107,13 +112,17 @@ fn assert_chat_glass_during_slide(w: &MainWindow) {
         button,
     });
     let position = slint::LogicalPosition::new(20.0, PHONE_H / 2.0);
-    w.window().dispatch_event(WindowEvent::PointerMoved { position });
+    w.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
     pump(w);
     for component in ["ChatHeader", "MessageComposer"] {
         let surface = testing::ElementHandle::find_by_element_type_name(w, component)
             .find(|e| e.size().height > 0.0)
             .unwrap_or_else(|| panic!("missing {component}"));
-        assert!(surface.absolute_position().x >= 16.0, "{component} did not move");
+        assert!(
+            surface.absolute_position().x >= 16.0,
+            "{component} did not move"
+        );
         assert!(
             surface
                 .query_descendants()
@@ -124,7 +133,8 @@ fn assert_chat_glass_during_slide(w: &MainWindow) {
             "{component} lost its glass while sliding"
         );
     }
-    w.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+    w.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
     settle_chat_push(w);
 }
 
@@ -771,14 +781,18 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     assert!(unchanged.ends_with("tail"));
     // Drag between shaped positions within the known final word, rather than
     // arbitrary points that may both be after a short or empty wrapped line.
-    let start_rect =
-        window
-            .renderer()
-            .text_input_cursor_rect_for_byte_offset(input, &item, unchanged.len() - 3, i_slint_core::items::TextCursorAffinity::default());
-    let end_rect =
-        window
-            .renderer()
-            .text_input_cursor_rect_for_byte_offset(input, &item, unchanged.len() - 1, i_slint_core::items::TextCursorAffinity::default());
+    let start_rect = window.renderer().text_input_cursor_rect_for_byte_offset(
+        input,
+        &item,
+        unchanged.len() - 3,
+        i_slint_core::items::TextCursorAffinity::default(),
+    );
+    let end_rect = window.renderer().text_input_cursor_rect_for_byte_offset(
+        input,
+        &item,
+        unchanged.len() - 1,
+        i_slint_core::items::TextCursorAffinity::default(),
+    );
     let origin = item.map_to_window(Default::default());
     let start = slint::LogicalPosition::new(
         origin.x + start_rect.origin.x + 0.2,
@@ -1019,7 +1033,9 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
                 }
             })
             .expect("probe TextInput");
-        let probe = probe_item.downcast::<i_slint_core::items::TextInput>().unwrap();
+        let probe = probe_item
+            .downcast::<i_slint_core::items::TextInput>()
+            .unwrap();
         let probe = probe.as_pin_ref();
         assert_eq!(probe.text().as_str(), prefix);
         let caret = |item: &i_slint_core::item_tree::ItemRc,
@@ -1484,7 +1500,10 @@ fn attachment_and_keyboard_handover_boundaries(w: &MainWindow) {
             if now == last {
                 return now;
             }
-            assert!(std::time::Instant::now() < deadline, "picker drawer never settled");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "picker drawer never settled"
+            );
             last = now;
         }
     };
@@ -1875,7 +1894,8 @@ fn composition(w: &MainWindow, text: &str, commit: bool) {
         event.event_type = KeyEventType::UpdateComposition;
         event.preedit_text = text.into();
     }
-    w.window().dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
+    w.window()
+        .dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
 }
 
 fn composition_selection(w: &MainWindow, text: &str, selection: Option<std::ops::Range<i32>>) {
@@ -1884,7 +1904,8 @@ fn composition_selection(w: &MainWindow, text: &str, selection: Option<std::ops:
     event.event_type = KeyEventType::UpdateComposition;
     event.preedit_text = text.into();
     event.preedit_selection = selection;
-    w.window().dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
+    w.window()
+        .dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
 }
 
 #[track_caller]
@@ -1945,7 +1966,12 @@ fn assert_native_caret_visible(w: &MainWindow) {
             .window_adapter()
             .unwrap()
             .renderer()
-            .text_input_cursor_rect_for_byte_offset(input, &item, drawn_offset, i_slint_core::items::TextCursorAffinity::default());
+            .text_input_cursor_rect_for_byte_offset(
+                input,
+                &item,
+                drawn_offset,
+                i_slint_core::items::TextCursorAffinity::default(),
+            );
         assert_eq!(
             caret, drawn,
             "scroll geometry differs from native rendered caret"
@@ -2173,7 +2199,10 @@ fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
         if raised {
             // A free droplet flush with the shell's edge (08e7ca06).
             assert!((sx + sw - ax - aw).abs() < 0.5);
-            assert!(ax > ex + ew, "lifted controls must leave a transparent middle");
+            assert!(
+                ax > ex + ew,
+                "lifted controls must leave a transparent middle"
+            );
         } else if let Some((tx, _, _, _)) = terminal {
             assert!((tx - ax - aw - 4.0).abs() < 0.5);
         } else {
@@ -2228,7 +2257,8 @@ fn click_element(w: &MainWindow, label: &str) {
 fn attachment_strip(w: &MainWindow) -> testing::ElementHandle {
     testing::ElementHandle::find_by_element_type_name(w, "ComposerAttachmentStrip")
         .find(|e| {
-            e.type_name().is_some_and(|t| t == "ComposerAttachmentStrip")
+            e.type_name()
+                .is_some_and(|t| t == "ComposerAttachmentStrip")
                 && e.size().width > 0.0
                 && e.size().height > 0.0
         })

@@ -99,7 +99,6 @@ pub fn shared_content_lines(row: &SharedContentItemData) -> (String, String, boo
     (title, subtitle, is_video)
 }
 
-
 fn link_host(url: &str) -> String {
     url.split("://")
         .nth(1)

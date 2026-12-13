@@ -198,7 +198,11 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     });
 
     window.global::<crate::AuthFlow>().on_register(
-        move |username: slint::SharedString, password: slint::SharedString, display_name: slint::SharedString, pin: slint::SharedString, server_url: slint::SharedString| {
+        move |username: slint::SharedString,
+              password: slint::SharedString,
+              display_name: slint::SharedString,
+              pin: slint::SharedString,
+              server_url: slint::SharedString| {
             let ui_ctx = ui_ctx.clone();
             let weak = weak_window.clone();
             let username = username.to_string();
@@ -230,7 +234,8 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             )
                             .into(),
                         );
-                        w.global::<crate::AnonMode>().set_onboarding_progress("".into());
+                        w.global::<crate::AnonMode>()
+                            .set_onboarding_progress("".into());
                     }
                     return;
                 }
@@ -242,10 +247,16 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 if let Some(bytes) = user_avatar {
                     bytes
                 } else {
-                    let index = weak_window.upgrade()
-                        .map(|w| w.global::<crate::AuthFlow>().get_register_selected_default_idx().max(0) as usize)
+                    let index = weak_window
+                        .upgrade()
+                        .map(|w| {
+                            w.global::<crate::AuthFlow>()
+                                .get_register_selected_default_idx()
+                                .max(0) as usize
+                        })
                         .unwrap_or(0);
-                    crate::bin_ui::converters::default_avatar_bytes(index, &display_name).unwrap_or_default()
+                    crate::bin_ui::converters::default_avatar_bytes(index, &display_name)
+                        .unwrap_or_default()
                 }
             };
 
@@ -263,8 +274,10 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::AuthFlow>().set_register_loading(false);
-                                w.global::<crate::AuthFlow>().set_register_error(error_msg.into());
-                                w.global::<crate::AnonMode>().set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>()
+                                    .set_register_error(error_msg.into());
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
                             }
                         });
                         return;
@@ -287,10 +300,22 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 tracing::info!("Register: connected! Calling register()...");
                 // Register
-                match ui_ctx.register(&username, &password, &display_name, &chatter_core::client::ChatterClient::current_device_name(), Some(&avatar_bytes), Some(&pin)).await {
+                match ui_ctx
+                    .register(
+                        &username,
+                        &password,
+                        &display_name,
+                        &chatter_core::client::ChatterClient::current_device_name(),
+                        Some(&avatar_bytes),
+                        Some(&pin),
+                    )
+                    .await
+                {
                     Ok(result) => {
                         tracing::info!("Registration successful!");
-                        if let Ok(mut g) = selected_avatar().lock() { *g = None; }
+                        if let Ok(mut g) = selected_avatar().lock() {
+                            *g = None;
+                        }
 
                         // Abort any previous session subscribers and spawn the fresh UI event loops.
                         super::session_tasks::restart_session_event_subscribers(
@@ -300,21 +325,22 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         );
 
                         let weak_for_ui = weak.clone();
-                        if let Some(codes) = result
-                            .recovery_codes
-                            .filter(|codes| !codes.is_empty())
+                        if let Some(codes) = result.recovery_codes.filter(|codes| !codes.is_empty())
                         {
                             let welcome_name = display_name.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = weak_for_ui.upgrade() {
                                     clear_registration_secrets(&w);
-                                    let model: Vec<slint::SharedString> = codes.iter()
+                                    let model: Vec<slint::SharedString> = codes
+                                        .iter()
                                         .map(|c| slint::SharedString::from(c.as_str()))
                                         .collect();
                                     let model_rc = std::rc::Rc::new(slint::VecModel::from(model));
-                                    w.global::<crate::AuthFlow>().set_recovery_codes(slint::ModelRc::from(model_rc));
+                                    w.global::<crate::AuthFlow>()
+                                        .set_recovery_codes(slint::ModelRc::from(model_rc));
                                     w.global::<crate::AuthFlow>().set_register_loading(false);
-                                    w.global::<crate::AnonMode>().set_onboarding_progress("".into());
+                                    w.global::<crate::AnonMode>()
+                                        .set_onboarding_progress("".into());
                                     // Signed-in state is what app.slint gates the
                                     // shell on; the welcome page is a *view*, not a
                                     // signed-out state. Taking only the view (as
@@ -322,7 +348,8 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     // page to a shell that still thinks nobody is
                                     // logged in.
                                     w.global::<crate::AuthFlow>().set_is_signed_in(true);
-                                    w.global::<crate::SidebarPane>().set_user_display_name(welcome_name.into());
+                                    w.global::<crate::SidebarPane>()
+                                        .set_user_display_name(welcome_name.into());
                                     w.set_current_view("welcome".into());
                                     crate::bin_ui::features::back::push(&w, "recovery-codes");
                                 }
@@ -333,7 +360,8 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 if let Some(w) = weak_for_ui.upgrade() {
                                     clear_registration_secrets(&w);
                                     w.global::<crate::AuthFlow>().set_register_loading(false);
-                                    w.global::<crate::AnonMode>().set_onboarding_progress("".into());
+                                    w.global::<crate::AnonMode>()
+                                        .set_onboarding_progress("".into());
                                     // Signed-in state is what app.slint gates the
                                     // shell on; the welcome page is a *view*, not a
                                     // signed-out state. Taking only the view (as
@@ -341,7 +369,8 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     // page to a shell that still thinks nobody is
                                     // logged in.
                                     w.global::<crate::AuthFlow>().set_is_signed_in(true);
-                                    w.global::<crate::SidebarPane>().set_user_display_name(welcome_name.into());
+                                    w.global::<crate::SidebarPane>()
+                                        .set_user_display_name(welcome_name.into());
                                     w.set_current_view("welcome".into());
                                 }
                             });
@@ -356,13 +385,16 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::AuthFlow>().set_register_loading(false);
-                                w.global::<crate::AuthFlow>().set_register_error(registration_error_message(&error_msg).into());
-                                w.global::<crate::AnonMode>().set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>().set_register_error(
+                                    registration_error_message(&error_msg).into(),
+                                );
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
                             }
                         });
                     }
                 }
-                }); // rt_handle().spawn
+            }); // rt_handle().spawn
         },
     );
 }

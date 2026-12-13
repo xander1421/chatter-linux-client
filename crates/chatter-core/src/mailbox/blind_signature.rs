@@ -23,10 +23,10 @@ use rsa::traits::PublicKeyParts;
 use std::future::Future;
 
 use crate::error::{MailboxError, NetworkError};
-use chatter_proto::chat_v1::{KtConsistency, KtSearchResponse};
 use crate::network::grpc::AnonymousKtClient;
 use crate::services::signal::kt_anchor;
 use crate::storage::repositories::SettingsRepository;
+use chatter_proto::chat_v1::{KtConsistency, KtSearchResponse};
 
 /// Server's RSA public key for blind signatures.
 ///
@@ -101,8 +101,12 @@ impl ServerPublicKey {
             })?;
         manifest_proof(manifest)
             .and_then(|(proof, digest)| {
-                kt_anchor::verify_cached(manifest_label(&manifest.key_id).as_bytes(), proof, &digest)
-                    .map_err(manifest_kt_error)
+                kt_anchor::verify_cached(
+                    manifest_label(&manifest.key_id).as_bytes(),
+                    proof,
+                    &digest,
+                )
+                .map_err(manifest_kt_error)
             })
             .inspect_err(|_| {
                 tracing::warn!(target: "token_manifest::kt_proof", "manifest verification failed");
@@ -213,7 +217,9 @@ fn manifest_label(key_id: &str) -> String {
     format!("chatter/mailbox-manifest/v1/{key_id}")
 }
 
-fn manifest_proof(m: &GetBlindSignaturePublicKeyResponse) -> Result<(KtSearchResponse, [u8; 32]), MailboxError> {
+fn manifest_proof(
+    m: &GetBlindSignaturePublicKeyResponse,
+) -> Result<(KtSearchResponse, [u8; 32]), MailboxError> {
     use sha2::{Digest, Sha256};
     let proof = m.kt_proof.clone().ok_or_else(|| {
         MailboxError::InvalidServerKey("manifest has no key-transparency proof".into())
@@ -225,7 +231,9 @@ fn manifest_kt_error(error: kt_anchor::KtError) -> MailboxError {
     match error {
         kt_anchor::KtError::Network(error) => MailboxError::Network(error.to_string()),
         kt_anchor::KtError::Storage(error) => MailboxError::Storage(error.to_string()),
-        error => MailboxError::InvalidServerKey(format!("manifest key-transparency proof: {error}")),
+        error => {
+            MailboxError::InvalidServerKey(format!("manifest key-transparency proof: {error}"))
+        }
     }
 }
 
@@ -572,18 +580,50 @@ pub(crate) mod tests {
         assert!(ServerPublicKey::from_manifest(&missing).is_err());
 
         let mut wrong_value = m.clone();
-        wrong_value.kt_proof.as_mut().unwrap().condensed.as_mut().unwrap()
-            .value.as_mut().unwrap().value[0] ^= 1;
+        wrong_value
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .condensed
+            .as_mut()
+            .unwrap()
+            .value
+            .as_mut()
+            .unwrap()
+            .value[0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&wrong_value).is_err());
 
         let mut bad_path = m.clone();
-        bad_path.kt_proof.as_mut().unwrap().condensed.as_mut().unwrap()
-            .search.as_mut().unwrap().steps[0].prefix.as_mut().unwrap().proof[0][0] ^= 1;
+        bad_path
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .condensed
+            .as_mut()
+            .unwrap()
+            .search
+            .as_mut()
+            .unwrap()
+            .steps[0]
+            .prefix
+            .as_mut()
+            .unwrap()
+            .proof[0][0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&bad_path).is_err());
 
         let mut bad_head = m.clone();
-        bad_head.kt_proof.as_mut().unwrap().tree_head.as_mut().unwrap()
-            .tree_head.as_mut().unwrap().signatures[0].signature[0] ^= 1;
+        bad_head
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .tree_head
+            .as_mut()
+            .unwrap()
+            .tree_head
+            .as_mut()
+            .unwrap()
+            .signatures[0]
+            .signature[0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&bad_head).is_err());
 
         let (proof, digest) = manifest_proof(&m).unwrap();
@@ -721,7 +761,9 @@ pub(crate) mod tests {
             "010203010001",
         ))
         .unwrap();
-        let message = hex::decode("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf").unwrap();
+        let message =
+            hex::decode("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf")
+                .unwrap();
         let signature = hex::decode(concat!(
             "8b3737b36283f04a446f83c151b9981855a377fca023b6bc260349a1670db1ec",
             "77603557249e566d76444152a938cdfb60aa06fdcbb9bdd96c3dbddb090023f6",

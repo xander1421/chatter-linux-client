@@ -110,7 +110,10 @@ pub trait Storage: Send + Sync {
     /// Public packets are already broadcast in cleartext; their keyed rows are
     /// separate from the sealed, fixed-key blobs above.
     fn load_archive_packets(&self) -> Result<Vec<([u8; 16], Vec<u8>)>, StoreError>;
-    fn apply_archive_changes(&self, changes: &[([u8; 16], Option<Vec<u8>>)]) -> Result<(), StoreError>;
+    fn apply_archive_changes(
+        &self,
+        changes: &[([u8; 16], Option<Vec<u8>>)],
+    ) -> Result<(), StoreError>;
     fn wipe_archive(&self) -> Result<(), StoreError>;
 
     /// Panic wipe: forget everything.
@@ -126,7 +129,9 @@ pub trait Storage: Send + Sync {
                 first_error = Some(error);
             }
         }
-        if let Err(error) = self.wipe_archive() && first_error.is_none() {
+        if let Err(error) = self.wipe_archive()
+            && first_error.is_none()
+        {
             first_error = Some(error);
         }
         match first_error {
@@ -154,7 +159,10 @@ impl<T: Storage + ?Sized> Storage for std::sync::Arc<T> {
     fn load_archive_packets(&self) -> Result<Vec<([u8; 16], Vec<u8>)>, StoreError> {
         (**self).load_archive_packets()
     }
-    fn apply_archive_changes(&self, changes: &[([u8; 16], Option<Vec<u8>>)]) -> Result<(), StoreError> {
+    fn apply_archive_changes(
+        &self,
+        changes: &[([u8; 16], Option<Vec<u8>>)],
+    ) -> Result<(), StoreError> {
         (**self).apply_archive_changes(changes)
     }
     fn wipe_archive(&self) -> Result<(), StoreError> {
@@ -203,11 +211,20 @@ impl Storage for MemoryStorage {
         Ok(())
     }
     fn load_archive_packets(&self) -> Result<Vec<([u8; 16], Vec<u8>)>, StoreError> {
-        let archive = self.archive.lock().map_err(|_| StoreError::StoragePoisoned)?;
+        let archive = self
+            .archive
+            .lock()
+            .map_err(|_| StoreError::StoragePoisoned)?;
         Ok(archive.clone())
     }
-    fn apply_archive_changes(&self, changes: &[([u8; 16], Option<Vec<u8>>)]) -> Result<(), StoreError> {
-        let mut archive = self.archive.lock().map_err(|_| StoreError::StoragePoisoned)?;
+    fn apply_archive_changes(
+        &self,
+        changes: &[([u8; 16], Option<Vec<u8>>)],
+    ) -> Result<(), StoreError> {
+        let mut archive = self
+            .archive
+            .lock()
+            .map_err(|_| StoreError::StoragePoisoned)?;
         for (id, bytes) in changes {
             if let Some(position) = archive.iter().position(|(stored_id, _)| stored_id == id) {
                 if let Some(bytes) = bytes {
@@ -222,7 +239,10 @@ impl Storage for MemoryStorage {
         Ok(())
     }
     fn wipe_archive(&self) -> Result<(), StoreError> {
-        self.archive.lock().map_err(|_| StoreError::StoragePoisoned)?.clear();
+        self.archive
+            .lock()
+            .map_err(|_| StoreError::StoragePoisoned)?
+            .clear();
         Ok(())
     }
 }

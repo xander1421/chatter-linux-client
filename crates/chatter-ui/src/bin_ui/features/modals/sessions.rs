@@ -185,9 +185,8 @@ fn request(weak: slint::Weak<MainWindow>, client: Arc<ChatterClient>, action: Ac
             if let Some(rows) = sessions {
                 w.global::<crate::SettingsPane>()
                     .set_settings_session_count(rows.len() as i32);
-                w.global::<crate::ModalHostState>().set_sessions_revocable_count(
-                    chatter_core::ui::revocable_count(&rows) as i32,
-                );
+                w.global::<crate::ModalHostState>()
+                    .set_sessions_revocable_count(chatter_core::ui::revocable_count(&rows) as i32);
                 w.global::<crate::ModalHostState>()
                     .set_sessions(ModelRc::new(VecModel::from(
                         rows.into_iter().map(session_to_slint).collect::<Vec<_>>(),

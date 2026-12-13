@@ -1123,4 +1123,3 @@ pub(super) fn run_call_worker(
         tracing::info!("Call worker stopped");
     });
 }
-

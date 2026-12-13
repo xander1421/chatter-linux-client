@@ -241,23 +241,22 @@ impl ChannelInbound {
                 .await
             {
                 Ok(plaintext) => {
-                    let dm =
-                        match chatter_proto::protovalidate::decode_inbound_content(
-                            plaintext.as_slice(),
-                            "channel",
-                        )
-                        .ok()
-                        .and_then(|c| c.content)
-                        {
-                            Some(content_v1::content::Content::DataMessage(dm)) => dm,
-                            _ => {
-                                tracing::warn!(
-                                    %channel_id, %sid,
-                                    "Decrypted channel plaintext is not a DataMessage; dropping"
-                                );
-                                return Err(Ingested::Dropped);
-                            }
-                        };
+                    let dm = match chatter_proto::protovalidate::decode_inbound_content(
+                        plaintext.as_slice(),
+                        "channel",
+                    )
+                    .ok()
+                    .and_then(|c| c.content)
+                    {
+                        Some(content_v1::content::Content::DataMessage(dm)) => dm,
+                        _ => {
+                            tracing::warn!(
+                                %channel_id, %sid,
+                                "Decrypted channel plaintext is not a DataMessage; dropping"
+                            );
+                            return Err(Ingested::Dropped);
+                        }
+                    };
 
                     if dm.channel_id.parse::<ChannelId>().ok() != Some(channel_id)
                         || dm.timestamp == 0
@@ -270,10 +269,19 @@ impl ChannelInbound {
                     // The sender's verified (revision, state_hash): fork or
                     // staleness check against ours.
                     let messages = self.messages.clone();
-                    let stamp = content_v1::DataMessage { group_state_revision: dm.group_state_revision, group_state_hash: dm.group_state_hash.clone(), ..Default::default() };
+                    let stamp = content_v1::DataMessage {
+                        group_state_revision: dm.group_state_revision,
+                        group_state_hash: dm.group_state_hash.clone(),
+                        ..Default::default()
+                    };
                     let admitted = session.clone();
-                    self.messages.database.run_blocking(move || messages.check_group_stamp_received(&channel_id, &stamp, &admitted))
-                        .await.map_err(|_| Ingested::RetryableFailure)?;
+                    self.messages
+                        .database
+                        .run_blocking(move || {
+                            messages.check_group_stamp_received(&channel_id, &stamp, &admitted)
+                        })
+                        .await
+                        .map_err(|_| Ingested::RetryableFailure)?;
                     session.check().map_err(|_| Ingested::RetryableFailure)?;
 
                     if current_user != Some(sid)
@@ -287,7 +295,18 @@ impl ChannelInbound {
                         };
                         let users = self.messages.user_repo.clone();
                         let admitted = session.clone();
-                        let result = self.messages.database.run_blocking(move || users.set_friend_profile_key_admitted(&us, &sid, &key, Some(&admitted))).await;
+                        let result = self
+                            .messages
+                            .database
+                            .run_blocking(move || {
+                                users.set_friend_profile_key_admitted(
+                                    &us,
+                                    &sid,
+                                    &key,
+                                    Some(&admitted),
+                                )
+                            })
+                            .await;
                         session.check().map_err(|_| Ingested::RetryableFailure)?;
                         match result {
                             Ok(_) if !self.messages.is_public_channel(&channel_id) => {}
@@ -319,10 +338,18 @@ impl ChannelInbound {
                         let attachments = self.attachments.clone();
                         let pointers = dm.attachments.clone();
                         let admitted = session.clone();
-                        if let Err(error) = self.messages.database.run_blocking(move || {
-                            attachments.for_conversation(&crate::state::ActiveConversation::Channel(channel_id))
-                                .create_from_pointers_admitted(&pointers, Some(&admitted))
-                        }).await {
+                        if let Err(error) = self
+                            .messages
+                            .database
+                            .run_blocking(move || {
+                                attachments
+                                    .for_conversation(&crate::state::ActiveConversation::Channel(
+                                        channel_id,
+                                    ))
+                                    .create_from_pointers_admitted(&pointers, Some(&admitted))
+                            })
+                            .await
+                        {
                             tracing::warn!(%error, "Failed to store attachment records");
                         }
                         session.check().map_err(|_| Ingested::RetryableFailure)?;

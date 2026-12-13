@@ -174,9 +174,15 @@ impl RoomManager {
         )
         .await;
         match &connected {
-            Ok(Ok(_)) => tracing::info!(target: "call_setup::room_connect_succeeded", "Call setup diagnostic"),
-            Ok(Err(_)) => tracing::info!(target: "call_setup::room_connect_failed", "Call setup diagnostic"),
-            Err(_) => tracing::info!(target: "call_setup::room_connect_timed_out", "Call setup diagnostic"),
+            Ok(Ok(_)) => {
+                tracing::info!(target: "call_setup::room_connect_succeeded", "Call setup diagnostic")
+            }
+            Ok(Err(_)) => {
+                tracing::info!(target: "call_setup::room_connect_failed", "Call setup diagnostic")
+            }
+            Err(_) => {
+                tracing::info!(target: "call_setup::room_connect_timed_out", "Call setup diagnostic")
+            }
         }
         let stage = match &connected {
             Ok(Ok(_)) => "room_connect_succeeded",

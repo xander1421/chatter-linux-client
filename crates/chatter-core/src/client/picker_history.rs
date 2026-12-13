@@ -102,7 +102,9 @@ impl ChatterClient {
         what: &str,
         change: impl FnOnce(&mut Vec<T>),
     ) {
-        let _writer = HISTORY_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writer = HISTORY_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !self.picker_scope_is_current(scope) {
             tracing::debug!("picker history pick dropped: account or session changed");
             return;

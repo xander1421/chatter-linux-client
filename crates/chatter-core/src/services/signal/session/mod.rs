@@ -28,8 +28,11 @@ pub(crate) enum PreKeySource<'a> {
     Anonymous {
         route: AnonymousPreKeyRoute<'a>,
         tokens: &'a crate::mailbox::token_manager::TokenManager,
-        claim: fn(&crate::mailbox::token_manager::TokenManager)
-            -> Result<crate::mailbox::token_manager::MailboxToken, crate::error::NetworkError>,
+        claim:
+            fn(
+                &crate::mailbox::token_manager::TokenManager,
+            )
+                -> Result<crate::mailbox::token_manager::MailboxToken, crate::error::NetworkError>,
     },
 }
 
@@ -69,4 +72,3 @@ impl PreKeySource<'_> {
         }
     }
 }
-

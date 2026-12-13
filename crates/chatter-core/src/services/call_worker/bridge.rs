@@ -93,7 +93,11 @@ pub const RING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60)
 /// server gave none). `0` means nothing was stamped: ring rather than silently
 /// drop a live call. A clock ahead of ours saturates to age 0 and rings.
 pub(crate) fn incoming_ring_budget(sent_ns: u64, now_ns: u64) -> std::time::Duration {
-    let age = if sent_ns == 0 { 0 } else { now_ns.saturating_sub(sent_ns) };
+    let age = if sent_ns == 0 {
+        0
+    } else {
+        now_ns.saturating_sub(sent_ns)
+    };
     RING_TIMEOUT.saturating_sub(std::time::Duration::from_nanos(age))
 }
 
@@ -107,7 +111,9 @@ pub(crate) fn offer_is_stale_now(sent_ns: u64) -> bool {
 
 /// The withdrawal reason for a hangup saying another of our devices answered
 /// or declined.
-pub(super) fn elsewhere_reason(reason: crate::services::gateway::CallHangupReason) -> Option<CallEndReason> {
+pub(super) fn elsewhere_reason(
+    reason: crate::services::gateway::CallHangupReason,
+) -> Option<CallEndReason> {
     use crate::services::gateway::CallHangupReason as R;
     match reason {
         R::AcceptedElsewhere => Some(CallEndReason::AnsweredElsewhere),
@@ -236,4 +242,3 @@ pub(super) async fn withdraw_domain_call(
         }
     }
 }
-

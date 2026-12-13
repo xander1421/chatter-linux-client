@@ -92,9 +92,9 @@ fn offset(cursor: &str) -> Result<i32, NetworkError> {
 /// cannot establish the outcome of an older request from the same person.
 pub fn collapse_friend_requests(rows: &mut Vec<NotificationRow>) {
     let mut seen = HashSet::new();
-    rows.retain(|row| row.kind != "friend-request"
-        || row.actor_id.is_empty()
-        || seen.insert(row.actor_id.clone()));
+    rows.retain(|row| {
+        row.kind != "friend-request" || row.actor_id.is_empty() || seen.insert(row.actor_id.clone())
+    });
 }
 
 /// Append a fetched page before rendering, preserving the first visible request
@@ -109,12 +109,18 @@ pub fn merge_pages(mut previous: RecordPage, mut next: RecordPage) -> RecordPage
 
 fn device_linked_details(body: &str, metadata: &str) -> (String, u32) {
     let meta = serde_json::from_str::<serde_json::Value>(metadata).ok();
-    let device_id = meta.as_ref().and_then(|m| m.get("linked_device_id")
-        .or_else(|| m.get("device_id"))).and_then(|v| v.as_u64())
-        .and_then(|id| u32::try_from(id).ok()).unwrap_or_default();
+    let device_id = meta
+        .as_ref()
+        .and_then(|m| m.get("linked_device_id").or_else(|| m.get("device_id")))
+        .and_then(|v| v.as_u64())
+        .and_then(|id| u32::try_from(id).ok())
+        .unwrap_or_default();
     let label = meta.as_ref().and_then(|m| {
-        m.get("device_name").or_else(|| m.get("device_info"))
-            .and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+        m.get("device_name")
+            .or_else(|| m.get("device_info"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     });
     let body = match label {
         Some(label) => chatter_i18n::trf("{} was linked to your account.", &[&label]),
@@ -124,10 +130,16 @@ fn device_linked_details(body: &str, metadata: &str) -> (String, u32) {
 }
 
 fn notification_actor(actor_id: String, metadata: &str) -> String {
-    if !actor_id.is_empty() { return actor_id; }
-    serde_json::from_str::<serde_json::Value>(metadata).ok()
-        .and_then(|meta| ["actor_id", "friend_id", "sender_id", "requester_id"].iter()
-            .find_map(|key| meta.get(key).and_then(|v| v.as_str()).map(str::to_owned)))
+    if !actor_id.is_empty() {
+        return actor_id;
+    }
+    serde_json::from_str::<serde_json::Value>(metadata)
+        .ok()
+        .and_then(|meta| {
+            ["actor_id", "friend_id", "sender_id", "requester_id"]
+                .iter()
+                .find_map(|key| meta.get(key).and_then(|v| v.as_str()).map(str::to_owned))
+        })
         .unwrap_or_default()
 }
 
@@ -148,49 +160,84 @@ pub async fn page(
             let end = start.saturating_add(response.notifications.len() as i32);
             let mut items = response.notifications;
             items.sort_by_key(|n| std::cmp::Reverse(n.created_at));
-            let notifications = items.into_iter().map(|n| {
-                let kind = match chatter_proto::chat_v1::NotificationType::try_from(n.r#type) {
-                    Ok(chatter_proto::chat_v1::NotificationType::FriendRequest) => "friend-request",
-                    Ok(chatter_proto::chat_v1::NotificationType::FriendAccepted) => "friend-accepted",
-                    Ok(chatter_proto::chat_v1::NotificationType::ChannelInvite) => "channel-invite",
-                    Ok(chatter_proto::chat_v1::NotificationType::Message) => "message",
-                    Ok(chatter_proto::chat_v1::NotificationType::Mention) => "mention",
-                    Ok(chatter_proto::chat_v1::NotificationType::Reply) => "reply",
-                    Ok(chatter_proto::chat_v1::NotificationType::Reaction) => "reaction",
-                    Ok(chatter_proto::chat_v1::NotificationType::DeviceLinked) => "device-linked",
-                    _ => "other",
-                };
-                let (body, device_id) = if kind == "device-linked" {
-                    device_linked_details(&n.body, &n.metadata)
-                } else { (n.body, 0) };
-                let (title, body) = if kind == "friend-accepted" && n.title == "Friend request accepted" {
-                    (body, chatter_i18n::tr("Your friend request was accepted"))
-                } else if kind == "friend-accepted" && n.actor_id.is_empty() {
-                    if let Some((name, message)) = body.split_once(" · ") {
-                        if message == "Your friend request was accepted" {
-                            (name.to_owned(), chatter_i18n::tr("Your friend request was accepted"))
-                        } else { (n.title, body) }
-                    } else { (n.title, body) }
-                } else { (n.title, body) };
-                let actor_id = if kind == "friend-request" || kind == "friend-accepted" {
-                    notification_actor(n.actor_id, &n.metadata)
-                } else { n.actor_id };
-                let quiet = kind == "friend-accepted"
-                    && Utc::now().timestamp().max(0) as u64
-                        >= (n.created_at / 1_000_000_000).saturating_add(7 * 24 * 60 * 60);
-                NotificationRow { id: n.id, title, body,
-                    actor_id, avatar: None,
-                    device_id, channel_id: n.channel_id,
-                    kind: kind.into(), when: relative_time(n.created_at), read: n.read, quiet,
-                    status: String::new() }
-            }).collect();
+            let notifications = items
+                .into_iter()
+                .map(|n| {
+                    let kind = match chatter_proto::chat_v1::NotificationType::try_from(n.r#type) {
+                        Ok(chatter_proto::chat_v1::NotificationType::FriendRequest) => {
+                            "friend-request"
+                        }
+                        Ok(chatter_proto::chat_v1::NotificationType::FriendAccepted) => {
+                            "friend-accepted"
+                        }
+                        Ok(chatter_proto::chat_v1::NotificationType::ChannelInvite) => {
+                            "channel-invite"
+                        }
+                        Ok(chatter_proto::chat_v1::NotificationType::Message) => "message",
+                        Ok(chatter_proto::chat_v1::NotificationType::Mention) => "mention",
+                        Ok(chatter_proto::chat_v1::NotificationType::Reply) => "reply",
+                        Ok(chatter_proto::chat_v1::NotificationType::Reaction) => "reaction",
+                        Ok(chatter_proto::chat_v1::NotificationType::DeviceLinked) => {
+                            "device-linked"
+                        }
+                        _ => "other",
+                    };
+                    let (body, device_id) = if kind == "device-linked" {
+                        device_linked_details(&n.body, &n.metadata)
+                    } else {
+                        (n.body, 0)
+                    };
+                    let (title, body) =
+                        if kind == "friend-accepted" && n.title == "Friend request accepted" {
+                            (body, chatter_i18n::tr("Your friend request was accepted"))
+                        } else if kind == "friend-accepted" && n.actor_id.is_empty() {
+                            if let Some((name, message)) = body.split_once(" · ") {
+                                if message == "Your friend request was accepted" {
+                                    (
+                                        name.to_owned(),
+                                        chatter_i18n::tr("Your friend request was accepted"),
+                                    )
+                                } else {
+                                    (n.title, body)
+                                }
+                            } else {
+                                (n.title, body)
+                            }
+                        } else {
+                            (n.title, body)
+                        };
+                    let actor_id = if kind == "friend-request" || kind == "friend-accepted" {
+                        notification_actor(n.actor_id, &n.metadata)
+                    } else {
+                        n.actor_id
+                    };
+                    let quiet = kind == "friend-accepted"
+                        && Utc::now().timestamp().max(0) as u64
+                            >= (n.created_at / 1_000_000_000).saturating_add(7 * 24 * 60 * 60);
+                    NotificationRow {
+                        id: n.id,
+                        title,
+                        body,
+                        actor_id,
+                        avatar: None,
+                        device_id,
+                        channel_id: n.channel_id,
+                        kind: kind.into(),
+                        when: relative_time(n.created_at),
+                        read: n.read,
+                        quiet,
+                        status: String::new(),
+                    }
+                })
+                .collect();
             Ok(RecordPage {
                 next: if end < response.total_count && end > start {
                     end.to_string()
                 } else {
                     String::new()
                 },
-                rows: Vec::new(), notifications,
+                rows: Vec::new(),
+                notifications,
             })
         }
         "integrations" => {
@@ -203,23 +250,21 @@ pub async fn page(
                 installed.iter().map(|i| i.id.clone()).collect();
             let mut rows = Vec::new();
             if cursor.is_empty() {
-                rows.extend(installed.into_iter().map(|i| {
-                    RecordRow {
-                        secondary: if i.installed_by == user {
-                            "Remove".into()
-                        } else {
-                            String::new()
-                        },
-                        id: i.id,
-                        title: i.name,
-                        body: if i.installed_by == user {
-                            chatter_i18n::tr("Installed in this channel")
-                        } else {
-                            chatter_i18n::tr("Installed · managed by another owner")
-                        },
-                        primary: String::new(),
-                        created_at_ns: 0,
-                    }
+                rows.extend(installed.into_iter().map(|i| RecordRow {
+                    secondary: if i.installed_by == user {
+                        "Remove".into()
+                    } else {
+                        String::new()
+                    },
+                    id: i.id,
+                    title: i.name,
+                    body: if i.installed_by == user {
+                        chatter_i18n::tr("Installed in this channel")
+                    } else {
+                        chatter_i18n::tr("Installed · managed by another owner")
+                    },
+                    primary: String::new(),
+                    created_at_ns: 0,
                 }));
             }
             rows.extend(
@@ -262,7 +307,9 @@ pub async fn page(
                             Ok(chatter_proto::chat_v1::CallStatus::Active) => {
                                 chatter_i18n::tr("Active")
                             }
-                            Ok(chatter_proto::chat_v1::CallStatus::Ended) => chatter_i18n::tr("Ended"),
+                            Ok(chatter_proto::chat_v1::CallStatus::Ended) => {
+                                chatter_i18n::tr("Ended")
+                            }
                             _ => chatter_i18n::tr("Unknown status"),
                         };
                         RecordRow {
@@ -301,7 +348,9 @@ pub async fn detail(
                 .get_notification(id)
                 .await?
                 .notification
-                .ok_or_else(|| NetworkError::InvalidRequest("Notification is unavailable".into()))?;
+                .ok_or_else(|| {
+                    NetworkError::InvalidRequest("Notification is unavailable".into())
+                })?;
             let (body, device_id) = if notification.r#type
                 == chatter_proto::chat_v1::NotificationType::DeviceLinked as i32
             {
@@ -343,7 +392,10 @@ pub async fn detail(
             let body = if participants.is_empty() {
                 chatter_i18n::trf("{} · {} participants", &[&status, &count])
             } else {
-                chatter_i18n::trf("{} · {} participants\n{}", &[&status, &count, &participants])
+                chatter_i18n::trf(
+                    "{} · {} participants\n{}",
+                    &[&status, &count, &participants],
+                )
             };
             Ok(RecordDetail {
                 title: if call.title.is_empty() {

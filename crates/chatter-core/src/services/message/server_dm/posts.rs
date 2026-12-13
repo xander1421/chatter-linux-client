@@ -113,7 +113,11 @@ impl MessageService {
                 }
                 Err(MessageError::BootstrapInitiated) => (true, None),
                 Err(MessageError::RecipientKeyVerifying { .. }) => {
-                    self.finish_retry_row(&message.id, "failed", Some(super::super::core::SHIELD_VERIFYING_KEY))?;
+                    self.finish_retry_row(
+                        &message.id,
+                        "failed",
+                        Some(super::super::core::SHIELD_VERIFYING_KEY),
+                    )?;
                     (false, None)
                 }
                 Err(e) => {
@@ -275,8 +279,12 @@ impl MessageService {
         let peer_id = UserId::from_uuid(*message.conversation_id.as_uuid());
 
         if message.failure_reason.as_deref() == Some(super::super::core::BOOTSTRAP_TIMED_OUT) {
-            let queued_id = self.pending_dms.reactivate(&peer_id, message.sent_at)?
-                .ok_or_else(|| MessageError::InvalidContent("Original queued message is unavailable".into()))?;
+            let queued_id = self
+                .pending_dms
+                .reactivate(&peer_id, message.sent_at)?
+                .ok_or_else(|| {
+                    MessageError::InvalidContent("Original queued message is unavailable".into())
+                })?;
             // Retry only the handshake; the existing queue owns the exact
             // serialized Content and a completion drains it once.
             if let Err(error) = self.reissue_dm_bootstrap(&peer_id).await {
@@ -333,39 +341,55 @@ impl MessageService {
             dm.disappearing_enabled_until = 0;
             dm.disappearing_activation_seconds = 0;
         }
-        if matches!(message.failure_reason.as_deref(),
-            Some(super::super::core::SHIELD_WAITING_FOR_TOKENS | super::super::core::SHIELD_VERIFYING_KEY))
-        {
+        if matches!(
+            message.failure_reason.as_deref(),
+            Some(
+                super::super::core::SHIELD_WAITING_FOR_TOKENS
+                    | super::super::core::SHIELD_VERIFYING_KEY
+            )
+        ) {
             // This row was parked before any submission or device snapshot.
             // It is still a Shield intent, even if the user left Shield while
             // it waited. Never auto-fall through to the direct sealed outbox.
             if !self.shield_mode.load(std::sync::atomic::Ordering::Acquire)
-                || (message.failure_reason.as_deref() == Some(super::super::core::SHIELD_WAITING_FOR_TOKENS)
-                    && self.token_manager
-                    .available_token_count()
-                    .map_err(|e| MessageError::DmError(e.to_string()))?
-                    == 0)
+                || (message.failure_reason.as_deref()
+                    == Some(super::super::core::SHIELD_WAITING_FOR_TOKENS)
+                    && self
+                        .token_manager
+                        .available_token_count()
+                        .map_err(|e| MessageError::DmError(e.to_string()))?
+                        == 0)
             {
                 return Err(MessageError::ShieldNotReady);
             }
             // Remove the automatic-retry marker before the first submission.
             // Cancellation/partial delivery is then owned by the send journal,
             // never picked up as a fresh automatic post.
-            let verifying = message.failure_reason.as_deref() == Some(super::super::core::SHIELD_VERIFYING_KEY);
+            let verifying =
+                message.failure_reason.as_deref() == Some(super::super::core::SHIELD_VERIFYING_KEY);
             if !verifying {
                 self.finish_retry_row(&message.id, "failed", None)?;
             }
-            let devices = if verifying { self.original_dm_devices(peer_id, message.sent_at)? } else { Vec::new() };
+            let devices = if verifying {
+                self.original_dm_devices(peer_id, message.sent_at)?
+            } else {
+                Vec::new()
+            };
             let result = if devices.is_empty() {
                 self.send_dm(&peer_id, content, &self.mailbox_manager).await
             } else {
-                self.send_shield_dm_to_devices(&peer_id, content, &devices).await
+                self.send_shield_dm_to_devices(&peer_id, content, &devices)
+                    .await
             };
             let status = match result {
                 Ok(()) => "sent",
                 Err(MessageError::BootstrapInitiated) => "sending",
                 Err(MessageError::RecipientKeyVerifying { .. }) => {
-                    self.finish_retry_row(&message.id, "failed", Some(super::super::core::SHIELD_VERIFYING_KEY))?;
+                    self.finish_retry_row(
+                        &message.id,
+                        "failed",
+                        Some(super::super::core::SHIELD_VERIFYING_KEY),
+                    )?;
                     return Ok("failed");
                 }
                 Err(error) => {
@@ -423,7 +447,11 @@ impl MessageService {
             Ok(()) => "sent",
             Err(MessageError::BootstrapInitiated) => "sending",
             Err(MessageError::RecipientKeyVerifying { .. }) => {
-                self.finish_retry_row(&message.id, "failed", Some(super::super::core::SHIELD_VERIFYING_KEY))?;
+                self.finish_retry_row(
+                    &message.id,
+                    "failed",
+                    Some(super::super::core::SHIELD_VERIFYING_KEY),
+                )?;
                 return Ok("failed");
             }
             Err(e) => {

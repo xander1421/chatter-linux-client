@@ -16,10 +16,7 @@ use common::*;
 // Helper to consume a channel creation stream and get the channel ID
 async fn consume_create_stream_get_id(
     stream: impl futures::Stream<
-        Item = Result<
-            chatter_proto::chat_v1::ChannelEvent,
-            chatter_core::error::NetworkError,
-        >,
+        Item = Result<chatter_proto::chat_v1::ChannelEvent, chatter_core::error::NetworkError>,
     >,
 ) -> String {
     tokio::pin!(stream);

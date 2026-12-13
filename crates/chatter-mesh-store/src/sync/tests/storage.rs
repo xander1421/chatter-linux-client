@@ -552,13 +552,20 @@ fn a_blocked_sender_is_purged_from_disk_immediately() {
     );
     manager.on_public_packet_seen(&message(b"blocked", NOW_MS), NOW);
     manager.persist_if_dirty(NOW).expect("persist");
-    assert_eq!(GossipMessageArchive::new(storage.clone()).load_packets().len(), 1);
+    assert_eq!(
+        GossipMessageArchive::new(storage.clone())
+            .load_packets()
+            .len(),
+        1
+    );
 
     manager
         .remove_public_messages_from(&PeerId::from_bytes(&sender()), NOW)
         .expect("remove");
     assert!(
-        GossipMessageArchive::new(storage.clone()).load_packets().is_empty(),
+        GossipMessageArchive::new(storage.clone())
+            .load_packets()
+            .is_empty(),
         "the purge must reach disk before anything can restore it"
     );
 }
@@ -597,7 +604,10 @@ fn archive_updates_only_changed_rows_and_deletes_evicted_packets() {
     let mut config = SyncConfig::default();
     config.seen_capacity = 2;
     let mut manager = GossipSyncManager::new(
-        &us(), config.clone(), Some(GossipMessageArchive::new(storage.clone())), NOW,
+        &us(),
+        config.clone(),
+        Some(GossipMessageArchive::new(storage.clone())),
+        NOW,
     );
     let first = message(b"first", NOW_MS);
     let second = message(b"second", NOW_MS + 1);
@@ -610,12 +620,13 @@ fn archive_updates_only_changed_rows_and_deletes_evicted_packets() {
     manager.on_public_packet_seen(&third, NOW);
     manager.persist_if_dirty(NOW).expect("persist eviction");
     let rows = storage.load_archive_packets().expect("load");
-    assert_eq!(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        vec![second.packet_id(), third.packet_id()]);
-
-    let restarted = GossipSyncManager::new(
-        &us(), config, Some(GossipMessageArchive::new(storage)), NOW,
+    assert_eq!(
+        rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![second.packet_id(), third.packet_id()]
     );
+
+    let restarted =
+        GossipSyncManager::new(&us(), config, Some(GossipMessageArchive::new(storage)), NOW);
     assert_eq!(restarted.public_message_packets(NOW), vec![second, third]);
 }
 

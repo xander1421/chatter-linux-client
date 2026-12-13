@@ -4,11 +4,13 @@ fn queue_message_attachments(
     conn: &rusqlite::Connection,
     id: &MessageId,
 ) -> Result<(), StorageError> {
-    let blob: Option<Vec<u8>> = conn.query_row(
-        "SELECT attachments_blob FROM messages WHERE id = ?1",
-        params![id.to_string()],
-        |row| row.get(0),
-    ).optional()?;
+    let blob: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT attachments_blob FROM messages WHERE id = ?1",
+            params![id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
     if let Some(blob) = blob {
         let attachments: Vec<AttachmentId> = db_deserialize(&blob)?;
         for attachment in attachments {
@@ -89,10 +91,13 @@ impl UnifiedMessageRepository {
         let tx = conn.unchecked_transaction()?;
         {
             let mut stmt = tx.prepare("SELECT id FROM messages WHERE conversation_type = ?1")?;
-            let ids: Vec<String> = stmt.query_map([conversation_type.as_str()], |row| row.get(0))?
+            let ids: Vec<String> = stmt
+                .query_map([conversation_type.as_str()], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
             for id in ids {
-                let id: MessageId = id.parse().map_err(|_| StorageError::InvalidData("Invalid message ID".into()))?;
+                let id: MessageId = id
+                    .parse()
+                    .map_err(|_| StorageError::InvalidData("Invalid message ID".into()))?;
                 queue_message_attachments(&tx, &id)?;
             }
         }
@@ -102,7 +107,9 @@ impl UnifiedMessageRepository {
         )?;
         tx.commit()?;
         drop(conn);
-        if let Err(error) = super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db) {
+        if let Err(error) =
+            super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db)
+        {
             tracing::warn!(%error, "attachment cleanup will be retried");
         }
         Ok(rows)
@@ -219,7 +226,9 @@ impl UnifiedMessageRepository {
         tx.commit()?;
         drop(conn);
         if !enqueue {
-            if let Err(error) = super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db) {
+            if let Err(error) =
+                super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db)
+            {
                 tracing::warn!(%error, "attachment cleanup will be retried");
             }
         }
@@ -245,21 +254,35 @@ impl UnifiedMessageRepository {
         self.delete_admitted(id, None).map(|_| ())
     }
 
-    pub(crate) fn delete_received(&self, id: &MessageId, channel: ChannelId, session: &crate::state::receive_session::ReceiveSession) -> Result<Option<Message>, StorageError> {
+    pub(crate) fn delete_received(
+        &self,
+        id: &MessageId,
+        channel: ChannelId,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<Option<Message>, StorageError> {
         self.delete_admitted(id, Some((channel, session)))
     }
 
-    fn delete_admitted(&self, id: &MessageId, receive: Option<(ChannelId, &crate::state::receive_session::ReceiveSession)>) -> Result<Option<Message>, StorageError> {
+    fn delete_admitted(
+        &self,
+        id: &MessageId,
+        receive: Option<(ChannelId, &crate::state::receive_session::ReceiveSession)>,
+    ) -> Result<Option<Message>, StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
         let existing = if let Some((channel, session)) = receive {
             session.check_owner(&tx)?;
             let existing = self.get_with_connection(&tx, id)?;
-            if existing.as_ref().is_some_and(|row| row.conversation_id != channel) {
+            if existing
+                .as_ref()
+                .is_some_and(|row| row.conversation_id != channel)
+            {
                 return Err(StorageError::InvalidData("delete channel mismatch".into()));
             }
             existing
-        } else { None };
+        } else {
+            None
+        };
         queue_message_attachments(&tx, id)?;
         tx.execute(
             "INSERT OR IGNORE INTO deleted_messages (id) VALUES (?1)",
@@ -272,13 +295,17 @@ impl UnifiedMessageRepository {
         )?;
         // An unseen target still needs its tombstone. Preserve NotFound for
         // callers while committing suppression of a delayed receive.
-        if let Some((_, session)) = receive { session.check()?; }
+        if let Some((_, session)) = receive {
+            session.check()?;
+        }
         tx.commit()?;
         if rows == 0 {
             return Err(StorageError::NotFound(format!("Message {}", id)));
         }
         drop(conn);
-        if let Err(error) = super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db) {
+        if let Err(error) =
+            super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db)
+        {
             tracing::warn!(%error, "attachment cleanup will be retried");
         }
         Ok(existing)
@@ -348,7 +375,9 @@ impl UnifiedMessageRepository {
         let rows = tx.execute(&query, rusqlite::params_from_iter(params_vec.iter()))?;
         tx.commit()?;
         drop(conn);
-        if let Err(error) = super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db) {
+        if let Err(error) =
+            super::super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db)
+        {
             tracing::warn!(%error, "attachment cleanup will be retried");
         }
         Ok(rows)
@@ -451,5 +480,4 @@ impl UnifiedMessageRepository {
         )?;
         Ok(rows)
     }
-
 }

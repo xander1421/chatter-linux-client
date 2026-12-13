@@ -207,16 +207,19 @@ impl ContentHandoff {
             use chatter_proto::content_v1::content::Content as Body;
             match content.content.as_ref() {
                 Some(Body::AnonGroupDecline(decline)) => {
-                    let id = crate::domain::anon_group::AnonGroupId::try_from_slice(&decline.group_id)
-                        .ok_or("invalid decline group")?;
+                    let id =
+                        crate::domain::anon_group::AnonGroupId::try_from_slice(&decline.group_id)
+                            .ok_or("invalid decline group")?;
                     if artifact.key.transport != "anon_group"
                         || ChannelId::from(id).to_string() != artifact.key.scope
                     {
                         return Err("decline mailbox destination mismatch".into());
                     }
                     let sender: UserId = artifact.sender.parse().map_err(|_| "invalid sender")?;
-                    self.group.handle_decline_ordered(id, sender, decline.invite_epoch)
-                        .await.map_err(|e| e.to_string())?;
+                    self.group
+                        .handle_decline_ordered(id, sender, decline.invite_epoch)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
                 Some(Body::AnonGroupJoinAck(ack)) => {
                     let id = crate::domain::anon_group::AnonGroupId::try_from_slice(&ack.group_id)
@@ -536,20 +539,27 @@ impl ContentHandoff {
         // The "delivery receipts" setting covers secret groups too.
         if artifact.kind == ReceiveKind::Content
             && artifact.key.transport == "anon_group"
-            && crate::services::configuration_sync::delivery_receipts_enabled(&self.group.settings_repo)
+            && crate::services::configuration_sync::delivery_receipts_enabled(
+                &self.group.settings_repo,
+            )
         {
             use chatter_proto::content_v1::content::Content as Body;
             if let Ok(content) = chatter_proto::protovalidate::decode_inbound_content(
-                &artifact.content, "secret_group_receipt",
+                &artifact.content,
+                "secret_group_receipt",
             ) && let Some(Body::AnonGroupMessage(wrapper)) = content.content
                 && let Some(inner) = wrapper.inner_content
                 && matches!(inner.content, Some(Body::DataMessage(_)))
-                && let Some(id) = crate::domain::anon_group::AnonGroupId::try_from_slice(&wrapper.group_id)
+                && let Some(id) =
+                    crate::domain::anon_group::AnonGroupId::try_from_slice(&wrapper.group_id)
                 && let Ok(author) = artifact.sender.parse::<UserId>()
             {
                 let group = self.group.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = group.send_delivery_receipt(&id, &author, inner.timestamp).await {
+                    if let Err(error) = group
+                        .send_delivery_receipt(&id, &author, inner.timestamp)
+                        .await
+                    {
                         tracing::warn!(%error, "Secret group delivery receipt failed");
                     }
                 });
@@ -718,7 +728,8 @@ impl ContentHandoff {
                         {
                             tracing::info!(
                                 sent_at = inner.timestamp,
-                                "Retaining group post until owner admission roster arrives");
+                                "Retaining group post until owner admission roster arrives"
+                            );
                             return Err("owner admission roster pending".into());
                         }
                         let admission = self
@@ -729,8 +740,10 @@ impl ContentHandoff {
                             .ok_or("owner admission unavailable")?;
                         if inner.timestamp < admission {
                             tracing::info!(
-                                sent_at = inner.timestamp, admission,
-                                "Dropping group post sent before local invitation");
+                                sent_at = inner.timestamp,
+                                admission,
+                                "Dropping group post sent before local invitation"
+                            );
                             return Self::retire_dropped(
                                 repo,
                                 artifact,
@@ -739,8 +752,10 @@ impl ContentHandoff {
                             );
                         }
                         tracing::info!(
-                            sent_at = inner.timestamp, admission,
-                            "Admitting group post sent after invitation");
+                            sent_at = inner.timestamp,
+                            admission,
+                            "Admitting group post sent after invitation"
+                        );
                     }
                 }
                 if artifact.kind == ReceiveKind::Delete {
@@ -886,7 +901,8 @@ impl ContentHandoff {
     pub(crate) async fn replay(&self, repo: &Arc<MessageRepository>) {
         self.replay_content(repo, None, |artifact| async move {
             self.apply(repo, &artifact).await
-        }).await;
+        })
+        .await;
     }
 
     async fn replay_group_posts(&self, repo: &Arc<MessageRepository>, group: ChannelId) {
@@ -897,7 +913,8 @@ impl ContentHandoff {
                 }
                 result => result,
             }
-        }).await;
+        })
+        .await;
     }
 
     async fn replay_content<Fut>(
@@ -905,13 +922,13 @@ impl ContentHandoff {
         repo: &Arc<MessageRepository>,
         group_posts: Option<ChannelId>,
         mut apply: impl FnMut(ReceiveArtifact) -> Fut,
-    )
-    where
+    ) where
         Fut: std::future::Future<Output = Result<(), String>>,
     {
         let mut cursor = None;
         for _ in 0..11 {
-            let artifacts = match repo.pending_content_artifacts_after(cursor.as_ref(), group_posts) {
+            let artifacts = match repo.pending_content_artifacts_after(cursor.as_ref(), group_posts)
+            {
                 Ok(artifacts) => artifacts,
                 Err(error) => {
                     tracing::warn!(%error, "Secret receive replay deferred");

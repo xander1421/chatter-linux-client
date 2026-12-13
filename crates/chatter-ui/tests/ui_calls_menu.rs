@@ -1,9 +1,10 @@
 //! RC73: exercise real pointer hit testing, including the floating list that
 //! extends behind the Calls header. Run with --features ui-test-debug.
-use chatter_ui::{CallHistoryRow, MainWindow};
 pub use chatter_ui::{
-    AppLockPane, CallView, ChatPane, ConversationKind, ModalHostState, SearchPane, SettingsPane, SidebarPane,
+    AppLockPane, CallView, ChatPane, ConversationKind, ModalHostState, SearchPane, SettingsPane,
+    SidebarPane,
 };
+use chatter_ui::{CallHistoryRow, MainWindow};
 use i_slint_backend_testing as testing;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};

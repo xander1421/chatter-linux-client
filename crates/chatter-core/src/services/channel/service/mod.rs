@@ -21,10 +21,10 @@ use crate::domain::ids::{ChannelId, UserId};
 use crate::mailbox::group::GroupCoordinator;
 use crate::network::grpc::channel_client::ChannelClient;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::chat_v1::{self, self as pb, channel_event};
 use crate::storage::repositories::channel_repo::ChannelRepository;
 use crate::storage::repositories::section_repo::SectionRepository;
 use crate::storage::repositories::settings_repo::SettingsRepository;
+use chatter_proto::chat_v1::{self, self as pb, channel_event};
 use pb::channel_action::Action;
 
 use super::converters::{
@@ -228,7 +228,14 @@ impl ChannelService {
         let mut stream = self
             .grpc_pool
             .channel_client()
-            .create_channel(name, proto_type, proto_config, description, icon, genesis.map(|(_, change)| change))
+            .create_channel(
+                name,
+                proto_type,
+                proto_config,
+                description,
+                icon,
+                genesis.map(|(_, change)| change),
+            )
             .await?;
         while let Some(event) = stream.next().await {
             match event?.event {
@@ -246,7 +253,9 @@ impl ChannelService {
                     self.channel_repo
                         .pin_created_type(&channel.id, kind)
                         .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()))?;
-                    return self.channel_repo.save_remote(channel)
+                    return self
+                        .channel_repo
+                        .save_remote(channel)
                         .map_err(|e| crate::error::NetworkError::Unknown(e.to_string()));
                 }
                 Some(channel_event::Event::OperationFailed(failure)) => {
@@ -499,4 +508,3 @@ mod deletion_tests {
         ));
     }
 }
-

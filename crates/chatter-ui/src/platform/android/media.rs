@@ -1,11 +1,11 @@
 //! In-process native browser/video bridges. Video sources never cross an Intent.
 use super::activity;
 use crate::platform::video_source::VideoSource;
-use std::cell::RefCell;
 use jni::{
     objects::{JByteArray, JObject, JValue},
     sys::{jint, jlong},
 };
+use std::cell::RefCell;
 use std::sync::{
     LazyLock, Mutex,
     atomic::{AtomicI64, AtomicU64, Ordering},
@@ -190,10 +190,13 @@ pub extern "system" fn Java_com_chatter_client_VideoPlaybackActivity_nativeReadV
                 if len == 0 {
                     return -1;
                 }
-                let signed = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), len) };
+                let signed =
+                    unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), len) };
                 let result = buffer.set_region(env, offset, signed);
                 bytes[..len].zeroize();
-                if result.is_ok() { len as jint } else {
+                if result.is_ok() {
+                    len as jint
+                } else {
                     let _ = env.exception_clear();
                     -1
                 }
@@ -290,7 +293,9 @@ pub extern "system" fn Java_com_chatter_client_VideoPlaybackActivity_nativeViewe
 ) -> jlong {
     env.with_env(|_| -> jni::errors::Result<_> {
         Ok(source_request(token)
-            .map(|_| crate::bin_ui::features::chat_actions::media_viewer::native_position() as jlong)
+            .map(|_| {
+                crate::bin_ui::features::chat_actions::media_viewer::native_position() as jlong
+            })
             .unwrap_or(0))
     })
     .resolve::<jni::errors::LogErrorAndDefault>()

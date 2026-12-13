@@ -128,8 +128,12 @@ impl ChatterClient {
         } else {
             self.count_shared_content_visible(&all_request, &seen)
         };
-        let shared_categories = [SearchCategory::Media, SearchCategory::Files,
-            SearchCategory::Links, SearchCategory::Voice];
+        let shared_categories = [
+            SearchCategory::Media,
+            SearchCategory::Files,
+            SearchCategory::Links,
+            SearchCategory::Voice,
+        ];
         for shared_category in shared_categories {
             if request.category != SearchCategory::All && request.category != shared_category {
                 continue;
@@ -167,7 +171,9 @@ impl ChatterClient {
         let candidates = all_request.apply(candidates);
         let mut counts = shared_counts;
         for candidate in &candidates {
-            if candidate.shared.is_some() { continue; }
+            if candidate.shared.is_some() {
+                continue;
+            }
             counts[0] += 1;
             if let Some(slot) = category_slot(candidate.category) {
                 counts[slot] += 1;
@@ -212,7 +218,10 @@ impl ChatterClient {
                     } else {
                         item.title.clone()
                     };
-                    let thumbnail = item.attachment_id.parse().ok()
+                    let thumbnail = item
+                        .attachment_id
+                        .parse()
+                        .ok()
                         .and_then(|id| self.get_attachment_metadata(&id))
                         .and_then(|attachment| attachment.metadata.thumbnail);
                     (self.search_result_preview(&label, &request.text), thumbnail)
@@ -235,10 +244,12 @@ impl ChatterClient {
                     channel_id: msg.conversation_id.to_string(),
                     channel_name: conversation_names
                         .entry((msg.conversation_id.clone(), msg.conversation_type.clone()))
-                        .or_insert_with(|| self.search_conversation_display_name(
-                            &msg.conversation_id,
-                            &msg.conversation_type,
-                        ))
+                        .or_insert_with(|| {
+                            self.search_conversation_display_name(
+                                &msg.conversation_id,
+                                &msg.conversation_type,
+                            )
+                        })
                         .clone(),
                     sender_name,
                     preview,

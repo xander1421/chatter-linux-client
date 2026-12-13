@@ -142,28 +142,34 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 // And the Contacts rows: their dot and "last seen" line were
                 // only patched on presence events, so an expired friend
                 // stayed green there and "last seen 2 min ago" never aged.
-                let friends: Vec<(slint::SharedString, slint::SharedString, slint::SharedString)> =
-                    ui_ctx_tick
-                        .listed_friends()
-                        .iter()
-                        .filter_map(|id| {
-                            let (presence, at) = ui_ctx_tick.peer_last_seen(id)?;
-                            Some((
-                                id.to_string().into(),
-                                presence.as_str().into(),
-                                chatter_core::ui::format::last_seen_label(presence, at).into(),
-                            ))
-                        })
-                        .collect();
+                let friends: Vec<(
+                    slint::SharedString,
+                    slint::SharedString,
+                    slint::SharedString,
+                )> = ui_ctx_tick
+                    .listed_friends()
+                    .iter()
+                    .filter_map(|id| {
+                        let (presence, at) = ui_ctx_tick.peer_last_seen(id)?;
+                        Some((
+                            id.to_string().into(),
+                            presence.as_str().into(),
+                            chatter_core::ui::format::last_seen_label(presence, at).into(),
+                        ))
+                    })
+                    .collect();
                 let weak = weak_tick.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
                     let rows = w.global::<crate::ModalHostState>().get_friends_list();
                     let mut changed = false;
                     for i in 0..rows.row_count() {
-                        let Some(mut f) = rows.row_data(i) else { continue };
-                        let Some((_, presence, label)) =
-                            friends.iter().find(|(id, ..)| !f.is_anon && *id == f.user_id)
+                        let Some(mut f) = rows.row_data(i) else {
+                            continue;
+                        };
+                        let Some((_, presence, label)) = friends
+                            .iter()
+                            .find(|(id, ..)| !f.is_anon && *id == f.user_id)
                         else {
                             continue;
                         };
@@ -183,9 +189,14 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let chatter_core::state::ActiveConversation::ServerDm { peer_id } = &active else {
                 continue;
             };
-            let Some((presence, label)) = ui_ctx_tick.peer_last_seen(peer_id).map(|(presence, at)| {
-                (presence, chatter_core::ui::format::last_seen_label(presence, at))
-            }) else {
+            let Some((presence, label)) =
+                ui_ctx_tick.peer_last_seen(peer_id).map(|(presence, at)| {
+                    (
+                        presence,
+                        chatter_core::ui::format::last_seen_label(presence, at),
+                    )
+                })
+            else {
                 continue;
             };
             let weak = weak_tick.clone();
@@ -253,7 +264,8 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         w.global::<crate::ChatPane>()
                             .set_header_presence_status(presence.as_str().into());
                         if let Some(label) = active_last_seen {
-                            w.global::<crate::ChatPane>().set_header_last_seen(label.into());
+                            w.global::<crate::ChatPane>()
+                                .set_header_last_seen(label.into());
                         }
                     }
                 }

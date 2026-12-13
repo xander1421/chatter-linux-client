@@ -3,14 +3,14 @@
 //! Per-channel message sync using server-side pagination.
 //! Fetches messages since the last sync timestamp for each channel.
 
-use std::sync::Arc;
 use futures::stream::{self, StreamExt};
+use std::sync::Arc;
 
 use crate::domain::ids::ChannelId;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::chat_v1::MessageSortDirection;
 use crate::services::message::channel_inbound::{ChannelInbound, Ingested, PresenceHint};
 use crate::storage::repositories::settings_repo::SettingsRepository;
+use chatter_proto::chat_v1::MessageSortDirection;
 
 use super::channel_sync::SyncError;
 
@@ -82,13 +82,20 @@ impl MessageSync {
         channel_id: &ChannelId,
         result: &mut MessageSyncResult,
     ) -> Result<(), SyncError> {
-        let session = self.inbound.receive_session().map_err(|e| SyncError::Storage(e.to_string()))?;
+        let session = self
+            .inbound
+            .receive_session()
+            .map_err(|e| SyncError::Storage(e.to_string()))?;
         let channel_id_str = channel_id.to_string();
         let sync_key = format!("sync:messages:{}:last_at_ns", channel_id);
         let settings = self.settings_repo.clone();
         let key = sync_key.clone();
-        let last_sync = self.inbound.database().run_blocking(move || settings.get::<u64>(&key))
-            .await.map_err(|e| SyncError::Storage(e.to_string()))?;
+        let last_sync = self
+            .inbound
+            .database()
+            .run_blocking(move || settings.get::<u64>(&key))
+            .await
+            .map_err(|e| SyncError::Storage(e.to_string()))?;
 
         // Capture the boundary before fetching, so messages arriving during
         // pagination remain eligible on the next sync. The wire uses Unix ns.
@@ -97,7 +104,9 @@ impl MessageSync {
         let mut incomplete = false;
 
         loop {
-            session.check().map_err(|e| SyncError::Storage(e.to_string()))?;
+            session
+                .check()
+                .map_err(|e| SyncError::Storage(e.to_string()))?;
             let mut client = self.grpc_pool.message_client();
             let response = match client
                 .get_messages(
@@ -123,12 +132,18 @@ impl MessageSync {
                 Err(e) => return Err(SyncError::Network(format!("channel {}: {}", channel_id, e))),
             };
 
-            session.check().map_err(|e| SyncError::Storage(e.to_string()))?;
+            session
+                .check()
+                .map_err(|e| SyncError::Storage(e.to_string()))?;
             result.pages += 1;
             let page_count = response.messages.len();
             result.fetched += page_count;
 
-            let ids = response.messages.iter().filter_map(|m| m.id.parse().ok()).collect();
+            let ids = response
+                .messages
+                .iter()
+                .filter_map(|m| m.id.parse().ok())
+                .collect();
             // A failed advisory lookup falls back to authoritative per-row probes.
             let existing = self.inbound.advisory_ids(ids).await.ok();
             for proto_msg in &response.messages {
@@ -141,7 +156,10 @@ impl MessageSync {
                     (Some(ids), Some(id)) if !ids.contains(&id) => PresenceHint::UnknownAbsent,
                     _ => PresenceHint::KnownPresent,
                 };
-                let outcome = self.inbound.ingest_with_session(proto_msg, *channel_id, false, hint, session.clone()).await;
+                let outcome = self
+                    .inbound
+                    .ingest_with_session(proto_msg, *channel_id, false, hint, session.clone())
+                    .await;
                 if outcome == Ingested::Stored {
                     result.inserted += 1;
                 }
@@ -168,10 +186,15 @@ impl MessageSync {
         }
         let completion_session = session.clone();
         let settings = self.settings_repo.clone();
-        self.inbound.database().run_blocking(move || settings.set_received(&sync_key, &sync_started_ns, &session))
-            .await.map_err(|e| SyncError::Storage(e.to_string()))?;
+        self.inbound
+            .database()
+            .run_blocking(move || settings.set_received(&sync_key, &sync_started_ns, &session))
+            .await
+            .map_err(|e| SyncError::Storage(e.to_string()))?;
 
-        completion_session.check().map_err(|e| SyncError::Storage(e.to_string()))?;
+        completion_session
+            .check()
+            .map_err(|e| SyncError::Storage(e.to_string()))?;
         if result.inserted > 0 {
             tracing::info!(
                 channel_id = %channel_id,
@@ -212,7 +235,6 @@ impl MessageSync {
 
         full_result
     }
-
 }
 
 /// Whether this message must be fetched again, so the channel's checkpoint

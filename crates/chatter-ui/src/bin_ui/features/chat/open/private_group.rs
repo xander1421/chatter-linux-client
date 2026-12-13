@@ -73,72 +73,85 @@ pub fn load_private_group_messages(
                 ConversationPage::empty(owner.scope())
             }
         };
-        let display_messages =
-            crate::bin_ui::converters::prepare_rows(std::mem::take(&mut page.rows), false, generation).await;
+        let display_messages = crate::bin_ui::converters::prepare_rows(
+            std::mem::take(&mut page.rows),
+            false,
+            generation,
+        )
+        .await;
 
         // Update UI to show selected group and messages
         let group_name = group.name.clone();
         let removed = group.status == chatter_core::domain::anon_group::AnonGroupStatus::Removed;
         let ui_ctx_gifs = ui_ctx.clone();
         let ui_ctx_for_ui = ui_ctx.clone();
-        crate::bin_ui::features::history_owner::apply_if_current(&weak_window, page, move |w, _page| {
-            // Clear unread count in sidebar
-            crate::bin_ui::features::auth::inbox::domain_handler::update_unread_count(
-                &w,
-                &ui_ctx_for_ui,
-                &group_id_str,
-                0,
-            );
+        crate::bin_ui::features::history_owner::apply_if_current(
+            &weak_window,
+            page,
+            move |w, _page| {
+                // Clear unread count in sidebar
+                crate::bin_ui::features::auth::inbox::domain_handler::update_unread_count(
+                    &w,
+                    &ui_ctx_for_ui,
+                    &group_id_str,
+                    0,
+                );
 
-            // Set chat header info for private group
-            w.global::<crate::ChatPane>().set_channel_id(group_id_str.as_str().into());
-            w.global::<crate::ChatPane>()
-                .set_channel_name(group_name.into());
-            w.global::<crate::ChatPane>()
-                .set_conversation_read_only(removed);
-            w.global::<crate::ChatPane>()
-                .set_composer_notice(if removed {
-                    chatter_i18n::tr("You were removed from the group").into()
-                } else {
-                    "".into()
-                });
-            crate::bin_ui::converters::set_conversation_kind(
-                &w,
-                &ui_ctx_for_ui,
-                &chatter_core::domain::message::ConversationType::AnonGroup,
-                false,
-            );
-            if removed {
-                w.global::<crate::ChatPane>().set_header_can_call(false);
-                w.global::<crate::ChatPane>().set_header_can_invite(false);
+                // Set chat header info for private group
                 w.global::<crate::ChatPane>()
-                    .set_header_can_open_settings(false);
-            }
-            w.global::<crate::ChatPane>().set_is_dm(false);
-            w.global::<crate::ChatPane>().set_member_count(member_count);
-            w.global::<crate::ChatPane>()
-                .set_invited_count(invited_count);
-            w.global::<crate::ChatPane>().set_topic("".into());
-            w.global::<crate::ChatPane>()
-                .set_header_presence_status("offline".into());
-            w.global::<crate::ChatPane>().set_channel_has_avatar(false);
-            w.global::<crate::ChatPane>()
-                .set_channel_avatar_source(slint::Image::default());
+                    .set_channel_id(group_id_str.as_str().into());
+                w.global::<crate::ChatPane>()
+                    .set_channel_name(group_name.into());
+                w.global::<crate::ChatPane>()
+                    .set_conversation_read_only(removed);
+                w.global::<crate::ChatPane>()
+                    .set_composer_notice(if removed {
+                        chatter_i18n::tr("You were removed from the group").into()
+                    } else {
+                        "".into()
+                    });
+                crate::bin_ui::converters::set_conversation_kind(
+                    &w,
+                    &ui_ctx_for_ui,
+                    &chatter_core::domain::message::ConversationType::AnonGroup,
+                    false,
+                );
+                if removed {
+                    w.global::<crate::ChatPane>().set_header_can_call(false);
+                    w.global::<crate::ChatPane>().set_header_can_invite(false);
+                    w.global::<crate::ChatPane>()
+                        .set_header_can_open_settings(false);
+                }
+                w.global::<crate::ChatPane>().set_is_dm(false);
+                w.global::<crate::ChatPane>().set_member_count(member_count);
+                w.global::<crate::ChatPane>()
+                    .set_invited_count(invited_count);
+                w.global::<crate::ChatPane>().set_topic("".into());
+                w.global::<crate::ChatPane>()
+                    .set_header_presence_status("offline".into());
+                w.global::<crate::ChatPane>().set_channel_has_avatar(false);
+                w.global::<crate::ChatPane>()
+                    .set_channel_avatar_source(slint::Image::default());
 
-            // Convert and set messages
-            let slint_messages: Vec<_> = display_messages
-                .iter()
-                .map(|m| m.to_slint_preview_with_user(&current_user_id_str))
-                .collect();
-            w.global::<crate::ChatPane>()
-                .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(slint_messages)));
-            w.global::<crate::ChatPane>().set_loading_messages(false);
-            crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
-            crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);
+                // Convert and set messages
+                let slint_messages: Vec<_> = display_messages
+                    .iter()
+                    .map(|m| m.to_slint_preview_with_user(&current_user_id_str))
+                    .collect();
+                w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+                    crate::bin_ui::message_model::MessageModel::from(slint_messages),
+                ));
+                w.global::<crate::ChatPane>().set_loading_messages(false);
+                crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
+                crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);
 
-            // Auto-register GIF animations
-            crate::bin_ui::gif_state::auto_register_gifs_from_messages(w.as_weak(), ui_ctx_gifs);
-        });
+                // Auto-register GIF animations
+                crate::bin_ui::gif_state::auto_register_gifs_from_messages(
+                    w.as_weak(),
+                    ui_ctx_gifs,
+                );
+            },
+        );
     });
 }
 
@@ -188,10 +201,9 @@ pub(crate) fn wire_private_group_selected(window: &MainWindow, ui_ctx: &Arc<Chat
 
                 // Active conversation already committed pre-spawn.
                 let ui_ctx_for_sel = ui_ctx.clone();
-                crate::run_history_ui!(weak, owner, |w| crate::bin_ui::features::sidebar::refresh_selection(
-                    &w,
-                    &ui_ctx_for_sel
-                ));
+                crate::run_history_ui!(weak, owner, |w| {
+                    crate::bin_ui::features::sidebar::refresh_selection(&w, &ui_ctx_for_sel)
+                });
 
                 // Load pinned messages
                 let pinned = ui_ctx.list_anon_group_pinned(&group_id);
@@ -218,10 +230,9 @@ pub(crate) fn wire_private_group_selected(window: &MainWindow, ui_ctx: &Arc<Chat
                 let anchor = handle.mark_as_read().await.unwrap_or_default();
                 // Reading a foldered group has to clear its folder badge too.
                 let ui_ctx_badges = ui_ctx.clone();
-                crate::run_history_ui!(weak, owner, |w| crate::bin_ui::features::sidebar::refresh_section_badges(
-                    &w,
-                    &ui_ctx_badges
-                ));
+                crate::run_history_ui!(weak, owner, |w| {
+                    crate::bin_ui::features::sidebar::refresh_section_badges(&w, &ui_ctx_badges)
+                });
 
                 if !owner.is_current() {
                     return;
@@ -273,7 +284,8 @@ async fn load_private_group_messages_internal(
         )
         .unwrap_or_else(|_| ConversationPage::empty(owner.scope()));
     let display_messages =
-        crate::bin_ui::converters::prepare_rows(std::mem::take(&mut page.rows), false, generation).await;
+        crate::bin_ui::converters::prepare_rows(std::mem::take(&mut page.rows), false, generation)
+            .await;
 
     let group_name = group.name.clone();
     let group_id_str = group_id.to_string();
@@ -289,7 +301,8 @@ async fn load_private_group_messages_internal(
             0,
         );
 
-        w.global::<crate::ChatPane>().set_channel_id(group_id_str.as_str().into());
+        w.global::<crate::ChatPane>()
+            .set_channel_id(group_id_str.as_str().into());
         w.global::<crate::ChatPane>()
             .set_channel_name(group_name.into());
         crate::bin_ui::converters::set_conversation_kind(
@@ -313,8 +326,9 @@ async fn load_private_group_messages_internal(
             .iter()
             .map(|m| m.to_slint_preview_with_user(&current_user_id_str))
             .collect();
-        w.global::<crate::ChatPane>()
-            .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::from(slint_messages)));
+        w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+            crate::bin_ui::message_model::MessageModel::from(slint_messages),
+        ));
         w.global::<crate::ChatPane>().set_loading_messages(false);
         crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
         crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);

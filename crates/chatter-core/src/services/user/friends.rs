@@ -3,7 +3,7 @@ use crate::events::DomainEvent;
 use crate::network::grpc::client_pool::TransportMode;
 use chatter_proto::chat_v1::UserEvent;
 use std::time::Duration;
-use tokio::sync::broadcast::{error::RecvError, Receiver};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 const FRIEND_KEY_VERIFICATION_TIMEOUT: Duration = Duration::from_secs(20);
 // The server allows 30 seconds for the request workflow. Bound the whole
@@ -73,7 +73,10 @@ async fn wait_for_friend_request_key(
             loop {
                 match events.recv().await {
                     Ok(DomainEvent::PeerKeyVerificationUpdated { peer_user_id })
-                        if peer_user_id == *peer => break,
+                        if peer_user_id == *peer =>
+                    {
+                        break;
+                    }
                     Err(RecvError::Lagged(_)) => break,
                     Err(RecvError::Closed) => std::future::pending::<()>().await,
                     Ok(_) => {}
@@ -191,7 +194,9 @@ impl UserService {
         wait_for_friend_request_key(events, recipient, || {
             match self.signal.require_sendable_key(&peer, &key) {
                 Err(CryptoError::KeyVerificationPending { .. })
-                    if self.signal.get_peer_identity(&peer)?
+                    if self
+                        .signal
+                        .get_peer_identity(&peer)?
                         .is_some_and(|pinned| pinned.as_slice() != key.as_ref()) =>
                 {
                     Err(CryptoError::UntrustedIdentity {
@@ -648,13 +653,20 @@ mod tests {
         let result = wait_for_friend_request_key(rx, &peer, || {
             checks.set(checks.get() + 1);
             if checks.get() == 1 {
-                tx.send(DomainEvent::PeerKeyVerificationUpdated { peer_user_id: other })
-                    .unwrap();
+                tx.send(DomainEvent::PeerKeyVerificationUpdated {
+                    peer_user_id: other,
+                })
+                .unwrap();
                 tx.send(DomainEvent::PeerKeyVerificationUpdated { peer_user_id: peer })
                     .unwrap();
-                return Err(CryptoError::KeyVerificationPending { peer_id: peer.to_string() });
+                return Err(CryptoError::KeyVerificationPending {
+                    peer_id: peer.to_string(),
+                });
             }
-            assert!(tx.is_empty(), "the peer update must be consumed before rechecking");
+            assert!(
+                tx.is_empty(),
+                "the peer update must be consumed before rechecking"
+            );
             Ok(())
         })
         .await;
@@ -669,7 +681,9 @@ mod tests {
         let (_tx, rx) = broadcast::channel(8);
         let start = tokio::time::Instant::now();
         let result = wait_for_friend_request_key(rx, &peer, || {
-            Err(CryptoError::KeyVerificationPending { peer_id: peer.to_string() })
+            Err(CryptoError::KeyVerificationPending {
+                peer_id: peer.to_string(),
+            })
         })
         .await;
 

@@ -325,7 +325,9 @@ mod tests {
     /// declared validation (see its tests) is terminal and possibly applied.
     #[test]
     fn response_validation_refusal_is_data_loss() {
-        use chatter_proto::{codec::ResponseValidationError, protovalidate::ContentValidationError};
+        use chatter_proto::{
+            codec::ResponseValidationError, protovalidate::ContentValidationError,
+        };
         let mut status = Status::data_loss("RPC response failed declared validation");
         status.set_source(std::sync::Arc::new(ResponseValidationError(
             ContentValidationError::Decode("invalid protobuf".into()),

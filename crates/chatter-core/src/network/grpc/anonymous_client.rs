@@ -13,10 +13,9 @@ use crate::network::grpc::transport::GrpcTransport;
 use crate::error::NetworkError;
 use chatter_proto::chat_v1::{
     GetPreKeyBundleRequest, GetPreKeyBundleResponse, KtMonitorRequest, KtMonitorResponse,
-    KtSearchRequest, KtSearchResponse, SealedDelivery,
-    SealedDeviceMessage, SendGroupMessageRequest, SendGroupMessageResponse,
-    SendSealedMessageRequest, SendSealedMessageResponse,
-    auth_service_client::AuthServiceClient,
+    KtSearchRequest, KtSearchResponse, SealedDelivery, SealedDeviceMessage,
+    SendGroupMessageRequest, SendGroupMessageResponse, SendSealedMessageRequest,
+    SendSealedMessageResponse, auth_service_client::AuthServiceClient,
     key_transparency_service_client::KeyTransparencyServiceClient,
     message_service_client::MessageServiceClient,
 };
@@ -286,7 +285,9 @@ pub struct AnonymousKtClient {
 
 impl AnonymousKtClient {
     pub fn new(channel: GrpcTransport) -> Self {
-        Self { inner: KeyTransparencyServiceClient::new(channel) }
+        Self {
+            inner: KeyTransparencyServiceClient::new(channel),
+        }
     }
 
     pub async fn search(

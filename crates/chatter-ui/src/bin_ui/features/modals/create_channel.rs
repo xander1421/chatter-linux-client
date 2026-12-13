@@ -109,7 +109,10 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             tracing::info!("[CHANNEL_ICON] pick-channel-icon callback fired");
             let weak = weak_pick.clone();
             let ui_ctx = ctx_pick.clone();
-            let Some(fence) = weak.upgrade().and_then(|w| RequestFence::capture(&w, &ui_ctx)) else {
+            let Some(fence) = weak
+                .upgrade()
+                .and_then(|w| RequestFence::capture(&w, &ui_ctx))
+            else {
                 return;
             };
             tokio::spawn(async move {
@@ -118,7 +121,10 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     let config = chatter_core::media::FilePickerConfig::new()
                         .with_title(chatter_i18n::tr("Select channel icon"))
                         .with_filter(chatter_core::media::FileFilter::images());
-                    crate::bin_ui::ui_helpers::picker_or_cancel(&weak, chatter_core::media::FilePicker::pick_file(config).await)
+                    crate::bin_ui::ui_helpers::picker_or_cancel(
+                        &weak,
+                        chatter_core::media::FilePicker::pick_file(config).await,
+                    )
                 };
                 // Android has no `rfd` backend; go through the SAF bridge (§112p).
                 #[cfg(target_os = "android")]
@@ -140,7 +146,9 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     // on_create can read it (thread_local! is tokio-worker-local,
                                     // which race-lost the value between pick and create).
                                     if let Some(w) = weak.upgrade() {
-                                        if !fence.owns_ui(&w, &ui_ctx) { return; }
+                                        if !fence.owns_ui(&w, &ui_ctx) {
+                                            return;
+                                        }
                                         w.global::<crate::ModalHostState>()
                                             .set_create_channel_icon_url(path_string.into());
                                     }
@@ -449,8 +457,10 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 };
 
                 if let Some(w) = weak.upgrade() {
-                    w.global::<crate::ModalHostState>().set_create_channel_loading(true);
-                    w.global::<crate::ModalHostState>().set_create_channel_error("".into());
+                    w.global::<crate::ModalHostState>()
+                        .set_create_channel_loading(true);
+                    w.global::<crate::ModalHostState>()
+                        .set_create_channel_error("".into());
                 }
 
                 tokio::spawn(async move {
@@ -523,8 +533,7 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .list_anon_group_invite_candidates(None)
                     .into_iter()
                     .map(|c| {
-                        let avatar =
-                            ui_ctx.invite_candidate_avatar(&c);
+                        let avatar = ui_ctx.invite_candidate_avatar(&c);
                         (c, avatar)
                     })
                     .collect();

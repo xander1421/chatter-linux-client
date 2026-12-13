@@ -7,10 +7,10 @@ use crate::domain::{
     message::{ConversationType, Message},
 };
 use crate::error::{NetworkError, StorageError};
-use chatter_proto::chat_v1::SendMessageRequest;
 use crate::services::gateway::QuoteIntent;
 use crate::storage::database::Database;
 use crate::storage::repositories::settings_repo::keys;
+use chatter_proto::chat_v1::SendMessageRequest;
 use prost::Message as _;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -24,8 +24,7 @@ const MAX_EPOCH_REPREPARATIONS: usize = 3;
 const MAX_PENDING: i64 = 64;
 /// Phases that still hold delivery or deletion work.
 const LIVE: &str = "('queued','preparing','submitted','accepted','deleting')";
-const RETRY_DEADLINES_MET: &str =
-    "COALESCE(json_extract(value,'$.credential_retry_at'),0)<=?2
+const RETRY_DEADLINES_MET: &str = "COALESCE(json_extract(value,'$.credential_retry_at'),0)<=?2
      AND COALESCE(json_extract(value,'$.private_key_retry_at'),0)<=?2
      AND (?3 OR json_extract(value,'$.private_key_retry_at') IS NULL)";
 /// The retained (`unresolved`) shape of a journal whose bubble the user
@@ -52,7 +51,12 @@ fn send_request_key(owner: UserId, device: u32, channel: ChannelId, request: &st
     use sha2::{Digest, Sha256};
     let mut key = Sha256::new();
     key.update(b"chatter.send-message-request.v1\0");
-    for part in [owner.to_string(), device.to_string(), channel.to_string(), request.to_lowercase()] {
+    for part in [
+        owner.to_string(),
+        device.to_string(),
+        channel.to_string(),
+        request.to_lowercase(),
+    ] {
         key.update((part.len() as u32).to_be_bytes());
         key.update(part.as_bytes());
     }
@@ -85,10 +89,10 @@ pub(crate) fn settle_cancelled_deposit_admitted(
     post: &chatter_proto::chat_v1::Message,
     session: Option<&crate::state::receive_session::ReceiveSession>,
 ) -> Result<bool, StorageError> {
-    if let Some(session) = session { session.check()?; }
-    if post.send_request_key.len() != 32
-        || post.author_id.parse::<UserId>().ok() != Some(owner)
-    {
+    if let Some(session) = session {
+        session.check()?;
+    }
+    if post.send_request_key.len() != 32 || post.author_id.parse::<UserId>().ok() != Some(owner) {
         return Ok(false);
     }
     let Ok(id) = post.id.parse::<MessageId>() else {
@@ -98,7 +102,9 @@ pub(crate) fn settle_cancelled_deposit_admitted(
     let journals: Vec<(String, u32)> = {
         let conn = db.read_connection()?;
         let mut stmt = conn.prepare("SELECT key,json_extract(value,'$.device') FROM settings WHERE key LIKE ?1 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.server_id') IS NULL AND json_extract(value,'$.channel_id')=?2 AND json_extract(value,'$.device') IS NOT NULL")?;
-        let rows = stmt.query_map(params![format!("{prefix}%"), channel.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map(params![format!("{prefix}%"), channel.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
         rows.collect::<Result<_, _>>()?
     };
     let Some((key, _)) = journals.into_iter().find(|(key, device)| {
@@ -111,13 +117,20 @@ pub(crate) fn settle_cancelled_deposit_admitted(
     };
     let mut conn = db.connection()?;
     let tx = conn.transaction()?;
-    if let Some(session) = session { session.check_owner(&tx)?; }
+    if let Some(session) = session {
+        session.check_owner(&tx)?;
+    }
     let learned = tx.execute("UPDATE settings SET value=json_set(value,'$.server_id',?2) WHERE key=?1 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.server_id') IS NULL",params![key,id.to_string()])? == 1;
     // An explicit delete-for-everyone was waiting for exactly this id.
     let remote = learned && tx.execute("UPDATE settings SET value=json_set(value,'$.phase','deleting','$.attempts',0,'$.next_at',0) WHERE key=?1 AND json_extract(value,'$.remote_delete')",params![key])? == 1;
-    tx.execute("INSERT OR IGNORE INTO deleted_messages(id) VALUES(?1)", params![id.to_string()])?;
+    tx.execute(
+        "INSERT OR IGNORE INTO deleted_messages(id) VALUES(?1)",
+        params![id.to_string()],
+    )?;
     tx.execute("DELETE FROM messages WHERE id=?1", params![id.to_string()])?;
-    if let Some(session) = session { session.check()?; }
+    if let Some(session) = session {
+        session.check()?;
+    }
     tx.commit()?;
     tracing::info!(message_id = %id, remote, "Deleted send's deposit recognised by its request key; tombstoned");
     Ok(true)
@@ -187,7 +200,10 @@ fn retire_deleted(conn: &rusqlite::Connection, key: &str) -> Result<bool, Storag
     if conn.execute("UPDATE settings SET value=json_set(value,'$.phase','deleting','$.next_at',0) WHERE key=?1 AND json_extract(value,'$.server_id') IS NOT NULL AND json_extract(value,'$.remote_delete')",params![key])? == 1 {
         return Ok(true);
     }
-    conn.execute(&format!("UPDATE settings SET value={RETAIN} WHERE key=?1"),params![key,now()])?;
+    conn.execute(
+        &format!("UPDATE settings SET value={RETAIN} WHERE key=?1"),
+        params![key, now()],
+    )?;
     Ok(false)
 }
 
@@ -237,8 +253,9 @@ pub(super) fn retain_channel_request(
 /// Fence the exact durable request at the post RPC boundary. The flag stays
 /// set even when recovery claims the row and changes its phase to preparing.
 pub(super) fn mark_channel_deposit_started() -> Result<(), MessageError> {
-    CHANNEL_DEPOSIT.try_with(|deposit| {
-        let changed = deposit.db.connection()?.execute(
+    CHANNEL_DEPOSIT
+        .try_with(|deposit| {
+            let changed = deposit.db.connection()?.execute(
             "UPDATE settings SET value=json_set(value,'$.phase','submitted','$.submitted_once',1)
              WHERE key=?1 AND json_extract(value,'$.generation')=?2
                AND json_extract(value,'$.phase') IN ('preparing','submitted')
@@ -247,11 +264,12 @@ pub(super) fn mark_channel_deposit_started() -> Result<(), MessageError> {
                AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?3)",
             params![deposit.key, deposit.generation, deposit.id.to_string()],
         )?;
-        if changed != 1 {
-            return Err(invalid("Channel send lease expired or message deleted").into());
-        }
-        Ok(())
-    }).unwrap_or(Ok(()))
+            if changed != 1 {
+                return Err(invalid("Channel send lease expired or message deleted").into());
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
 }
 
 fn discard_unsubmitted_preparation(
@@ -271,19 +289,27 @@ fn discard_unsubmitted_preparation(
 }
 
 pub(super) fn check_prepared_channel_epoch(hash: &[u8]) -> Result<(), MessageError> {
-    CHANNEL_DEPOSIT.try_with(|deposit| {
-        let stored: String = deposit.db.read_connection()?.query_row(
-            "SELECT json_extract(value,'$.prepared.state_hash') FROM settings
+    CHANNEL_DEPOSIT
+        .try_with(|deposit| {
+            let stored: String = deposit
+                .db
+                .read_connection()?
+                .query_row(
+                    "SELECT json_extract(value,'$.prepared.state_hash') FROM settings
              WHERE key=?1 AND json_extract(value,'$.generation')=?2",
-            params![deposit.key, deposit.generation], |row| row.get(0),
-        ).optional()?.ok_or_else(|| invalid("Channel send lease expired"))?;
-        let prepared_hash: Vec<u8> = serde_json::from_str(&stored)
-            .map_err(|_| invalid("Invalid prepared channel epoch"))?;
-        if prepared_hash != hash {
-            return Err(MessageError::ChannelSendEpochChanged);
-        }
-        Ok(())
-    }).unwrap_or(Ok(()))
+                    params![deposit.key, deposit.generation],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| invalid("Channel send lease expired"))?;
+            let prepared_hash: Vec<u8> = serde_json::from_str(&stored)
+                .map_err(|_| invalid("Invalid prepared channel epoch"))?;
+            if prepared_hash != hash {
+                return Err(MessageError::ChannelSendEpochChanged);
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
 }
 
 pub(super) fn has_channel_queue() -> bool {
@@ -296,24 +322,33 @@ pub(super) fn debit_private_send(
     amount: usize,
     maximum: usize,
 ) -> Result<(), NetworkError> {
-    CHANNEL_DEPOSIT.try_with(|deposit| {
-        let execute = |conn: &rusqlite::Connection| {
-            conn.execute(
+    CHANNEL_DEPOSIT
+        .try_with(|deposit| {
+            let execute = |conn: &rusqlite::Connection| {
+                conn.execute(
                 "UPDATE settings SET value=json_set(value,?3,COALESCE(json_extract(value,?3),0)+?4)
                  WHERE key=?1 AND json_extract(value,'$.generation')=?2
                  AND COALESCE(json_extract(value,?3),0)+?4<=?5",
                 params![deposit.key, deposit.generation, counter, amount, maximum],
             ).map_err(|error| NetworkError::ServerError(error.to_string()))
-        };
-        let updated = match conn {
-            Some(conn) => execute(conn)?,
-            None => execute(&*deposit.db.connection().map_err(|error| NetworkError::ServerError(error.to_string()))?)?,
-        };
-        if updated == 0 {
-            return Err(NetworkError::InvalidRequest("Private-channel send budget exhausted or lease expired".into()));
-        }
-        Ok(())
-    }).unwrap_or(Ok(()))
+            };
+            let updated = match conn {
+                Some(conn) => execute(conn)?,
+                None => execute(
+                    &*deposit
+                        .db
+                        .connection()
+                        .map_err(|error| NetworkError::ServerError(error.to_string()))?,
+                )?,
+            };
+            if updated == 0 {
+                return Err(NetworkError::InvalidRequest(
+                    "Private-channel send budget exhausted or lease expired".into(),
+                ));
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
 }
 
 pub(super) fn retain_channel_response(
@@ -381,13 +416,23 @@ impl MessageService {
     /// no-op for any other message. If the bubble was not deleted the intent
     /// is withdrawn, so a later delete-for-me of it stays local. A bubble
     /// already gone (`NotFound`) keeps the intent: it was asked for.
-    pub(crate) fn delete_channel_for_everyone_local(&self, id: &MessageId) -> Result<(), MessageError> {
+    pub(crate) fn delete_channel_for_everyone_local(
+        &self,
+        id: &MessageId,
+    ) -> Result<(), MessageError> {
         let owner = self.current_user_id()?;
         let journal = key(owner, *id);
-        self.database.connection()?.execute("UPDATE settings SET value=json_set(value,'$.remote_delete',json('true')) WHERE key=?1",params![journal])?;
+        self.database.connection()?.execute(
+            "UPDATE settings SET value=json_set(value,'$.remote_delete',json('true')) WHERE key=?1",
+            params![journal],
+        )?;
         let result = self.delete_message_local(id);
-        if matches!(&result, Err(e) if !matches!(e, MessageError::Storage(StorageError::NotFound(_)))) {
-            self.database.connection()?.execute("UPDATE settings SET value=json_remove(value,'$.remote_delete') WHERE key=?1",params![journal])?;
+        if matches!(&result, Err(e) if !matches!(e, MessageError::Storage(StorageError::NotFound(_))))
+        {
+            self.database.connection()?.execute(
+                "UPDATE settings SET value=json_remove(value,'$.remote_delete') WHERE key=?1",
+                params![journal],
+            )?;
         }
         result
     }
@@ -629,8 +674,12 @@ impl MessageService {
         }
         let owner = self.current_user_id()?;
         let row = &entry.row;
-        if self.channel_send_requires_encryption(&row.conversation_id)? != prepared.distribution.is_some() {
-            return Err(MessageError::InvalidContent("prepared post contradicts the pinned channel type".into()));
+        if self.channel_send_requires_encryption(&row.conversation_id)?
+            != prepared.distribution.is_some()
+        {
+            return Err(MessageError::InvalidContent(
+                "prepared post contradicts the pinned channel type".into(),
+            ));
         }
         let private = prepared.distribution.is_some();
         if !private {
@@ -641,7 +690,10 @@ impl MessageService {
             )
             .await
             .unwrap_or(Err(NetworkError::Timeout))?;
-            if !members.iter().any(|member| member.user_id == owner.to_string()) {
+            if !members
+                .iter()
+                .any(|member| member.user_id == owner.to_string())
+            {
                 return Err(MessageError::NotAuthor);
             }
         }
@@ -674,10 +726,14 @@ impl MessageService {
             // Only a private channel goes out anonymously; an encrypted
             // public channel also carries a state hash but posts to the server.
             if private {
-                let distribution = prepared.distribution.as_deref().ok_or_else(||
-                    MessageError::InvalidContent("Private post is missing its original sender key".into()))?;
-                let distribution = chatter_proto::content_v1::SenderKeyDistribution::decode(distribution)
-                    .map_err(|_| invalid("Invalid retained sender key"))?;
+                let distribution = prepared.distribution.as_deref().ok_or_else(|| {
+                    MessageError::InvalidContent(
+                        "Private post is missing its original sender key".into(),
+                    )
+                })?;
+                let distribution =
+                    chatter_proto::content_v1::SenderKeyDistribution::decode(distribution)
+                        .map_err(|_| invalid("Invalid retained sender key"))?;
                 self.submit_group_request(&request, &distribution).await
             } else {
                 crate::services::gateway::submission::mark_submission_started()?;
@@ -939,7 +995,8 @@ impl MessageService {
                 // A later preconnect miss does not undo an earlier ambiguous
                 // deposit. Keep replaying its exact request in that case.
                 let identity_wait = peer_identity_wait_reason(&error);
-                let endorsements_pending = matches!(error, MessageError::PrivateChannelEndorsementsPending);
+                let endorsements_pending =
+                    matches!(error, MessageError::PrivateChannelEndorsementsPending);
                 let transient = identity_wait.is_some()
                     || endorsements_pending
                     || matches!(error, MessageError::ChannelSendEpochChanged)
@@ -950,21 +1007,25 @@ impl MessageService {
                         matches!(&error, MessageError::Network(e) if e.is_retryable() || e.is_transport_error())
                     };
                 let credential_wait = matches!(
-                    error, MessageError::Network(NetworkError::AnonymousCredentialsUnavailable)
+                    error,
+                    MessageError::Network(NetworkError::AnonymousCredentialsUnavailable)
                 );
-                let credential_retry_at = credential_wait.then(|| {
-                    now() + crate::app::core_services::jittered_delay().as_secs() as i64
-                });
+                let credential_retry_at = credential_wait
+                    .then(|| now() + crate::app::core_services::jittered_delay().as_secs() as i64);
                 // Retry Shield posts on a jittered schedule measured from
                 // their failed attempt. Neither a KT verdict nor an unrelated
                 // wake is allowed to pull this due time forward.
                 let private_key_retry_at = (identity_wait.is_some()
                     && self.is_private_channel(&row.conversation_id)
                     && self.shield_mode.load(std::sync::atomic::Ordering::Acquire))
-                    .then(|| now() + crate::app::core_services::jittered_delay().as_secs() as i64);
+                .then(|| now() + crate::app::core_services::jittered_delay().as_secs() as i64);
                 let changed = record_channel_attempt_failure(
-                    &self.database, journal_key, generation, transient,
-                    credential_retry_at, private_key_retry_at,
+                    &self.database,
+                    journal_key,
+                    generation,
+                    transient,
+                    credential_retry_at,
+                    private_key_retry_at,
                 )?;
                 if changed == 0 {
                     return self
@@ -978,7 +1039,10 @@ impl MessageService {
                     |r| r.get(0),
                 )?;
                 let (status, reason) = match phase.as_str() {
-                    "queued" if credential_wait => ("sending", Some(super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS)),
+                    "queued" if credential_wait => (
+                        "sending",
+                        Some(super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS),
+                    ),
                     "queued" => ("sending", identity_wait.or(Some("Waiting for connection"))),
                     "submitted" => ("sending", Some("Delivery unconfirmed")),
                     _ => ("failed", error.permanent_send_failure_reason()),
@@ -1068,20 +1132,20 @@ impl MessageService {
             Some(ChannelType::Private) => Ok(()),
             Some(ChannelType::Public) => tokio::time::timeout(
                 std::time::Duration::from_secs(30),
-                self.message_client().delete_message(
-                    &server_id.to_string(),
-                    &target.channel.to_string(),
-                ),
+                self.message_client()
+                    .delete_message(&server_id.to_string(), &target.channel.to_string()),
             )
             .await
             .unwrap_or(Err(NetworkError::Timeout)),
             // Leave the delete in the journal until routing is verified.
             _ => return Err(NetworkError::Unavailable.into()),
         };
-        match remote
-        {
+        match remote {
             Ok(()) | Err(NetworkError::NotFound(_)) => {
-                self.database.connection()?.execute("DELETE FROM settings WHERE key=?1 AND json_extract(value,'$.generation')=?2",params![journal_key,generation])?;
+                self.database.connection()?.execute(
+                    "DELETE FROM settings WHERE key=?1 AND json_extract(value,'$.generation')=?2",
+                    params![journal_key, generation],
+                )?;
                 Ok(())
             }
             // An expired session or a cancelled call is not a refusal.
@@ -1160,8 +1224,7 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
             reconnected |= previous_session != Some((owner, state.session_revision));
             previous_session = Some((owner, state.session_revision));
             let messages = client.messages();
-            let session =
-                crate::state::send_session::SendSession::capture(client.auth_state());
+            let session = crate::state::send_session::SendSession::capture(client.auth_state());
             if let Err(error) = messages.adopt_proven_unsent_channels(owner) {
                 tracing::warn!(%error,"Legacy predeposit channel recovery awaits storage");
             }
@@ -1184,7 +1247,10 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                 // they could still resolve an unknown canonical id.
                 tx.execute("UPDATE settings SET value=json_remove(value,'$.prepared.request','$.prepared.state_hash','$.prepared.distribution','$.response') WHERE key LIKE ?1 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.prepared.request') IS NOT NULL AND (json_extract(value,'$.server_id') IS NOT NULL OR json_extract(value,'$.prepared.at')<?2)",params![pattern,now()-REQUEST_WINDOW])?;
                 if reconnected || key_updated {
-                    if messages.shield_mode.load(std::sync::atomic::Ordering::Acquire) {
+                    if messages
+                        .shield_mode
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    {
                         // An already parked private post may predate the
                         // independent retry schedule. Give it a deadline once.
                         tx.execute("UPDATE settings SET value=json_set(value,'$.private_key_retry_at',?2+300+ABS(RANDOM()%601))
@@ -1219,7 +1285,10 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                             .and_then(|channel| channel.parse::<ChannelId>().ok())
                             .zip(device)
                         else {
-                            tx.execute(&format!("UPDATE settings SET value={RETAIN} WHERE key=?1"),params![key,now()])?;
+                            tx.execute(
+                                &format!("UPDATE settings SET value={RETAIN} WHERE key=?1"),
+                                params![key, now()],
+                            )?;
                             continue;
                         };
                         let generation = uuid::Uuid::new_v4().to_string();
@@ -1227,7 +1296,9 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                         due.push((key, generation, Due::Delete(Target { channel, device })));
                         continue;
                     }
-                    let entry: Entry = match serde_json::from_str(raw.as_deref().unwrap_or_default()) {
+                    let entry: Entry = match serde_json::from_str(
+                        raw.as_deref().unwrap_or_default(),
+                    ) {
                         Ok(entry) => entry,
                         Err(_) => {
                             tx.execute("UPDATE settings SET value=json_set(value,'$.phase','terminal') WHERE key=?1",params![key])?;
@@ -1253,7 +1324,10 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                     let generation = uuid::Uuid::new_v4().to_string();
                     tx.execute("UPDATE settings SET value=json_set(value,'$.phase',?4,'$.generation',?2,'$.next_at',?3) WHERE key=?1",params![key,generation,now()+LEASE_SECONDS,if deleting {"deleting"} else {"preparing"}])?;
                     let job = if deleting {
-                        Due::Delete(Target { channel: entry.row.conversation_id, device: entry.device })
+                        Due::Delete(Target {
+                            channel: entry.row.conversation_id,
+                            device: entry.device,
+                        })
                     } else {
                         Due::Send(entry)
                     };
@@ -1365,52 +1439,106 @@ mod tests {
         let settings = crate::storage::SettingsRepository::new(db.clone());
         let key = key(UserId::new(), MessageId::new());
         let prepared = serde_json::json!({"request":[1,2,3],"distribution":[4,5],"at":now()});
-        settings.set(&key, &serde_json::json!({
-            "phase":"submitted", "generation":"lease", "prepared":prepared, "attempts":0,
-        })).unwrap();
+        settings
+            .set(
+                &key,
+                &serde_json::json!({
+                    "phase":"submitted", "generation":"lease", "prepared":prepared, "attempts":0,
+                }),
+            )
+            .unwrap();
         let peer_id = UserId::new().to_string();
         for (error, reason) in [
-            (MessageError::RecipientKeyVerifying { peer_id: peer_id.clone() }, "Verifying key"),
-            (MessageError::RecipientIdentityChanged { peer_id: peer_id.clone() }, "Identity changed"),
+            (
+                MessageError::RecipientKeyVerifying {
+                    peer_id: peer_id.clone(),
+                },
+                "Verifying key",
+            ),
+            (
+                MessageError::RecipientIdentityChanged {
+                    peer_id: peer_id.clone(),
+                },
+                "Identity changed",
+            ),
         ] {
             let wait = peer_identity_wait_reason(&error);
             assert_eq!(wait, Some(reason));
             let due_at = now() + 300;
-            assert_eq!(record_channel_attempt_failure(&db, &key, "lease", wait.is_some(), None, Some(due_at)).unwrap(), 1);
+            assert_eq!(
+                record_channel_attempt_failure(
+                    &db,
+                    &key,
+                    "lease",
+                    wait.is_some(),
+                    None,
+                    Some(due_at)
+                )
+                .unwrap(),
+                1
+            );
             let retained: serde_json::Value = settings.get(&key).unwrap().unwrap();
             assert_eq!(retained["phase"], "queued");
             assert_eq!(retained["prepared"], prepared);
             assert_eq!(retained["private_key_retry_at"], retained["next_at"]);
             let conn = db.connection().unwrap();
-            conn.execute("UPDATE settings SET value=json_set(value,'$.next_at',0) WHERE key=?1", [&key]).unwrap();
-            let due = |at: i64, scheduled_tick: bool| conn.query_row(
+            conn.execute(
+                "UPDATE settings SET value=json_set(value,'$.next_at',0) WHERE key=?1",
+                [&key],
+            )
+            .unwrap();
+            let due = |at: i64, scheduled_tick: bool| {
+                conn.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1 AND json_extract(value,'$.next_at')<=?2 AND {RETRY_DEADLINES_MET})"),
                 params![key, at, scheduled_tick], |row| row.get::<_, bool>(0),
-            ).unwrap();
+            ).unwrap()
+            };
             assert!(!due(due_at - 1, true));
-            assert!(!due(due_at, false), "a key verdict must not release the private post");
+            assert!(
+                !due(due_at, false),
+                "a key verdict must not release the private post"
+            );
             assert!(due(due_at, true));
         }
-        assert_eq!(peer_identity_wait_reason(&MessageError::RecipientKeyUnverified { peer_id }), None);
+        assert_eq!(
+            peer_identity_wait_reason(&MessageError::RecipientKeyUnverified { peer_id }),
+            None
+        );
     }
 
     #[test]
     fn cancelled_deposit_queued_under_old_receive_session_cannot_mutate_journal() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open(&dir.path().join("fenced-journal.db"), "fixture-only").unwrap());
+        let db = Arc::new(
+            Database::open(&dir.path().join("fenced-journal.db"), "fixture-only").unwrap(),
+        );
         db.run_migrations().unwrap();
         let owner = UserId::new();
         let channel = ChannelId::new();
         let request = MessageId::new();
-        let settings = crate::storage::repositories::settings_repo::SettingsRepository::new(db.clone());
-        settings.set_string(crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID, &owner.to_string()).unwrap();
-        settings.set(&key(owner, request), &serde_json::json!({"phase":"unresolved","channel_id":channel,"device":3})).unwrap();
+        let settings =
+            crate::storage::repositories::settings_repo::SettingsRepository::new(db.clone());
+        settings
+            .set_string(
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                &owner.to_string(),
+            )
+            .unwrap();
+        settings
+            .set(
+                &key(owner, request),
+                &serde_json::json!({"phase":"unresolved","channel_id":channel,"device":3}),
+            )
+            .unwrap();
         let state = crate::state::AuthState::new();
         state.set_logged_in(owner, 3, "fixture".into());
         let session = crate::state::receive_session::ReceiveSession::capture(&state).unwrap();
         let post = chatter_proto::chat_v1::Message {
-            id: MessageId::new().to_string(), channel_id: channel.to_string(), author_id: owner.to_string(),
-            author_device_id: 3, send_request_key: send_request_key(owner, 3, channel, &request.to_string()).to_vec(),
+            id: MessageId::new().to_string(),
+            channel_id: channel.to_string(),
+            author_id: owner.to_string(),
+            author_device_id: 3,
+            send_request_key: send_request_key(owner, 3, channel, &request.to_string()).to_vec(),
             ..Default::default()
         };
         let id = post.id.clone();
@@ -1428,8 +1556,15 @@ mod tests {
         let journal: serde_json::Value = settings.get(&key(owner, request)).unwrap().unwrap();
         assert!(journal.get("server_id").is_none());
         assert_eq!(journal["phase"], "unresolved");
-        let tombstoned: bool = db.read_connection().unwrap().query_row(
-            "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)", [id], |row| row.get(0)).unwrap();
+        let tombstoned: bool = db
+            .read_connection()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert!(!tombstoned);
     }
 
@@ -1445,7 +1580,10 @@ mod tests {
             hex::encode(key),
             "6f6e867173e113e37dd0dad9ad82717d0c3ec2dc0310893ed30d4aec8ed03da8"
         );
-        assert_eq!(key, send_request_key(owner, 2, channel, &rid.to_uppercase()));
+        assert_eq!(
+            key,
+            send_request_key(owner, 2, channel, &rid.to_uppercase())
+        );
     }
 
     /// Only a post carrying exactly the request key of this account's
@@ -1476,15 +1614,36 @@ mod tests {
             send_request_key: key.to_vec(),
             ..Default::default()
         };
-        let settles = |p: &chatter_proto::chat_v1::Message| settle_cancelled_deposit(&db, me, channel, p).unwrap();
+        let settles = |p: &chatter_proto::chat_v1::Message| {
+            settle_cancelled_deposit(&db, me, channel, p).unwrap()
+        };
         let exact = send_request_key(me, 3, channel, &request.to_string());
         // Another send of ours in the same channel, at the same moment.
-        assert!(!settles(&post(&me.to_string(), 3, send_request_key(me, 3, channel, &MessageId::new().to_string()))));
+        assert!(!settles(&post(
+            &me.to_string(),
+            3,
+            send_request_key(me, 3, channel, &MessageId::new().to_string())
+        )));
         // The same request id under another device, account or channel.
-        assert!(!settles(&post(&me.to_string(), 3, send_request_key(me, 4, channel, &request.to_string()))));
-        assert!(!settles(&post(&me.to_string(), 3, send_request_key(other, 3, channel, &request.to_string()))));
-        assert!(!settles(&post(&me.to_string(), 3, send_request_key(me, 3, ChannelId::new(), &request.to_string()))));
-        assert!(!settle_cancelled_deposit(&db, other, channel, &post(&other.to_string(), 3, exact)).unwrap());
+        assert!(!settles(&post(
+            &me.to_string(),
+            3,
+            send_request_key(me, 4, channel, &request.to_string())
+        )));
+        assert!(!settles(&post(
+            &me.to_string(),
+            3,
+            send_request_key(other, 3, channel, &request.to_string())
+        )));
+        assert!(!settles(&post(
+            &me.to_string(),
+            3,
+            send_request_key(me, 3, ChannelId::new(), &request.to_string())
+        )));
+        assert!(
+            !settle_cancelled_deposit(&db, other, channel, &post(&other.to_string(), 3, exact))
+                .unwrap()
+        );
         // Every post is authored: one without an author is not ours.
         assert!(!settles(&post("", 3, exact)));
         // The exact key, but claimed by someone else's post.
@@ -1496,7 +1655,11 @@ mod tests {
         let tombstoned: bool = db
             .read_connection()
             .unwrap()
-            .query_row("SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)", params![deposit.id], |r| r.get(0))
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)",
+                params![deposit.id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(tombstoned);
         // Settled once: the journal now knows its id and matches nothing more.

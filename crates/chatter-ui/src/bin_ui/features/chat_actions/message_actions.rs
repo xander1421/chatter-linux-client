@@ -126,7 +126,11 @@ pub fn wire_quote_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 return;
             }
             if let Some(w) = weak_window.upgrade() {
-                crate::bin_ui::features::message_list::jump::jump_to_message(&w, &ui_ctx, parent_id.as_str());
+                crate::bin_ui::features::message_list::jump::jump_to_message(
+                    &w,
+                    &ui_ctx,
+                    parent_id.as_str(),
+                );
             }
         });
 }

@@ -642,9 +642,7 @@ pub async fn handle_domain_event(
         // User Presence Updates
         // =========================================================================
         DomainEvent::UserPresenceChanged {
-            user_id,
-            presence,
-            ..
+            user_id, presence, ..
         } => {
             social::handle_presence_changed(window, ui_ctx, user_id, presence);
         }

@@ -64,8 +64,11 @@ fn settings_route_opens_immediately_reports_missing_rows_and_discards_late_paint
         .unwrap()
         .database_path();
     let db = std::sync::Arc::new(
-        chatter_core::testing::storage::Database::open(&db_path, "disposable-settings-route-passphrase")
-            .unwrap(),
+        chatter_core::testing::storage::Database::open(
+            &db_path,
+            "disposable-settings-route-passphrase",
+        )
+        .unwrap(),
     );
     let row = chatter_core::domain::channel::Channel::new(
         stored,

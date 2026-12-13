@@ -7,6 +7,4 @@ pub mod orderer;
 pub mod validator;
 
 pub use deduplicator::MessageDeduplicator;
-pub use validator::{
-    MessageValidationPipeline, PipelineResult,
-};
+pub use validator::{MessageValidationPipeline, PipelineResult};

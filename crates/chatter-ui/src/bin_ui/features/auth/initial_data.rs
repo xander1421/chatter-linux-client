@@ -3,16 +3,16 @@
 //! Uses ChatterClient services for all operations - no direct repository access.
 
 use slint::ComponentHandle;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{Model, ModelRc, VecModel, Weak};
 
 use chatter_core::client::ChatterClient;
 
-use chatter_core::ui::message_row::initials_from_name;
 use crate::bin_ui::converters::{FriendDataExt, FriendRequestExt, FriendRequestSendData};
 use crate::{FriendData, FriendRequestData, MainWindow};
+use chatter_core::ui::message_row::initials_from_name;
 
 use super::super::sidebar::SavedPreview;
 
@@ -57,14 +57,27 @@ fn refresh(window_weak: Weak<MainWindow>, ui_ctx: Arc<ChatterClient>, paint_loca
                 window_weak.clone(),
                 &ui_ctx,
                 ui_ctx.local_friend_tab_entries(),
-                Stamp { generation, shield, owner: owner.clone() },
+                Stamp {
+                    generation,
+                    shield,
+                    owner: owner.clone(),
+                },
             );
         }
         if !owner.is_current() {
             return;
         }
         let rows = ui_ctx.friends_tab_entries().await;
-        publish_friends(window_weak, &ui_ctx, rows, Stamp { generation, shield, owner });
+        publish_friends(
+            window_weak,
+            &ui_ctx,
+            rows,
+            Stamp {
+                generation,
+                shield,
+                owner,
+            },
+        );
     });
 }
 
@@ -80,7 +93,11 @@ pub fn refresh_friends_list_local(window_weak: Weak<MainWindow>, ui_ctx: Arc<Cha
             window_weak,
             &ui_ctx,
             ui_ctx.local_friend_tab_entries(),
-            Stamp { generation, shield, owner },
+            Stamp {
+                generation,
+                shield,
+                owner,
+            },
         );
     });
 }
@@ -143,19 +160,26 @@ fn publish_friends(
         if !stamp.is_current(&ui_ctx) {
             return;
         }
-        let slint_list: Vec<FriendData> = friends_data.into_iter().map(|f| {
-            let label = if f.is_anon {
-                chatter_i18n::tr("online")
-            } else {
-                f.user_id.parse::<chatter_core::domain::ids::UserId>().ok()
-                    .and_then(|id| ui_ctx.peer_last_seen(&id))
-                    .map(|(presence, at)| chatter_core::ui::format::last_seen_label(presence, at))
-                    .unwrap_or_default()
-            };
-            let mut row = f.to_slint();
-            row.last_seen_label = label.into();
-            row
-        }).collect();
+        let slint_list: Vec<FriendData> = friends_data
+            .into_iter()
+            .map(|f| {
+                let label = if f.is_anon {
+                    chatter_i18n::tr("online")
+                } else {
+                    f.user_id
+                        .parse::<chatter_core::domain::ids::UserId>()
+                        .ok()
+                        .and_then(|id| ui_ctx.peer_last_seen(&id))
+                        .map(|(presence, at)| {
+                            chatter_core::ui::format::last_seen_label(presence, at)
+                        })
+                        .unwrap_or_default()
+                };
+                let mut row = f.to_slint();
+                row.last_seen_label = label.into();
+                row
+            })
+            .collect();
         w.global::<crate::ModalHostState>()
             .set_friends_list(ModelRc::new(VecModel::from(slint_list)));
         crate::bin_ui::features::modals::friends::refresh_new_chat_results(&w);
@@ -449,13 +473,18 @@ pub async fn load_initial_data(window_weak: Weak<MainWindow>, ui_ctx: &Arc<Chatt
     // above.
     if session_owner.is_current() {
         let result = ui_ctx.refresh_friend_requests().await;
-        if let Err(error) = &result { tracing::warn!(%error, "Could not refresh friend requests"); }
+        if let Err(error) = &result {
+            tracing::warn!(%error, "Could not refresh friend requests");
+        }
         let weak = window_weak.clone();
         let owner = session_owner.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if !owner.is_current() { return; }
+            if !owner.is_current() {
+                return;
+            }
             if let Some(window) = weak.upgrade() {
-                window.global::<crate::ModalHostState>()
+                window
+                    .global::<crate::ModalHostState>()
                     .set_friends_requests_error(result.is_err());
             }
         });

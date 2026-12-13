@@ -18,10 +18,10 @@
 //! This handler receives a shared `Arc<Database>` rather than reopening the database.
 //! This means the database passphrase is never passed around after initial unlock.
 
+use prost::Message as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use prost::Message as _;
 
 use tokio::sync::{Mutex, broadcast};
 use tokio::task::JoinHandle;
@@ -34,13 +34,13 @@ use crate::mailbox::dm::{BootstrapResponse, DmBootstrap, release_bootstrap_lock}
 use crate::network::grpc::AnonymousMailboxClient;
 use crate::network::grpc::auth_client::AuthClient;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::mailbox_v1::EnvelopeType;
 use crate::services::SignalService;
 use crate::services::message::{MessageService, PendingFlush};
-use crate::storage::repositories::pending_dm_repo::queued_bubble_timestamp;
 use crate::storage::repositories::PendingDmRepository;
+use crate::storage::repositories::pending_dm_repo::queued_bubble_timestamp;
 use crate::storage::{Database, SettingsRepository};
 use crate::util::time::TimestampNanos;
+use chatter_proto::mailbox_v1::EnvelopeType;
 
 /// Retain the reply through login and transport restarts before acknowledging
 /// the incoming envelope. The authenticated sender/device came from Signal.
@@ -62,7 +62,9 @@ pub(crate) fn retain_bootstrap_reply(
         |row| row.get(0),
     )?;
     if serde_json::from_str::<String>(&current).ok().as_deref() != Some(owner) {
-        return Err(crate::error::StorageError::InvalidData("Bootstrap receive owner changed".into()));
+        return Err(crate::error::StorageError::InvalidData(
+            "Bootstrap receive owner changed".into(),
+        ));
     }
     conn.execute(
         "INSERT OR IGNORE INTO dm_bootstrap_replies(owner_id,envelope_id,peer_id,device_id,payload)
@@ -83,7 +85,12 @@ fn bootstrap_replies_survive_reopening_the_database() {
         db.run_migrations().unwrap();
         let settings = SettingsRepository::new(db);
         assert!(retain_bootstrap_reply(&settings, &owner, "missing-owner", peer, 6, &[]).is_err());
-        settings.set_string(crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID, &owner).unwrap();
+        settings
+            .set_string(
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                &owner,
+            )
+            .unwrap();
         assert!(retain_bootstrap_reply(&settings, &owner, "device-message", peer, 6, &[]).unwrap());
         assert!(retain_bootstrap_reply(&settings, &owner, "device-message", peer, 6, &[]).unwrap());
     }
@@ -103,7 +110,8 @@ async fn next_bootstrap_retry(
 }
 
 fn due_bootstrap_replies(
-    database: &Database, owner: &str,
+    database: &Database,
+    owner: &str,
 ) -> Result<Vec<(String, UserId, u32, Vec<u8>)>, crate::error::StorageError> {
     let now = chrono::Utc::now().timestamp();
     let mut conn = database.connection()?;
@@ -114,7 +122,12 @@ fn due_bootstrap_replies(
              WHERE owner_id=?1 AND next_attempt_at<=?2 ORDER BY next_attempt_at,envelope_id LIMIT 8",
         )?;
         let rows = query.query_map(rusqlite::params![owner, now], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get(2)?, row.get(3)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+                row.get(3)?,
+            ))
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
@@ -548,16 +561,31 @@ struct BootstrapWait {
     attempts: u8,
 }
 
-enum BootstrapDecision { Wait, Reissue, Fail }
+enum BootstrapDecision {
+    Wait,
+    Reissue,
+    Fail,
+}
 
 impl BootstrapWait {
-    fn new() -> Self { Self { since: Instant::now(), attempts: 1 } }
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            attempts: 1,
+        }
+    }
 
     fn advance(&mut self, now: Instant) -> BootstrapDecision {
-        if now.duration_since(self.since) < BOOTSTRAP_WAIT { return BootstrapDecision::Wait; }
+        if now.duration_since(self.since) < BOOTSTRAP_WAIT {
+            return BootstrapDecision::Wait;
+        }
         self.since = now;
-        if self.attempts >= BOOTSTRAP_ATTEMPTS { BootstrapDecision::Fail }
-        else { self.attempts += 1; BootstrapDecision::Reissue }
+        if self.attempts >= BOOTSTRAP_ATTEMPTS {
+            BootstrapDecision::Fail
+        } else {
+            self.attempts += 1;
+            BootstrapDecision::Reissue
+        }
     }
 }
 
@@ -565,11 +593,26 @@ impl BootstrapWait {
 #[test]
 fn missing_bootstrap_reissues_twice_then_fails() {
     let start = Instant::now();
-    let mut wait = BootstrapWait { since: start, attempts: 1 };
-    assert!(matches!(wait.advance(start + BOOTSTRAP_WAIT - Duration::from_secs(1)), BootstrapDecision::Wait));
-    assert!(matches!(wait.advance(start + BOOTSTRAP_WAIT), BootstrapDecision::Reissue));
-    assert!(matches!(wait.advance(start + BOOTSTRAP_WAIT * 2), BootstrapDecision::Reissue));
-    assert!(matches!(wait.advance(start + BOOTSTRAP_WAIT * 3), BootstrapDecision::Fail));
+    let mut wait = BootstrapWait {
+        since: start,
+        attempts: 1,
+    };
+    assert!(matches!(
+        wait.advance(start + BOOTSTRAP_WAIT - Duration::from_secs(1)),
+        BootstrapDecision::Wait
+    ));
+    assert!(matches!(
+        wait.advance(start + BOOTSTRAP_WAIT),
+        BootstrapDecision::Reissue
+    ));
+    assert!(matches!(
+        wait.advance(start + BOOTSTRAP_WAIT * 2),
+        BootstrapDecision::Reissue
+    ));
+    assert!(matches!(
+        wait.advance(start + BOOTSTRAP_WAIT * 3),
+        BootstrapDecision::Fail
+    ));
 }
 
 /// The lock that serialises `peer`'s bootstrap tasks.
@@ -602,7 +645,8 @@ async fn handle_bootstrap_request_async(
         "BOOTSTRAP[2/4] Processing REQUEST - initiating as lower UUID"
     );
 
-    message_service.require_mailbox_peer_key(&peer_id)
+    message_service
+        .require_mailbox_peer_key(&peer_id)
         .map_err(|error| error.to_string())?;
 
     // Create fresh gRPC channel
@@ -757,7 +801,8 @@ async fn handle_bootstrap_async(
     // MESSAGE over it beats `handle_incoming_bootstrap` dropping it.
     release_bootstrap_lock(&peer_id);
 
-    message_service.require_mailbox_peer_key(&peer_id)
+    message_service
+        .require_mailbox_peer_key(&peer_id)
         .map_err(|error| error.to_string())?;
 
     // Process the incoming bootstrap

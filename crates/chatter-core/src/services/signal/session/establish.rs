@@ -63,9 +63,13 @@ impl SignalService {
     // decide. Fetching it again would consume another one-time prekey.
     pub(super) fn require_bundle_lookup_ready(&self, peer: &str) -> Result<(), ServiceError> {
         if let Some(key) = self.get_peer_identity(peer)? {
-            self.require_sendable_key(peer, &key).map_err(ServiceError::Crypto)?;
+            self.require_sendable_key(peer, &key)
+                .map_err(ServiceError::Crypto)?;
         }
-        if self.key_store.has_blocking_kt_job(peer, self.actor.kt_route())? {
+        if self
+            .key_store
+            .has_blocking_kt_job(peer, self.actor.kt_route())?
+        {
             return Err(ServiceError::Crypto(CryptoError::KeyVerificationPending {
                 peer_id: peer.to_owned(),
             }));
@@ -80,8 +84,11 @@ impl SignalService {
         device_id: u32,
     ) -> Result<(), ServiceError> {
         self.ensure_session_with_source(
-            &mut PreKeySource::Identified(auth_client), recipient_id, device_id,
-        ).await
+            &mut PreKeySource::Identified(auth_client),
+            recipient_id,
+            device_id,
+        )
+        .await
     }
 
     pub(crate) async fn ensure_session_with_source(
@@ -112,7 +119,9 @@ impl SignalService {
         // the user decides.
         self.refuse_pending_identity_change(recipient_id)?;
 
-        let build_lock = self.get_encrypt_lock(&format!("{recipient_id}:establish")).await;
+        let build_lock = self
+            .get_encrypt_lock(&format!("{recipient_id}:establish"))
+            .await;
         let _build = build_lock.lock().await;
 
         // Check if we already have a usable session with this peer
@@ -158,7 +167,9 @@ impl SignalService {
         };
 
         if proto_bundle.device_id != device_id {
-            return Err(ServiceError::Validation("Bundle device does not match request".into()));
+            return Err(ServiceError::Validation(
+                "Bundle device does not match request".into(),
+            ));
         }
         Self::convert_prekey_bundle(proto_bundle)
     }

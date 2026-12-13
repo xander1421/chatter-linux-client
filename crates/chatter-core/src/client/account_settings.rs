@@ -140,9 +140,12 @@ impl ChatterClient {
                 primary_kept,
             })
         } else {
-            tracing::warn!(?failed, revoked, "revoke all other sessions: some devices failed");
+            tracing::warn!(
+                ?failed,
+                revoked,
+                "revoke all other sessions: some devices failed"
+            );
             Err(SessionError::PartialRevocation { revoked, failed })
         }
     }
-
 }

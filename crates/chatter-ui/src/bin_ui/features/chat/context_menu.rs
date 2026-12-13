@@ -169,9 +169,7 @@ fn wire_message_info(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             };
             crate::run_history_ui!(weak, owner, |w| {
                 let info = w.global::<crate::MessageInfo>();
-                if w.get_active_modal().as_str() == "message-info"
-                    && info.get_message_id() == id
-                {
+                if w.get_active_modal().as_str() == "message-info" && info.get_message_id() == id {
                     info.set_details(details.into());
                 }
             });

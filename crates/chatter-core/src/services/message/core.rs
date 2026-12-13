@@ -10,9 +10,9 @@ use crate::mailbox::group::GroupFanout;
 use crate::network::grpc::auth_client::AuthClient;
 use crate::network::grpc::channel_client::ChannelClient;
 use crate::network::grpc::message_client::MessageClient;
+use crate::services::attachment::AttachmentService;
 use chatter_proto::chat_v1;
 use chatter_proto::content_v1::AttachmentPointer;
-use crate::services::attachment::AttachmentService;
 
 use super::{MessageError, MessageService};
 
@@ -65,7 +65,9 @@ impl MessageError {
         match self {
             Self::Network(NetworkError::RequestNotSent(_)) => Some("Message not submitted"),
             Self::Network(NetworkError::SecretChatNeedsTor(_)) => Some(NO_TOR_ROUTE),
-            Self::Network(NetworkError::AnonymousCredentialsUnavailable) => Some(WAITING_FOR_ANONYMOUS_CREDENTIALS),
+            Self::Network(NetworkError::AnonymousCredentialsUnavailable) => {
+                Some(WAITING_FOR_ANONYMOUS_CREDENTIALS)
+            }
             // Waits for a fresh profile key; never retried identified.
             Self::Network(NetworkError::SealedAccessUnavailable) => None,
             Self::Network(e) if e.is_retryable() || e.is_transport_error() => None,
@@ -76,8 +78,9 @@ impl MessageError {
             Self::ShieldNotReady => Some(SHIELD_WAITING_FOR_TOKENS),
             Self::NotAuthor => Some("Not allowed"),
             Self::Muted => Some("You are muted"),
-            Self::Network(NetworkError::InvalidRequest(reason))
-                if reason.contains("too large") => Some("Message too long"),
+            Self::Network(NetworkError::InvalidRequest(reason)) if reason.contains("too large") => {
+                Some("Message too long")
+            }
             Self::InvalidContent(reason) if reason.contains("too large") => {
                 Some("Message too long")
             }
@@ -94,7 +97,9 @@ impl MessageError {
                 Some(KEY_CHANGED_NOT_DELIVERED)
             }
             Self::RecipientIdentityChanged { .. } => Some(IDENTITY_CHANGED),
-            Self::RecipientKeyVerifying { .. } | Self::PrivateChannelEndorsementsPending | Self::ChannelSendEpochChanged => None,
+            Self::RecipientKeyVerifying { .. }
+            | Self::PrivateChannelEndorsementsPending
+            | Self::ChannelSendEpochChanged => None,
             Self::RecipientKeyUnverified { .. } => Some("Key not verified"),
             Self::MembershipNotVerified { .. } => Some("Membership not verified"),
             Self::ChannelNotFound(_) | Self::Network(NetworkError::NotFound(_)) => {
@@ -221,7 +226,8 @@ impl MessageService {
         // failure still has an original recipient set, and a resend cannot
         // grow it. Receipts use the same rows.
         if !require_encryption {
-            self.snapshot_channel_receipt_targets(*channel_id, sent_at, channel_client).await?;
+            self.snapshot_channel_receipt_targets(*channel_id, sent_at, channel_client)
+                .await?;
         }
 
         let plaintext_bytes = {
@@ -359,8 +365,10 @@ impl MessageService {
         // Convert to domain message and preserve attachment IDs.
         // Derive ConversationType from the channel row so identified
         // channels don't get mistagged as AnonGroup.
-        let conv_type =
-            crate::storage::repositories::channel_repo::conversation_type_for_channel(&self.channel_repo, channel_id);
+        let conv_type = crate::storage::repositories::channel_repo::conversation_type_for_channel(
+            &self.channel_repo,
+            channel_id,
+        );
         let mut message = super::conversion::proto_to_outgoing_channel_message(
             &proto_message,
             sender_id,
@@ -788,9 +796,14 @@ impl MessageService {
         let _ = self.settings_repo.current_user_id()?;
 
         if self.is_public_channel(channel_id) {
-            return self.fanout_control_to_device_inboxes(auth_client, channel_id, &content).await;
+            return self
+                .fanout_control_to_device_inboxes(auth_client, channel_id, &content)
+                .await;
         }
-        if matches!(content.content, Some(chatter_proto::content_v1::content::Content::Typing(_))) {
+        if matches!(
+            content.content,
+            Some(chatter_proto::content_v1::content::Content::Typing(_))
+        ) {
             return Ok(());
         }
         if !self.channel_send_requires_encryption(channel_id)? {
@@ -1244,9 +1257,7 @@ impl MessageService {
         // silently downgrade. Unknown/not-locally-stored channels are treated
         // as non-public and also refused: a plaintext downgrade must be
         // impossible, not merely unlikely.
-        let is_public = self
-            .channel_repo
-            .routing_type(channel_id)?
+        let is_public = self.channel_repo.routing_type(channel_id)?
             == Some(crate::domain::channel::ChannelType::Public);
         if !is_public {
             return Err(MessageError::EncryptionFailed(format!(

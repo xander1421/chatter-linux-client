@@ -1112,11 +1112,21 @@ fn link_device_copy_preserves_verification_code() {
     w.set_current_view("link-device".into());
     let status = "Verification code: 123456\nCheck your other device shows the same code, then approve there.";
     let url = "chatter://link?uuid=offline-test";
-    w.global::<chatter_ui::AuthFlow>().set_link_device_status(status.into());
-    w.global::<chatter_ui::AuthFlow>().set_link_device_url(url.into());
+    w.global::<chatter_ui::AuthFlow>()
+        .set_link_device_status(status.into());
+    w.global::<chatter_ui::AuthFlow>()
+        .set_link_device_url(url.into());
     w.global::<chatter_ui::AuthFlow>().invoke_link_device_copy();
-    assert_eq!(w.global::<chatter_ui::AuthFlow>().get_link_device_status().as_str(), status);
-    assert_eq!(chatter_ui::platform::clipboard::test_clipboard_text().as_deref(), Some(url));
+    assert_eq!(
+        w.global::<chatter_ui::AuthFlow>()
+            .get_link_device_status()
+            .as_str(),
+        status
+    );
+    assert_eq!(
+        chatter_ui::platform::clipboard::test_clipboard_text().as_deref(),
+        Some(url)
+    );
     assert_eq!(w.get_toast_message().as_str(), "Link copied to clipboard.");
 }
 
@@ -1585,12 +1595,24 @@ fn jarvis_ask_is_gated_by_the_per_conversation_switch() {
     );
 
     // Per-conversation consent cannot enable a remote provider by itself.
-    client.set_ai_enabled_for(&channel.to_string(), true).unwrap();
-    assert!(matches!(rt.block_on(client.jarvis_ask(&ctx, "hello", None)), Err(JarvisError::NotEnabledHere)));
-    client.set_ai_silo_preference(chatter_core::ai_policy::channel_ai::SiloPreference::PreferCloud).unwrap();
-    client.set_cloud_ai_mode(chatter_core::cloud_ai::CloudMode::ServerBroker).unwrap();
+    client
+        .set_ai_enabled_for(&channel.to_string(), true)
+        .unwrap();
+    assert!(matches!(
+        rt.block_on(client.jarvis_ask(&ctx, "hello", None)),
+        Err(JarvisError::NotEnabledHere)
+    ));
+    client
+        .set_ai_silo_preference(chatter_core::ai_policy::channel_ai::SiloPreference::PreferCloud)
+        .unwrap();
+    client
+        .set_cloud_ai_mode(chatter_core::cloud_ai::CloudMode::ServerBroker)
+        .unwrap();
     // Both gates now pass. No owner is signed in, so fail before any network call.
-    assert!(matches!(rt.block_on(client.jarvis_ask(&ctx, "hello", None)), Err(JarvisError::NotPermitted(_))));
+    assert!(matches!(
+        rt.block_on(client.jarvis_ask(&ctx, "hello", None)),
+        Err(JarvisError::NotPermitted(_))
+    ));
 }
 
 /// The dedicated AI channel is exempt — requiring it to be switched on would
@@ -1654,7 +1676,9 @@ fn channel_settings_ai_toggle_reaches_core() {
             while !client.ai_enabled_for(&channel_id) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
-        }).await.expect("channel AI enable was not persisted");
+        })
+        .await
+        .expect("channel AI enable was not persisted");
     });
 
     w.global::<chatter_ui::ModalHostState>()
@@ -1664,7 +1688,9 @@ fn channel_settings_ai_toggle_reaches_core() {
             while client.ai_enabled_for(&channel_id) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
-        }).await.expect("channel AI disable was not persisted");
+        })
+        .await
+        .expect("channel AI disable was not persisted");
     });
 }
 
@@ -2110,7 +2136,9 @@ fn friends_modal_tab_switch_is_wired() {
         r#"if (root.showing-add || root.active-tab == "find") { root.switch-tab("find"); }"#
     ));
     // Click, keyboard and screen-reader activation share `open-tab`.
-    let open_tab = &slint_src[slint_src.find("function open-tab(id: string) {").expect("open-tab")..];
+    let open_tab = &slint_src[slint_src
+        .find("function open-tab(id: string) {")
+        .expect("open-tab")..];
     assert!(
         slint_src.contains("clicked => { root.open-tab(tab.id); }")
             && open_tab[..open_tab.find("\n    }\n").unwrap()].contains("root.switch-tab(id);"),
@@ -2323,8 +2351,10 @@ fn phone_shows_one_outage_then_brief_recovery_across_retries() {
     assert!(!button(dismiss) && button(red));
     status("connected", false);
     assert!(button(dismiss) && button(green) && !button(red));
-    assert!(testing::ElementHandle::find_by_accessible_label(&w, "Connection restored")
-        .any(|e| e.size().width > 0.0));
+    assert!(
+        testing::ElementHandle::find_by_accessible_label(&w, "Connection restored")
+            .any(|e| e.size().width > 0.0)
+    );
     // status() has advanced ~1s. Expire the 2s toast, then let it slide
     // off the bell before checking the green dot on its own.
     advance(1100);
@@ -3036,7 +3066,13 @@ fn back_scope_does_not_steal_focus_from_text_input() {
         "an element was added beside back-scope instead of inside it"
     );
     let wash = include_str!("../../../ui/anon_mode/shield_wash.slint");
-    for focusable in ["TextInput", "FocusScope", "TouchArea", "Input {", "Flickable"] {
+    for focusable in [
+        "TextInput",
+        "FocusScope",
+        "TouchArea",
+        "Input {",
+        "Flickable",
+    ] {
         assert!(
             !wash.contains(focusable),
             "ShieldWash sits beside back-scope, so it must stay non-interactive ({focusable})"
@@ -3064,8 +3100,9 @@ fn back_scope_does_not_steal_focus_from_text_input() {
     // Back and drawer Escape are consumed; ordinary typing keeps bubbling.
     assert!(
         main.contains("if (event.text == Key.Back || (event.text == Key.Escape")
-            && main
-                .contains("ChatPane.composer-emoji-picker-visible || ChatPane.composer-gif-picker-visible")
+            && main.contains(
+                "ChatPane.composer-emoji-picker-visible || ChatPane.composer-gif-picker-visible"
+            )
             && main.contains("return reject;"),
         "back-scope must reject ordinary keys and limit Escape to the drawer, or it \
          would eat text input"
@@ -3722,9 +3759,12 @@ fn folder_badges_refresh_on_message_arrival_and_on_read() {
         sidebar[idx..].contains("update_sidebar_row(window, ui_ctx, conversation"),
         "update_sidebar_preview must route through update_sidebar_row"
     );
-    let row = &sidebar[sidebar.find("fn update_sidebar_row").expect("update_sidebar_row")..];
+    let row = &sidebar[sidebar
+        .find("fn update_sidebar_row")
+        .expect("update_sidebar_row")..];
     assert!(
-        row[..row.find("\n}\n").unwrap()].contains("sections::refresh_member(window, ui_ctx, &key)"),
+        row[..row.find("\n}\n").unwrap()]
+            .contains("sections::refresh_member(window, ui_ctx, &key)"),
         "every sent and received message funnels through update_sidebar_preview; \
          the folder badges must be rebuilt there or they stay frozen from launch"
     );
@@ -3778,7 +3818,10 @@ fn folder_ui_sizes_up_for_touch() {
         .find("SectionCard {")
         .expect("expanded sidebar uses section cards");
     assert!(
-        sidebar[card..].lines().take(8).any(|line| line.contains("touch: root.touch")),
+        sidebar[card..]
+            .lines()
+            .take(8)
+            .any(|line| line.contains("touch: root.touch")),
         "a tablet must pass touch sizing to its section cards"
     );
     let section = include_str!("../../../ui/sidebar/section_card.slint");
@@ -4081,7 +4124,8 @@ fn channel_and_group_rows_show_their_latest_activity() {
     let idx = core.find("fn channel_row(").expect("channel_row present");
     assert!(
         // Read from the batched sidebar projection, keyed by the channel's bucket.
-        core[idx..idx + 900].contains("projection.latest.get(&(id.clone(), channel.conversation_type()))"),
+        core[idx..idx + 900]
+            .contains("projection.latest.get(&(id.clone(), channel.conversation_type()))"),
         "a channel row's preview must come from the channel's own bucket"
     );
     let idx = core
@@ -4636,17 +4680,28 @@ fn no_screen_defines_its_own_dismissal_glyph() {
     )];
     let screens = dismissable_screens();
     for (section, element, host) in MODAL_SECTIONS {
-        let host_src = &screens.iter().find(|(n, _)| n == host).expect("modal host").1;
-        let at = host_src.find(element).expect("host instantiates the section");
+        let host_src = &screens
+            .iter()
+            .find(|(n, _)| n == host)
+            .expect("modal host")
+            .1;
+        let at = host_src
+            .find(element)
+            .expect("host instantiates the section");
         assert!(
-            host_src.contains("Modal {") && block_around(host_src, at + element.len(), 1).contains("close => { root.close(); }"),
+            host_src.contains("Modal {")
+                && block_around(host_src, at + element.len(), 1)
+                    .contains("close => { root.close(); }"),
             "{section} must close through {host}'s Modal"
         );
     }
 
     let mut findings = Vec::new();
     for (name, src) in screens {
-        if MODAL_SECTIONS.iter().any(|(section, _, _)| *section == name) {
+        if MODAL_SECTIONS
+            .iter()
+            .any(|(section, _, _)| *section == name)
+        {
             continue;
         }
         for needle in OWN_GLYPH {
@@ -4822,21 +4877,21 @@ fn headers_use_the_shared_header_button() {
     ];
     const NOT_A_HEADER: [(&str, &str); 14] = [
         ("chat/composer_reply_preview.slint", "Icons.x"), // cancel the reply strip
-        ("chat/chat_layout.slint", "Icons.x"), // clear the picker drawer's search field
-        ("chat/composer_edit_bar.slint", "Icons.x"), // cancel the edit strip
-        ("chat/pinned_bar.slint", "Icons.x"),  // dismiss the pinned banner
+        ("chat/chat_layout.slint", "Icons.x"),            // clear the picker drawer's search field
+        ("chat/composer_edit_bar.slint", "Icons.x"),      // cancel the edit strip
+        ("chat/pinned_bar.slint", "Icons.x"),             // dismiss the pinned banner
         ("components/connection_banner.slint", "Icons.x"), // dismiss the banner
-        ("components/toast.slint", "Icons.x"), // dismiss a toast
-        ("components/emoji_picker.slint", "Icons.x"), // clear the search field
-        ("components/gif_picker.slint", "Icons.x"), // clear the search field
+        ("components/toast.slint", "Icons.x"),            // dismiss a toast
+        ("components/emoji_picker.slint", "Icons.x"),     // clear the search field
+        ("components/gif_picker.slint", "Icons.x"),       // clear the search field
         // The rows below moved files in the 2026-10-18 splits (853d5fde,
         // 85f04336, 852e5c15); the controls are the same.
         ("modals/channel_members.slint", "Icons.more-vertical"), // a member row's menu
         ("modals/friends_friends_tab.slint", "Icons.more-vertical"), // a friend row's menu
-        ("sidebar/sidebar_footer.slint", "Icons.chevron-left"), // the rail's collapse control
-        ("sidebar/sidebar.slint", "Icons.chevron-left"), // the archive list's back row
-        ("chat/message_attachments.slint", "Icons.x"), // cancel an upload on its bubble
-        ("pages/register.slint", "Icons.chevron-left"), // the avatar carousel's previous
+        ("sidebar/sidebar_footer.slint", "Icons.chevron-left"),  // the rail's collapse control
+        ("sidebar/sidebar.slint", "Icons.chevron-left"),         // the archive list's back row
+        ("chat/message_attachments.slint", "Icons.x"),           // cancel an upload on its bubble
+        ("pages/register.slint", "Icons.chevron-left"),          // the avatar carousel's previous
     ];
     for (name, src) in &sources {
         if name.ends_with("header_button.slint") || name.ends_with("dismiss_button.slint") {
@@ -4923,7 +4978,8 @@ fn headers_use_the_shared_header_button() {
         .lines()
         .filter(|l| l.contains("border-width:"))
         .any(|l| !l.contains("keys.has-focus ?"))
-        || button.matches("border-color:").count() != button.matches("border-color: Colors.focus-ring;").count()
+        || button.matches("border-color:").count()
+            != button.matches("border-color: Colors.focus-ring;").count()
     {
         findings
             .push("HeaderButton draws its own stroke instead of using the shared material".into());
@@ -4974,9 +5030,27 @@ fn destructive_actions_need_a_second_click() {
     let danger = include_str!("../../../ui/modals/channel_danger.slint");
     let history = include_str!("../../../ui/calls/call_history_screen.slint");
     let screens: [(&str, &str, &str, &str, &str); 3] = [
-        ("channel_settings/delete", settings, danger, "show-delete-confirm", "root.delete-channel();"),
-        ("channel_settings/leave", settings, danger, "show-leave-confirm", "root.leave-channel();"),
-        ("call_history/clear", history, history, "show-clear-confirm", "root.clear-history();"),
+        (
+            "channel_settings/delete",
+            settings,
+            danger,
+            "show-delete-confirm",
+            "root.delete-channel();",
+        ),
+        (
+            "channel_settings/leave",
+            settings,
+            danger,
+            "show-leave-confirm",
+            "root.leave-channel();",
+        ),
+        (
+            "call_history/clear",
+            history,
+            history,
+            "show-clear-confirm",
+            "root.clear-history();",
+        ),
     ];
     for flag in ["show-delete-confirm", "show-leave-confirm"] {
         assert!(
@@ -5078,13 +5152,17 @@ fn shared_content_pill_tabs_clear_the_touch_floor() {
         "each shared-content category row must be a full list row"
     );
     assert!(
-        src.contains("property <length> row-height: root.mobile-mode ? Spacing.list-row-height-touch"),
+        src.contains(
+            "property <length> row-height: root.mobile-mode ? Spacing.list-row-height-touch"
+        ),
         "on touch the rows must use the touch list-row height"
     );
     let spacing = include_str!("../../../ui/theme/spacing.slint");
     assert!(
         spacing.contains("out property <length> touch-target-min: 48px;")
-            && spacing.contains("out property <length> list-row-height-touch: 56px * Appearance.text-grow;"),
+            && spacing.contains(
+                "out property <length> list-row-height-touch: 56px * Appearance.text-grow;"
+            ),
         "the touch list row must clear the 48px touch floor"
     );
 }
@@ -5715,8 +5793,12 @@ fn channel_settings_moderation_reaches_core() {
     // gates on core's per-member flags.
     assert!(
         slint.contains("if root.menu-member.can-ban: MemberMenuItem {")
-            && slint.contains("if root.menu-member.can-mute && root.menu-member.muted: MemberMenuItem {")
-            && slint.contains("if root.menu-member.can-mute && !root.menu-member.muted: VerticalLayout {")
+            && slint.contains(
+                "if root.menu-member.can-mute && root.menu-member.muted: MemberMenuItem {"
+            )
+            && slint.contains(
+                "if root.menu-member.can-mute && !root.menu-member.muted: VerticalLayout {"
+            )
     );
     assert!(slint.contains("root.unban-member(row.banned.user-id)"));
     assert!(settings.contains("unban-member(arg0) => { root.unban-member(arg0); }"));
@@ -6030,7 +6112,13 @@ fn glass_material_is_chrome_only_with_one_optical_edge() {
     let menu = include_str!("../../../ui/chat/message_context_menu.slint");
     assert!(menu.contains("menu-container := PopupSurface {"));
     let picker_action = menu.split_once("picker-action := IconAction {").unwrap().1;
-    assert!(picker_action.split_once("clicked =>").unwrap().0.contains("outlined: true;"));
+    assert!(
+        picker_action
+            .split_once("clicked =>")
+            .unwrap()
+            .0
+            .contains("outlined: true;")
+    );
     assert!(glass.contains("Appearance.reduce-motion"));
     assert!(
         !glass.contains("iteration-count"),
@@ -6087,7 +6175,11 @@ fn floating_chrome_keeps_content_insets_and_clear_materials() {
     // Raised actions can outlive the keyboard. Clip above either and reserve
     // the composer inset only when the list can scroll behind the glass.
     let marker = "message-list := MessageList {";
-    let viewport = squash(block_around(chat, chat.find(marker).unwrap() + marker.len(), 1));
+    let viewport = squash(block_around(
+        chat,
+        chat.find(marker).unwrap() + marker.len(),
+        1,
+    ));
     assert!(viewport.contains("top-inset: top-chrome.height;"));
     assert!(viewport.contains("clip: true;"));
     assert!(viewport.contains(
@@ -6147,7 +6239,10 @@ fn floating_chrome_keeps_content_insets_and_clear_materials() {
             "padding-bottom: root.mobile-mode ? root.bottom-inset + Spacing.md : Spacing.none;"
         ));
     }
-    assert_eq!(friends.matches("bottom-inset: root.bottom-inset;").count(), 4);
+    assert_eq!(
+        friends.matches("bottom-inset: root.bottom-inset;").count(),
+        4
+    );
     // Calls reserves space for its confirmation footer. Its actual floating
     // viewport and footer hit isolation are checked by ui_calls_menu; an
     // unconditional full-height source rule would require the native overlap.
@@ -6173,8 +6268,7 @@ fn repeated_chat_rows_never_sample_glass() {
         if name.ends_with("_list_item.slint")
             || matches!(
                 name.as_str(),
-                "chat/message_item.slint"
-                    | "sidebar/chat_list.slint"
+                "chat/message_item.slint" | "sidebar/chat_list.slint"
             )
         {
             let code = src
@@ -6308,9 +6402,21 @@ fn chrome_over_the_list_pauses_backdrop_while_scrolling() {
     let composer = include_str!("../../../ui/chat/message_composer.slint");
     let recording = include_str!("../../../ui/chat/composer_recording_panel.slint");
     for (src, marker, binding) in [
-        (composer, "GlassSurface {", "backdrop-paused: root.backdrop-paused;"),
-        (composer, "ComposerRecordingPanel {", "surface-backdrop-paused: root.backdrop-paused;"),
-        (recording, "GlassSurface {", "backdrop-paused: root.surface-backdrop-paused;"),
+        (
+            composer,
+            "GlassSurface {",
+            "backdrop-paused: root.backdrop-paused;",
+        ),
+        (
+            composer,
+            "ComposerRecordingPanel {",
+            "surface-backdrop-paused: root.backdrop-paused;",
+        ),
+        (
+            recording,
+            "GlassSurface {",
+            "backdrop-paused: root.surface-backdrop-paused;",
+        ),
     ] {
         let elements: Vec<_> = src.match_indices(marker).collect();
         assert!(!elements.is_empty(), "composer must exercise {marker}");
@@ -6326,7 +6432,9 @@ fn chrome_over_the_list_pauses_backdrop_while_scrolling() {
     let marker = "GlassSurface {";
     let panel = block_around(recording, recording.find(marker).unwrap() + marker.len(), 1);
     assert_eq!(panel.matches("IconAction {").count(), 2);
-    assert!(panel.contains("VoiceRecording.cancel();") && panel.contains("VoiceRecording.finish();"));
+    assert!(
+        panel.contains("VoiceRecording.cancel();") && panel.contains("VoiceRecording.finish();")
+    );
     assert!(!recording.contains("HeaderButton") && !recording.contains("Backdrop {"));
     let action = include_str!("../../../ui/components/icon_action.slint");
     assert!(!action.contains("GlassSurface") && !action.contains("Backdrop"));
@@ -6413,7 +6521,11 @@ fn fine_glass_rim_preserves_shared_childless_material() {
         "MEM1: material must remain childless"
     );
     let marker = "GlassMaterial {";
-    let instance = squash(block_around(glass, glass.find(marker).unwrap() + marker.len(), 1));
+    let instance = squash(block_around(
+        glass,
+        glass.find(marker).unwrap() + marker.len(),
+        1,
+    ));
     assert!(instance.contains("x: 0; y: 0;"));
     assert!(instance.contains("group: root.group;"));
 }
@@ -6473,7 +6585,11 @@ fn secondary_chrome_exposes_its_shared_material() {
     assert!(date.contains("border-color: Colors.border;"));
     // The unread label sits between two rules. Only the history retry has a fill.
     let marker = "export component UnreadDivider inherits HorizontalLayout {";
-    let unread = block_around(separators, separators.find(marker).unwrap() + marker.len(), 1);
+    let unread = block_around(
+        separators,
+        separators.find(marker).unwrap() + marker.len(),
+        1,
+    );
     assert_eq!(unread.matches("background: Colors.border;").count(), 2);
     assert_eq!(unread.matches("background:").count(), 2);
     assert!(unread.contains("color: Colors.primary;"));
@@ -7002,7 +7118,10 @@ fn video_call_lives_in_the_header_more_menu() {
                 assert_eq!(started.get(), before, "{kind:?}: rang before confirming");
                 slint::platform::update_timers_and_animations();
                 click(&w, "Start call");
-                assert!(!pane.get_call_confirm_open(), "{kind:?}: confirm stayed open");
+                assert!(
+                    !pane.get_call_confirm_open(),
+                    "{kind:?}: confirm stayed open"
+                );
             }
             assert_eq!(
                 started.get(),
@@ -7206,7 +7325,8 @@ fn ime_unpumped(w: &MainWindow, text: &str, commit: bool) {
         event.event_type = KeyEventType::UpdateComposition;
         event.preedit_text = text.into();
     }
-    w.window().dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
+    w.window()
+        .dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
 }
 
 /// Switching conversation mid-composition parked the draft WITHOUT the word
@@ -7724,7 +7844,8 @@ fn a_composition_replacing_text_lands_at_the_right_bytes() {
     event.event_type = KeyEventType::UpdateComposition;
     event.preedit_text = "ß".into();
     event.replacement_range = Some(0..2);
-    w.window().dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
+    w.window()
+        .dispatch_event(i_slint_core::platform::WindowEvent::internal(event));
     assert_eq!(
         w.global::<chatter_ui::ChatPane>()
             .get_composer_text()
@@ -8402,7 +8523,9 @@ fn reaction_converter_callback_preserves_author_and_nanosecond_clock() {
         ids::ChannelId,
         message::{ConversationType, Message},
     };
-    use chatter_core::testing::inbox::{events::InboxEvent, polling::device::dispatch_control_content};
+    use chatter_core::testing::inbox::{
+        events::InboxEvent, polling::device::dispatch_control_content,
+    };
     use std::sync::{Arc, Mutex};
     testing::init_no_event_loop();
     let window = MainWindow::new().unwrap();
@@ -8417,11 +8540,10 @@ fn reaction_converter_callback_preserves_author_and_nanosecond_clock() {
         "synthetic".into(),
         clock,
     );
-    let row =
-        chatter_ui::bin_ui::converters::MessageDisplayData::from(
-            chatter_core::ui::message_row::message_to_row(&message, "synthetic", &[], None),
-        )
-            .to_slint_with_user(&actor.to_string());
+    let row = chatter_ui::bin_ui::converters::MessageDisplayData::from(
+        chatter_core::ui::message_row::message_to_row(&message, "synthetic", &[], None),
+    )
+    .to_slint_with_user(&actor.to_string());
     let captured = Arc::new(Mutex::new(None));
     let capture = captured.clone();
     window

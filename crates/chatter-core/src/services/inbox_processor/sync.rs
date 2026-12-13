@@ -172,9 +172,10 @@ impl InboxEventProcessor {
                 quote_hydrated,
             } => {
                 if quote_hydrated {
-                    self.event_bus.emit_domain(DomainEvent::MessageSnapshotChanged {
-                        message: message.clone(),
-                    });
+                    self.event_bus
+                        .emit_domain(DomainEvent::MessageSnapshotChanged {
+                            message: message.clone(),
+                        });
                 }
                 if body_changed {
                     self.event_bus.emit_domain(DomainEvent::MessageEdited {

@@ -7,9 +7,9 @@ use chatter_mesh::ids::PeerId;
 use prost::Message as _;
 use rusqlite::{OptionalExtension, params};
 
-use crate::error::StorageError;
 use crate::domain::mesh::account_binding::{BindingV1, CLOCK_SKEW_SECS};
 use crate::domain::mesh::frames::BundleFrame;
+use crate::error::StorageError;
 use crate::storage::Database;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

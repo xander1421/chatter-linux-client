@@ -4,24 +4,33 @@ use slint::Model;
 pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak = window.as_weak();
     let client = ui_ctx.clone();
-    window.global::<crate::ModalHostState>().on_profile_share_contact(move || {
-        let Some(w) = weak.upgrade() else { return };
-        let state = w.global::<crate::ModalHostState>();
-        if state.get_profile_is_self() || state.get_profile_is_anonymous() || state.get_profile_scoped_member() {
-            return;
-        }
-        let Ok(peer) = state.get_profile_user_id().parse::<UserId>() else { return };
-        match client.share_contact_text(&peer) {
-            Some(text) => crate::bin_ui::features::chat::open_contact_share_modal(&w, &client, text),
-            None => {
-                w.set_toast_message(
-                    chatter_i18n::tr("No shareable contact link or handle is available").into(),
-                );
-                w.set_toast_variant("error".into());
-                w.set_toast_visible(true);
+    window
+        .global::<crate::ModalHostState>()
+        .on_profile_share_contact(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let state = w.global::<crate::ModalHostState>();
+            if state.get_profile_is_self()
+                || state.get_profile_is_anonymous()
+                || state.get_profile_scoped_member()
+            {
+                return;
             }
-        }
-    });
+            let Ok(peer) = state.get_profile_user_id().parse::<UserId>() else {
+                return;
+            };
+            match client.share_contact_text(&peer) {
+                Some(text) => {
+                    crate::bin_ui::features::chat::open_contact_share_modal(&w, &client, text)
+                }
+                None => {
+                    w.set_toast_message(
+                        chatter_i18n::tr("No shareable contact link or handle is available").into(),
+                    );
+                    w.set_toast_variant("error".into());
+                    w.set_toast_visible(true);
+                }
+            }
+        });
 
     let weak = window.as_weak();
     let client = ui_ctx.clone();

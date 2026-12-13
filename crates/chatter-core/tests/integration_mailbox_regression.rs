@@ -22,10 +22,10 @@ use chatter_core::mailbox::group::{GroupMailboxManager, MemberMailbox};
 use chatter_core::testing::network::grpc::{
     AnonymousMailboxClient, ChannelClient, GrpcClientPool, MailboxClient, MessageClient,
 };
+use chatter_core::testing::storage::Database;
 use chatter_proto::chat_v1::{
     ChannelType, message::Content, message::content::Type as ContentType,
 };
-use chatter_core::testing::storage::Database;
 use tokio::time::sleep;
 use tokio_stream::StreamExt;
 
@@ -454,18 +454,19 @@ async fn test_server_rejects_wrong_credentials() {
     let mut mailbox_client = ctx.mailbox_client();
 
     // Request tokens and create a real mailbox
-    let _ = ctx
-        .token_manager
-        .request_tokens(&ctx.pool, 3)
-        .await;
+    let _ = ctx.token_manager.request_tokens(&ctx.pool, 3).await;
 
     let token = assert_ok(ctx.token_manager.claim_prefetched_token());
     let mut anon_mailbox_client = ctx.anon_mailbox_client();
-    let mailbox = assert_ok(anon_mailbox_client.create_ephemeral_mailbox(
-        token.public_key.clone(),
-        token.signature.clone(),
-        chatter_core::mailbox::group::coordination::DEFAULT_GROUP_MAILBOX_TTL_SECONDS,
-    ).await);
+    let mailbox = assert_ok(
+        anon_mailbox_client
+            .create_ephemeral_mailbox(
+                token.public_key.clone(),
+                token.signature.clone(),
+                chatter_core::mailbox::group::coordination::DEFAULT_GROUP_MAILBOX_TTL_SECONDS,
+            )
+            .await,
+    );
     let correct_pk: [u8; 32] = token.public_key.try_into().expect("32-byte mailbox key");
     let correct_private_key = token.private_key;
     tracing::info!(mailbox_id = %mailbox.mailbox_id, "Created real mailbox for testing");

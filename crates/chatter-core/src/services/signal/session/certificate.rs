@@ -66,7 +66,9 @@ impl SignalService {
         contents: Vec<u8>,
         members: &[String],
     ) -> Result<(Vec<u8>, Vec<ProtocolAddress>), ServiceError> {
-        let sender_cert = self.get_cached_sender_certificate()?.ok_or(crate::error::NetworkError::Unavailable)?;
+        let sender_cert = self
+            .get_cached_sender_certificate()?
+            .ok_or(crate::error::NetworkError::Unavailable)?;
         let echo_registration = self.private_echo_registration()?;
         let ours = self.get_our_address()?;
         let mut destinations = Vec::new();
@@ -83,9 +85,13 @@ impl SignalService {
                 destinations.push(ours.clone());
             }
         }
-        let sealed = self.actor
+        let sealed = self
+            .actor
             .encrypt_multi_recipient(
-                contents, sender_cert, destinations.clone(), channel_id.as_bytes().to_vec(),
+                contents,
+                sender_cert,
+                destinations.clone(),
+                channel_id.as_bytes().to_vec(),
                 echo_registration,
             )
             .await?;
@@ -251,12 +257,10 @@ mod sender_cert_refresh_tests {
 mod fetched_cert_tests {
     use super::*;
     use crate::storage::Database;
-    use crate::storage::repositories::settings_repo::SettingsRepository;
     use crate::storage::KeyStore;
+    use crate::storage::repositories::settings_repo::SettingsRepository;
     use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-    use libsignal_protocol::{
-        IdentityKeyPair, KeyPair, PrivateKey, ServerCertificate, Timestamp,
-    };
+    use libsignal_protocol::{IdentityKeyPair, KeyPair, PrivateKey, ServerCertificate, Timestamp};
     use rand::TryRngCore;
 
     const USER: &str = "11111111-1111-4111-8111-111111111111";
@@ -273,11 +277,19 @@ mod fetched_cert_tests {
         db.run_migrations().unwrap();
         let key_store = Arc::new(KeyStore::new(db.clone()));
         let settings = Arc::new(SettingsRepository::new(db));
-        settings.set(keys::CURRENT_USER_ID, &USER.to_string()).unwrap();
+        settings
+            .set(keys::CURRENT_USER_ID, &USER.to_string())
+            .unwrap();
         settings.set(keys::CURRENT_DEVICE_ID, &3u32).unwrap();
         let identity = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
-        key_store.set_local_identity(7, &identity.serialize()).unwrap();
-        Fixture { service: SignalService::new(key_store, settings), identity, _db: file }
+        key_store
+            .set_local_identity(7, &identity.serialize())
+            .unwrap();
+        Fixture {
+            service: SignalService::new(key_store, settings),
+            identity,
+            _db: file,
+        }
     }
 
     /// A sender certificate signed by `root` (the committed dev trust root
@@ -319,7 +331,9 @@ mod fetched_cert_tests {
     fn dev_root() -> PrivateKey {
         // The committed dev trust root (see sealed_sender/tests.rs).
         PrivateKey::deserialize(
-            &BASE64.decode("ELMk0o1RlhsHCk8vQ/bWbtRDeQvcC4PuN8+U1Xg90Ek=").unwrap(),
+            &BASE64
+                .decode("ELMk0o1RlhsHCk8vQ/bWbtRDeQvcC4PuN8+U1Xg90Ek=")
+                .unwrap(),
         )
         .unwrap()
     }
@@ -345,18 +359,36 @@ mod fetched_cert_tests {
         let forged_root = KeyPair::generate(&mut rng).private_key;
         let other_user = "22222222-2222-4222-8222-222222222222";
         for (case, response) in [
-            ("forged root", response(&forged_root, USER, 3, &ours, 3_600_000)),
+            (
+                "forged root",
+                response(&forged_root, USER, 3, &ours, 3_600_000),
+            ),
             ("expired", response(&dev_root(), USER, 3, &ours, -60_000)),
-            ("other device", response(&dev_root(), USER, 4, &ours, 3_600_000)),
-            ("other user", response(&dev_root(), other_user, 3, &ours, 3_600_000)),
-            ("other identity", response(&dev_root(), USER, 3, &other_identity, 3_600_000)),
+            (
+                "other device",
+                response(&dev_root(), USER, 4, &ours, 3_600_000),
+            ),
+            (
+                "other user",
+                response(&dev_root(), other_user, 3, &ours, 3_600_000),
+            ),
+            (
+                "other identity",
+                response(&dev_root(), USER, 3, &other_identity, 3_600_000),
+            ),
         ] {
             assert!(
-                f.service.accept_fetched_sender_certificate(response).is_err(),
+                f.service
+                    .accept_fetched_sender_certificate(response)
+                    .is_err(),
                 "{case} certificate was accepted"
             );
             assert!(
-                f.service.settings_repo.get_string(keys::SENDER_CERTIFICATE).unwrap().is_none(),
+                f.service
+                    .settings_repo
+                    .get_string(keys::SENDER_CERTIFICATE)
+                    .unwrap()
+                    .is_none(),
                 "{case} certificate was cached"
             );
         }

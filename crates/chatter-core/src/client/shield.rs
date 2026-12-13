@@ -59,7 +59,9 @@ impl ChatterClient {
             self.refresh_onion_routes();
         }
         let revision = self.auth_state().get().session_revision;
-        if !self.push_wakeup_allowed(revision) || self.server_contact_deferred.load(Ordering::SeqCst) {
+        if !self.push_wakeup_allowed(revision)
+            || self.server_contact_deferred.load(Ordering::SeqCst)
+        {
             return;
         }
         if available {
@@ -90,8 +92,7 @@ impl ChatterClient {
             // polls cannot keep borrowing the old channel while it redials.
             pool.invalidate_onion_connections();
             if shield
-                && pool.transport_mode()
-                    == crate::network::grpc::client_pool::TransportMode::Onion
+                && pool.transport_mode() == crate::network::grpc::client_pool::TransportMode::Onion
             {
                 crate::network::connection::set_tor_status(
                     crate::network::connection::TorStatus::Connecting,

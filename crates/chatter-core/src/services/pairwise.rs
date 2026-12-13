@@ -62,8 +62,10 @@ pub enum PairwiseError {
 
 fn session_error(error: ServiceError) -> PairwiseError {
     match error {
-        ServiceError::Crypto(error @ (CryptoError::KeyVerificationPending { .. }
-            | CryptoError::UntrustedIdentity { .. })) => PairwiseError::Identity(error),
+        ServiceError::Crypto(
+            error @ (CryptoError::KeyVerificationPending { .. }
+            | CryptoError::UntrustedIdentity { .. }),
+        ) => PairwiseError::Identity(error),
         ServiceError::Network(error) => PairwiseError::Network(error),
         ServiceError::Storage(error) => PairwiseError::Storage(error),
         other => PairwiseError::SessionError(other.to_string()),
@@ -85,9 +87,16 @@ impl PairwiseService {
         let peer = peer.to_string();
         let signal = self.signal_service.for_anonymous_route();
         if let Some(key) = signal.get_peer_identity(&peer)? {
-            signal.require_sendable_key(&peer, &key).map_err(PairwiseError::Identity)?;
-        } else if signal.key_store.has_blocking_kt_job(&peer, signal.actor.kt_route())? {
-            return Err(PairwiseError::Identity(CryptoError::KeyVerificationPending { peer_id: peer }));
+            signal
+                .require_sendable_key(&peer, &key)
+                .map_err(PairwiseError::Identity)?;
+        } else if signal
+            .key_store
+            .has_blocking_kt_job(&peer, signal.actor.kt_route())?
+        {
+            return Err(PairwiseError::Identity(
+                CryptoError::KeyVerificationPending { peer_id: peer },
+            ));
         }
         Ok(())
     }
@@ -186,7 +195,12 @@ impl PairwiseService {
         self.require_sendable_existing(peer_id)?;
         self.ensure_sender_certificate().await?;
         self.signal_service
-            .encrypt_message_anonymous_with_permit(&peer_id.to_string(), device_id, plaintext, permit)
+            .encrypt_message_anonymous_with_permit(
+                &peer_id.to_string(),
+                device_id,
+                plaintext,
+                permit,
+            )
             .await
             .map_err(|error| match session_error(error) {
                 PairwiseError::SessionError(error) => PairwiseError::EncryptionFailed(error),
@@ -205,7 +219,9 @@ impl PairwiseService {
         self.require_sendable_existing(peer_id)?;
         self.ensure_sender_certificate().await?;
         let peer = peer_id.to_string();
-        let bundle_response = self.grpc_pool.secret_auth_client()?
+        let bundle_response = self
+            .grpc_pool
+            .secret_auth_client()?
             .get_pre_key_bundle_anonymous(
                 &peer,
                 &prekey_request_device(device_id),
@@ -238,8 +254,12 @@ impl PairwiseService {
         plaintext: &[u8],
         token: &MailboxToken,
     ) -> Result<(Vec<u8>, u32), PairwiseError> {
-        let device = self.prepare_anonymous_session(peer_id, device_id, token).await?;
-        let ciphertext = self.encrypt_existing_session(peer_id, device, plaintext).await?;
+        let device = self
+            .prepare_anonymous_session(peer_id, device_id, token)
+            .await?;
+        let ciphertext = self
+            .encrypt_existing_session(peer_id, device, plaintext)
+            .await?;
         Ok((ciphertext, device))
     }
 

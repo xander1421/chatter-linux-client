@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use chatter_core::client::ChatterClient;
-use chatter_core::domain::channel::ChannelType;
 use chatter_core::client::SearchQuery;
+use chatter_core::domain::channel::ChannelType;
 use chatter_core::ui::preview_fragments;
 
 use crate::{CalendarDay, MainWindow, QuickSwitcherItem, SearchResult, SearchResultChannel};
@@ -217,8 +217,12 @@ fn wire_calendar(window: &MainWindow) {
                         label: date.day().to_string().into(),
                         in_month: date.month() == current.month(),
                         is_today: date == today,
-                        short: chatter_i18n::trfc("day month", "{0} {1}", &[&date.day(), &month_abbr(date.month())])
-                            .into(),
+                        short: chatter_i18n::trfc(
+                            "day month",
+                            "{0} {1}",
+                            &[&date.day(), &month_abbr(date.month())],
+                        )
+                        .into(),
                     }
                 })
                 .collect::<Vec<_>>();
@@ -297,8 +301,7 @@ fn person_query(q: &str) -> &str {
 /// True when `q` is resolvable to a person: a full handle OR a pasted
 /// `chatter://u/…` username link (shape check lives in core).
 fn resolvable_person_query(q: &str) -> bool {
-    chatter_core::ui::is_lookup_handle(q)
-        || chatter_core::domain::UsernameLink::is_username_link(q)
+    chatter_core::ui::is_lookup_handle(q) || chatter_core::domain::UsernameLink::is_username_link(q)
 }
 
 /// On open: populate conversations (empty query → recent), clear messages.
@@ -332,7 +335,9 @@ fn wire_opened(
                 slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
                     if let Some(w) = weak.upgrade() {
                         let pane = w.global::<crate::SearchPane>();
-                        pane.set_unified_search_caret_end_seq(pane.get_unified_search_caret_end_seq() + 1);
+                        pane.set_unified_search_caret_end_seq(
+                            pane.get_unified_search_caret_end_seq() + 1,
+                        );
                     }
                 });
             });
@@ -671,7 +676,9 @@ fn wire_changed(
                             })
                             .collect::<Vec<_>>();
                         w.global::<crate::SearchPane>()
-                            .set_unified_search_discover_channels(ModelRc::new(VecModel::from(rows)));
+                            .set_unified_search_discover_channels(ModelRc::new(VecModel::from(
+                                rows,
+                            )));
                     });
                 });
             }
@@ -687,8 +694,10 @@ fn wire_changed(
                     let pane = w.global::<crate::SearchPane>();
                     // A sender or chat filter lists its messages without a
                     // query, as Telegram's "From: …" does.
-                    matches!(pane.get_unified_search_category().as_str(), "all" | "messages")
-                        && pane.get_unified_search_from().is_empty()
+                    matches!(
+                        pane.get_unified_search_category().as_str(),
+                        "all" | "messages"
+                    ) && pane.get_unified_search_from().is_empty()
                         && pane.get_unified_search_in().is_empty()
                 }))
             {

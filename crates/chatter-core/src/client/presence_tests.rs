@@ -493,7 +493,11 @@ async fn heartbeat_keeps_manual_away_fresh_past_a_stalled_refresh() {
     // Sixteen minutes on screen with no input, as on the S9/S25.
     tokio::time::sleep(Duration::from_secs(16 * 60)).await;
     let events = events.lock().unwrap();
-    assert_eq!(events[0], (PresenceStatus::Away, false), "saved manual Away published");
+    assert_eq!(
+        events[0],
+        (PresenceStatus::Away, false),
+        "saved manual Away published"
+    );
     let refreshes: Vec<_> = events.iter().filter(|(_, refresh)| *refresh).collect();
     assert!(
         refreshes.len() >= 5 && refreshes.iter().all(|(s, _)| *s == PresenceStatus::Away),

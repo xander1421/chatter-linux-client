@@ -42,20 +42,26 @@ pub(super) fn wire_channel_actions(window: &MainWindow, ui_ctx: &Arc<ChatterClie
                     .await;
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
-                    if w.global::<crate::ModalHostState>().get_channel_settings_id() != channel_id.as_str()
+                    if w.global::<crate::ModalHostState>()
+                        .get_channel_settings_id()
+                        != channel_id.as_str()
                         || SETTINGS_EPOCH.with(|epoch| epoch.get() != settings_epoch)
-                        || !settings_on_stack(&w) { return; }
+                        || !settings_on_stack(&w)
+                    {
+                        return;
+                    }
                     match result {
                         Ok(_) => crate::bin_ui::features::back::close(&w, "channel-settings"),
                         Err(error) => {
                             tracing::warn!(%error, "Channel archive change failed");
-                            w.global::<crate::ModalHostState>().set_channel_settings_error(
-                                chatter_i18n::trf(
-                                    "Couldn't change archive status: {}",
-                                    &[&error.user_message()],
-                                )
-                                .into(),
-                            );
+                            w.global::<crate::ModalHostState>()
+                                .set_channel_settings_error(
+                                    chatter_i18n::trf(
+                                        "Couldn't change archive status: {}",
+                                        &[&error.user_message()],
+                                    )
+                                    .into(),
+                                );
                         }
                     }
                 });

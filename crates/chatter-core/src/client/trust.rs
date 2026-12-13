@@ -50,7 +50,9 @@ impl ChatterClient {
             owner.as_bytes(),
         )? {
             return Ok(Some(OwnIdentityWarning {
-                title: chatter_i18n::tr("Your account’s identity key changed in the transparency log"),
+                title: chatter_i18n::tr(
+                    "Your account’s identity key changed in the transparency log",
+                ),
                 detail: chatter_i18n::tr(
                     "An unexpected key was published for your account. Check your safety number with your contacts.",
                 ),

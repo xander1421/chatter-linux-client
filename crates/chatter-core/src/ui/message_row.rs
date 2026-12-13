@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::client::ChatterClient;
-use crate::ui::display::ReplyParentMedia;
 use crate::domain::attachment::Attachment;
+use crate::domain::disappearing::{is_timer_notice, timer_label};
 use crate::domain::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use crate::domain::mention::MentionMember;
 use crate::domain::message::{
     CallMessageType, ConversationType, Message, MessageContent, SystemMessage,
 };
-use crate::domain::disappearing::{is_timer_notice, timer_label};
+use crate::ui::display::ReplyParentMedia;
 
 /// One message row (can be sent across threads).
 #[derive(Clone, Debug)]

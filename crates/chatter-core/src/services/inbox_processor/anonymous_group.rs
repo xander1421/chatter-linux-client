@@ -222,10 +222,7 @@ impl InboxEventProcessor {
                         }
                     };
 
-                tracing::info!(
-                    timestamp = timestamp,
-                    "Received anonymous group update"
-                );
+                tracing::info!(timestamp = timestamp, "Received anonymous group update");
 
                 let anon_service = self.anon_group_service.clone();
                 let update_clone = update.clone();
@@ -505,16 +502,17 @@ impl InboxEventProcessor {
             let service = self.anon_group_service.clone();
             let epoch = decline.invite_epoch;
             tokio::spawn(async move {
-                if let Err(error) = service.handle_decline_ordered(anon_group_id, peer_id, epoch).await {
+                if let Err(error) = service
+                    .handle_decline_ordered(anon_group_id, peer_id, epoch)
+                    .await
+                {
                     tracing::warn!(%error, "Failed to apply secret group invite decline");
                 }
             });
             return;
         }
 
-        tracing::debug!(
-            "Received anonymous group message"
-        );
+        tracing::debug!("Received anonymous group message");
 
         // Delegate to service layer (mirrors handle_anon_dm_message pattern).
         let anon_group_service = self.anon_group_service.clone();

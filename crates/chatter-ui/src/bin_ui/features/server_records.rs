@@ -11,9 +11,7 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
     // Each request supersedes previous results, including a close/reopen into
     // another channel. Weak handles are upgraded only on the event loop.
     let generation = Arc::new(AtomicU64::new(0));
-    let loaded = Arc::new(Mutex::new(
-        chatter_core::client::RecordPage::default(),
-    ));
+    let loaded = Arc::new(Mutex::new(chatter_core::client::RecordPage::default()));
     let weak = window.as_weak();
     let loaded_on_open = loaded.clone();
     window
@@ -160,10 +158,7 @@ fn request(
             match result {
                 Ok(next) => {
                     let page = if more {
-                        chatter_core::ui::merge_pages(
-                            loaded.lock().unwrap().clone(),
-                            next,
-                        )
+                        chatter_core::ui::merge_pages(loaded.lock().unwrap().clone(), next)
                     } else {
                         next
                     };
@@ -215,15 +210,18 @@ fn request(
                 }
                 Err(error) => {
                     tracing::warn!(%error, kind, "server records request failed");
-                    g.set_error(if was_action {
-                        chatter_i18n::tr(
-                            "Couldn't make that change. Check your connection and try again.",
-                        )
-                    } else {
-                        chatter_i18n::tr(
-                            "Couldn't load records. Check your connection and try again.",
-                        )
-                    }.into());
+                    g.set_error(
+                        if was_action {
+                            chatter_i18n::tr(
+                                "Couldn't make that change. Check your connection and try again.",
+                            )
+                        } else {
+                            chatter_i18n::tr(
+                                "Couldn't load records. Check your connection and try again.",
+                            )
+                        }
+                        .into(),
+                    );
                 }
             }
         });

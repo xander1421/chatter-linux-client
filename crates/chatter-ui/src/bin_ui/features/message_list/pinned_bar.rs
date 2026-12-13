@@ -8,8 +8,8 @@ use chatter_core::client::ChatterClient;
 use chatter_core::domain::ids::MessageId;
 use chatter_core::state::ActiveConversation;
 
-use crate::MainWindow;
 use super::jump::jump_to_message;
+use crate::MainWindow;
 
 pub(super) fn wire_pinned_navigation(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     // Previous pinned message
@@ -117,7 +117,9 @@ pub(super) fn wire_pinned_navigation(window: &MainWindow, ui_ctx: &Arc<ChatterCl
     window
         .global::<crate::ChatPane>()
         .on_pinned_unpin_all(move || {
-            let Some(w) = weak_window.upgrade() else { return };
+            let Some(w) = weak_window.upgrade() else {
+                return;
+            };
             let pane = w.global::<crate::ChatPane>();
             if !pane.get_thread_pinned_mode() {
                 return;

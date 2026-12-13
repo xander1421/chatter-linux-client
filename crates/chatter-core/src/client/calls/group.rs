@@ -268,11 +268,11 @@ impl ChatterClient {
         sender_id: crate::domain::ids::UserId,
         channel_id: crate::domain::ids::ChannelId,
     ) {
-        use chatter_proto::chat_v1::CallType as ProtoCallType;
         use crate::services::call_worker::{
             CallEndReason, CallHandle, OrchestratedCallKind, incoming_ring_budget,
             offer_is_stale_now,
         };
+        use chatter_proto::chat_v1::CallType as ProtoCallType;
 
         use crate::services::call_signaling::CALL_POLICY_RPC_TIMEOUT;
 

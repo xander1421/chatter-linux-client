@@ -38,7 +38,10 @@ mod tests {
             )
             .unwrap()
         };
-        assert!(origin("unknown"), "an unknown origin must never route clearnet");
+        assert!(
+            origin("unknown"),
+            "an unknown origin must never route clearnet"
+        );
         assert!(!origin("plain"));
         assert!(origin("secret"));
     }

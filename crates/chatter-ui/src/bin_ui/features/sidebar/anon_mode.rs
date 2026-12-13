@@ -81,10 +81,7 @@ fn wire_submit_pin(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             tokio::spawn(async move {
                 let pin = zeroize::Zeroizing::new(pin);
                 let result = ui_ctx.verify_pin_for_anon_mode(&pin).await;
-                if let chatter_core::client::PinVerification::Error(
-                    category,
-                ) = result
-                {
+                if let chatter_core::client::PinVerification::Error(category) = result {
                     tracing::warn!(?category, "Shield PIN verification failed");
                 }
                 let _ = slint::invoke_from_event_loop(move || {
@@ -94,8 +91,7 @@ fn wire_submit_pin(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         return;
                     }
 
-                    if result == chatter_core::client::PinVerification::Match
-                    {
+                    if result == chatter_core::client::PinVerification::Match {
                         if let Err(error) = ui_ctx.try_set_anon_mode_enabled(true) {
                             w.global::<AnonMode>().set_enabled(false);
                             w.set_anon_mode_pin("".into());

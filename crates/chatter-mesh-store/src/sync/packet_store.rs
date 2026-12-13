@@ -17,7 +17,12 @@ pub(super) struct PacketStore {
 }
 
 impl PacketStore {
-    pub(super) fn insert(&mut self, id: [u8; 16], packet: BitchatPacket, capacity: usize) -> Option<[u8; 16]> {
+    pub(super) fn insert(
+        &mut self,
+        id: [u8; 16],
+        packet: BitchatPacket,
+        capacity: usize,
+    ) -> Option<[u8; 16]> {
         if capacity == 0 {
             return None;
         }
@@ -47,7 +52,10 @@ impl PacketStore {
             .collect()
     }
 
-    pub(super) fn remove_where(&mut self, should_remove: impl Fn(&BitchatPacket) -> bool) -> Vec<[u8; 16]> {
+    pub(super) fn remove_where(
+        &mut self,
+        should_remove: impl Fn(&BitchatPacket) -> bool,
+    ) -> Vec<[u8; 16]> {
         let previous = core::mem::take(&mut self.order);
         let mut next = VecDeque::with_capacity(previous.len());
         let mut removed = Vec::new();
@@ -67,7 +75,10 @@ impl PacketStore {
         removed
     }
 
-    pub(super) fn remove_expired(&mut self, is_fresh: impl Fn(&BitchatPacket) -> bool) -> Vec<[u8; 16]> {
+    pub(super) fn remove_expired(
+        &mut self,
+        is_fresh: impl Fn(&BitchatPacket) -> bool,
+    ) -> Vec<[u8; 16]> {
         self.remove_where(|packet| !is_fresh(packet))
     }
 

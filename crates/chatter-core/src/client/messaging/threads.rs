@@ -47,9 +47,17 @@ impl ChatterClient {
         targets_ai_bot: bool,
     ) -> Result<crate::domain::message::Message, crate::services::message::MessageError> {
         self.send_channel_message_with_quote(
-            group_fanout, channel_id, text, attachment_ids, attachment_pointers,
-            thread_id, mentioned_integrations, targets_ai_bot, None,
-        ).await
+            group_fanout,
+            channel_id,
+            text,
+            attachment_ids,
+            attachment_pointers,
+            thread_id,
+            mentioned_integrations,
+            targets_ai_bot,
+            None,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]

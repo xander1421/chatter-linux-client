@@ -12,13 +12,13 @@ use crate::ui::format::{format_file_size, mime_to_category, waveform_bar};
 #[must_use]
 pub fn category_icon(category: &str) -> &'static str {
     match category {
-        "image" => "\u{1F4F7}",        // Camera: colour-default, 🖼️ was tofu on Android 10
-        "video" => "\u{1F3AC}",         // Clapper board
-        "audio" => "\u{1F3B5}",         // Musical note
-        "document" => "\u{1F4C4}",      // Page facing up
-        "code" => "\u{1F4DD}",          // Memo
-        "archive" => "\u{1F4E6}",       // Package
-        _ => "\u{1F4CE}",               // Paperclip (default)
+        "image" => "\u{1F4F7}", // Camera: colour-default, 🖼️ was tofu on Android 10
+        "video" => "\u{1F3AC}", // Clapper board
+        "audio" => "\u{1F3B5}", // Musical note
+        "document" => "\u{1F4C4}", // Page facing up
+        "code" => "\u{1F4DD}",  // Memo
+        "archive" => "\u{1F4E6}", // Package
+        _ => "\u{1F4CE}",       // Paperclip (default)
     }
 }
 

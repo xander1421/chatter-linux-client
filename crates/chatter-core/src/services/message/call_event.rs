@@ -83,12 +83,13 @@ impl MessageService {
             call_message.call_type = CallMessageType::Ended;
             call_message.ended_at = Some(at);
             call_message.is_video |= is_video;
-            call_message.duration = (duration_secs > 0)
-                .then(|| chrono::Duration::seconds(i64::from(duration_secs)));
+            call_message.duration =
+                (duration_secs > 0).then(|| chrono::Duration::seconds(i64::from(duration_secs)));
             self.message_repo.update(&row)?;
-            self.event_bus.emit_domain(DomainEvent::MessageSnapshotChanged {
-                message: row.clone(),
-            });
+            self.event_bus
+                .emit_domain(DomainEvent::MessageSnapshotChanged {
+                    message: row.clone(),
+                });
             return Ok(Some(row));
         } else if self.message_repo.get(&ended_id)?.is_some() {
             return Ok(None);
@@ -291,7 +292,15 @@ mod tests {
 
         // We were the last out: our ENDED keeps Carol as the caller.
         let ended = svc
-            .file_channel_call_event(&f.channel, &f.me, &call, ChannelCallPhase::Ended, 95, false, 20)
+            .file_channel_call_event(
+                &f.channel,
+                &f.me,
+                &call,
+                ChannelCallPhase::Ended,
+                95,
+                false,
+                20,
+            )
             .unwrap()
             .expect("ENDED updates the STARTED row");
         assert_eq!(call_of(&ended).call_type, CallMessageType::Ended);
@@ -311,15 +320,16 @@ mod tests {
             svc.message_repo.get(&started.id).unwrap().unwrap().content,
             ended.content
         );
-        assert!(svc
-            .message_repo
-            .get(&row_id(
-                &f.channel,
-                call.parse().unwrap(),
-                ChannelCallPhase::Ended
-            ))
-            .unwrap()
-            .is_none());
+        assert!(
+            svc.message_repo
+                .get(&row_id(
+                    &f.channel,
+                    call.parse().unwrap(),
+                    ChannelCallPhase::Ended
+                ))
+                .unwrap()
+                .is_none()
+        );
         // Carol's ENDED for the same call, arriving later, changes nothing.
         assert!(
             svc.file_channel_call_event(
@@ -334,10 +344,19 @@ mod tests {
             .unwrap()
             .is_none()
         );
-        assert!(svc
-            .file_channel_call_event(&f.channel, &f.carol, &call, ChannelCallPhase::Started, 0, false, 22)
+        assert!(
+            svc.file_channel_call_event(
+                &f.channel,
+                &f.carol,
+                &call,
+                ChannelCallPhase::Started,
+                0,
+                false,
+                22
+            )
             .unwrap()
-            .is_none());
+            .is_none()
+        );
     }
 
     #[tokio::test]
@@ -346,28 +365,55 @@ mod tests {
         let svc = f.client.messages();
         let call = uuid::Uuid::new_v4().to_string();
         let ended = svc
-            .file_channel_call_event(&f.channel, &f.carol, &call, ChannelCallPhase::Ended, 37, false, 20)
+            .file_channel_call_event(
+                &f.channel,
+                &f.carol,
+                &call,
+                ChannelCallPhase::Ended,
+                37,
+                false,
+                20,
+            )
             .unwrap()
             .expect("ENDED files a row when STARTED was missed");
         assert_eq!(call_of(&ended).call_type, CallMessageType::Ended);
         assert!(call_of(&ended).started_at.is_none());
-        assert!(svc
-            .file_channel_call_event(&f.channel, &f.carol, &call, ChannelCallPhase::Started, 0, false, 10)
-            .unwrap()
-            .is_none());
-        assert!(svc
-            .file_channel_call_event(&f.channel, &f.carol, &call, ChannelCallPhase::Ended, 37, false, 20)
-            .unwrap()
-            .is_none());
-        assert!(svc
-            .message_repo
-            .get(&row_id(
+        assert!(
+            svc.file_channel_call_event(
                 &f.channel,
-                call.parse().unwrap(),
-                ChannelCallPhase::Started
-            ))
+                &f.carol,
+                &call,
+                ChannelCallPhase::Started,
+                0,
+                false,
+                10
+            )
             .unwrap()
-            .is_none());
+            .is_none()
+        );
+        assert!(
+            svc.file_channel_call_event(
+                &f.channel,
+                &f.carol,
+                &call,
+                ChannelCallPhase::Ended,
+                37,
+                false,
+                20
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            svc.message_repo
+                .get(&row_id(
+                    &f.channel,
+                    call.parse().unwrap(),
+                    ChannelCallPhase::Started
+                ))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             svc.message_repo.get(&ended.id).unwrap().unwrap().content,
             ended.content

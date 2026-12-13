@@ -193,7 +193,8 @@ fn wire_redial(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             }
             if kind.as_str() == "channel" {
                 // Ringing a whole channel asks first, as the header's button.
-                w.global::<crate::ChatPane>().set_call_confirm_video(is_video);
+                w.global::<crate::ChatPane>()
+                    .set_call_confirm_video(is_video);
                 w.global::<crate::ChatPane>().set_call_confirm_open(true);
             } else if is_video {
                 w.global::<crate::ChatPane>().invoke_start_video_call();
@@ -616,11 +617,9 @@ fn apply_page(
             window
                 .global::<crate::CallView>()
                 .set_call_history_loading(false);
-            window
-                .global::<crate::CallView>()
-                .set_call_history_error(
-                    chatter_i18n::tr("Load failed; showing previous calls.").into(),
-                );
+            window.global::<crate::CallView>().set_call_history_error(
+                chatter_i18n::tr("Load failed; showing previous calls.").into(),
+            );
             false
         }
     }
@@ -848,8 +847,9 @@ mod tests {
         let path = chatter_core::system::Directories::with_base_dir(fixture.path().to_path_buf())
             .unwrap()
             .database_path();
-        let db =
-            Arc::new(chatter_core::testing::storage::Database::open(&path, "calls-icon-fixture").unwrap());
+        let db = Arc::new(
+            chatter_core::testing::storage::Database::open(&path, "calls-icon-fixture").unwrap(),
+        );
         let channels = ChannelRepository::new(db.clone());
         let calls = CallHistoryRepository::new(db);
         let id = ChannelId::new();

@@ -2,10 +2,10 @@ use super::*;
 use crate::error::NetworkError;
 use crate::events::{DomainEvent, EventBus};
 use crate::network::grpc::{AnonymousKtClient, client_pool::GrpcClientPool};
+use crate::services::signal::kt_anchor::gossip::{self, Verdict};
 use crate::state::AuthState;
 use crate::storage::peer_kt_heads::{HeadSettle, PeerKtHead};
 use crate::storage::peer_verification::{KtJob, KtRoute, KtUpdate, KtVerdict};
-use crate::services::signal::kt_anchor::gossip::{self, Verdict};
 use futures::StreamExt;
 use parking_lot::Mutex;
 use std::time::Duration;
@@ -75,7 +75,8 @@ async fn run_peer_verifier(
         transport_epoch.borrow_and_update();
         // Identity lookups on the Normal route wait out Shield. Head checks
         // carry no identity and follow Shield onto Tor.
-        let jobs = if route == KtRoute::Normal && service.actor.kt_route() == KtRoute::AnonymousTor {
+        let jobs = if route == KtRoute::Normal && service.actor.kt_route() == KtRoute::AnonymousTor
+        {
             Vec::new()
         } else {
             match service
@@ -132,55 +133,52 @@ async fn run_peer_verifier(
                 }
             }
         };
-        let verify = futures::stream::iter(jobs)
-            .for_each_concurrent(4, |job| async move {
-                let current = || {
-                    let state = auth.get();
-                    state.current_user_id == Some(owner)
-                        && !state.session_ended
-                        && state.session_revision == revision
-                };
-                if !current() {
-                    return;
-                }
-                let verdict = service
-                    .verify_peer_key(pool, &job.peer, &job.key, job.route)
-                    .await;
-                if !current() {
-                    return;
-                }
-                match verdict {
-                    Ok(verdict) => {
-                        match settle_peer_verification(service, events, owner_key, job, verdict)
-                            .await
-                        {
-                            Ok(()) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, "Could not store peer verification")
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        if matches!(
-                            &error,
-                            ServiceError::Crypto(CryptoError::KeyTransparencyHistoryUnverified)
-                        ) {
-                            let mut warned = last_history_warning.lock();
-                            if *warned != Some((owner, revision)) {
-                                *warned = Some((owner, revision));
-                                events.emit_domain(DomainEvent::KeyTransparencyHistoryUnverified);
-                            }
-                        }
-                        tracing::debug!(%error, ?route, "Peer key verification will retry");
-                        if let Err(error) = service
-                            .key_store
-                            .delay_kt_job(&job, chrono::Utc::now().timestamp())
-                        {
-                            tracing::warn!(%error, "Could not reschedule peer verification");
+        let verify = futures::stream::iter(jobs).for_each_concurrent(4, |job| async move {
+            let current = || {
+                let state = auth.get();
+                state.current_user_id == Some(owner)
+                    && !state.session_ended
+                    && state.session_revision == revision
+            };
+            if !current() {
+                return;
+            }
+            let verdict = service
+                .verify_peer_key(pool, &job.peer, &job.key, job.route)
+                .await;
+            if !current() {
+                return;
+            }
+            match verdict {
+                Ok(verdict) => {
+                    match settle_peer_verification(service, events, owner_key, job, verdict).await {
+                        Ok(()) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "Could not store peer verification")
                         }
                     }
                 }
-            });
+                Err(error) => {
+                    if matches!(
+                        &error,
+                        ServiceError::Crypto(CryptoError::KeyTransparencyHistoryUnverified)
+                    ) {
+                        let mut warned = last_history_warning.lock();
+                        if *warned != Some((owner, revision)) {
+                            *warned = Some((owner, revision));
+                            events.emit_domain(DomainEvent::KeyTransparencyHistoryUnverified);
+                        }
+                    }
+                    tracing::debug!(%error, ?route, "Peer key verification will retry");
+                    if let Err(error) = service
+                        .key_store
+                        .delay_kt_job(&job, chrono::Utc::now().timestamp())
+                    {
+                        tracing::warn!(%error, "Could not reschedule peer verification");
+                    }
+                }
+            }
+        });
         if route == KtRoute::Normal {
             // Stop polling in-flight direct RPCs, including a proof's follow-up
             // consistency request, when the caller changes privacy modes.
@@ -286,11 +284,14 @@ fn settle_peer_head(
                 tracing::debug!(%error, peer = %job.peer, "Contact head check will retry");
             }
             // The account pin is only fetched over identified requests.
-            let identified_at = kt_anchor::verified_at(&service.settings_repo, kt_anchor::PinScope::Account)
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "Could not read when identified transparency last verified");
-                    None
-                });
+            let identified_at = kt_anchor::verified_at(
+                &service.settings_repo,
+                kt_anchor::PinScope::Account,
+            )
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "Could not read when identified transparency last verified");
+                None
+            });
             HeadSettle::Undecided { identified_at }
         }
     };
@@ -311,7 +312,10 @@ fn settle_peer_head(
                     attributed: false,
                 });
                 // A raised or cleared streak warning shows in the account banner.
-                if matches!(outcome, HeadSettle::Consistent | HeadSettle::Undecided { .. }) {
+                if matches!(
+                    outcome,
+                    HeadSettle::Consistent | HeadSettle::Undecided { .. }
+                ) {
                     events.emit_domain(DomainEvent::OwnIdentityChanged { user_id: owner });
                 }
             }
@@ -376,7 +380,10 @@ impl SignalService {
             KtRoute::Normal => (kt_anchor::PinScope::Account, kt_anchor::PIN_RPC_DEADLINE),
             KtRoute::AnonymousTor => (kt_anchor::PinScope::Anonymous, kt_anchor::TOR_RPC_DEADLINE),
         };
-        match self.lookup_identity(&mut client, scope, peer, deadline).await? {
+        match self
+            .lookup_identity(&mut client, scope, peer, deadline)
+            .await?
+        {
             Some(actual) if actual == key => Ok(KtVerdict::Verified),
             Some(actual) => Ok(KtVerdict::Mismatch(actual)),
             None => Ok(KtVerdict::NotInLog),
@@ -491,28 +498,55 @@ mod kt_pin_tests {
         .encode_to_vec()
     }
 
-    fn due_on(service: &SignalService, route: KtRoute) -> crate::storage::peer_kt_heads::PeerKtHead {
-        service.key_store.due_peer_kt_heads(route, i64::MAX).unwrap().remove(0)
+    fn due_on(
+        service: &SignalService,
+        route: KtRoute,
+    ) -> crate::storage::peer_kt_heads::PeerKtHead {
+        service
+            .key_store
+            .due_peer_kt_heads(route, i64::MAX)
+            .unwrap()
+            .remove(0)
     }
 
     fn due(service: &SignalService) -> crate::storage::peer_kt_heads::PeerKtHead {
         due_on(service, KtRoute::Normal)
     }
 
-    fn sendable_peer() -> (tempfile::TempDir, Arc<SignalService>, crate::domain::UserId, crate::domain::UserId) {
+    fn sendable_peer() -> (
+        tempfile::TempDir,
+        Arc<SignalService>,
+        crate::domain::UserId,
+        crate::domain::UserId,
+    ) {
         let (dir, service, owner) = fixture();
         let peer = crate::domain::UserId::new();
-        service.key_store.save_identity(&peer.to_string(), &[5; 33]).unwrap();
-        service.key_store.mark_peer_verified(&peer.to_string(), &[5; 33]).unwrap();
-        service.require_sendable_key(&peer.to_string(), &[5; 33]).unwrap();
+        service
+            .key_store
+            .save_identity(&peer.to_string(), &[5; 33])
+            .unwrap();
+        service
+            .key_store
+            .mark_peer_verified(&peer.to_string(), &[5; 33])
+            .unwrap();
+        service
+            .require_sendable_key(&peer.to_string(), &[5; 33])
+            .unwrap();
         (dir, service, owner, peer)
     }
 
     /// The gate for one send, as an actor encryption command sees it.
-    fn sends_as(service: &SignalService, peer: &crate::domain::UserId, message: &[u8], user: bool) -> bool {
+    fn sends_as(
+        service: &SignalService,
+        peer: &crate::domain::UserId,
+        message: &[u8],
+        user: bool,
+    ) -> bool {
         let mut store = crate::crypto::SignalStore::new(service.key_store.clone());
         store.set_send(message, user);
-        store.require_sendable_key(&peer.to_string(), &[5; 33]).is_ok()
+        store
+            .require_sendable_key(&peer.to_string(), &[5; 33])
+            .is_ok()
     }
 
     fn sends(service: &SignalService, peer: &crate::domain::UserId, message: &[u8]) -> bool {
@@ -522,11 +556,17 @@ mod kt_pin_tests {
     fn blocked(service: &SignalService, peer: &crate::domain::UserId) -> bool {
         matches!(
             service.require_sendable_key(&peer.to_string(), &[5; 33]),
-            Err(CryptoError::UntrustedIdentity { new_identity_key: None, .. })
+            Err(CryptoError::UntrustedIdentity {
+                new_identity_key: None,
+                ..
+            })
         )
     }
 
-    fn changed_for(rx: &mut tokio::sync::broadcast::Receiver<DomainEvent>, peer: crate::domain::UserId) -> bool {
+    fn changed_for(
+        rx: &mut tokio::sync::broadcast::Receiver<DomainEvent>,
+        peer: crate::domain::UserId,
+    ) -> bool {
         matches!(
             rx.try_recv(),
             Ok(DomainEvent::PeerIdentityChanged { peer_user_id, attributed: false }) if peer_user_id == peer
@@ -540,10 +580,25 @@ mod kt_pin_tests {
         let mut rx = events.subscribe_domain();
         let withheld = || Ok(Verdict::Withheld);
 
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0)
+            .unwrap();
         // A short outage teaches nothing and counts toward nothing.
-        settle_peer_head(&service, &events, owner, due(&service), &Err(NetworkError::Timeout.into()));
-        settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Undecided));
+        settle_peer_head(
+            &service,
+            &events,
+            owner,
+            due(&service),
+            &Err(NetworkError::Timeout.into()),
+        );
+        settle_peer_head(
+            &service,
+            &events,
+            owner,
+            due(&service),
+            &Ok(Verdict::Undecided),
+        );
         for _ in 0..2 {
             settle_peer_head(&service, &events, owner, due(&service), &withheld());
         }
@@ -551,57 +606,102 @@ mod kt_pin_tests {
         assert!(!blocked(&service, &peer));
 
         // The peer's next head keeps the count, so the third check fails closed.
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(5), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(5), 0)
+            .unwrap();
         settle_peer_head(&service, &events, owner, due(&service), &withheld());
         assert!(changed_for(&mut rx, peer));
         assert!(blocked(&service, &peer));
         assert!(!sends(&service, &peer, b"first"));
         settle_peer_head(&service, &events, owner, due(&service), &withheld());
-        assert!(rx.try_recv().is_err(), "a standing block does not warn again");
+        assert!(
+            rx.try_recv().is_err(),
+            "a standing block does not warn again"
+        );
 
         // Send anyway once: the first message spends the permit; its other
         // devices and retries still go, the next message does not.
-        assert!(service.key_store.accept_peer_kt_block(&peer.to_string()).unwrap());
+        assert!(
+            service
+                .key_store
+                .accept_peer_kt_block(&peer.to_string())
+                .unwrap()
+        );
         // Receipts, typing and group sends never use the permit.
         assert!(!sends_as(&service, &peer, b"receipt", false));
         assert!(sends(&service, &peer, b"first"));
         assert!(sends(&service, &peer, b"first"));
         assert!(!sends(&service, &peer, b"second"));
-        assert!(!blocked(&service, &peer), "session setup neither needs nor spends it");
+        assert!(
+            !blocked(&service, &peer),
+            "session setup neither needs nor spends it"
+        );
 
         // A consistent check on another route does not clear this block.
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::AnonymousTor, &head(6), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::AnonymousTor, &head(6), 0)
+            .unwrap();
         for size in 6..9 {
-            service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::AnonymousTor, &head(size), 0).unwrap();
-            settle_peer_head(&service, &events, owner, due_on(&service, KtRoute::AnonymousTor), &Ok(Verdict::Consistent));
+            service
+                .key_store
+                .record_peer_kt_head(&peer.to_string(), KtRoute::AnonymousTor, &head(size), 0)
+                .unwrap();
+            settle_peer_head(
+                &service,
+                &events,
+                owner,
+                due_on(&service, KtRoute::AnonymousTor),
+                &Ok(Verdict::Consistent),
+            );
         }
         assert!(rx.try_recv().is_err());
         assert!(!sends(&service, &peer, b"third"));
 
         // Three consistent checks on the blocking route clear it and the permit.
         for (index, size) in (9..12).enumerate() {
-            service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(size), 0).unwrap();
-            settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Consistent));
+            service
+                .key_store
+                .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(size), 0)
+                .unwrap();
+            settle_peer_head(
+                &service,
+                &events,
+                owner,
+                due(&service),
+                &Ok(Verdict::Consistent),
+            );
             assert_eq!(changed_for(&mut rx, peer), index == 2);
         }
         assert!(sends(&service, &peer, b"third"));
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(12), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(12), 0)
+            .unwrap();
         settle_peer_head(&service, &events, owner, due(&service), &withheld());
         assert!(sends(&service, &peer, b"fourth"));
     }
 
     #[test]
     fn a_long_undecided_streak_only_warns_and_withheld_checks_still_block() {
-        use crate::storage::peer_kt_heads::{HeadSettle, UNDECIDED_LIMIT, UNDECIDED_WINDOW_SECS, WITHHELD_LIMIT};
+        use crate::storage::peer_kt_heads::{
+            HeadSettle, UNDECIDED_LIMIT, UNDECIDED_WINDOW_SECS, WITHHELD_LIMIT,
+        };
         let (_dir, service, _owner, peer) = sendable_peer();
         let keys = &service.key_store;
-        keys.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0).unwrap();
+        keys.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0)
+            .unwrap();
         let streak = |start: i64, identified_at: Option<i64>| {
             let mut changed = false;
             for step in 0..UNDECIDED_LIMIT as i64 {
                 let at = start + step * UNDECIDED_WINDOW_SECS / (UNDECIDED_LIMIT as i64 - 1);
                 changed |= keys
-                    .settle_peer_kt_head(&due(&service), HeadSettle::Undecided { identified_at }, at)
+                    .settle_peer_kt_head(
+                        &due(&service),
+                        HeadSettle::Undecided { identified_at },
+                        at,
+                    )
                     .unwrap();
             }
             changed
@@ -614,10 +714,14 @@ mod kt_pin_tests {
         assert!(streak(2_000_000, Some(2_000_001)));
         assert!(keys.kt_suspect_exists().unwrap());
         assert!(!blocked(&service, &peer));
-        assert!(!streak(3_000_000, Some(3_000_001)), "a standing warning does not warn again");
+        assert!(
+            !streak(3_000_000, Some(3_000_001)),
+            "a standing warning does not warn again"
+        );
         // Control-bracketed withheld checks still fail closed and replace it.
         for _ in 0..WITHHELD_LIMIT {
-            keys.settle_peer_kt_head(&due(&service), HeadSettle::Withheld, 4_000_000).unwrap();
+            keys.settle_peer_kt_head(&due(&service), HeadSettle::Withheld, 4_000_000)
+                .unwrap();
         }
         assert!(blocked(&service, &peer));
         assert!(!keys.kt_suspect_exists().unwrap());
@@ -629,49 +733,110 @@ mod kt_pin_tests {
         let events = EventBus::new();
         let mut rx = events.subscribe_domain();
 
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(4), 0)
+            .unwrap();
         settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Split));
         assert!(changed_for(&mut rx, peer));
         assert!(blocked(&service, &peer));
         // Consistent checks never clear a split.
         for size in 5..9 {
-            service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(size), 0).unwrap();
-            settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Consistent));
+            service
+                .key_store
+                .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(size), 0)
+                .unwrap();
+            settle_peer_head(
+                &service,
+                &events,
+                owner,
+                due(&service),
+                &Ok(Verdict::Consistent),
+            );
         }
         assert!(blocked(&service, &peer));
 
         // A checked head does not queue again, so accepting is not undone by
         // the peer's next message.
-        service.key_store.record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(8), 0).unwrap();
-        assert!(service.key_store.due_peer_kt_heads(KtRoute::Normal, i64::MAX).unwrap().is_empty());
-        assert!(service.key_store.accept_peer_kt_block(&peer.to_string()).unwrap());
+        service
+            .key_store
+            .record_peer_kt_head(&peer.to_string(), KtRoute::Normal, &head(8), 0)
+            .unwrap();
+        assert!(
+            service
+                .key_store
+                .due_peer_kt_heads(KtRoute::Normal, i64::MAX)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            service
+                .key_store
+                .accept_peer_kt_block(&peer.to_string())
+                .unwrap()
+        );
         assert!(!blocked(&service, &peer));
 
         // Our own devices' heads are checked; a split there raises our own warning.
-        service.key_store.record_peer_kt_head(&owner.to_string(), KtRoute::Normal, &head(9), 0).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&owner.to_string(), KtRoute::Normal, &head(9), 0)
+            .unwrap();
         settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Split));
-        assert!(matches!(rx.try_recv(), Ok(DomainEvent::OwnIdentityChanged { user_id }) if user_id == owner));
+        assert!(
+            matches!(rx.try_recv(), Ok(DomainEvent::OwnIdentityChanged { user_id }) if user_id == owner)
+        );
         // We cannot vouch for ourselves, so three consistent checks on that
         // route clear our own split instead of an accept.
         for (index, size) in (10..13).enumerate() {
-            service.key_store.record_peer_kt_head(&owner.to_string(), KtRoute::Normal, &head(size), 0).unwrap();
-            settle_peer_head(&service, &events, owner, due(&service), &Ok(Verdict::Consistent));
+            service
+                .key_store
+                .record_peer_kt_head(&owner.to_string(), KtRoute::Normal, &head(size), 0)
+                .unwrap();
+            settle_peer_head(
+                &service,
+                &events,
+                owner,
+                due(&service),
+                &Ok(Verdict::Consistent),
+            );
             assert_eq!(
                 matches!(rx.try_recv(), Ok(DomainEvent::OwnIdentityChanged { user_id }) if user_id == owner),
                 index == 2
             );
         }
-        assert!(service.key_store.peer_kt_block(&owner.to_string()).unwrap().is_none());
+        assert!(
+            service
+                .key_store
+                .peer_kt_block(&owner.to_string())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn a_pending_head_keeps_its_due_time_when_a_newer_one_arrives() {
         let (_dir, service, _owner, peer) = sendable_peer();
         let peer = peer.to_string();
-        service.key_store.record_peer_kt_head(&peer, KtRoute::Normal, &head(4), 100).unwrap();
-        service.key_store.record_peer_kt_head(&peer, KtRoute::Normal, &head(5), 9_000).unwrap();
-        assert!(service.key_store.due_peer_kt_heads(KtRoute::Normal, 99).unwrap().is_empty());
-        let jobs = service.key_store.due_peer_kt_heads(KtRoute::Normal, 100).unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer, KtRoute::Normal, &head(4), 100)
+            .unwrap();
+        service
+            .key_store
+            .record_peer_kt_head(&peer, KtRoute::Normal, &head(5), 9_000)
+            .unwrap();
+        assert!(
+            service
+                .key_store
+                .due_peer_kt_heads(KtRoute::Normal, 99)
+                .unwrap()
+                .is_empty()
+        );
+        let jobs = service
+            .key_store
+            .due_peer_kt_heads(KtRoute::Normal, 100)
+            .unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].head, head(5));
     }
@@ -731,15 +896,29 @@ mod kt_pin_tests {
         let peer = crate::domain::UserId::new().to_string();
         let key = [5; 33];
         service.key_store.save_identity(&peer, &key).unwrap();
-        service.settings_repo.database().connection().unwrap().execute(
-            "UPDATE peer_key_transparency SET state='legacy' WHERE account=?1",
-            [&peer],
-        ).unwrap();
+        service
+            .settings_repo
+            .database()
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE peer_key_transparency SET state='legacy' WHERE account=?1",
+                [&peer],
+            )
+            .unwrap();
 
         service.require_sendable_key(&peer, &key).unwrap();
-        let job = service.key_store.due_kt_jobs(KtRoute::Normal, i64::MAX).unwrap().remove(0);
+        let job = service
+            .key_store
+            .due_kt_jobs(KtRoute::Normal, i64::MAX)
+            .unwrap()
+            .remove(0);
         assert_eq!(
-            service.actor.complete_kt_job(owner.to_string(), job, KtVerdict::NotInLog).await.unwrap(),
+            service
+                .actor
+                .complete_kt_job(owner.to_string(), job, KtVerdict::NotInLog)
+                .await
+                .unwrap(),
             KtUpdate::Stale,
         );
         assert_eq!(
@@ -747,9 +926,27 @@ mod kt_pin_tests {
             PeerVerification::Legacy,
         );
         service.require_sendable_key(&peer, &key).unwrap();
-        assert!(!service.key_store.has_blocking_kt_job(&peer, KtRoute::Normal).unwrap());
-        assert!(service.key_store.due_kt_jobs(KtRoute::Normal, chrono::Utc::now().timestamp()).unwrap().is_empty());
-        assert_eq!(service.key_store.due_kt_jobs(KtRoute::Normal, i64::MAX).unwrap().len(), 1);
+        assert!(
+            !service
+                .key_store
+                .has_blocking_kt_job(&peer, KtRoute::Normal)
+                .unwrap()
+        );
+        assert!(
+            service
+                .key_store
+                .due_kt_jobs(KtRoute::Normal, chrono::Utc::now().timestamp())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            service
+                .key_store
+                .due_kt_jobs(KtRoute::Normal, i64::MAX)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -759,61 +956,131 @@ mod kt_pin_tests {
         let peer = crate::domain::UserId::new();
         let rejected = [5; 33];
         let logged = [6; 33];
-        service.key_store.enqueue_kt(&peer.to_string(), &rejected, KtRoute::Normal).unwrap();
-        let job = service.key_store.due_kt_jobs(KtRoute::Normal, i64::MAX).unwrap().remove(0);
+        service
+            .key_store
+            .enqueue_kt(&peer.to_string(), &rejected, KtRoute::Normal)
+            .unwrap();
+        let job = service
+            .key_store
+            .due_kt_jobs(KtRoute::Normal, i64::MAX)
+            .unwrap()
+            .remove(0);
         assert_eq!(
-            service.actor.complete_kt_job(owner.to_string(), job, KtVerdict::Mismatch(logged.to_vec())).await.unwrap(),
+            service
+                .actor
+                .complete_kt_job(owner.to_string(), job, KtVerdict::Mismatch(logged.to_vec()))
+                .await
+                .unwrap(),
             KtUpdate::Refused,
         );
         assert_eq!(
-            service.key_store.peer_verification(&peer.to_string(), &rejected).unwrap(),
+            service
+                .key_store
+                .peer_verification(&peer.to_string(), &rejected)
+                .unwrap(),
             PeerVerification::Rejected,
         );
 
         // The inbound commit pins the rejected key. The routed and deferred
         // receive paths must both be able to schedule it.
-        service.key_store.save_routed_identity(&peer.to_string(), &rejected, Some(KtRoute::Normal)).unwrap();
-        assert_eq!(service.key_store.due_kt_jobs(KtRoute::Normal, i64::MAX).unwrap().len(), 1);
+        service
+            .key_store
+            .save_routed_identity(&peer.to_string(), &rejected, Some(KtRoute::Normal))
+            .unwrap();
+        assert_eq!(
+            service
+                .key_store
+                .due_kt_jobs(KtRoute::Normal, i64::MAX)
+                .unwrap()
+                .len(),
+            1
+        );
         let db = crate::storage::Database::open(&dir.path().join("keys.db"), "fixture").unwrap();
-        db.connection().unwrap().execute("DELETE FROM peer_kt_jobs", []).unwrap();
-        service.key_store.recover_kt_jobs(&owner.to_string()).unwrap();
-        let job = service.key_store.due_kt_jobs(KtRoute::AnonymousTor, i64::MAX).unwrap().remove(0);
+        db.connection()
+            .unwrap()
+            .execute("DELETE FROM peer_kt_jobs", [])
+            .unwrap();
+        service
+            .key_store
+            .recover_kt_jobs(&owner.to_string())
+            .unwrap();
+        let job = service
+            .key_store
+            .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+            .unwrap()
+            .remove(0);
         let events = EventBus::new();
         let mut rx = events.subscribe_domain();
-        settle_peer_verification(&service, &events, &owner.to_string(), job, KtVerdict::Mismatch(logged.to_vec())).await.unwrap();
+        settle_peer_verification(
+            &service,
+            &events,
+            &owner.to_string(),
+            job,
+            KtVerdict::Mismatch(logged.to_vec()),
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             rx.try_recv().unwrap(),
             DomainEvent::PeerIdentityChanged { peer_user_id, attributed: false } if peer_user_id == peer
         ));
-        assert_eq!(service.pending_identity_change(&peer.to_string()).unwrap().unwrap().0, logged);
+        assert_eq!(
+            service
+                .pending_identity_change(&peer.to_string())
+                .unwrap()
+                .unwrap()
+                .0,
+            logged
+        );
     }
 
     #[tokio::test]
     async fn pending_key_blocks_single_and_wildcard_bundle_refetch() {
         let (_dir, service, _) = fixture();
         let peer = crate::domain::UserId::new().to_string();
-        service.key_store.enqueue_kt(&peer, &[5; 33], KtRoute::AnonymousTor).unwrap();
+        service
+            .key_store
+            .enqueue_kt(&peer, &[5; 33], KtRoute::AnonymousTor)
+            .unwrap();
         let pool = GrpcClientPool::new("https://127.0.0.1:1").unwrap();
         let mut auth = pool.auth_client();
         for result in [
             service.ensure_session(&mut auth, &peer, 1).await,
-            service.ensure_sessions_all_devices(&mut auth, &peer).await.map(|_| ()),
+            service
+                .ensure_sessions_all_devices(&mut auth, &peer)
+                .await
+                .map(|_| ()),
         ] {
             assert!(matches!(
                 result,
                 Err(ServiceError::Crypto(CryptoError::KeyVerificationPending { peer_id })) if peer_id == peer
             ));
         }
-        assert!(service.key_store.due_kt_jobs(KtRoute::Normal, i64::MAX).unwrap()
-            .iter().any(|job| job.peer == peer && job.key == [5; 33]));
+        assert!(
+            service
+                .key_store
+                .due_kt_jobs(KtRoute::Normal, i64::MAX)
+                .unwrap()
+                .iter()
+                .any(|job| job.peer == peer && job.key == [5; 33])
+        );
         let other = crate::domain::UserId::new().to_string();
-        service.key_store.enqueue_kt(&other, &[6; 33], KtRoute::Normal).unwrap();
+        service
+            .key_store
+            .enqueue_kt(&other, &[6; 33], KtRoute::Normal)
+            .unwrap();
         assert!(matches!(
             service.for_anonymous_route().require_bundle_lookup_ready(&other),
             Err(ServiceError::Crypto(CryptoError::KeyVerificationPending { peer_id })) if peer_id == other
         ));
-        assert!(service.key_store.due_kt_jobs(KtRoute::AnonymousTor, i64::MAX).unwrap()
-            .iter().any(|job| job.peer == other && job.key == [6; 33]));
+        assert!(
+            service
+                .key_store
+                .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+                .unwrap()
+                .iter()
+                .any(|job| job.peer == other && job.key == [6; 33])
+        );
     }
 
     #[tokio::test]

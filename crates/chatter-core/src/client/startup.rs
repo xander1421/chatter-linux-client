@@ -18,9 +18,7 @@ impl ChatterClient {
                 || self.services.grpc_pool.transport_mode()
                     == crate::network::grpc::client_pool::TransportMode::Onion
             {
-                crate::network::grpc::onion_transport::prewarm(
-                    self.services.grpc_pool.onion_tor(),
-                );
+                crate::network::grpc::onion_transport::prewarm(self.services.grpc_pool.onion_tor());
             }
         }
     }
@@ -454,8 +452,10 @@ impl ChatterClient {
 
         // ── Channel + DM services ───────────────────────────────────
         let h_peer_verifier = crate::services::signal::spawn_peer_verifier(
-            self.services.signal_service.clone(), self.services.grpc_pool.clone(),
-            self.event_bus().clone(), self.auth_state().clone(),
+            self.services.signal_service.clone(),
+            self.services.grpc_pool.clone(),
+            self.event_bus().clone(),
+            self.auth_state().clone(),
             self.transport_epoch.subscribe(),
         );
         let h_saved_sync_retry = crate::services::message::spawn_saved_sync_recovery(self);
@@ -701,7 +701,8 @@ impl crate::services::inbox_processor::InboxFacade for ChatterClient {
 
     #[cfg(feature = "media")]
     fn drop_ringing_group_call_invite(&self, call_id: &str) {
-        self.call_signaling().drop_ringing_group_call_invite(call_id);
+        self.call_signaling()
+            .drop_ringing_group_call_invite(call_id);
     }
 }
 

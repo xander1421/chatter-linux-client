@@ -2,8 +2,8 @@ use crate::domain::UserId;
 use crate::domain::anon_dm::{AnonDm, AnonDmId, AnonDmStatus};
 use crate::domain::ids::{ChannelId, MessageId};
 use crate::domain::message::{ConversationType, Message, MessageContent};
-use chatter_proto::content_v1::{self, AnonDmAccept, Content};
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{self, AnonDmAccept, Content};
 use chrono::Utc;
 
 use super::{AnonDmError, AnonDmService, DecryptedPeerProfile};
@@ -308,7 +308,10 @@ impl AnonDmService {
         {
             return Err(AnonDmError::ConversationExists(sender_id));
         }
-        if let Some(old) = self.anon_dm_repo.get_live_conversation_by_peer(&sender_id)? {
+        if let Some(old) = self
+            .anon_dm_repo
+            .get_live_conversation_by_peer(&sender_id)?
+        {
             // A blocked peer must not escape the block by starting over.
             if old.status == AnonDmStatus::Blocked {
                 tracing::info!(%conversation_id, "Dropped secret-chat request from blocked peer");
@@ -327,7 +330,8 @@ impl AnonDmService {
         dm.peer_avatar = peer_avatar;
         self.anon_dm_repo.insert_incoming_replacing_live(&dm)?;
         crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo, &self.message_repo,
+            &self.settings_repo,
+            &self.message_repo,
             crate::services::disappearing::SecretChat::Dm(conversation_id),
             &sender_id,
             TimestampNanos::now().as_u64(),
@@ -376,7 +380,10 @@ impl AnonDmService {
                 crate::storage::repositories::ephemeral_repo::EphemeralRepository::new(
                     self.settings_repo.database().clone(),
                 )
-                .insert_armed(&msg.id, crate::domain::disappearing::SECRET_CHAT_DEFAULT_SECONDS)?;
+                .insert_armed(
+                    &msg.id,
+                    crate::domain::disappearing::SECRET_CHAT_DEFAULT_SECONDS,
+                )?;
             }
         }
 
@@ -408,7 +415,10 @@ impl AnonDmService {
             );
             return Ok(false);
         }
-        if let Some(old) = self.anon_dm_repo.get_live_conversation_by_peer(&dm.peer_id)? {
+        if let Some(old) = self
+            .anon_dm_repo
+            .get_live_conversation_by_peer(&dm.peer_id)?
+        {
             // A blocked peer must not escape the block by starting over.
             if old.status == AnonDmStatus::Blocked {
                 tracing::info!(conversation_id = %dm.id, "Dropped secret-chat request from blocked peer");
@@ -422,7 +432,8 @@ impl AnonDmService {
         // Store the conversation
         self.anon_dm_repo.insert_incoming_replacing_live(dm)?;
         crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo, &self.message_repo,
+            &self.settings_repo,
+            &self.message_repo,
             crate::services::disappearing::SecretChat::Dm(dm.id),
             &dm.peer_id,
             TimestampNanos::now().as_u64(),

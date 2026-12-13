@@ -702,6 +702,10 @@ impl SignalActorHandle {
                 }
             });
         });
-        Self { sender, shield_mode: Arc::default(), force_anonymous: false }
+        Self {
+            sender,
+            shield_mode: Arc::default(),
+            force_anonymous: false,
+        }
     }
 }

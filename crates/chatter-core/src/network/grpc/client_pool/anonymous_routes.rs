@@ -135,10 +135,7 @@ impl GrpcClientPool {
 
     /// Loopback stand-ins for the three Shield circuit streams in wire tests.
     #[cfg(all(test, feature = "onion", feature = "dev-trust-root"))]
-    pub(crate) fn install_loopback_shield_routes(
-        &self,
-        url: &str,
-    ) {
+    pub(crate) fn install_loopback_shield_routes(&self, url: &str) {
         self.set_onion_address(Some(format!("http://{}.onion:443", "a".repeat(56))));
         self.set_transport_mode(TransportMode::Onion).unwrap();
         let endpoint = tonic::transport::Endpoint::from_shared(url.to_owned()).unwrap();
@@ -161,18 +158,23 @@ impl GrpcClientPool {
         let _route = self.channel.read();
         let mode = self.transport_mode();
         #[cfg(feature = "quic")]
-        let use_quic = mode == TransportMode::Direct
-            && *self.quic_probe.read() == QuicProbeState::Working;
+        let use_quic =
+            mode == TransportMode::Direct && *self.quic_probe.read() == QuicProbeState::Working;
         #[cfg(not(feature = "quic"))]
         let use_quic = false;
 
-        if let Some(channel) = cached.read().clone()
+        if let Some(channel) = cached
+            .read()
+            .clone()
             .filter(|channel| channel.is_current() && channel.is_http3() == use_quic)
         {
             return channel;
         }
         let mut cached = cached.write();
-        if let Some(channel) = cached.clone().filter(|channel| channel.is_current() && channel.is_http3() == use_quic) {
+        if let Some(channel) = cached
+            .clone()
+            .filter(|channel| channel.is_current() && channel.is_http3() == use_quic)
+        {
             return channel;
         }
 
@@ -192,30 +194,40 @@ impl GrpcClientPool {
         #[cfg(feature = "onion")]
         if mode == TransportMode::Onion {
             let connector = super::super::onion_transport::OnionConnector::new_isolated(
-                self.onion_tor.clone(), circuit.clone(),
+                self.onion_tor.clone(),
+                circuit.clone(),
             );
             let channel = GrpcTransport::from_onion(
                 endpoint.connect_with_connector_lazy(connector),
                 self.transport_mode.clone(),
-            ).in_generation(generation);
+            )
+            .in_generation(generation);
             *cached = Some(channel.clone());
             return channel;
         }
 
         #[cfg(feature = "quic")]
         if use_quic {
-            if let Some(channel) = self.direct_url.read().parse::<http::Uri>().ok()
+            if let Some(channel) = self
+                .direct_url
+                .read()
+                .parse::<http::Uri>()
+                .ok()
                 .and_then(|uri| super::super::transport::build_quic(uri).ok())
             {
-                let channel = channel.for_pool(self.transport_mode.clone(), mode).in_generation(generation);
+                let channel = channel
+                    .for_pool(self.transport_mode.clone(), mode)
+                    .in_generation(generation);
                 *cached = Some(channel.clone());
                 return channel;
             }
         }
 
-        let channel = GrpcTransport::from(endpoint.connect_with_connector_lazy(
-            crate::network::pq_tls::grpc_connector(&endpoint),
-        )).for_pool(self.transport_mode.clone(), mode).in_generation(generation);
+        let channel = GrpcTransport::from(
+            endpoint.connect_with_connector_lazy(crate::network::pq_tls::grpc_connector(&endpoint)),
+        )
+        .for_pool(self.transport_mode.clone(), mode)
+        .in_generation(generation);
         *cached = Some(channel.clone());
         channel
     }

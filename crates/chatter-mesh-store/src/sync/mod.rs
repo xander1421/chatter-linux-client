@@ -456,15 +456,14 @@ impl GossipSyncManager {
                 // Once reassembled, group ciphertext is retained as a whole
                 // packet by the runtime. Individual group fragments cannot be
                 // checked for epoch membership when answering a sync request.
-                if chatter_mesh::fragment::FragmentHeader::parse(packet)
-                    .is_ok_and(|(header, _)| {
-                        header.original_type == MessageType::GroupMessage.as_u8()
-                    })
-                {
+                if chatter_mesh::fragment::FragmentHeader::parse(packet).is_ok_and(|(header, _)| {
+                    header.original_type == MessageType::GroupMessage.as_u8()
+                }) {
                     return;
                 }
                 let capacity = self.config.fragment_capacity.max(1);
-                let _ = self.fragments
+                let _ = self
+                    .fragments
                     .insert(packet.packet_id(), packet.clone(), capacity);
             }
             MessageType::FileTransfer => {
@@ -472,7 +471,8 @@ impl GossipSyncManager {
                     return;
                 }
                 let capacity = self.config.file_transfer_capacity.max(1);
-                let _ = self.file_transfers
+                let _ = self
+                    .file_transfers
                     .insert(packet.packet_id(), packet.clone(), capacity);
             }
             MessageType::GroupMessage => {
@@ -482,7 +482,8 @@ impl GossipSyncManager {
                     return;
                 }
                 let capacity = self.config.group_message_capacity.max(1);
-                let _ = self.group_messages
+                let _ = self
+                    .group_messages
                     .insert(packet.packet_id(), packet.clone(), capacity);
             }
             _ => {}
@@ -694,14 +695,20 @@ impl GossipSyncManager {
         // who left the mesh, and they age out on their own, much longer schedule.
         self.latest_announce_by_peer.remove(peer);
 
-        for id in self.messages.remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer) {
+        for id in self
+            .messages
+            .remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer)
+        {
             self.mark_archive_changed(id);
         }
-        let _ = self.fragments
+        let _ = self
+            .fragments
             .remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer);
-        let _ = self.file_transfers
+        let _ = self
+            .file_transfers
             .remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer);
-        let _ = self.group_messages
+        let _ = self
+            .group_messages
             .remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer);
     }
 
@@ -716,12 +723,15 @@ impl GossipSyncManager {
         peer: &PeerId,
         now_unix_secs: u64,
     ) -> Result<(), StoreError> {
-        let removed = self.messages
+        let removed = self
+            .messages
             .remove_where(|packet| PeerId::from_bytes(&packet.sender_id) == *peer);
         if removed.is_empty() {
             return Ok(());
         }
-        for id in removed { self.mark_archive_changed(id); }
+        for id in removed {
+            self.mark_archive_changed(id);
+        }
         self.persist_if_dirty(now_unix_secs)
     }
 
@@ -735,32 +745,49 @@ impl GossipSyncManager {
 
     /// Restore fresh rows; queue stale, invalid and over-capacity rows for deletion.
     fn restore_archived_messages(&mut self, now_unix_secs: u64) {
-        let Some(archive) = &self.archive else { return; };
-        let Ok(entries) = archive.load_entries() else { return; };
+        let Some(archive) = &self.archive else {
+            return;
+        };
+        let Ok(entries) = archive.load_entries() else {
+            return;
+        };
         let capacity = self.config.seen_capacity.max(1);
         for (id, packet) in entries {
             match packet {
-                Some(packet) if packet.msg_type == MessageType::Message.as_u8()
-                    && packet_is_fresh(&self.config, &packet, now_unix_secs) => {
+                Some(packet)
+                    if packet.msg_type == MessageType::Message.as_u8()
+                        && packet_is_fresh(&self.config, &packet, now_unix_secs) =>
+                {
                     if let Some(evicted) = self.messages.insert(id, packet, capacity) {
                         self.mark_archive_changed(evicted);
                     }
                 }
-                _ => { self.mark_archive_changed(id); }
+                _ => {
+                    self.mark_archive_changed(id);
+                }
             }
         }
     }
 
     /// Flush only changed packet rows. Failed writes stay queued for the next tick.
     pub fn persist_if_dirty(&mut self, now_unix_secs: u64) -> Result<(), StoreError> {
-        if self.archive_pending.is_empty() { return Ok(()); }
+        if self.archive_pending.is_empty() {
+            return Ok(());
+        }
         if let Some(archive) = &self.archive {
-            let changes: Vec<_> = self.archive_pending.iter().map(|id| {
-                let packet = self.messages.packets.get(id)
-                    .filter(|packet| packet_is_fresh(&self.config, packet, now_unix_secs))
-                    .cloned();
-                (*id, packet)
-            }).collect();
+            let changes: Vec<_> = self
+                .archive_pending
+                .iter()
+                .map(|id| {
+                    let packet = self
+                        .messages
+                        .packets
+                        .get(id)
+                        .filter(|packet| packet_is_fresh(&self.config, packet, now_unix_secs))
+                        .cloned();
+                    (*id, packet)
+                })
+                .collect();
             archive.apply_changes(&changes)?;
         }
         self.archive_pending.clear();

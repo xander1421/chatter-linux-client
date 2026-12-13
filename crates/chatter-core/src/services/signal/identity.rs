@@ -171,8 +171,8 @@ impl SignalService {
         ),
         ServiceError,
     > {
-        use chatter_proto::chat_v1::SignalPreKeyBundle;
         use crate::storage::repositories::settings_repo::keys;
+        use chatter_proto::chat_v1::SignalPreKeyBundle;
 
         let identity_key = self.actor.get_identity_public_key().await?;
 
@@ -233,16 +233,21 @@ impl SignalService {
         for attempt in 0.. {
             let upload = async {
                 auth_client.upload_pre_key_bundle(bundle.clone()).await?;
-                auth_client.refresh_pre_keys_with_kyber_otpk(
-                    one_time_prekeys.clone(),
-                    kyber_one_time_prekeys.clone(),
-                ).await
-            }.await;
+                auth_client
+                    .refresh_pre_keys_with_kyber_otpk(
+                        one_time_prekeys.clone(),
+                        kyber_one_time_prekeys.clone(),
+                    )
+                    .await
+            }
+            .await;
             match upload {
                 Ok(()) => break,
-                Err(NetworkError::RequestNotSent(_) | NetworkError::Unavailable | NetworkError::Timeout)
-                    if attempt < 2 =>
-                {
+                Err(
+                    NetworkError::RequestNotSent(_)
+                    | NetworkError::Unavailable
+                    | NetworkError::Timeout,
+                ) if attempt < 2 => {
                     tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
                 }
                 Err(error) => return Err(error.into()),
@@ -262,7 +267,10 @@ impl SignalService {
     ) -> Result<(), ServiceError> {
         // An identity restore can leave a bundle on the server whose
         // prekeys have been discarded locally.
-        let has_signed_prekey = self.key_store.get_latest_signed_prekey_created_at()?.is_some();
+        let has_signed_prekey = self
+            .key_store
+            .get_latest_signed_prekey_created_at()?
+            .is_some();
         ensure_device_bundle_with(
             auth_client,
             device_id,
@@ -289,12 +297,7 @@ impl SignalService {
             self.build_device_key_material().await?;
 
         let response = auth_client
-            .republish_identity_key(
-                bundle,
-                one_time_prekeys,
-                kyber_one_time_prekeys,
-                proof,
-            )
+            .republish_identity_key(bundle, one_time_prekeys, kyber_one_time_prekeys, proof)
             .await
             .map_err(ServiceError::Network)?;
 

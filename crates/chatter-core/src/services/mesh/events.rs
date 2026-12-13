@@ -197,7 +197,9 @@ mod radio_down_tests {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeshEvent {
     /// An announcement tried to replace a pinned identity key.
-    IdentityKeyChanged { peer: PeerId },
+    IdentityKeyChanged {
+        peer: PeerId,
+    },
     /// A message arrived, or one we sent was mirrored into the timeline.
     Message(Box<MeshMessage>),
     /// Delivery state changed for a message this device sent.

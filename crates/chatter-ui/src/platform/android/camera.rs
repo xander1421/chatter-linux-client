@@ -73,13 +73,20 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnCameraFrame(
     format: jint,
 ) {
     env.with_env(|env| -> jni::errors::Result<_> {
-        if width <= 0 || height <= 0 { return Ok(()); }
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
         let frame_format = match format {
             0 => CameraFormat::I420,
             1 => CameraFormat::Nv12,
             _ => return Ok(()),
         };
-        android_camera::push_frame(frame_format, width as u32, height as u32, rotation, timestamp_us,
+        android_camera::push_frame(
+            frame_format,
+            width as u32,
+            height as u32,
+            rotation,
+            timestamp_us,
             |y, chroma, v| {
                 let required = y.len() + chroma.len() + v.as_ref().map_or(0, |plane| plane.len());
                 if data.len(env).map_or(true, |len| len < required) {
@@ -96,9 +103,12 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnCameraFrame(
                     offset += plane.len() as i32;
                     result.is_ok()
                 };
-                if !read(y) || !read(chroma) { return false; }
+                if !read(y) || !read(chroma) {
+                    return false;
+                }
                 v.map_or(true, read)
-            });
+            },
+        );
         Ok(())
     })
     .resolve::<jni::errors::LogErrorAndDefault>()

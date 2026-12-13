@@ -90,7 +90,9 @@ impl ChannelService {
 
         let mut channels = Vec::with_capacity(response.channels.len());
         for proto in &response.channels {
-            let channel = self.channel_repo.save_remote(proto_to_domain_channel(proto)?)?;
+            let channel = self
+                .channel_repo
+                .save_remote(proto_to_domain_channel(proto)?)?;
 
             // The server lists only channels we are a member of, but omits
             // rosters, and the sidebar lists channels by local membership. A
@@ -180,11 +182,16 @@ impl ChannelService {
 
     /// Catch up, side by side, every listed channel with no verified route,
     /// then return each channel as stored (pinned type) where we hold it.
-    async fn with_verified_routes(&self, channels: Vec<Channel>) -> Result<Vec<Channel>, ChannelError> {
+    async fn with_verified_routes(
+        &self,
+        channels: Vec<Channel>,
+    ) -> Result<Vec<Channel>, ChannelError> {
         let mut unrouted = Vec::new();
         for channel in &channels {
-            if matches!(channel.channel_type, ChannelType::Public | ChannelType::Private)
-                && self.channel_repo.routing_type(&channel.id)?.is_none()
+            if matches!(
+                channel.channel_type,
+                ChannelType::Public | ChannelType::Private
+            ) && self.channel_repo.routing_type(&channel.id)?.is_none()
             {
                 unrouted.push(channel.id);
             }

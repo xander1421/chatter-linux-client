@@ -15,8 +15,8 @@
 //! * `jarvis` — Jarvis AI assistant façade
 
 mod anon_group;
-pub mod audio_queue;
 mod appearance;
+pub mod audio_queue;
 mod auth;
 mod avatars;
 pub mod calls;
@@ -43,14 +43,15 @@ mod send_attempt;
 mod shield_recovery;
 pub use search_visible::{SearchPage, VisibleSearchHit};
 pub use send_attempt::await_send_with_notice;
-mod receipts;
 mod delivery_receipt_batch;
+mod receipts;
 pub use crate::network::connection::ConnectionState;
 /// `tracing` target of the onion connector, for the Tor stage trace.
 pub use crate::network::grpc::ONION_TRANSPORT_LOG_TARGET;
 pub use anon_group::{AnonGroupInviteCandidate, PrivateGroupRoster};
 pub use messaging::{
-    ChannelInviteRow, ConversationPage, ForwardDestination, IncomingUpdate, InviteCandidate, PageAnchor,
+    ChannelInviteRow, ConversationPage, ForwardDestination, IncomingUpdate, InviteCandidate,
+    PageAnchor,
 };
 pub use profile::{FriendCodeConnection, FriendCodeConnectionError};
 pub use secret_chat::{SecretChatError, SecretChatGate};
@@ -172,7 +173,6 @@ use crate::error::NetworkError;
 use crate::events::{DomainEvent, EventBus};
 use crate::inbox::DeviceInboxProvider;
 use crate::mailbox::group::GroupFanout;
-use chatter_proto::content_v1::AttachmentPointer;
 use crate::services::ai_service::AIService;
 use crate::services::anon_dm::AnonDmService;
 use crate::services::anon_group::AnonGroupService;
@@ -182,7 +182,6 @@ use crate::services::auth_service::AuthService;
 #[cfg(feature = "media")]
 use crate::services::call_worker::CallWorkerHandle;
 use crate::services::channel::ChannelService;
-use conversation::ConversationHandle;
 use crate::services::dm_bootstrap_service::DmBootstrapService;
 use crate::services::gateway::outgoing::{
     OutgoingIntent, OwnedOutgoingServices, QuoteIntent, SendError, SendResult, route_outgoing_owned,
@@ -197,14 +196,14 @@ use crate::services::signal::SignalService;
 use crate::services::user::UserService;
 #[cfg(feature = "jarvis")]
 use crate::state::JarvisState;
-use crate::state::chat_state::PendingAttachment;
-use crate::state::{
-    ActiveConversation, AuthState, ChatState, OfflineState,
-};
 #[cfg(test)]
 use crate::state::MessageState;
+use crate::state::chat_state::PendingAttachment;
+use crate::state::{ActiveConversation, AuthState, ChatState, OfflineState};
 use crate::storage::settings_keys;
 use crate::system::Directories;
+use chatter_proto::content_v1::AttachmentPointer;
+use conversation::ConversationHandle;
 
 /// Builder for [`ChatterClient`].
 #[derive(Default)]
@@ -542,7 +541,9 @@ impl IdentityChangePrompt {
     fn split_view() -> Self {
         Self {
             attributed: false,
-            title: chatter_i18n::tr("The server showed you and this contact different key directories"),
+            title: chatter_i18n::tr(
+                "The server showed you and this contact different key directories",
+            ),
             detail: chatter_i18n::tr(
                 "Either of you may be talking to someone intercepting this conversation. Sending is blocked until you trust this conversation — compare safety numbers with them over a call or in person first.",
             ),
@@ -741,7 +742,6 @@ pub use crate::services::mesh::{
     RadioDown,
 };
 pub use crate::services::notification_service::NotificationDetailLevel;
-pub use share_targets::ShareTarget;
 pub use crate::services::profile_visibility::ProfileVisibility;
 pub use crate::services::quick_switcher::QuickSwitcherEntry;
 pub use crate::services::search::{SearchQuery, SearchShortcut};
@@ -751,11 +751,12 @@ pub use crate::services::session_service::Session;
 pub use crate::services::voice_recording::{
     NO_MICROPHONE, RecordedVoiceNote, RecordingEvent, RecordingSession,
 };
+pub use share_targets::ShareTarget;
 
 mod account_settings;
 mod app_lock;
-pub use app_lock::AppUnlock;
 pub use crate::services::app_lock::{AppLockError, AppLockSettings, LockTimeout};
+pub use app_lock::AppUnlock;
 mod ai_settings;
 mod auth_state;
 mod backup;
@@ -768,10 +769,10 @@ pub mod sidebar;
 mod trust;
 pub use auth_state::{ResultScope, SessionGuard};
 pub mod conversation;
-mod outgoing_typing;
 mod conversation_listing;
 mod infrastructure;
 mod outgoing;
+mod outgoing_typing;
 mod shield;
 mod startup;
 mod thread;

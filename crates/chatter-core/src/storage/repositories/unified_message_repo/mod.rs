@@ -93,20 +93,19 @@ impl UnifiedMessageRepository {
                     .is_ok_and(|me| me == sender)
             })
     }
-
 }
 
-mod writes;
 mod deletion;
+mod writes;
 pub(super) use deletion::delete_exact_saved_row;
 mod pins_read;
-mod reactions;
 mod queries_edits;
+mod reactions;
 pub(crate) use queries_edits::refresh_reply_quotes_with;
-mod threads_listing;
 mod history_window;
-mod read_delivery;
 mod reaction_projection_write;
+mod read_delivery;
+mod threads_listing;
 
 #[cfg(test)]
 mod tests;
@@ -179,10 +178,18 @@ const MSG_COLS: &str = "id, conversation_id, conversation_type, sender_id, devic
 
 static QUALIFIED_MESSAGE_COLUMNS: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| message_columns("messages"));
-static SELECT_MESSAGE_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(||
-    format!("SELECT {} FROM messages WHERE id = ?1", *QUALIFIED_MESSAGE_COLUMNS));
-static SELECT_SENDER_TIME_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(||
-    format!("SELECT {} FROM messages WHERE sender_id = ?1 AND sent_at = ?2", *QUALIFIED_MESSAGE_COLUMNS));
+static SELECT_MESSAGE_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM messages WHERE id = ?1",
+        *QUALIFIED_MESSAGE_COLUMNS
+    )
+});
+static SELECT_SENDER_TIME_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM messages WHERE sender_id = ?1 AND sent_at = ?2",
+        *QUALIFIED_MESSAGE_COLUMNS
+    )
+});
 
 fn message_columns(alias: &str) -> String {
     format!("{alias}.{}", MSG_COLS.replace(", ", &format!(", {alias}.")))

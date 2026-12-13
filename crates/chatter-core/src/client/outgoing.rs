@@ -67,7 +67,10 @@ impl ChatterClient {
                 .map(Some),
         };
         if let Some(message) = stored {
-            if !message.as_ref().is_some_and(|message| message.thread_id.is_some()) {
+            if !message
+                .as_ref()
+                .is_some_and(|message| message.thread_id.is_some())
+            {
                 self.announce_sent(conversation, message.as_ref(), text.trim());
             }
         }
@@ -97,11 +100,13 @@ impl ChatterClient {
                 )
             }
         };
-        self.services.event_bus.emit_domain(DomainEvent::MessageSent {
-            conversation,
-            preview,
-            at,
-        });
+        self.services
+            .event_bus
+            .emit_domain(DomainEvent::MessageSent {
+                conversation,
+                preview,
+                at,
+            });
     }
 
     async fn send_message_attempt_inner(
@@ -115,15 +120,16 @@ impl ChatterClient {
     ) -> Result<SendResult, (SendError, Option<String>)> {
         let text = text.trim();
         let session = crate::state::send_session::SendSession::capture(self.auth_state());
-        let key = self.retain_send_attempt(
-            attempt,
-            conversation,
-            text,
-            pending_attachments,
-            quote.as_ref(),
-            options.as_ref(),
-        )
-        .map_err(|error| (error, None))?;
+        let key = self
+            .retain_send_attempt(
+                attempt,
+                conversation,
+                text,
+                pending_attachments,
+                quote.as_ref(),
+                options.as_ref(),
+            )
+            .map_err(|error| (error, None))?;
         let (outcome, started, original_row) = crate::state::send_session::SEND_SESSION
             .scope(
                 session,
@@ -164,7 +170,9 @@ impl ChatterClient {
                     )
                     .map_err(|error| (error, original_row.clone()))?;
                     if let Some(id) = original_row.as_deref().and_then(|id| id.parse().ok()) {
-                        result.message = self.messages().get_message_local(&id)
+                        result.message = self
+                            .messages()
+                            .get_message_local(&id)
                             .map_err(|error| (error.into(), original_row.clone()))?;
                     }
                     return Ok(result);
@@ -177,13 +185,8 @@ impl ChatterClient {
                         .terminal_channel_send(message)
                         .map_err(|_| (SendError::DeliveryUnconfirmed, original_row.clone()))?
                     {
-                        self.finish_send_attempt(
-                            &key,
-                            attempt,
-                            Some(message.id.to_string()),
-                            true,
-                        )
-                        .map_err(|error| (error, original_row.clone()))?;
+                        self.finish_send_attempt(&key, attempt, Some(message.id.to_string()), true)
+                            .map_err(|error| (error, original_row.clone()))?;
                         return Ok(result);
                     }
                 }
@@ -204,11 +207,15 @@ impl ChatterClient {
                 let outbox_queued = !result.bootstrap_initiated && result.send_error.is_none();
                 if !confirmed {
                     if let Some(message) = result.message.as_mut() {
-                        *message = if matches!(message.failure_reason.as_deref(),
-                            Some(crate::services::message::core::VERIFYING_KEY
-                                | crate::services::message::core::SHIELD_VERIFYING_KEY))
-                        {
-                            self.messages().get_message_local(&message.id)
+                        *message = if matches!(
+                            message.failure_reason.as_deref(),
+                            Some(
+                                crate::services::message::core::VERIFYING_KEY
+                                    | crate::services::message::core::SHIELD_VERIFYING_KEY
+                            )
+                        ) {
+                            self.messages()
+                                .get_message_local(&message.id)
                                 .map_err(|error| (error.into(), original_row.clone()))?
                                 .unwrap_or_else(|| message.clone())
                         } else if outbox_queued
@@ -230,7 +237,9 @@ impl ChatterClient {
                                     "sending",
                                     Some("Delivery unconfirmed"),
                                 )
-                                .map_err(|_| (SendError::DeliveryUnconfirmed, original_row.clone()))?
+                                .map_err(|_| {
+                                    (SendError::DeliveryUnconfirmed, original_row.clone())
+                                })?
                         };
                     }
                 }
@@ -389,7 +398,8 @@ impl ChatterClient {
         {
             Ok(result) => result,
             Err((error, row_id)) => {
-                let stored = row_id.as_deref()
+                let stored = row_id
+                    .as_deref()
                     .and_then(|id| id.parse().ok())
                     .and_then(|id| self.get_message_local(&id));
                 let Some(message) = stored else {
@@ -425,10 +435,15 @@ impl ChatterClient {
                     .as_ref()
                     .is_some_and(|m| matches!(m.delivery_status.as_str(), "failed" | "sending")));
         result.send_error.take();
-        let is_key_wait = result.message.as_ref().is_some_and(|message| matches!(
-            message.failure_reason.as_deref(),
-            Some(crate::services::message::core::VERIFYING_KEY | crate::services::message::core::SHIELD_VERIFYING_KEY)
-        ));
+        let is_key_wait = result.message.as_ref().is_some_and(|message| {
+            matches!(
+                message.failure_reason.as_deref(),
+                Some(
+                    crate::services::message::core::VERIFYING_KEY
+                        | crate::services::message::core::SHIELD_VERIFYING_KEY
+                )
+            )
+        });
         let failure_notice = if known_failed && !is_key_wait {
             Some(
                 result
@@ -680,13 +695,19 @@ impl ChatterClient {
         let service = &self.services.message_service;
         let session = crate::state::send_session::SendSession::capture(self.auth_state());
         let (key, attempt) = self.retain_retry_attempt(conversation, &message)?;
-        let (result, started, _) = crate::state::send_session::SEND_SESSION.scope(
-            session,
-            crate::services::gateway::submission::track_submission(
-                self.services.anon_dm_service.retry_failed_message(&message),
-                Some((self.services.database.clone(), key.clone(), attempt.to_string())),
-            ),
-        ).await;
+        let (result, started, _) = crate::state::send_session::SEND_SESSION
+            .scope(
+                session,
+                crate::services::gateway::submission::track_submission(
+                    self.services.anon_dm_service.retry_failed_message(&message),
+                    Some((
+                        self.services.database.clone(),
+                        key.clone(),
+                        attempt.to_string(),
+                    )),
+                ),
+            )
+            .await;
         match result {
             Ok(()) => {
                 let updated = service.finish_retry_row(&id, "sent", None)?;
@@ -695,18 +716,24 @@ impl ChatterClient {
                 Ok(updated)
             }
             Err(crate::services::anon_dm::AnonDmError::RecipientIdentity(
-                crate::error::CryptoError::KeyVerificationPending { .. }
+                crate::error::CryptoError::KeyVerificationPending { .. },
             )) if !started => {
                 self.finish_send_attempt(&key, attempt, None, true)
                     .map_err(|_| SendError::DeliveryUnconfirmed)?;
                 Ok(service.finish_retry_row(
-                    &id, "failed", Some(crate::services::message::core::VERIFYING_KEY),
+                    &id,
+                    "failed",
+                    Some(crate::services::message::core::VERIFYING_KEY),
                 )?)
             }
             Err(error) => {
                 let error = send_attempt::settle_failure(
-                    &self.services.database, &key, attempt, started,
-                    Some(id.to_string()), SendError::AnonDm(error),
+                    &self.services.database,
+                    &key,
+                    attempt,
+                    started,
+                    Some(id.to_string()),
+                    SendError::AnonDm(error),
                 )?;
                 if matches!(error, SendError::DeliveryUnconfirmed) {
                     service.finish_retry_row(&id, "sending", Some("Delivery unconfirmed"))?;
@@ -752,7 +779,10 @@ impl ChatterClient {
     pub fn conversation_notification_preference(
         self: &Arc<Self>,
         conv: ActiveConversation,
-    ) -> Result<crate::domain::channel::NotificationPreference, crate::client::conversation::ConversationError> {
+    ) -> Result<
+        crate::domain::channel::NotificationPreference,
+        crate::client::conversation::ConversationError,
+    > {
         self.conversation(conv).notification_preference()
     }
 
@@ -761,7 +791,8 @@ impl ChatterClient {
         conv: ActiveConversation,
         preference: crate::domain::channel::NotificationPreference,
     ) -> Result<(), crate::client::conversation::ConversationError> {
-        self.conversation(conv).set_notification_preference(preference)
+        self.conversation(conv)
+            .set_notification_preference(preference)
     }
 
     /// Leave a channel or private group. See `ConversationHandle::leave`.
@@ -934,10 +965,7 @@ impl ChatterClient {
 
     /// Messages the disappearing-messages reaper has just deleted from this
     /// device, one batch per sweep, for the open chat to drop.
-    pub fn subscribe_expired_messages(
-        &self,
-    ) -> tokio::sync::broadcast::Receiver<ExpiredMessages> {
+    pub fn subscribe_expired_messages(&self) -> tokio::sync::broadcast::Receiver<ExpiredMessages> {
         self.expired_messages.subscribe()
     }
-
 }

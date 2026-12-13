@@ -39,7 +39,12 @@ fn settle_chat_push(w: &MainWindow) {
         w.run().unwrap();
         let now = x(w);
         // On screen (the offscreen mount sits a window-width right) and still.
-        let half = w.window().size().to_logical(w.window().scale_factor()).width / 2.0;
+        let half = w
+            .window()
+            .size()
+            .to_logical(w.window().scale_factor())
+            .width
+            / 2.0;
         if now.is_some_and(|x| x < half) && now == last {
             return;
         }

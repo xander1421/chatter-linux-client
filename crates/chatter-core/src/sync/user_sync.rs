@@ -295,9 +295,9 @@ impl UserSync {
                             Err(e) => {
                                 had_failure = true;
                                 tracing::debug!(
-                            error = %e,
-                                    "Failed to delete stale friendship during sync"
-                                );
+                                error = %e,
+                                        "Failed to delete stale friendship during sync"
+                                    );
                             }
                         }
                     }
@@ -406,10 +406,13 @@ impl UserSync {
             if self.user_repo.update_friendship(&friendship).is_err() {
                 let _ = self.user_repo.insert_friendship(&friendship);
             }
-            if self.user_repo.is_blocked(&current_user, user_id)
+            if self
+                .user_repo
+                .is_blocked(&current_user, user_id)
                 .map_err(|e| SyncError::Storage(format!("block status: {}", e)))?
             {
-                self.user_repo.start_block_interval(&current_user, user_id)
+                self.user_repo
+                    .start_block_interval(&current_user, user_id)
                     .map_err(|e| SyncError::Storage(format!("block interval: {}", e)))?;
             }
         }
@@ -423,11 +426,14 @@ impl UserSync {
                     && !server_blocked.contains(&friendship.addressee_id)
                 {
                     let peer = friendship.addressee_id;
-                    self.user_repo.update_friendship(&Friendship {
-                        status: FriendshipStatus::Accepted,
-                        ..friendship
-                    }).map_err(|e| SyncError::Storage(format!("unblock friendship: {}", e)))?;
-                    self.user_repo.end_block_interval(&current_user, &peer)
+                    self.user_repo
+                        .update_friendship(&Friendship {
+                            status: FriendshipStatus::Accepted,
+                            ..friendship
+                        })
+                        .map_err(|e| SyncError::Storage(format!("unblock friendship: {}", e)))?;
+                    self.user_repo
+                        .end_block_interval(&current_user, &peer)
                         .map_err(|e| SyncError::Storage(format!("unblock interval: {}", e)))?;
                 }
             }
@@ -441,7 +447,6 @@ impl UserSync {
         );
         Ok((server_blocked.len(), changed))
     }
-
 }
 
 #[cfg(test)]

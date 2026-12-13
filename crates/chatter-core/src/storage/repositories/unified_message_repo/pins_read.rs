@@ -193,5 +193,4 @@ impl UnifiedMessageRepository {
         )?;
         Ok(count as u64)
     }
-
 }

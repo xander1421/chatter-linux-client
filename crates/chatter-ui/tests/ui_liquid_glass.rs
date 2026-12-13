@@ -67,7 +67,9 @@ slint::slint! {
 }
 
 fn capture(window: &GlassHarness, name: &str) {
-    let Some(dir) = std::env::var_os("G1_CAPTURE_DIR") else { return; };
+    let Some(dir) = std::env::var_os("G1_CAPTURE_DIR") else {
+        return;
+    };
     let pixels = window.window().take_snapshot().unwrap();
     image::save_buffer(
         std::path::Path::new(&dir).join(name),
@@ -75,7 +77,8 @@ fn capture(window: &GlassHarness, name: &str) {
         pixels.width(),
         pixels.height(),
         image::ColorType::Rgba8,
-    ).unwrap();
+    )
+    .unwrap();
 }
 
 #[test]
@@ -84,11 +87,14 @@ fn captures_chrome_over_busy_list_in_both_themes_and_widths() {
         mock_time: true,
         threading: false,
         renderer_name: Some("software".into()),
-    }))).unwrap();
+    })))
+    .unwrap();
     let window = GlassHarness::new().unwrap();
     window.show().unwrap();
     for (width, height, desktop) in [(412, 780, false), (960, 600, true)] {
-        window.window().set_size(slint::PhysicalSize::new(width, height));
+        window
+            .window()
+            .set_size(slint::PhysicalSize::new(width, height));
         window.set_desktop(desktop);
         for theme in ["light", "dark"] {
             window.invoke_theme(theme.into());

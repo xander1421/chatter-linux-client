@@ -20,13 +20,13 @@ use crate::domain::message::{ConversationType, Message};
 use crate::domain::message::{MessageContent, MixedContent};
 use crate::domain::reaction::ReactionScope;
 use crate::network::grpc::message_client::MessageClient;
-use chatter_proto::content_v1::{
-    AttachmentPointer, Quote, QuotedAttachment, SavedMessageSync, quote,
-};
 use crate::services::attachment::AttachmentService;
 use crate::services::gateway::{QuoteIntent, build_saved_message_sync_content};
 use crate::storage::repositories::{PinWrite, SavedReply, SavedSyncRepository};
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{
+    AttachmentPointer, Quote, QuotedAttachment, SavedMessageSync, quote,
+};
 
 use super::core::proto_to_domain_message_with_sender;
 use super::{MessageError, MessageService};
@@ -1021,7 +1021,9 @@ mod tests {
         let path = crate::services::attachment::attachment_file_path(&attachment.id);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"file").unwrap();
-        attachments.insert_with_file_path(&attachment, &path).unwrap();
+        attachments
+            .insert_with_file_path(&attachment, &path)
+            .unwrap();
 
         let mut note = Message::new_text(
             ChannelId::from(owner),
@@ -1072,10 +1074,14 @@ mod tests {
             settings_repo: Arc::new(SettingsRepository::new(db)),
         };
         let owner = UserId::new();
-        store.settings_repo.set(keys::CURRENT_USER_ID, &owner.to_string()).unwrap();
+        store
+            .settings_repo
+            .set(keys::CURRENT_USER_ID, &owner.to_string())
+            .unwrap();
         let snapshot = snapshot();
         let id = snapshot.message_id.parse().unwrap();
-        let Some(DeleteForMeSync(delete)) = saved_delete_content(owner, id, snapshot.sent_at).content
+        let Some(DeleteForMeSync(delete)) =
+            saved_delete_content(owner, id, snapshot.sent_at).content
         else {
             panic!("expected a Saved delete sync");
         };
@@ -1183,7 +1189,13 @@ mod tests {
             .unwrap();
         let scope = ReactionScope::new(ChannelId::from(own), ConversationType::SavedMessages);
         let sent_at = 5_000;
-        let saved = Message::new_text(scope.id, scope.kind.clone(), Some(own), "saved".into(), sent_at);
+        let saved = Message::new_text(
+            scope.id,
+            scope.kind.clone(),
+            Some(own),
+            "saved".into(),
+            sent_at,
+        );
         let twin = Message::new_text(
             scope.id,
             ConversationType::Channel,

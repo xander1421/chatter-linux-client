@@ -304,9 +304,7 @@ fn apply_member(
             ..
         } = &mut *state;
         let ordered = &mut ordering[section_index];
-        let to = chatter_core::ui::replace_section_conversation(
-            ordered, from, metadata, mode,
-        );
+        let to = chatter_core::ui::replace_section_conversation(ordered, from, metadata, mode);
         // Vec storage shifts this range; update only its integer positions.
         for i in from.min(to)..=from.max(to) {
             if let Some(member) = members.get_mut(&ordered[i].conversation_id) {
@@ -947,56 +945,64 @@ fn wire_create_section(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ui_ctx = ui_ctx.clone();
     let weak = window.as_weak();
 
-    window.global::<crate::ModalHostState>().on_create_section(move |name: SharedString, emoji: SharedString, conv_id: SharedString, kind: crate::ConversationKind| {
-        let name_str = name.to_string();
-        let emoji_str = emoji.to_string();
-        let conv_id_str = conv_id.to_string();
-        let conversation = (!conv_id_str.is_empty())
-            .then(|| crate::bin_ui::converters::conversation_type(kind));
-        let moves_conversation = conversation.is_some();
-        let Some(w) = weak.upgrade() else { return };
-        let modal = w.global::<crate::ModalHostState>();
-        if modal.get_create_section_loading() {
-            return;
-        }
-        let from_card_drop = modal.get_create_section_from_card_drop();
-        modal.set_create_section_loading(true);
-        let ui_ctx = ui_ctx.clone();
-        let weak_clone = weak.clone();
-        invalidate_structure(&w, &ui_ctx);
-        tokio::spawn(async move {
-            let result = if from_card_drop {
-                ui_ctx.create_section_with(&conv_id_str, &name_str, &emoji_str)
-            } else {
-                ui_ctx.create_section(
-                    &name_str,
-                    &emoji_str,
-                    conversation.map(|kind| (conv_id_str.as_str(), kind)),
-                )
-            };
-            match result {
-                Ok(_) => {
-                    tracing::info!("Created custom section");
-                    run_ui!(weak_clone, |w| {
-                        w.global::<crate::ModalHostState>().set_create_section_loading(false);
-                        crate::bin_ui::features::back::close(&w, "create-section");
-                    });
-                    refresh_sections_ui(&weak_clone, &ui_ctx);
-                    if moves_conversation {
-                        super::rebuild_chat_list(&weak_clone, &ui_ctx);
+    window.global::<crate::ModalHostState>().on_create_section(
+        move |name: SharedString,
+              emoji: SharedString,
+              conv_id: SharedString,
+              kind: crate::ConversationKind| {
+            let name_str = name.to_string();
+            let emoji_str = emoji.to_string();
+            let conv_id_str = conv_id.to_string();
+            let conversation = (!conv_id_str.is_empty())
+                .then(|| crate::bin_ui::converters::conversation_type(kind));
+            let moves_conversation = conversation.is_some();
+            let Some(w) = weak.upgrade() else { return };
+            let modal = w.global::<crate::ModalHostState>();
+            if modal.get_create_section_loading() {
+                return;
+            }
+            let from_card_drop = modal.get_create_section_from_card_drop();
+            modal.set_create_section_loading(true);
+            let ui_ctx = ui_ctx.clone();
+            let weak_clone = weak.clone();
+            invalidate_structure(&w, &ui_ctx);
+            tokio::spawn(async move {
+                let result = if from_card_drop {
+                    ui_ctx.create_section_with(&conv_id_str, &name_str, &emoji_str)
+                } else {
+                    ui_ctx.create_section(
+                        &name_str,
+                        &emoji_str,
+                        conversation.map(|kind| (conv_id_str.as_str(), kind)),
+                    )
+                };
+                match result {
+                    Ok(_) => {
+                        tracing::info!("Created custom section");
+                        run_ui!(weak_clone, |w| {
+                            w.global::<crate::ModalHostState>()
+                                .set_create_section_loading(false);
+                            crate::bin_ui::features::back::close(&w, "create-section");
+                        });
+                        refresh_sections_ui(&weak_clone, &ui_ctx);
+                        if moves_conversation {
+                            super::rebuild_chat_list(&weak_clone, &ui_ctx);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to create section");
+                        run_ui!(weak_clone, |w| w
+                            .global::<crate::ModalHostState>()
+                            .set_create_section_loading(false));
+                        section_error(
+                            &weak_clone,
+                            chatter_i18n::trf("Couldn't create folder: {}", &[&e]),
+                        );
                     }
                 }
-                Err(e) => {
-                    tracing::error!("Failed to create section");
-                    run_ui!(weak_clone, |w| w.global::<crate::ModalHostState>().set_create_section_loading(false));
-                    section_error(
-                        &weak_clone,
-                        chatter_i18n::trf("Couldn't create folder: {}", &[&e]),
-                    );
-                }
-            }
-        });
-    });
+            });
+        },
+    );
 }
 
 fn wire_delete_section(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {

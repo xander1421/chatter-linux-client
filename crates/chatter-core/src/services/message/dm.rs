@@ -10,8 +10,8 @@ use crate::domain::ids::UserId;
 use crate::mailbox::dm::{DmConversation, DmConversationManager, PeerMailbox};
 use crate::network::grpc::auth_client::AuthClient;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::mailbox_v1::EnvelopeType;
 use crate::services::mailbox_manager::MailboxManager;
+use chatter_proto::mailbox_v1::EnvelopeType;
 
 use crate::storage::repositories::pending_dm_repo::queued_bubble_timestamp;
 
@@ -137,8 +137,14 @@ impl MessageService {
                     // One earlier ambiguous deposit keeps the whole send
                     // ambiguous even if a later device failed at preconnect.
                     if last_error.as_ref().is_none_or(|previous: &MessageError| {
-                        matches!(previous, MessageError::Network(crate::error::NetworkError::RequestNotSent(_)))
-                    }) || !matches!(&e, MessageError::Network(crate::error::NetworkError::RequestNotSent(_))) {
+                        matches!(
+                            previous,
+                            MessageError::Network(crate::error::NetworkError::RequestNotSent(_))
+                        )
+                    }) || !matches!(
+                        &e,
+                        MessageError::Network(crate::error::NetworkError::RequestNotSent(_))
+                    ) {
                         last_error = Some(e);
                     }
                 }
@@ -228,7 +234,8 @@ impl MessageService {
             tracing::warn!(%error, "Could not snapshot own-device receipt targets");
             return (0, false);
         }
-        self.send_prepared_own_device_sync(auth_client, sync, strict).await
+        self.send_prepared_own_device_sync(auth_client, sync, strict)
+            .await
     }
 
     async fn send_prepared_own_device_sync(
@@ -278,9 +285,14 @@ impl MessageService {
         // accounts and settle strict sync only when every linked device lands.
         let signal = self.signal_service.for_anonymous_route();
         let expected = match auth_client.list_devices().await {
-            Ok(roster) => roster.devices.into_iter().filter_map(|device| {
-                (!device.is_current && Some(device.device_id) != this_device).then_some(device.device_id)
-            }).collect::<std::collections::HashSet<_>>(),
+            Ok(roster) => roster
+                .devices
+                .into_iter()
+                .filter_map(|device| {
+                    (!device.is_current && Some(device.device_id) != this_device)
+                        .then_some(device.device_id)
+                })
+                .collect::<std::collections::HashSet<_>>(),
             Err(error) => {
                 tracing::warn!(%error, "Own-device sync: roster unavailable");
                 if strict {
@@ -302,9 +314,14 @@ impl MessageService {
         let mut discovery = self.anonymous_prekey_source(true);
         let mut devices = Vec::with_capacity(expected.len());
         for &device_id in &expected {
-            match signal.ensure_session_with_source(&mut discovery, &me, device_id).await {
+            match signal
+                .ensure_session_with_source(&mut discovery, &me, device_id)
+                .await
+            {
                 Ok(()) => devices.push(device_id),
-                Err(error) => tracing::warn!(device_id, %error, "Own-device sync: session repair failed"),
+                Err(error) => {
+                    tracing::warn!(device_id, %error, "Own-device sync: session repair failed")
+                }
             }
         }
         if devices.is_empty() {
@@ -328,9 +345,13 @@ impl MessageService {
         // (`resend_dm_on_decryption_error`).
         self.record_dm_send(me_id, &sync, &outcome.deposits);
         let acknowledged = outcome.error.is_none()
-            && (!strict || expected.iter().all(|device| {
-                outcome.deposits.iter().any(|(delivered, _)| delivered == device)
-            }));
+            && (!strict
+                || expected.iter().all(|device| {
+                    outcome
+                        .deposits
+                        .iter()
+                        .any(|(delivered, _)| delivered == device)
+                }));
         (outcome.delivered, acknowledged)
     }
 
@@ -338,8 +359,9 @@ impl MessageService {
         let peer = peer.to_string();
         let signal = self.signal_service.for_anonymous_route();
         if let Some(key) = signal.get_peer_identity(&peer)? {
-            signal.require_sendable_key(&peer, &key)
-                .map_err(|error| MessageError::from_signal_send(error.into(), "mailbox identity"))?;
+            signal.require_sendable_key(&peer, &key).map_err(|error| {
+                MessageError::from_signal_send(error.into(), "mailbox identity")
+            })?;
         }
         Ok(())
     }
@@ -848,7 +870,8 @@ impl MessageService {
                 Err(MailboxError::Network(net_err))
                     if net_err.is_retryable() && attempt + 1 < MAX_ATTEMPTS =>
                 {
-                    earlier_ambiguous |= !matches!(net_err, crate::error::NetworkError::RequestNotSent(_));
+                    earlier_ambiguous |=
+                        !matches!(net_err, crate::error::NetworkError::RequestNotSent(_));
                     tracing::warn!(
                         peer_id = %peer_id,
                         device_id,
@@ -862,7 +885,9 @@ impl MessageService {
                     if earlier_ambiguous =>
                 {
                     // A previous deposit attempt may already have arrived.
-                    return Err(MessageError::Network(crate::error::NetworkError::Unavailable));
+                    return Err(MessageError::Network(
+                        crate::error::NetworkError::Unavailable,
+                    ));
                 }
                 Err(MailboxError::Network(e)) => return Err(MessageError::Network(e)),
             }
@@ -1159,8 +1184,11 @@ mod sync_sent_copy_tests {
     #[test]
     fn wraps_messages_only_and_names_the_peer() {
         let peer = UserId::new();
-        let copy =
-            super::sync_sent_copy(&peer, &crate::services::gateway::builders::build_text_content("hi", 7)).unwrap();
+        let copy = super::sync_sent_copy(
+            &peer,
+            &crate::services::gateway::builders::build_text_content("hi", 7),
+        )
+        .unwrap();
         let Some(content::Content::SyncSent(sync)) = copy.content else {
             panic!("not a SyncSent")
         };

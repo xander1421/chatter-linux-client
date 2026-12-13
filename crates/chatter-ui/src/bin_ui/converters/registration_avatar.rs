@@ -89,7 +89,9 @@ pub fn preset_avatar_index(avatar: &[u8], name: &str) -> Option<usize> {
 // matches on colour alone: a custom 256 px photo with an exact preset-coloured
 // corner would be mistaken for the preset.
 fn initials_preset_by_colour(avatar: &[u8]) -> Option<usize> {
-    let image = image::load_from_memory_with_format(avatar, image::ImageFormat::Png).ok()?.to_rgba8();
+    let image = image::load_from_memory_with_format(avatar, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
     if image.dimensions() != (256, 256) {
         return None;
     }

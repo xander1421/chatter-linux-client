@@ -236,7 +236,11 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .and_then(|id| ui_ctx.get_channel_local(&id));
                 let joined = match existing {
                     Some(channel) => Ok(channel),
-                    None => ui_ctx.join_channel_from_input(&channel_id_str, Some(&password)).await,
+                    None => {
+                        ui_ctx
+                            .join_channel_from_input(&channel_id_str, Some(&password))
+                            .await
+                    }
                 };
                 match joined {
                     Ok(channel) => {
@@ -292,8 +296,8 @@ pub fn wire_join_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         tracing::info!("Joined channel: {}", channel_id);
                     }
                     Err(e) => {
-                        use chatter_core::error::NetworkError;
                         use chatter_core::client::ChannelError;
+                        use chatter_core::error::NetworkError;
                         let error_msg = if matches!(
                             e,
                             ChannelError::ChannelNotFound(_)

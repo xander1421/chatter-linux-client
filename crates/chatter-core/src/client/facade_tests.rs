@@ -20,9 +20,9 @@ fn backup_restore_error_preserves_version_ordering() {
         assert_eq!(error.backup_version_mismatch(), Some(ordering));
     }
 
-    let error = ClientError::BackupRestore(MessageBackupError::Storage(
-        StorageError::InvalidData("missing info frame".into()),
-    ));
+    let error = ClientError::BackupRestore(MessageBackupError::Storage(StorageError::InvalidData(
+        "missing info frame".into(),
+    )));
     assert_eq!(error.backup_version_mismatch(), None);
 }
 
@@ -69,10 +69,10 @@ mod upload_attachments_tests {
     //! instead of being dropped, which previously left `pointers` empty and
     //! sent attachments-only messages into the empty-content validation path.
     use super::*;
-    use chatter_attachment_crypto::override_max_attachment_size;
     use crate::domain::AttachmentId;
     use crate::storage::database::Database;
     use crate::storage::repositories::AttachmentRepository;
+    use chatter_attachment_crypto::override_max_attachment_size;
     fn make_service() -> (AttachmentService, tempfile::TempDir) {
         let temp_dir = tempfile::tempdir().unwrap();
         let db_path = temp_dir.path().join("upload_attachments_test.db");
@@ -279,7 +279,9 @@ mod transport_switch_tests {
             .unwrap();
         settings.set(keys::CURRENT_DEVICE_ID, &1u32).unwrap();
         settings.set_bytes(keys::PROFILE_KEY, &[5; 32]).unwrap();
-        settings.set_string(keys::SVR_SALT_USERNAME, "owner").unwrap();
+        settings
+            .set_string(keys::SVR_SALT_USERNAME, "owner")
+            .unwrap();
 
         client.auth().auth_interceptor.set_basic(
             format!("{user_id}.1"),
@@ -295,7 +297,14 @@ mod transport_switch_tests {
         assert!(!client.auth().is_logged_in());
         assert!(!client.restore_session());
         assert!(!client.is_logged_in());
-        assert!(client.services.grpc_pool.auth_clone().get_auth_info().is_none());
+        assert!(
+            client
+                .services
+                .grpc_pool
+                .auth_clone()
+                .get_auth_info()
+                .is_none()
+        );
         assert!(matches!(
             client.start().await,
             Err(ClientError::Validation(_))
@@ -1058,14 +1067,22 @@ mod transport_switch_tests {
             .set_server_url(&format!("http://{}", listener.local_addr().unwrap()))
             .unwrap();
         client.default_network_changed(false);
-        assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
 
         client
             .auth_state()
             .set_logged_in(UserId::new(), 1, "Me".into());
         client.anon_mode.store(true, Ordering::Release);
         client.default_network_changed(false);
-        assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
 
         client.anon_mode.store(false, Ordering::Release);
         client.default_network_changed(false);
@@ -1363,41 +1380,77 @@ mod unread_badge_tests {
         let peer = UserId::new();
         befriend(&client, peer);
         let id = peer.to_string();
-        client.create_section("Folder", "", Some((&id, ConversationType::ServerDm))).unwrap();
+        client
+            .create_section("Folder", "", Some((&id, ConversationType::ServerDm)))
+            .unwrap();
         assert!(client.set_conversation_pinned(&id, true));
         let sections = client.list_sections_with_conversations().unwrap();
         let stale = sections[0].conversations[0].clone();
-        receive(&client, ChannelId::from(peer), ConversationType::ServerDm, 100);
-        let (metadata, row, contribution) = client.refresh_section_row_async(stale.clone()).await.unwrap();
+        receive(
+            &client,
+            ChannelId::from(peer),
+            ConversationType::ServerDm,
+            100,
+        );
+        let (metadata, row, contribution) = client
+            .refresh_section_row_async(stale.clone())
+            .await
+            .unwrap();
         assert_eq!(contribution, 1);
         let full = client.list_sections_with_conversations().unwrap();
         let full_row = client.section_rows(&full).remove(0).remove(0);
-        assert_eq!(metadata.last_message_at, full[0].conversations[0].last_message_at);
+        assert_eq!(
+            metadata.last_message_at,
+            full[0].conversations[0].last_message_at
+        );
         assert_eq!(metadata.unread_count, 1);
         assert!(metadata.is_pinned && row.is_pinned);
         assert_eq!(row.last_message, full_row.last_message);
         assert_eq!(row.timestamp_at, full_row.timestamp_at);
         assert_eq!(row.unread_count, full_row.unread_count);
-        assert_eq!(client.section_member_unread_badge(&metadata), client.section_unread_badge(&full[0]));
-        client.mute_conversation(ActiveConversation::ServerDm { peer_id: peer }, true).unwrap();
+        assert_eq!(
+            client.section_member_unread_badge(&metadata),
+            client.section_unread_badge(&full[0])
+        );
+        client
+            .mute_conversation(ActiveConversation::ServerDm { peer_id: peer }, true)
+            .unwrap();
         let (metadata, row, contribution) = client.refresh_section_row_async(stale).await.unwrap();
         assert_eq!(contribution, 0);
         assert_eq!(row.unread_count, 1);
         assert!(row.is_muted);
         assert_eq!(client.section_member_unread_badge(&metadata), 0);
-        assert_eq!(client.section_unread_badge(&client.list_sections_with_conversations().unwrap()[0]), 0);
+        assert_eq!(
+            client.section_unread_badge(&client.list_sections_with_conversations().unwrap()[0]),
+            0
+        );
     }
 
     #[tokio::test]
     async fn incoming_pending_folder_request_keeps_synthetic_row_badge_out_of_header() {
         let (client, _dir) = build_test_client();
-        client.auth_state().set_logged_in(UserId::new(), 1, "Me".into());
+        client
+            .auth_state()
+            .set_logged_in(UserId::new(), 1, "Me".into());
         let mut dm = crate::domain::anon_dm::AnonDm::new_initiated(UserId::new());
         dm.initiated_by_us = false;
-        client.anon_dms().anon_dm_repo().insert_conversation(&dm).unwrap();
-        client.create_section("Secret", "", Some((&dm.id.to_string(), ConversationType::AnonDm))).unwrap();
+        client
+            .anon_dms()
+            .anon_dm_repo()
+            .insert_conversation(&dm)
+            .unwrap();
+        client
+            .create_section(
+                "Secret",
+                "",
+                Some((&dm.id.to_string(), ConversationType::AnonDm)),
+            )
+            .unwrap();
         let sections = client.list_sections_with_conversations().unwrap();
-        let (metadata, row, contribution) = client.refresh_section_row_async(sections[0].conversations[0].clone()).await.unwrap();
+        let (metadata, row, contribution) = client
+            .refresh_section_row_async(sections[0].conversations[0].clone())
+            .await
+            .unwrap();
         assert_eq!(contribution, 0);
         assert_eq!(row.unread_count, 1);
         assert_eq!(metadata.unread_count, 0);

@@ -303,7 +303,9 @@ pub enum DomainEvent {
     KeyTransparencyHistoryUnverified,
 
     /// The durable transparency warning for our account's identity key changed.
-    OwnIdentityChanged { user_id: UserId },
+    OwnIdentityChanged {
+        user_id: UserId,
+    },
 
     /// A peer who shares a channel with the local user added, revoked or
     /// re-registered a device. Handled by
@@ -771,7 +773,8 @@ impl DomainEvent {
             DomainEvent::PushWakeup { .. } => None,
             DomainEvent::CallHistoryChanged => None,
             DomainEvent::DmSessionHealed { .. } => None,
-            DomainEvent::PeerIdentityChanged { .. } | DomainEvent::PeerKeyVerificationUpdated { .. } => None,
+            DomainEvent::PeerIdentityChanged { .. }
+            | DomainEvent::PeerKeyVerificationUpdated { .. } => None,
             DomainEvent::KeyTransparencyHistoryUnverified => None,
             DomainEvent::OwnIdentityChanged { .. } => None,
             DomainEvent::PeerDevicesChanged { .. } => None,

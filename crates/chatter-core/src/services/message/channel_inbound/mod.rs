@@ -20,13 +20,13 @@ use crate::domain::ids::{ChannelId, UserId};
 use crate::domain::message::Message;
 use crate::events::EventBus;
 use crate::inbox::DomainEvent;
+use crate::services::attachment::AttachmentService;
 use chatter_proto::chat_v1;
 use chatter_proto::content_v1::{self, GroupEncrypted};
-use crate::services::attachment::AttachmentService;
 
 use super::conversion::proto_to_domain_message_with_sender;
-use crate::storage::repositories::channel_repo::conversation_type_for_channel;
 use super::{MessageError, MessageService};
+use crate::storage::repositories::channel_repo::conversation_type_for_channel;
 
 mod edit;
 mod persist;
@@ -94,7 +94,9 @@ impl ChannelInbound {
             messages.database.clone(),
         );
         let blocked = messages.user_repo.is_blocked(&me, &sender)?
-            || messages.user_repo.was_blocked_at(&me, &sender, proto_msg.timestamp)?
+            || messages
+                .user_repo
+                .was_blocked_at(&me, &sender, proto_msg.timestamp)?
             || anon.is_user_blocked(&sender)?;
         Ok(blocked)
     }
@@ -127,20 +129,29 @@ impl ChannelInbound {
         channel_id: ChannelId,
         live: bool,
     ) -> Ingested {
-        self.ingest_with_hint(proto_msg, channel_id, live, PresenceHint::KnownPresent).await
+        self.ingest_with_hint(proto_msg, channel_id, live, PresenceHint::KnownPresent)
+            .await
     }
 
     pub(crate) async fn advisory_ids(
         &self,
         ids: Vec<crate::domain::ids::MessageId>,
-    ) -> Result<std::collections::HashSet<crate::domain::ids::MessageId>, crate::error::StorageError> {
+    ) -> Result<std::collections::HashSet<crate::domain::ids::MessageId>, crate::error::StorageError>
+    {
         let messages = self.messages.clone();
-        self.messages.database.run_blocking(move || messages.message_repo.existing_ids(&ids)).await
+        self.messages
+            .database
+            .run_blocking(move || messages.message_repo.existing_ids(&ids))
+            .await
     }
 
-    pub(crate) fn receive_session(&self) -> Result<ReceiveSession, crate::error::StorageError> { self.messages.receive_session() }
+    pub(crate) fn receive_session(&self) -> Result<ReceiveSession, crate::error::StorageError> {
+        self.messages.receive_session()
+    }
 
-    pub(crate) fn database(&self) -> &Arc<crate::storage::Database> { &self.messages.database }
+    pub(crate) fn database(&self) -> &Arc<crate::storage::Database> {
+        &self.messages.database
+    }
 
     #[cfg(test)]
     pub(crate) async fn ingest_with_hint(
@@ -150,8 +161,11 @@ impl ChannelInbound {
         live: bool,
         hint: PresenceHint,
     ) -> Ingested {
-        let Ok(session) = self.receive_session() else { return Ingested::RetryableFailure };
-        self.ingest_with_session(proto_msg, channel_id, live, hint, session).await
+        let Ok(session) = self.receive_session() else {
+            return Ingested::RetryableFailure;
+        };
+        self.ingest_with_session(proto_msg, channel_id, live, hint, session)
+            .await
     }
 
     pub(crate) async fn ingest_with_session(
@@ -162,7 +176,9 @@ impl ChannelInbound {
         hint: PresenceHint,
         session: ReceiveSession,
     ) -> Ingested {
-        if session.check().is_err() { return Ingested::RetryableFailure; }
+        if session.check().is_err() {
+            return Ingested::RetryableFailure;
+        }
         // THIS device's own messages are skipped only on the LIVE path, where
         // they are already on screen from the optimistic send. On a backfill they must
         // still be stored, or a reinstall loses this user's own half of the
@@ -176,11 +192,21 @@ impl ChannelInbound {
 
         let completion_session = session.clone();
         let messages = self.messages.clone();
-        let stored = self.messages.database.run_blocking(move || {
-            session.check()?;
-            let persisted = Self::persist_message_admitted(&messages, &mut message, channel_id, hint, &session);
-            Ok((message, persisted))
-        }).await;
+        let stored = self
+            .messages
+            .database
+            .run_blocking(move || {
+                session.check()?;
+                let persisted = Self::persist_message_admitted(
+                    &messages,
+                    &mut message,
+                    channel_id,
+                    hint,
+                    &session,
+                );
+                Ok((message, persisted))
+            })
+            .await;
         let (message, Some(persisted)) = (match stored {
             Ok(stored) => stored,
             Err(error) => {
@@ -191,8 +217,12 @@ impl ChannelInbound {
             return Ingested::RetryableFailure;
         };
 
-        if completion_session.check().is_err() { return Ingested::RetryableFailure; }
-        if persisted == Persisted::Suppressed { return Ingested::Dropped; }
+        if completion_session.check().is_err() {
+            return Ingested::RetryableFailure;
+        }
+        if persisted == Persisted::Suppressed {
+            return Ingested::Dropped;
+        }
         if persisted == Persisted::New {
             let _ = self
                 .event_bus()

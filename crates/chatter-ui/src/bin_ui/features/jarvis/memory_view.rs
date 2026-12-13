@@ -85,9 +85,11 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         if let Some(w) = weak_chat.upgrade() {
                             if matches!(ui_ctx_chat.active_conversation(),
                                 chatter_core::state::ActiveConversation::Channel(id)
-                                    if chatter_core::client::is_jarvis_channel(&id)) {
-                                w.global::<crate::ChatPane>()
-                                    .set_messages(ModelRc::new(crate::bin_ui::message_model::MessageModel::default()));
+                                    if chatter_core::client::is_jarvis_channel(&id))
+                            {
+                                w.global::<crate::ChatPane>().set_messages(ModelRc::new(
+                                    crate::bin_ui::message_model::MessageModel::default(),
+                                ));
                             }
                         }
                     });

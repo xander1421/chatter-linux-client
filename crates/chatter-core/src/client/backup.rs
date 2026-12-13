@@ -86,5 +86,4 @@ impl ChatterClient {
             .map(Into::into)
             .map_err(ClientError::BackupRestore)
     }
-
 }

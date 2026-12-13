@@ -8,8 +8,8 @@ use slint::{ComponentHandle, Model};
 use chatter_core::client::ChatterClient;
 use chatter_core::media::performance_trace as viewport_trace;
 
-use crate::MainWindow;
 use super::history::maintain_history_window;
+use crate::MainWindow;
 
 // Slint invokes both phases synchronously around settle-inner, on the same UI
 // thread. A fixed stack supports reentrant callbacks without heap allocation,
@@ -88,7 +88,6 @@ fn media_evict_rows(
     }
 }
 
-
 pub(super) fn wire_visible_media(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak = window.as_weak();
     let client = ui_ctx.clone();
@@ -101,7 +100,9 @@ pub(super) fn wire_visible_media(window: &MainWindow, ui_ctx: &Arc<ChatterClient
             viewport_trace::counter(c"Chatter viewport first row", i64::from(first));
             viewport_trace::counter(c"Chatter viewport last row", i64::from(last));
             if let Some(w) = weak.upgrade() {
-                if maintain_history_window(&w, &client, first, last) { return; }
+                if maintain_history_window(&w, &client, first, last) {
+                    return;
+                }
                 refresh_visible_media(&w, &client, first, last);
             }
         });
@@ -109,7 +110,11 @@ pub(super) fn wire_visible_media(window: &MainWindow, ui_ctx: &Arc<ChatterClient
 
 // Keep one small scroll cushion so a thumbnail is ready before its row enters
 // the viewport. Indices change when older history is prepended.
-fn media_window(first: i32, last: i32, row_count: usize) -> Option<std::ops::RangeInclusive<usize>> {
+fn media_window(
+    first: i32,
+    last: i32,
+    row_count: usize,
+) -> Option<std::ops::RangeInclusive<usize>> {
     if row_count == 0 || last < first || last < 0 {
         return None;
     }
@@ -372,8 +377,12 @@ pub(crate) fn refresh_visible_media(
                             continue;
                         };
                         if attachment.id.as_str() == id && !attachment.has_thumbnail {
-                            let _assign = viewport_trace::section(c"Chatter viewport thumbnail assign");
-                            viewport_trace::counter(c"Chatter viewport media row", row_index as i64);
+                            let _assign =
+                                viewport_trace::section(c"Chatter viewport thumbnail assign");
+                            viewport_trace::counter(
+                                c"Chatter viewport media row",
+                                row_index as i64,
+                            );
                             viewport_trace::counter(
                                 c"Chatter viewport media attachment index",
                                 attachment_index as i64,

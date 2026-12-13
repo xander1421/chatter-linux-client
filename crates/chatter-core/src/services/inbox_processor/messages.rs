@@ -75,9 +75,13 @@ impl InboxEventProcessor {
                 if !attachments.is_empty() {
                     let conversation = stored.as_ref().map_or(
                         crate::state::ActiveConversation::Channel(*channel_id),
-                        |message| self.message_service.classify_active_conversation(
-                            channel_id, &message.conversation_type, Some(*sender_id),
-                        ),
+                        |message| {
+                            self.message_service.classify_active_conversation(
+                                channel_id,
+                                &message.conversation_type,
+                                Some(*sender_id),
+                            )
+                        },
                     );
                     let service = self.attachment_service.for_conversation(&conversation);
                     let pointers: Vec<_> = attachments
@@ -94,9 +98,18 @@ impl InboxEventProcessor {
 
                 let may_refresh_sender = stored.as_ref().is_some_and(|message| {
                     message.conversation_type == crate::domain::message::ConversationType::ServerDm
-                        || self.message_service.is_public_channel(&message.conversation_id)
+                        || self
+                            .message_service
+                            .is_public_channel(&message.conversation_id)
                 });
-                if may_refresh_sender && self.user_service.get_user_local(sender_id).ok().flatten().is_none() {
+                if may_refresh_sender
+                    && self
+                        .user_service
+                        .get_user_local(sender_id)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                {
                     self.spawn_peer_profile_refresh(*sender_id);
                 }
 

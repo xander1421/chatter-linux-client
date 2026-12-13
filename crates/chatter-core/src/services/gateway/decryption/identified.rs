@@ -102,11 +102,12 @@ impl MessageGateway {
         }
 
         // First try to parse as Content proto (preferred, contains KeyExchange)
-        if let Ok(content_proto) = chatter_proto::protovalidate::decode_inbound_content(
-            plaintext,
-            "identified_sender",
-        ) {
-            if let Some(pending) = Self::pairwise_channel(&content_proto, *sender_id, sender_device_id)? {
+        if let Ok(content_proto) =
+            chatter_proto::protovalidate::decode_inbound_content(plaintext, "identified_sender")
+        {
+            if let Some(pending) =
+                Self::pairwise_channel(&content_proto, *sender_id, sender_device_id)?
+            {
                 return self.route_pairwise_channel(pending).await;
             }
             // Check for KeyExchange

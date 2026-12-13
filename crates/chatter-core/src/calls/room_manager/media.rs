@@ -11,24 +11,72 @@ impl RoomManager {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn audio_device_snapshot(&self, output: bool) -> Result<(Vec<AudioDevice>, String), CallError> {
-        let mut devices = if output { AudioCapture::list_output_devices()? } else { AudioCapture::list_devices()? };
+    pub fn audio_device_snapshot(
+        &self,
+        output: bool,
+    ) -> Result<(Vec<AudioDevice>, String), CallError> {
+        let mut devices = if output {
+            AudioCapture::list_output_devices()?
+        } else {
+            AudioCapture::list_devices()?
+        };
         let (actual, requested) = if output {
-            self.audio_playback.read().as_ref().map(|p| p.selected_output()).unwrap_or_default()
+            self.audio_playback
+                .read()
+                .as_ref()
+                .map(|p| p.selected_output())
+                .unwrap_or_default()
         } else {
             let capture = self.audio_capture.read();
-            (capture.applied_device().to_owned(), capture.selected_device().map(str::to_owned))
+            (
+                capture.applied_device().to_owned(),
+                capture.selected_device().map(str::to_owned),
+            )
         };
-        let missing = requested.as_ref().is_some_and(|id| !devices.iter().any(|d| &d.id == id));
-        let effective = devices.iter().find(|d| d.id == actual).or_else(|| if actual.is_empty() { devices.iter().find(|d| d.is_default) } else { None })
-            .map(|d| d.name.as_str()).unwrap_or("system route");
-        let label = if missing { format!("System default — {} (preferred device disconnected)", effective) }
-            else { format!("System default — {}", effective) };
-        for device in &mut devices { device.is_default = false; }
+        let missing = requested
+            .as_ref()
+            .is_some_and(|id| !devices.iter().any(|d| &d.id == id));
+        let effective = devices
+            .iter()
+            .find(|d| d.id == actual)
+            .or_else(|| {
+                if actual.is_empty() {
+                    devices.iter().find(|d| d.is_default)
+                } else {
+                    None
+                }
+            })
+            .map(|d| d.name.as_str())
+            .unwrap_or("system route");
+        let label = if missing {
+            format!(
+                "System default — {} (preferred device disconnected)",
+                effective
+            )
+        } else {
+            format!("System default — {}", effective)
+        };
+        for device in &mut devices {
+            device.is_default = false;
+        }
         let default_id = super::super::audio_format::SYSTEM_DEFAULT.to_owned();
-        devices.insert(0, AudioDevice { id: default_id.clone(), name: label, is_default: true });
-        let selected = if requested.is_none() || missing { default_id }
-            else { devices.iter().find(|d| d.id == actual).map(|d| d.id.clone()).unwrap_or_default() };
+        devices.insert(
+            0,
+            AudioDevice {
+                id: default_id.clone(),
+                name: label,
+                is_default: true,
+            },
+        );
+        let selected = if requested.is_none() || missing {
+            default_id
+        } else {
+            devices
+                .iter()
+                .find(|d| d.id == actual)
+                .map(|d| d.id.clone())
+                .unwrap_or_default()
+        };
         Ok((devices, selected))
     }
 
@@ -52,9 +100,15 @@ impl RoomManager {
     /// # Arguments
     /// * `device_id` - Optional device ID (uses default if None)
     pub async fn publish_microphone(&self, device_id: Option<&str>) -> Result<(), CallError> {
-        if self.microphone_requested.load(std::sync::atomic::Ordering::SeqCst) {
+        if self
+            .microphone_requested
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return if device_id.is_some() {
-                self.switch_microphone(device_id.filter(|id| *id != super::super::audio_format::SYSTEM_DEFAULT)).await
+                self.switch_microphone(
+                    device_id.filter(|id| *id != super::super::audio_format::SYSTEM_DEFAULT),
+                )
+                .await
             } else {
                 Ok(())
             };
@@ -108,21 +162,29 @@ impl RoomManager {
     pub async fn switch_microphone(&self, device_id: Option<&str>) -> Result<(), CallError> {
         let local_participant = {
             let room = self.room.read();
-            room.as_ref().ok_or(CallError::NotInCall)?.local_participant()
+            room.as_ref()
+                .ok_or(CallError::NotInCall)?
+                .local_participant()
         };
         let mut replacement = AudioCapture::new();
         let muted = self.audio_capture.read().is_muted();
         let source = replacement.start_muted(device_id, muted)?;
-        let track = LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
+        let track =
+            LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
         let options = TrackPublishOptions {
             source: TrackSource::Microphone,
             ..Default::default()
         };
-        let publication = match local_participant.publish_track(LocalTrack::Audio(track), options).await {
+        let publication = match local_participant
+            .publish_track(LocalTrack::Audio(track), options)
+            .await
+        {
             Ok(publication) => publication,
             Err(error) => {
                 replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!("Could not publish replacement microphone: {error}")));
+                return Err(CallError::TrackPublishFailed(format!(
+                    "Could not publish replacement microphone: {error}"
+                )));
             }
         };
         let new_sid = publication.sid();
@@ -131,13 +193,16 @@ impl RoomManager {
             if let Err(error) = local_participant.unpublish_track(sid).await {
                 let _ = local_participant.unpublish_track(&new_sid).await;
                 replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!("Could not retire previous microphone: {error}")));
+                return Err(CallError::TrackPublishFailed(format!(
+                    "Could not retire previous microphone: {error}"
+                )));
             }
         }
         self.audio_capture.write().stop();
         *self.audio_capture.write() = replacement;
         *self.microphone_track_sid.write() = Some(new_sid);
-        self.microphone_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.microphone_requested
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -181,13 +246,18 @@ impl RoomManager {
                 });
 
         // A room reconnect retires publication, not the call-owned capture.
-        let retained = self.camera_capture_retained.swap(false, Ordering::SeqCst)
-            .then(|| self.video_capture.read().active_source()).flatten();
+        let retained = self
+            .camera_capture_retained
+            .swap(false, Ordering::SeqCst)
+            .then(|| self.video_capture.read().active_source())
+            .flatten();
         let video_source = if let Some(source) = retained {
             source
         } else {
-            let (source, ready_rx) = self.video_capture.write()
-                .start(device_path, config, local_preview)?;
+            let (source, ready_rx) =
+                self.video_capture
+                    .write()
+                    .start(device_path, config, local_preview)?;
             if !matches!(
                 tokio::time::timeout(std::time::Duration::from_secs(60), ready_rx).await,
                 Ok(Ok(()))
@@ -230,15 +300,18 @@ impl RoomManager {
     ) -> Result<(), CallError> {
         let local_participant = {
             let room = self.room.read();
-            room.as_ref().ok_or(CallError::NotInCall)?.local_participant()
+            room.as_ref()
+                .ok_or(CallError::NotInCall)?
+                .local_participant()
         };
-        let preview = self.shared_frames.as_ref().map(|shared| {
-            super::super::video_capture::LocalPreview {
-                shared: shared.clone(),
-                local_id: local_participant.identity().to_string(),
-                screen_share: false,
-            }
-        });
+        let preview =
+            self.shared_frames
+                .as_ref()
+                .map(|shared| super::super::video_capture::LocalPreview {
+                    shared: shared.clone(),
+                    local_id: local_participant.identity().to_string(),
+                    screen_share: false,
+                });
         let mut replacement = VideoCapture::new();
         let (source, ready) = replacement.start(device_path, config, preview)?;
         if !matches!(
@@ -253,11 +326,16 @@ impl RoomManager {
             source: TrackSource::Camera,
             ..Default::default()
         };
-        let publication = match local_participant.publish_track(LocalTrack::Video(track), options).await {
+        let publication = match local_participant
+            .publish_track(LocalTrack::Video(track), options)
+            .await
+        {
             Ok(publication) => publication,
             Err(error) => {
                 replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!("Could not publish replacement camera: {error}")));
+                return Err(CallError::TrackPublishFailed(format!(
+                    "Could not publish replacement camera: {error}"
+                )));
             }
         };
         let new_sid = publication.sid();
@@ -266,7 +344,9 @@ impl RoomManager {
             if let Err(error) = local_participant.unpublish_track(sid).await {
                 let _ = local_participant.unpublish_track(&new_sid).await;
                 replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!("Could not retire previous camera: {error}")));
+                return Err(CallError::TrackPublishFailed(format!(
+                    "Could not retire previous camera: {error}"
+                )));
             }
         }
         self.video_capture.write().stop();
@@ -284,60 +364,104 @@ impl RoomManager {
         device_path: Option<&str>,
         config: Option<VideoCaptureConfig>,
     ) -> Result<(), CallError> {
-        let local_id = self.room.read().as_ref().ok_or(CallError::NotInCall)?
-            .local_participant().identity().to_string();
-        let publication = self.camera_track_sid.read().clone().ok_or(CallError::NotInCall)?;
+        let local_id = self
+            .room
+            .read()
+            .as_ref()
+            .ok_or(CallError::NotInCall)?
+            .local_participant()
+            .identity()
+            .to_string();
+        let publication = self
+            .camera_track_sid
+            .read()
+            .clone()
+            .ok_or(CallError::NotInCall)?;
         let (source, old_path, old_config) = {
             let capture = self.video_capture.read();
-            let source = capture.active_source().ok_or(CallError::CameraUnavailable)?;
+            let source = capture
+                .active_source()
+                .ok_or(CallError::CameraUnavailable)?;
             let (path, config) = capture.reconnect_selection();
             (source, path, config)
         };
         // The published source keeps its portrait dimensions across a lens
         // switch. A different native preset needs a fresh publication.
-        if config.as_ref().is_some_and(|next| (next.width <= 640) != (old_config.width <= 640)) {
-            return Err(CallError::TrackPublishFailed("Turn the camera off before changing its resolution".into()));
+        if config
+            .as_ref()
+            .is_some_and(|next| (next.width <= 640) != (old_config.width <= 640))
+        {
+            return Err(CallError::TrackPublishFailed(
+                "Turn the camera off before changing its resolution".into(),
+            ));
         }
-        let generation = self.camera_operation_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst).wrapping_add(1);
+        let generation = self
+            .camera_operation_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .wrapping_add(1);
         let still_current = || {
-            self.camera_published.load(std::sync::atomic::Ordering::SeqCst)
+            self.camera_published
+                .load(std::sync::atomic::Ordering::SeqCst)
                 && self.camera_track_sid.read().as_ref() == Some(&publication)
-                && self.camera_operation_generation.load(std::sync::atomic::Ordering::SeqCst) == generation
+                && self
+                    .camera_operation_generation
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    == generation
         };
-        let preview = self.shared_frames.as_ref().map(|shared| {
-            super::super::video_capture::LocalPreview {
-                shared: shared.clone(),
-                local_id,
-                screen_share: false,
-            }
-        });
+        let preview =
+            self.shared_frames
+                .as_ref()
+                .map(|shared| super::super::video_capture::LocalPreview {
+                    shared: shared.clone(),
+                    local_id,
+                    screen_share: false,
+                });
         let replacement = {
             let mut capture = self.video_capture.write();
-            if !still_current() { return Err(CallError::CallEnded); }
+            if !still_current() {
+                return Err(CallError::CallEnded);
+            }
             capture.stop();
             capture.start_with_source(
-                device_path, Some(config.unwrap_or_else(|| old_config.clone())), preview.clone(), Some(source.clone()),
+                device_path,
+                Some(config.unwrap_or_else(|| old_config.clone())),
+                preview.clone(),
+                Some(source.clone()),
             )
         };
         let changed = match replacement {
-            Ok((_, ready)) => matches!(tokio::time::timeout(std::time::Duration::from_secs(60), ready).await, Ok(Ok(()))),
+            Ok((_, ready)) => matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(60), ready).await,
+                Ok(Ok(()))
+            ),
             Err(_) => false,
         };
-        if !still_current() { return Err(CallError::CallEnded); }
-        if changed { return Ok(()); }
+        if !still_current() {
+            return Err(CallError::CallEnded);
+        }
+        if changed {
+            return Ok(());
+        }
         let restore = {
             let mut capture = self.video_capture.write();
             // Camera-off/end can run while first-frame readiness is pending.
             // Hold the capture lock across ownership checking and restart so
             // a stale switch cannot undo that stop or replace a newer track.
-            if !still_current() { return Err(CallError::CallEnded); }
+            if !still_current() {
+                return Err(CallError::CallEnded);
+            }
             capture.stop();
             capture.start_with_source(Some(&old_path), Some(old_config), preview, Some(source))
         };
         if let Ok((_, ready)) = restore {
-            if !matches!(tokio::time::timeout(std::time::Duration::from_secs(60), ready).await, Ok(Ok(()))) {
+            if !matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(60), ready).await,
+                Ok(Ok(()))
+            ) {
                 let mut capture = self.video_capture.write();
-                if still_current() { capture.stop(); }
+                if still_current() {
+                    capture.stop();
+                }
             }
         }
         Err(CallError::CameraUnavailable)
@@ -561,7 +685,8 @@ impl RoomManager {
             }
         };
         let source = NativeVideoSource::new(VideoResolution { width, height }, true);
-        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let track =
+            LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         // H.264 is broadly supported by Android MediaCodec; Hardware selects
         // CreateAndroidVideoEncoderFactory, never the desktop NVENC backend.
         let max_bitrate = if android_screen::is_metered() {
@@ -624,8 +749,10 @@ impl RoomManager {
     /// showing the avatar. Mirrors `stop_screen_share`.
     pub async fn stop_camera(&self) {
         #[cfg(target_os = "ios")]
-        self.camera_operation_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.camera_capture_retained.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.camera_operation_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.camera_capture_retained
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         // Invalidate pending startup/rollback before waiting for capture's
         // lock. A switch that resumes after this stop must not restart it.
         self.camera_published
@@ -719,7 +846,12 @@ impl RoomManager {
     pub(crate) fn reconnect_microphone_device(&self) -> Option<Option<String>> {
         self.microphone_requested
             .load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| self.audio_capture.read().selected_device().map(str::to_owned))
+            .then(|| {
+                self.audio_capture
+                    .read()
+                    .selected_device()
+                    .map(str::to_owned)
+            })
     }
 
     #[cfg(not(target_os = "android"))]
@@ -741,7 +873,9 @@ impl RoomManager {
     #[cfg(target_os = "android")]
     pub fn recover_audio_output_stream(&self) {
         if let Some(playback) = self.audio_playback.read().as_ref() {
-            if let Err(error) = playback.recover_stream() { tracing::warn!(%error, "Could not reopen call output"); }
+            if let Err(error) = playback.recover_stream() {
+                tracing::warn!(%error, "Could not reopen call output");
+            }
         }
     }
 

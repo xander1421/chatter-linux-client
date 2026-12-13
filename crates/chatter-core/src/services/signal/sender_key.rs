@@ -7,8 +7,8 @@
 use super::SignalService;
 use crate::domain::ids::{ChannelId, UserId};
 use crate::error::ServiceError;
-use chatter_proto::content_v1::{GroupEncrypted, SenderKeyDistribution};
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{GroupEncrypted, SenderKeyDistribution};
 use libsignal_protocol::{DeviceId, ProtocolAddress};
 
 impl SignalService {
@@ -380,17 +380,24 @@ impl SignalService {
         }
         let prefix = Self::HOLDERS_PREFIX;
         let channels: Vec<String> = {
-            let conn = self.settings_repo.database().read_connection().map_err(ServiceError::Storage)?;
+            let conn = self
+                .settings_repo
+                .database()
+                .read_connection()
+                .map_err(ServiceError::Storage)?;
             let mut stmt = conn
                 .prepare("SELECT key FROM settings WHERE key LIKE ?1 || '%'")
                 .map_err(|e| ServiceError::Storage(e.into()))?;
             let rows = stmt
                 .query_map([prefix], |row| row.get::<_, String>(0))
                 .map_err(|e| ServiceError::Storage(e.into()))?;
-            rows.collect::<Result<_, _>>().map_err(|e| ServiceError::Storage(e.into()))?
+            rows.collect::<Result<_, _>>()
+                .map_err(|e| ServiceError::Storage(e.into()))?
         };
         for key in channels {
-            let Ok(channel_id) = key[prefix.len()..].parse::<ChannelId>() else { continue };
+            let Ok(channel_id) = key[prefix.len()..].parse::<ChannelId>() else {
+                continue;
+            };
             if self
                 .sender_key_holders(&channel_id)?
                 .iter()
@@ -421,7 +428,8 @@ impl SignalService {
             .sender_key_holders(channel_id)?
             .into_iter()
             .filter(|(user, device, registration)| {
-                (user.clone(), *device) != ours && !holder_present(current, user, *device, *registration)
+                (user.clone(), *device) != ours
+                    && !holder_present(current, user, *device, *registration)
             })
             .collect();
         if gone.is_empty() {

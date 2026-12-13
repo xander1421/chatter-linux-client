@@ -23,10 +23,8 @@ impl ChatterClient {
     pub fn decrypt_attachment_auto(
         &self,
         attachment_id: &crate::domain::ids::AttachmentId,
-    ) -> Result<
-        chatter_attachment_crypto::SecureBuffer,
-        crate::services::attachment::AttachmentError,
-    > {
+    ) -> Result<chatter_attachment_crypto::SecureBuffer, crate::services::attachment::AttachmentError>
+    {
         let _trace = trace::section(c"chatter.media.facade.decrypt_auto");
         self.attachments().decrypt_auto(attachment_id)
     }

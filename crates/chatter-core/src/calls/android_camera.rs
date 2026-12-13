@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use crate::calls::video_capture::LocalPreview;
 
-use livekit::webrtc::video_frame::{I420Buffer, NV12Buffer, VideoBuffer, VideoFrame, VideoRotation};
+use livekit::webrtc::video_frame::{
+    I420Buffer, NV12Buffer, VideoBuffer, VideoFrame, VideoRotation,
+};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 
 /// Implemented by the platform layer (chatter-ui) to start/stop CameraX.
@@ -112,11 +114,12 @@ pub fn run_capture(
     while running.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(100));
         let stalled = ACTIVE_SINK.lock().unwrap().as_ref().is_some_and(|capture| {
-            capture.last_frame.elapsed() > if capture.received_frame {
-                Duration::from_secs(5)
-            } else {
-                Duration::from_secs(60)
-            }
+            capture.last_frame.elapsed()
+                > if capture.received_frame {
+                    Duration::from_secs(5)
+                } else {
+                    Duration::from_secs(60)
+                }
         });
         if stalled {
             tracing::error!("Android camera stopped delivering frames");
@@ -173,28 +176,64 @@ pub fn push_frame<F>(
     F: FnOnce(&mut [u8], &mut [u8], Option<&mut [u8]>) -> bool,
 {
     let mut guard = ACTIVE_SINK.lock().unwrap();
-    let Some(capture) = guard.as_mut() else { return };
-    if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0
-        || width > i32::MAX as u32 || height > i32::MAX as u32
-    { return; }
-    let Some(y_size) = (width as usize).checked_mul(height as usize) else { return };
-    let Some(frame_size) = y_size.checked_add(y_size / 2) else { return };
-    if frame_size > i32::MAX as usize || y_size.checked_mul(4).is_none() { return; }
+    let Some(capture) = guard.as_mut() else {
+        return;
+    };
+    if width == 0
+        || height == 0
+        || width % 2 != 0
+        || height % 2 != 0
+        || width > i32::MAX as u32
+        || height > i32::MAX as u32
+    {
+        return;
+    }
+    let Some(y_size) = (width as usize).checked_mul(height as usize) else {
+        return;
+    };
+    let Some(frame_size) = y_size.checked_add(y_size / 2) else {
+        return;
+    };
+    if frame_size > i32::MAX as usize || y_size.checked_mul(4).is_none() {
+        return;
+    }
     let push_started = Instant::now();
     match format {
         CameraFormat::I420 => {
             let mut buffer = I420Buffer::new(width, height);
             let (y, u, v) = buffer.data_mut();
-            if !copy(y, u, Some(v)) { return; }
-            capture.finish_frame(buffer, width, height, rotation_degrees, ts_us, push_started,
-                |capture, buffer| capture.publish_preview_i420(buffer, width, height, rotation_degrees));
+            if !copy(y, u, Some(v)) {
+                return;
+            }
+            capture.finish_frame(
+                buffer,
+                width,
+                height,
+                rotation_degrees,
+                ts_us,
+                push_started,
+                |capture, buffer| {
+                    capture.publish_preview_i420(buffer, width, height, rotation_degrees)
+                },
+            );
         }
         CameraFormat::Nv12 => {
             let mut buffer = NV12Buffer::new(width, height);
             let (y, uv) = buffer.data_mut();
-            if !copy(y, uv, None) { return; }
-            capture.finish_frame(buffer, width, height, rotation_degrees, ts_us, push_started,
-                |capture, buffer| capture.publish_preview_nv12(buffer, width, height, rotation_degrees));
+            if !copy(y, uv, None) {
+                return;
+            }
+            capture.finish_frame(
+                buffer,
+                width,
+                height,
+                rotation_degrees,
+                ts_us,
+                push_started,
+                |capture, buffer| {
+                    capture.publish_preview_nv12(buffer, width, height, rotation_degrees)
+                },
+            );
         }
     }
 }
@@ -216,13 +255,20 @@ impl ActiveCapture {
             270 => VideoRotation::VideoRotation270,
             _ => VideoRotation::VideoRotation0,
         };
-        let mut frame = VideoFrame { rotation, timestamp_us: ts_us, frame_metadata: None, buffer };
+        let mut frame = VideoFrame {
+            rotation,
+            timestamp_us: ts_us,
+            frame_metadata: None,
+            buffer,
+        };
         self.sink.capture_frame(&frame);
         self.push_total += push_started.elapsed();
         self.last_frame = Instant::now();
         self.received_frame = true;
         self.captured_frames += 1;
-        if let Some(ready_tx) = self.ready_tx.take() { let _ = ready_tx.send(()); }
+        if let Some(ready_tx) = self.ready_tx.take() {
+            let _ = ready_tx.send(());
+        }
         let preview_started = Instant::now();
         if publish(self, &mut frame.buffer) {
             self.preview_total += preview_started.elapsed();
@@ -233,7 +279,8 @@ impl ActiveCapture {
                 "Android camera preview: capture_fps={:.1} preview_fps={:.1} source={}x{} push_avg_us={:.0} publish_preview_avg_us={:.0}",
                 self.captured_frames as f64 / elapsed.as_secs_f64(),
                 self.preview_frames as f64 / elapsed.as_secs_f64(),
-                width, height,
+                width,
+                height,
                 self.push_total.as_micros() as f64 / self.captured_frames.max(1) as f64,
                 self.preview_total.as_micros() as f64 / self.preview_frames.max(1) as f64,
             );
@@ -250,42 +297,86 @@ impl ActiveCapture {
     fn preview_dimensions(&self, width: u32, height: u32) -> Option<(u32, u32, Instant)> {
         self.preview.as_ref()?;
         let now = Instant::now();
-        if self.last_preview.is_some_and(|last| now.duration_since(last) < PREVIEW_INTERVAL) {
+        if self
+            .last_preview
+            .is_some_and(|last| now.duration_since(last) < PREVIEW_INTERVAL)
+        {
             return None;
         }
         let (out_width, out_height) = if width.max(height) > PREVIEW_MAX_EDGE {
             let divisor = width.max(height) as u64;
-            (((width as u64 * PREVIEW_MAX_EDGE as u64 / divisor) as u32 & !1).max(2),
-             ((height as u64 * PREVIEW_MAX_EDGE as u64 / divisor) as u32 & !1).max(2))
-        } else { (width, height) };
+            (
+                ((width as u64 * PREVIEW_MAX_EDGE as u64 / divisor) as u32 & !1).max(2),
+                ((height as u64 * PREVIEW_MAX_EDGE as u64 / divisor) as u32 & !1).max(2),
+            )
+        } else {
+            (width, height)
+        };
         Some((out_width, out_height, now))
     }
 
-    fn publish_preview_i420(&mut self, buffer: &mut I420Buffer, width: u32, height: u32, rotation: i32) -> bool {
-        let Some((preview_width, preview_height, now)) = self.preview_dimensions(width, height) else { return false };
+    fn publish_preview_i420(
+        &mut self,
+        buffer: &mut I420Buffer,
+        width: u32,
+        height: u32,
+        rotation: i32,
+    ) -> bool {
+        let Some((preview_width, preview_height, now)) = self.preview_dimensions(width, height)
+        else {
+            return false;
+        };
         let scaled = (preview_width != width || preview_height != height)
             .then(|| buffer.scale(preview_width as i32, preview_height as i32));
         let source = scaled.as_ref().unwrap_or(buffer);
         let rgba_len = preview_width as usize * preview_height as usize * 4;
         let recycled = self.rgba_spare.take().filter(|arc| arc.len() == rgba_len);
-        let rgba = crate::calls::video_playback::convert_i420_into(recycled, source, preview_width, preview_height, rgba_len);
+        let rgba = crate::calls::video_playback::convert_i420_into(
+            recycled,
+            source,
+            preview_width,
+            preview_height,
+            rgba_len,
+        );
         self.finish_preview(rgba, preview_width, preview_height, rotation, now);
         true
     }
 
-    fn publish_preview_nv12(&mut self, buffer: &mut NV12Buffer, width: u32, height: u32, rotation: i32) -> bool {
-        let Some((preview_width, preview_height, now)) = self.preview_dimensions(width, height) else { return false };
+    fn publish_preview_nv12(
+        &mut self,
+        buffer: &mut NV12Buffer,
+        width: u32,
+        height: u32,
+        rotation: i32,
+    ) -> bool {
+        let Some((preview_width, preview_height, now)) = self.preview_dimensions(width, height)
+        else {
+            return false;
+        };
         let scaled = (preview_width != width || preview_height != height)
             .then(|| buffer.scale(preview_width as i32, preview_height as i32));
         let source = scaled.as_ref().unwrap_or(buffer);
         let rgba_len = preview_width as usize * preview_height as usize * 4;
         let recycled = self.rgba_spare.take().filter(|arc| arc.len() == rgba_len);
-        let rgba = crate::calls::video_playback::convert_nv12_into(recycled, source, preview_width, preview_height, rgba_len);
+        let rgba = crate::calls::video_playback::convert_nv12_into(
+            recycled,
+            source,
+            preview_width,
+            preview_height,
+            rgba_len,
+        );
         self.finish_preview(rgba, preview_width, preview_height, rotation, now);
         true
     }
 
-    fn finish_preview(&mut self, rgba: Arc<Vec<u8>>, width: u32, height: u32, rotation: i32, now: Instant) {
+    fn finish_preview(
+        &mut self,
+        rgba: Arc<Vec<u8>>,
+        width: u32,
+        height: u32,
+        rotation: i32,
+        now: Instant,
+    ) {
         let rgba_len = rgba.len();
         let mut recycled = None;
         let mut index = 0;
@@ -298,13 +389,22 @@ impl ActiveCapture {
             }
             index += 1;
         }
-        let (oriented, out_width, out_height) = orient_preview(&rgba, width, height, rotation, self.front, recycled);
+        let (oriented, out_width, out_height) =
+            orient_preview(&rgba, width, height, rotation, self.front, recycled);
         self.rgba_spare = Some(rgba);
         if let Some(preview) = self.preview.as_ref() {
-            preview.shared.set_frame(preview.local_id.clone(), oriented.clone(), out_width, out_height, false);
+            preview.shared.set_frame(
+                preview.local_id.clone(),
+                oriented.clone(),
+                out_width,
+                out_height,
+                false,
+            );
         }
         if let Some(previous) = self.oriented_previous.replace(oriented) {
-            if self.oriented_spare.len() < 3 { self.oriented_spare.push(previous); }
+            if self.oriented_spare.len() < 3 {
+                self.oriented_spare.push(previous);
+            }
         }
         self.last_preview = Some(now);
         self.preview_frames += 1;
@@ -312,10 +412,17 @@ impl ActiveCapture {
 }
 
 fn orient_preview(
-    rgba: &[u8], width: u32, height: u32, rotation: i32, mirror: bool,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    rotation: i32,
+    mirror: bool,
     recycled: Option<Arc<Vec<u8>>>,
 ) -> (Arc<Vec<u8>>, u32, u32) {
-    let (out_width, out_height) = match rotation { 90 | 270 => (height, width), _ => (width, height) };
+    let (out_width, out_height) = match rotation {
+        90 | 270 => (height, width),
+        _ => (width, height),
+    };
     let mut out = recycled.unwrap_or_else(|| Arc::new(vec![0; rgba.len()]));
     let dst = Arc::get_mut(&mut out).expect("preview buffer uniquely owned");
     assert_eq!(dst.len(), rgba.len());
@@ -331,13 +438,25 @@ fn orient_preview(
                 270 => (y, width - 1 - x),
                 _ => (x, y),
             };
-            if mirror { dx = out_width - 1 - dx; }
+            if mirror {
+                dx = out_width - 1 - dx;
+            }
             let dst_pos = (dy * out_width + dx) * 4;
             // The transform maps each source pixel into the same-size output.
-            unsafe { std::ptr::copy_nonoverlapping(pixel.as_ptr(), dst.as_mut_ptr().add(dst_pos), 4) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(pixel.as_ptr(), dst.as_mut_ptr().add(dst_pos), 4)
+            };
         }
     }
-    (out, out_width as u32, if rotation == 90 || rotation == 270 { width as u32 } else { height as u32 })
+    (
+        out,
+        out_width as u32,
+        if rotation == 90 || rotation == 270 {
+            width as u32
+        } else {
+            height as u32
+        },
+    )
 }
 
 #[cfg(test)]
@@ -376,15 +495,24 @@ mod tests {
     }
 
     fn push_test_frame(data: &[u8], width: u32, height: u32, rotation: i32, ts_us: i64) {
-        push_frame(CameraFormat::I420, width, height, rotation, ts_us, |y, u, v| {
-            let Some(v) = v else { return false };
-            let (y_len, u_len, v_len) = (y.len(), u.len(), v.len());
-            if data.len() < y_len + u_len + v_len { return false; }
-            y.copy_from_slice(&data[..y_len]);
-            u.copy_from_slice(&data[y_len..y_len + u_len]);
-            v.copy_from_slice(&data[y_len + u_len..y_len + u_len + v_len]);
-            true
-        });
+        push_frame(
+            CameraFormat::I420,
+            width,
+            height,
+            rotation,
+            ts_us,
+            |y, u, v| {
+                let Some(v) = v else { return false };
+                let (y_len, u_len, v_len) = (y.len(), u.len(), v.len());
+                if data.len() < y_len + u_len + v_len {
+                    return false;
+                }
+                y.copy_from_slice(&data[..y_len]);
+                u.copy_from_slice(&data[y_len..y_len + u_len]);
+                v.copy_from_slice(&data[y_len + u_len..y_len + u_len + v_len]);
+                true
+            },
+        );
     }
 
     #[test]

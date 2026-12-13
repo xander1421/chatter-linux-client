@@ -45,9 +45,13 @@ async fn seal_padded_usmc(
     size: usize,
 ) -> Result<Vec<u8>, CryptoError> {
     let usmc = UnidentifiedSenderMessageContent::new(
-        message_type, sender_cert.clone(), contents, ContentHint::Default,
+        message_type,
+        sender_cert.clone(),
+        contents,
+        ContentHint::Default,
         group_id.map(<[u8]>::to_vec),
-    ).map_err(encryption_error)?;
+    )
+    .map_err(encryption_error)?;
     let padded = SealedSenderManager::pad_usmc(&usmc, size)?;
     SealedSenderManager::encrypt_from_content(&padded, destination, identities).await
 }
@@ -61,10 +65,12 @@ impl SealedSenderManager {
         const PADDING_FIELD: u32 = 15;
         let mut bytes = usmc.serialized().map_err(encryption_error)?.to_vec();
         if bytes.len() != size {
-            let fit = |len: usize| (1..=3).find_map(|len_bytes| {
-                let n = size.checked_sub(len + key_len(PADDING_FIELD) + len_bytes)?;
-                (encoded_len_varint(n as u64) == len_bytes).then_some(n)
-            });
+            let fit = |len: usize| {
+                (1..=3).find_map(|len_bytes| {
+                    let n = size.checked_sub(len + key_len(PADDING_FIELD) + len_bytes)?;
+                    (encoded_len_varint(n as u64) == len_bytes).then_some(n)
+                })
+            };
             if fit(bytes.len()).is_none() {
                 // One empty field covers gaps at protobuf varint boundaries.
                 encode_key(PADDING_FIELD, WireType::LengthDelimited, &mut bytes);
@@ -79,7 +85,6 @@ impl SealedSenderManager {
         }
         UnidentifiedSenderMessageContent::deserialize(&bytes).map_err(encryption_error)
     }
-
 
     /// Encrypt against an in-memory write overlay, then admit ALL envelopes
     /// before persisting any ratchet state. Return these exact ciphertexts:
@@ -107,17 +112,29 @@ impl SealedSenderManager {
             }
             if let Some(size) = shape.padded_usmc_size() {
                 if destination.name() == sender_cert.sender_uuid().map_err(encryption_error)?
-                    && destination.device_id() == sender_cert.sender_device_id().map_err(encryption_error)?
+                    && destination.device_id()
+                        == sender_cert.sender_device_id().map_err(encryption_error)?
                 {
                     // Our device drops this echo as soon as it authenticates
                     // the certificate. It needs no pairwise session with itself.
                     let ciphertext = seal_padded_usmc(
-                        CiphertextMessageType::Whisper, Vec::new(), sender_cert,
-                        destination, group_id, &identities, size,
-                    ).await?;
+                        CiphertextMessageType::Whisper,
+                        Vec::new(),
+                        sender_cert,
+                        destination,
+                        group_id,
+                        &identities,
+                        size,
+                    )
+                    .await?;
                     validate_sealed_body_size(ciphertext.len(), MAX_SEALED_BODY_BYTES)?;
-                    let SealedBatchShape::PrivateChannelKey { echo_registration: Some(registration_id) } = shape else {
-                        return Err(crate::error::ServiceError::Validation("missing private echo registration".into()));
+                    let SealedBatchShape::PrivateChannelKey {
+                        echo_registration: Some(registration_id),
+                    } = shape
+                    else {
+                        return Err(crate::error::ServiceError::Validation(
+                            "missing private echo registration".into(),
+                        ));
                     };
                     envelopes.push((destination.clone(), ciphertext, registration_id));
                     continue;
@@ -132,14 +149,22 @@ impl SealedSenderManager {
                 &mut identities,
                 shape,
             )
-            .await {
+            .await
+            {
                 Ok(ciphertext) => ciphertext,
-                Err(error @ (CryptoError::KeyVerificationPending { .. }
-                    | CryptoError::UntrustedIdentity { new_identity_key: None, .. })) => {
+                Err(
+                    error @ (CryptoError::KeyVerificationPending { .. }
+                    | CryptoError::UntrustedIdentity {
+                        new_identity_key: None,
+                        ..
+                    }),
+                ) => {
                     if shape.padded_usmc_size().is_some() {
                         return Err(error.into());
                     }
-                    if blocked.is_none() || matches!(error, CryptoError::KeyVerificationPending { .. }) {
+                    if blocked.is_none()
+                        || matches!(error, CryptoError::KeyVerificationPending { .. })
+                    {
                         blocked = Some(error);
                     }
                     continue;
@@ -192,10 +217,21 @@ impl SealedSenderManager {
     ) -> Result<Vec<u8>, crate::error::ServiceError> {
         let mut staged = super::super::store::StagedSignalStore::new(base.clone());
         let mut identities = staged.clone();
-        let ciphertext = Self::encrypt(plaintext, sender_cert, destination, &mut staged, &mut identities)
-            .await?;
-        permit.start().map_err(crate::error::ServiceError::Storage)?;
-        staged.commit().await.map_err(|e| CryptoError::Protocol(e.to_string()))?;
+        let ciphertext = Self::encrypt(
+            plaintext,
+            sender_cert,
+            destination,
+            &mut staged,
+            &mut identities,
+        )
+        .await?;
+        permit
+            .start()
+            .map_err(crate::error::ServiceError::Storage)?;
+        staged
+            .commit()
+            .await
+            .map_err(|e| CryptoError::Protocol(e.to_string()))?;
         Ok(ciphertext)
     }
 
@@ -310,9 +346,15 @@ impl SealedSenderManager {
         .map_err(failed)?;
         if let Some(size) = shape.padded_usmc_size() {
             return seal_padded_usmc(
-                message.message_type(), message.serialize().to_vec(), sender_cert,
-                destination, group_id, identity_store, size,
-            ).await;
+                message.message_type(),
+                message.serialize().to_vec(),
+                sender_cert,
+                destination,
+                group_id,
+                identity_store,
+                size,
+            )
+            .await;
         }
         let usmc = UnidentifiedSenderMessageContent::new(
             message.message_type(),

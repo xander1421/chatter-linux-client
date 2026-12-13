@@ -79,14 +79,23 @@ fn popup_reverses_at_current_scale_and_honors_reduced_motion() {
     advance(36);
     let closing = popup.get_zoom();
     assert!(closed < closing && closing < opening);
-    assert!(closing - closed > (opening - closed) * 0.75, "abrupt first exit frames");
+    assert!(
+        closing - closed > (opening - closed) * 0.75,
+        "abrupt first exit frames"
+    );
     popup.set_opened(true);
     advance(0);
     assert!((popup.get_zoom() - closing).abs() < 0.001);
     advance(80);
-    assert!(popup.get_first() > popup.get_last(), "rows must arrive from the source");
+    assert!(
+        popup.get_first() > popup.get_last(),
+        "rows must arrive from the source"
+    );
     advance(126);
-    assert!(popup.get_zoom() > 1., "the trailing edge must rebound past rest");
+    assert!(
+        popup.get_zoom() > 1.,
+        "the trailing edge must rebound past rest"
+    );
     advance(200);
     assert_eq!(popup.get_zoom(), 1.);
     assert_eq!(popup.get_lens(), 0.);

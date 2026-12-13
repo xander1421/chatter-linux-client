@@ -3,14 +3,14 @@
 use i_slint_backend_testing as testing;
 
 slint::slint! {
-    import { ImageZoomMath } from "../../ui/components/image_viewer.slint";
-    export component ZoomMathHarness inherits Window {
-        in-out property <length> focal: ImageZoomMath.focal-offset(0px, 1.0, 2.5, 300px, 400px);
-        in-out property <length> clamped: ImageZoomMath.clamp-offset(180px, 200px, 400px, 3.0);
-        in-out property <length> fit-clamped: ImageZoomMath.clamp-offset(50px, 200px, 400px, 1.0);
-        in-out property <float> double-tap-in: ImageZoomMath.double-tap-scale(1.0);
-        in-out property <float> double-tap-out: ImageZoomMath.double-tap-scale(2.5);
-    }}
+import { ImageZoomMath } from "../../ui/components/image_viewer.slint";
+export component ZoomMathHarness inherits Window {
+    in-out property <length> focal: ImageZoomMath.focal-offset(0px, 1.0, 2.5, 300px, 400px);
+    in-out property <length> clamped: ImageZoomMath.clamp-offset(180px, 200px, 400px, 3.0);
+    in-out property <length> fit-clamped: ImageZoomMath.clamp-offset(50px, 200px, 400px, 1.0);
+    in-out property <float> double-tap-in: ImageZoomMath.double-tap-scale(1.0);
+    in-out property <float> double-tap-out: ImageZoomMath.double-tap-scale(2.5);
+}}
 
 #[test]
 fn zoom_math_keeps_focal_point_and_clamps_edges() {

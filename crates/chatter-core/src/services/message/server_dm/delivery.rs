@@ -24,7 +24,10 @@ impl MessageService {
             // Checked before encrypting so a receipt or typing indicator
             // never costs a prekey fetch it cannot use. A UAK the server
             // rejects is refused inside the deposit (`send_sealed_batch`).
-            if self.sealed_access_key(&peer_id.to_string(), false).is_none() {
+            if self
+                .sealed_access_key(&peer_id.to_string(), false)
+                .is_none()
+            {
                 tracing::info!(%peer_id, "No receipt/typing: no sealed access to the peer");
                 return Ok(());
             }

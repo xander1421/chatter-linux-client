@@ -784,7 +784,9 @@ async fn receive_group_messages(
                 InboxEvent::ChannelDeleteForEveryone { .. } => received_controls.push("delete"),
                 InboxEvent::GroupCallSignalReceived { .. } => received_controls.push("call ring"),
                 InboxEvent::CallHangup { .. } => received_controls.push("call cancel"),
-                InboxEvent::MessageFailed { error, .. } => panic!("inbound fixture failed: {error}"),
+                InboxEvent::MessageFailed { error, .. } => {
+                    panic!("inbound fixture failed: {error}")
+                }
                 InboxEvent::ChannelMessageReceived { text, .. } if controls => {
                     panic!("control appeared as a message: {text:?}")
                 }
@@ -1024,8 +1026,14 @@ async fn private_channel_journal_and_actions_match_with_shield_on_and_off() {
             probe.lock().unwrap().phase("receive controls");
             for (_, client) in &members {
                 receive_group_messages(
-                    client, author, sending.current_device_id_or_zero(), channel, None, true,
-                ).await;
+                    client,
+                    author,
+                    sending.current_device_id_or_zero(),
+                    channel,
+                    None,
+                    true,
+                )
+                .await;
             }
             let trace = std::mem::take(&mut probe.lock().unwrap().calls);
             let private = trace

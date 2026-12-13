@@ -225,142 +225,158 @@ pub(super) fn wire_invite_channel_members(window: &MainWindow, ui_ctx: &Arc<Chat
     let weak_window = window.as_weak();
     let ui_ctx_invite = ui_ctx.clone();
 
-    window.global::<crate::ModalHostState>().on_invite_member_confirm(move || {
-        let weak = weak_window.clone();
-        let ui_ctx = ui_ctx_invite.clone();
+    window
+        .global::<crate::ModalHostState>()
+        .on_invite_member_confirm(move || {
+            let weak = weak_window.clone();
+            let ui_ctx = ui_ctx_invite.clone();
 
-        // Read the selection HERE, on the UI thread. It used to be read inside
-        // the spawned task, where a Slint Weak never upgrades (the window is
-        // thread-bound): the task returned before its first log line and
-        // "Invite" did nothing at all.
-        let (channel_id_str, selected_user_ids) = {
-            let Some(w) = weak.upgrade() else { return };
-            let channel_id = w.global::<crate::ModalHostState>().get_invite_member_channel_id().to_string();
-            let users = w.global::<crate::ModalHostState>().get_invite_member_users();
-            let selected_vec = ui_ctx.eligible_channel_invite_targets(users.iter()
-                .map(|u| (u.id.to_string(), u.selected, u.already_member, u.banned))
-                .collect::<Vec<_>>());
-            (channel_id, selected_vec)
-        };
-
-        tokio::spawn(async move {
-
-            tracing::info!(
-                channel_id = %channel_id_str,
-                selected = ?selected_user_ids,
-                "invite confirm: resolving selection"
-            );
-            if channel_id_str.is_empty() || selected_user_ids.is_empty() {
-                tracing::warn!("invite confirm: nothing to invite (empty channel or selection)");
-                return;
-            }
-
-            let channel_id: ChannelId = match channel_id_str.parse() {
-                Ok(id) => id,
-                Err(e) => {
-                    tracing::error!("Invalid channel ID: {}", e);
-                    return;
-                }
+            // Read the selection HERE, on the UI thread. It used to be read inside
+            // the spawned task, where a Slint Weak never upgrades (the window is
+            // thread-bound): the task returned before its first log line and
+            // "Invite" did nothing at all.
+            let (channel_id_str, selected_user_ids) = {
+                let Some(w) = weak.upgrade() else { return };
+                let channel_id = w
+                    .global::<crate::ModalHostState>()
+                    .get_invite_member_channel_id()
+                    .to_string();
+                let users = w
+                    .global::<crate::ModalHostState>()
+                    .get_invite_member_users();
+                let selected_vec = ui_ctx.eligible_channel_invite_targets(
+                    users
+                        .iter()
+                        .map(|u| (u.id.to_string(), u.selected, u.already_member, u.banned))
+                        .collect::<Vec<_>>(),
+                );
+                (channel_id, selected_vec)
             };
 
-            // Set loading state
-            {
-                let weak = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak.upgrade() {
-                        w.global::<crate::ModalHostState>().set_invite_member_loading(true);
-                    }
-                });
-            }
-
-            // Invite each user
-            let mut success_count = 0;
-            // Why the last failure failed, for the toast (F76: a server refusal
-            // only reached the log, so the inviter could not tell why).
-            let mut failure_reason = String::new();
-            for user_id in &selected_user_ids {
-                match ui_ctx.invite_user_to_channel(&channel_id, user_id, None).await {
-                    Ok(_) => {
-                        success_count += 1;
-                        tracing::info!(
-                            channel_id = %channel_id,
-                            user_id = %user_id,
-                            "Invited user to channel"
-                        );
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            channel_id = %channel_id,
-                            user_id = %user_id,
-                            error = %e,
-                            "Failed to invite user to channel"
-                        );
-                        failure_reason = e.user_message();
-                    }
-                }
-            }
-
-            // Report, then close.
-            //
-            // Before this, a run where every invite failed set loading back to
-            // false and left the modal exactly as the user had filled it in —
-            // same names ticked, same button — with the failures only in the log.
-            // The obvious read is that the button did nothing, so people pressed
-            // it again. A partial run was worse: it closed, which reads as "all
-            // done", while some of the people picked were never invited.
-            let attempted = selected_user_ids.len();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(w) = weak.upgrade() else { return };
-                w.global::<crate::ModalHostState>().set_invite_member_loading(false);
-
-                if success_count == 0 {
-                    // Stay open: the selection is still there and retrying is
-                    // one tap, which is the right thing to offer here.
-                    w.set_toast_message(
-                        if attempted == 1 {
-                            chatter_i18n::trf("The invite was not sent. {}", &[&failure_reason])
-                        } else {
-                            chatter_i18n::trf(
-                                "None of the {} invites were sent. {}",
-                                &[&attempted, &failure_reason],
-                            )
-                        }
-                        .into(),
+            tokio::spawn(async move {
+                tracing::info!(
+                    channel_id = %channel_id_str,
+                    selected = ?selected_user_ids,
+                    "invite confirm: resolving selection"
+                );
+                if channel_id_str.is_empty() || selected_user_ids.is_empty() {
+                    tracing::warn!(
+                        "invite confirm: nothing to invite (empty channel or selection)"
                     );
-                    w.set_toast_variant("error".into());
-                    w.set_toast_visible(true);
-                    w.global::<crate::Haptics>().invoke_error();
                     return;
                 }
 
-                if success_count < attempted {
-                    let failed = attempted - success_count;
-                    w.set_toast_message(
-                        chatter_i18n::trf(
-                            "{} of {} invites sent — {} failed. {}",
-                            &[&success_count, &attempted, &failed, &failure_reason],
-                        )
-                        .into(),
-                    );
-                    w.set_toast_variant("warning".into());
-                } else {
-                    // The modal closing is the only other evidence, and it looks
-                    // identical to dismissing it.
-                    w.set_toast_message(
-                        if attempted == 1 {
-                            chatter_i18n::tr("Invite sent.")
-                        } else {
-                            chatter_i18n::trf("{} invites sent.", &[&attempted])
+                let channel_id: ChannelId = match channel_id_str.parse() {
+                    Ok(id) => id,
+                    Err(e) => {
+                        tracing::error!("Invalid channel ID: {}", e);
+                        return;
+                    }
+                };
+
+                // Set loading state
+                {
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak.upgrade() {
+                            w.global::<crate::ModalHostState>()
+                                .set_invite_member_loading(true);
                         }
-                        .into(),
-                    );
-                    w.set_toast_variant("success".into());
+                    });
                 }
-                w.set_toast_visible(true);
-                crate::bin_ui::features::back::close(&w, "invite-member");
+
+                // Invite each user
+                let mut success_count = 0;
+                // Why the last failure failed, for the toast (F76: a server refusal
+                // only reached the log, so the inviter could not tell why).
+                let mut failure_reason = String::new();
+                for user_id in &selected_user_ids {
+                    match ui_ctx
+                        .invite_user_to_channel(&channel_id, user_id, None)
+                        .await
+                    {
+                        Ok(_) => {
+                            success_count += 1;
+                            tracing::info!(
+                                channel_id = %channel_id,
+                                user_id = %user_id,
+                                "Invited user to channel"
+                            );
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                channel_id = %channel_id,
+                                user_id = %user_id,
+                                error = %e,
+                                "Failed to invite user to channel"
+                            );
+                            failure_reason = e.user_message();
+                        }
+                    }
+                }
+
+                // Report, then close.
+                //
+                // Before this, a run where every invite failed set loading back to
+                // false and left the modal exactly as the user had filled it in —
+                // same names ticked, same button — with the failures only in the log.
+                // The obvious read is that the button did nothing, so people pressed
+                // it again. A partial run was worse: it closed, which reads as "all
+                // done", while some of the people picked were never invited.
+                let attempted = selected_user_ids.len();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(w) = weak.upgrade() else { return };
+                    w.global::<crate::ModalHostState>()
+                        .set_invite_member_loading(false);
+
+                    if success_count == 0 {
+                        // Stay open: the selection is still there and retrying is
+                        // one tap, which is the right thing to offer here.
+                        w.set_toast_message(
+                            if attempted == 1 {
+                                chatter_i18n::trf("The invite was not sent. {}", &[&failure_reason])
+                            } else {
+                                chatter_i18n::trf(
+                                    "None of the {} invites were sent. {}",
+                                    &[&attempted, &failure_reason],
+                                )
+                            }
+                            .into(),
+                        );
+                        w.set_toast_variant("error".into());
+                        w.set_toast_visible(true);
+                        w.global::<crate::Haptics>().invoke_error();
+                        return;
+                    }
+
+                    if success_count < attempted {
+                        let failed = attempted - success_count;
+                        w.set_toast_message(
+                            chatter_i18n::trf(
+                                "{} of {} invites sent — {} failed. {}",
+                                &[&success_count, &attempted, &failed, &failure_reason],
+                            )
+                            .into(),
+                        );
+                        w.set_toast_variant("warning".into());
+                    } else {
+                        // The modal closing is the only other evidence, and it looks
+                        // identical to dismissing it.
+                        w.set_toast_message(
+                            if attempted == 1 {
+                                chatter_i18n::tr("Invite sent.")
+                            } else {
+                                chatter_i18n::trf("{} invites sent.", &[&attempted])
+                            }
+                            .into(),
+                        );
+                        w.set_toast_variant("success".into());
+                    }
+                    w.set_toast_visible(true);
+                    crate::bin_ui::features::back::close(&w, "invite-member");
+                });
             });
         });
-    });
 }
 
 /// On every search keystroke, rebuild the candidate list: DM contacts from core

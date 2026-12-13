@@ -10,9 +10,13 @@ use crate::services::app_lock::{AppLockError, AppLockSettings, LockTimeout, Unlo
 pub enum AppUnlock {
     Unlocked,
     /// Wrong PIN; `retry_after_secs` is non-zero when a backoff started.
-    Wrong { retry_after_secs: u64 },
+    Wrong {
+        retry_after_secs: u64,
+    },
     /// Inside a backoff; nothing was checked.
-    Throttled { retry_after_secs: u64 },
+    Throttled {
+        retry_after_secs: u64,
+    },
     /// The duress PIN: local data is gone. The platform relaunches into the
     /// fresh-install screen.
     Wiped,
@@ -67,7 +71,8 @@ impl ChatterClient {
         let link = self.link_device().clone();
         blocking(move || {
             lock.set_duress_pin(&current, &duress, &confirm, |candidate| {
-                link.verify_pin(candidate) != crate::services::link_device_service::PinVerification::Match
+                link.verify_pin(candidate)
+                    != crate::services::link_device_service::PinVerification::Match
             })
         })
         .await
@@ -126,7 +131,9 @@ impl ChatterClient {
         #[cfg(feature = "mesh")]
         if let Err(error) = self.mesh().panic_wipe() {
             tracing::error!(%error, "mesh panic wipe failed during the full wipe");
-            result = result.and(Err(StorageError::InvalidData(format!("mesh wipe: {error}"))));
+            result = result.and(Err(StorageError::InvalidData(format!(
+                "mesh wipe: {error}"
+            ))));
         }
         let rows_and_files = tokio::task::spawn_blocking(move || {
             crate::storage::local_wipe::wipe_rows_and_files(&database, &directories)

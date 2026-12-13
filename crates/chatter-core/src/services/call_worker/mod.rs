@@ -287,22 +287,36 @@ struct OrchestratorState {
 }
 
 impl OrchestratorState {
-    fn withdraw_expired(&mut self, now: tokio::time::Instant, presentation: &IncomingCallPresentationState, events: &CallEventsTx) {
+    fn withdraw_expired(
+        &mut self,
+        now: tokio::time::Instant,
+        presentation: &IncomingCallPresentationState,
+        events: &CallEventsTx,
+    ) {
         for pending in self.expire_incoming(now) {
             if presentation.accepts_session(pending.session_revision) {
                 let _ = events.send(CallOrchestratorEvent::IncomingWithdrawn {
-                    call: pending.call, reason: CallEndReason::NoAnswer,
+                    call: pending.call,
+                    reason: CallEndReason::NoAnswer,
                 });
             }
         }
-        self.incoming_order.retain(|call, _| self.incoming.contains_key(call));
+        self.incoming_order
+            .retain(|call, _| self.incoming.contains_key(call));
         presentation.publish(self);
     }
 
     fn expire_incoming(&mut self, now: tokio::time::Instant) -> Vec<PendingIncoming> {
-        let expired: Vec<_> = self.incoming.iter().filter(|(_, p)| p.deadline <= now)
-            .map(|(call, _)| call.clone()).collect();
-        expired.into_iter().filter_map(|call| self.incoming.remove(&call)).collect()
+        let expired: Vec<_> = self
+            .incoming
+            .iter()
+            .filter(|(_, p)| p.deadline <= now)
+            .map(|(call, _)| call.clone())
+            .collect();
+        expired
+            .into_iter()
+            .filter_map(|call| self.incoming.remove(&call))
+            .collect()
     }
     /// The connected call's kind, else a dialed call's that is still ringing.
     fn call_kind(&self) -> Option<OrchestratedCallKind> {
@@ -634,7 +648,9 @@ enum CallCommand {
     },
     /// Test-only: how many tracks we publish.
     #[cfg(feature = "testing")]
-    GetLocalTrackCount { response: oneshot::Sender<usize> },
+    GetLocalTrackCount {
+        response: oneshot::Sender<usize>,
+    },
     /// The active call's group-key standing.
     GetGroupKeyStatus {
         response: oneshot::Sender<Option<GroupKeyStatus>>,
@@ -661,13 +677,22 @@ enum CallCommand {
     /// Stop camera.
     StopCamera,
     /// Set microphone muted.
-    SetMicrophoneMuted { muted: bool },
+    SetMicrophoneMuted {
+        muted: bool,
+    },
     /// Get microphone muted state.
-    IsMicrophoneMuted { response: oneshot::Sender<bool> },
+    IsMicrophoneMuted {
+        response: oneshot::Sender<bool>,
+    },
     /// Get camera enabled state.
-    IsCameraEnabled { response: oneshot::Sender<bool> },
+    IsCameraEnabled {
+        response: oneshot::Sender<bool>,
+    },
     /// Locally mute/unmute a specific remote participant's audio.
-    SetPeerAudioMuted { participant_id: String, muted: bool },
+    SetPeerAudioMuted {
+        participant_id: String,
+        muted: bool,
+    },
     /// Available devices and acknowledged/default selection for the picker.
     #[cfg(not(target_os = "android"))]
     AudioDeviceSnapshot {
@@ -691,12 +716,16 @@ enum CallCommand {
         response: oneshot::Sender<Result<(), CallError>>,
     },
     #[cfg(target_os = "android")]
-    PublishAndroidScreenShare { response: oneshot::Sender<Result<(), CallError>> },
+    PublishAndroidScreenShare {
+        response: oneshot::Sender<Result<(), CallError>>,
+    },
     /// Stop screen share.
     #[cfg(not(target_os = "ios"))]
     StopScreenShare,
     /// Check if screen sharing.
-    IsScreenSharing { response: oneshot::Sender<bool> },
+    IsScreenSharing {
+        response: oneshot::Sender<bool>,
+    },
     /// Ratchet the encryption key for forward secrecy.
     RatchetKey {
         response: oneshot::Sender<Option<u32>>,
@@ -708,7 +737,9 @@ enum CallCommand {
         response: oneshot::Sender<bool>,
     },
     /// Get current key epoch.
-    GetKeyEpoch { response: oneshot::Sender<u32> },
+    GetKeyEpoch {
+        response: oneshot::Sender<u32>,
+    },
     /// Test-only: the epoch and the whole shared-key ring LiveKit holds.
     #[cfg(feature = "testing")]
     GetInstalledKeyRing {
@@ -747,7 +778,9 @@ enum CallCommand {
     // ========================================================================
     /// Record a newly received incoming call offer. The orchestrator decides
     /// whether to present it fresh or flag it as replacing the active call.
-    OrchPresentIncoming { incoming: PendingIncoming },
+    OrchPresentIncoming {
+        incoming: PendingIncoming,
+    },
     /// Withdraw a previously presented incoming call (caller hung up / timed
     /// out / remote-declined before we acted).
     OrchWithdrawIncoming {
@@ -902,30 +935,29 @@ impl DmAnswerScope {
     }
 }
 
-
-mod handle;
 mod actor;
-mod state;
+mod bridge;
+mod handle;
 mod lifecycle;
 mod ratchet;
-mod bridge;
+mod state;
 
 use actor::*;
-pub use state::{RoomSeniority, GroupKeyStatus};
-use state::*;
-use lifecycle::*;
-pub(crate) use ratchet::{reconnect_wall_epoch, install_reconnect_catch_up};
 pub use bridge::RING_TIMEOUT;
-pub(crate) use bridge::{incoming_ring_budget, offer_is_stale_now};
-use bridge::{peer_left_ends_call, PEER_LEFT_GRACE};
 #[cfg(test)]
 use bridge::offer_is_stale;
-use ratchet::*;
 pub use bridge::spawn_call_orchestrator_bridge;
+use bridge::{PEER_LEFT_GRACE, peer_left_ends_call};
+pub(crate) use bridge::{incoming_ring_budget, offer_is_stale_now};
+use lifecycle::*;
+use ratchet::*;
+pub(crate) use ratchet::{install_reconnect_catch_up, reconnect_wall_epoch};
+use state::*;
+pub use state::{GroupKeyStatus, RoomSeniority};
 
 #[cfg(test)]
 mod media_key_tests;
 #[cfg(test)]
-mod reconnect_verification_tests;
-#[cfg(test)]
 mod orchestrator_tests;
+#[cfg(test)]
+mod reconnect_verification_tests;

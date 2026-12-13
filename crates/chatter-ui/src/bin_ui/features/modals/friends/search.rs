@@ -5,8 +5,8 @@
 //! enumeration) — and the Add button to `send_friend_request`. Shield/anon
 //! forbids username lookup, so the UI hides search there and these stay inert.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{ComponentHandle, SharedString};
 

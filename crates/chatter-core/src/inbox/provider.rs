@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use ed25519_dalek::{Signer, SigningKey};
-use futures::{stream, StreamExt};
+use futures::{StreamExt, stream};
 use parking_lot::RwLock;
 use tokio::sync::{broadcast, watch};
 
@@ -782,7 +782,8 @@ impl DeviceInboxProvider {
                         let guid = msg.message_guid.clone();
                         let queue_id = msg.queue_id;
                         if !retry_budget.should_attempt(&guid, crate::inbox::ack_policy::now_ns()) {
-                            lowest_retained = Some(lowest_retained.map_or(queue_id, |lo: i64| lo.min(queue_id)));
+                            lowest_retained =
+                                Some(lowest_retained.map_or(queue_id, |lo: i64| lo.min(queue_id)));
                             continue;
                         }
                         // Acking DELETES it server-side, so the guid only goes
@@ -829,8 +830,7 @@ impl DeviceInboxProvider {
                     // Even an empty terminal page closes the lookahead traversal
                     // and reoffers retained mail. ACK failures still block fetching.
                     poller.advance_after_id(batch_max, lowest_retained, has_more);
-                    catch_up_pages = if has_more && catch_up_pages < 20
-                    {
+                    catch_up_pages = if has_more && catch_up_pages < 20 {
                         catch_up_pages + 1
                     } else {
                         0
@@ -1308,7 +1308,9 @@ impl DeviceInboxProvider {
 
     /// Update the Activity's foreground state without restarting the task.
     pub fn set_app_visible(&self, visible: bool) {
-        if visible { self.poller.reset_idle_backoff(); }
+        if visible {
+            self.poller.reset_idle_backoff();
+        }
         self.poll_hints.set_visible(visible);
     }
 
@@ -1359,7 +1361,10 @@ mod responsive_poll_tests {
                 Duration::from_secs(seconds)
             );
         }
-        assert_eq!(AnonPollBackoff::interval(u32::MAX), Duration::from_secs(120));
+        assert_eq!(
+            AnonPollBackoff::interval(u32::MAX),
+            Duration::from_secs(120)
+        );
     }
 
     #[test]

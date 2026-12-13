@@ -73,7 +73,11 @@ pub fn format_month_day(month: u32, day: u32) -> String {
 
 /// "%b %-d, %Y", for example "Mar 4, 2025".
 pub fn format_month_day_year(month: u32, day: u32, year: i32) -> String {
-    chatter_i18n::trfc("month day, year", "{0} {1}, {2}", &[&month_abbrev(month), &day, &year])
+    chatter_i18n::trfc(
+        "month day, year",
+        "{0} {1}, {2}",
+        &[&month_abbrev(month), &day, &year],
+    )
 }
 
 /// A local calendar date in the language in force: "Mar 4, 2025".
@@ -87,7 +91,11 @@ pub fn format_date(datetime: DateTime<Utc>) -> String {
 pub fn format_date_time(datetime: DateTime<Utc>) -> String {
     use chrono::Datelike;
     let local = datetime.with_timezone(&Local);
-    format!("{}, {}", format_month_day(local.month(), local.day()), local.format("%H:%M"))
+    format!(
+        "{}, {}",
+        format_month_day(local.month(), local.day()),
+        local.format("%H:%M")
+    )
 }
 
 /// Local day chip above a message: "Today", "Yesterday", a weekday within the
@@ -125,7 +133,11 @@ pub fn format_detail_time(at: DateTime<Utc>) -> String {
     } else {
         chatter_i18n::trf(
             "{} {} {}",
-            &[&local.format("%-d"), &month_abbrev(local.month()), &local.year()],
+            &[
+                &local.format("%-d"),
+                &month_abbrev(local.month()),
+                &local.year(),
+            ],
         )
     };
     let clock = local.format("%H:%M:%S");

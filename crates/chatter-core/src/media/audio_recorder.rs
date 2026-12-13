@@ -67,8 +67,11 @@ impl AudioRecorder {
     /// while the user answers the system microphone permission dialog.
     #[cfg(target_os = "ios")]
     pub async fn request_microphone_permission() -> Result<(), String> {
-        tokio::task::spawn_blocking(super::ios_audio_session::AudioSession::request_recording_permission)
-            .await.map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(
+            super::ios_audio_session::AudioSession::request_recording_permission,
+        )
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     /// Creates a new audio recorder.
@@ -129,8 +132,10 @@ impl AudioRecorder {
 
         #[cfg(target_os = "ios")]
         if self.audio_session.is_none() {
-            self.audio_session = Some(super::ios_audio_session::AudioSession::acquire(true)
-                .map_err(MediaError::RecordingError)?);
+            self.audio_session = Some(
+                super::ios_audio_session::AudioSession::acquire(true)
+                    .map_err(MediaError::RecordingError)?,
+            );
         }
 
         // Clear any previous samples
@@ -197,14 +202,17 @@ impl AudioRecorder {
         let level = if fresh.is_empty() {
             0.0
         } else {
-            let energy = fresh.iter().map(|sample| {
-                let normalized = *sample as f32 / 32768.0;
-                normalized * normalized
-            }).sum::<f32>();
-            let rms = (energy / fresh.len() as f32).sqrt();
-            let peak = fresh
+            let energy = fresh
                 .iter()
-                .fold(0.0_f32, |peak, sample| peak.max((*sample as f32 / 32768.0).abs()));
+                .map(|sample| {
+                    let normalized = *sample as f32 / 32768.0;
+                    normalized * normalized
+                })
+                .sum::<f32>();
+            let rms = (energy / fresh.len() as f32).sqrt();
+            let peak = fresh.iter().fold(0.0_f32, |peak, sample| {
+                peak.max((*sample as f32 / 32768.0).abs())
+            });
             // Android microphone speech can sit far below digital full scale.
             // Compress the range before quantizing to 0..100 so quiet words
             // still move the bars; true silence remains zero.

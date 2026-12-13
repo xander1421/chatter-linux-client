@@ -103,7 +103,10 @@ pub(crate) fn destroy_keys(directories: &Directories) -> Result<(), StorageError
     let mut passphrase_file = db_path.clone();
     passphrase_file.set_extension("passphrase");
     keep_first(&mut first, remove_file(&passphrase_file));
-    keep_first(&mut first, remove_file(&directories.data_dir().join(".db_key")));
+    keep_first(
+        &mut first,
+        remove_file(&directories.data_dir().join(".db_key")),
+    );
 
     // The OS keyring entry, wherever the keyring is in use.
     if !cfg!(target_os = "android")
@@ -137,12 +140,10 @@ pub(crate) fn wipe_rows_and_files(
     // Fold the WAL back so the emptied pages are what the file holds.
     keep_first(
         &mut first,
-        database
-            .connection()
-            .and_then(|conn| {
-                conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
-                    .map_err(StorageError::from)
-            }),
+        database.connection().and_then(|conn| {
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+                .map_err(StorageError::from)
+        }),
     );
 
     let attachments = crate::services::attachment::attachments_dir();

@@ -77,7 +77,8 @@ impl ChannelRepository {
                 channel.config.allow_reactions as i32,
                 channel.config.allow_threads as i32,
                 channel.config.allow_attachments as i32,
-                Self::encryption_for_type(channel.channel_type, channel.config.require_encryption) as i32,
+                Self::encryption_for_type(channel.channel_type, channel.config.require_encryption)
+                    as i32,
                 channel.created_at.to_rfc3339(),
                 channel.updated_at.to_rfc3339(),
                 channel.archived as i32,
@@ -139,7 +140,8 @@ impl ChannelRepository {
     }
 
     pub(crate) fn routing_type_in(
-        conn: &rusqlite::Connection, id: &ChannelId,
+        conn: &rusqlite::Connection,
+        id: &ChannelId,
     ) -> Result<Option<ChannelType>, StorageError> {
         let value: Option<i32> = conn.query_row(
             "SELECT COALESCE(
@@ -157,7 +159,9 @@ impl ChannelRepository {
     }
 
     pub(crate) fn pin_type_in(
-        conn: &rusqlite::Connection, id: &ChannelId, kind: ChannelType,
+        conn: &rusqlite::Connection,
+        id: &ChannelId,
+        kind: ChannelType,
     ) -> Result<(), StorageError> {
         let id = id.to_string();
         let kind = channel_type_to_i32(kind);
@@ -168,10 +172,13 @@ impl ChannelRepository {
         )?;
         let matches: bool = conn.query_row(
             "SELECT channel_type=?2 FROM channel_type_pins WHERE channel_id=?1",
-            params![id, kind], |row| row.get(0),
+            params![id, kind],
+            |row| row.get(0),
         )?;
         if !matches {
-            return Err(StorageError::InvalidData("channel type contradicts its pin".into()));
+            return Err(StorageError::InvalidData(
+                "channel type contradicts its pin".into(),
+            ));
         }
         conn.execute(
             // Same rule as `encryption_for_type`: Saved Messages keeps its flag.
@@ -183,7 +190,11 @@ impl ChannelRepository {
         Ok(())
     }
 
-    pub(crate) fn pin_created_type(&self, id: &ChannelId, kind: ChannelType) -> Result<(), StorageError> {
+    pub(crate) fn pin_created_type(
+        &self,
+        id: &ChannelId,
+        kind: ChannelType,
+    ) -> Result<(), StorageError> {
         let mut conn = self.db.connection()?;
         let tx = conn.transaction()?;
         Self::pin_type_in(&tx, id, kind)?;
@@ -1000,8 +1011,16 @@ mod tests {
         channel.channel_type = ChannelType::SavedMessages;
         channel.config.require_encryption = false;
         repo.upsert(&channel).unwrap();
-        repo.pin_created_type(&channel.id, ChannelType::SavedMessages).unwrap();
-        assert!(!repo.get(&channel.id).unwrap().unwrap().config.require_encryption);
+        repo.pin_created_type(&channel.id, ChannelType::SavedMessages)
+            .unwrap();
+        assert!(
+            !repo
+                .get(&channel.id)
+                .unwrap()
+                .unwrap()
+                .config
+                .require_encryption
+        );
     }
 
     #[test]
@@ -1015,7 +1034,11 @@ mod tests {
             conversation_type_for_channel(&repo, &id),
             ConversationType::Channel
         );
-        for kind in [ChannelType::Public, ChannelType::Private, ChannelType::SavedMessages] {
+        for kind in [
+            ChannelType::Public,
+            ChannelType::Private,
+            ChannelType::SavedMessages,
+        ] {
             let mut channel = make_channel(ChannelId::new());
             channel.channel_type = kind;
             repo.insert(&channel).unwrap();
@@ -1031,7 +1054,10 @@ mod tests {
             assert_eq!(repo.routing_type(&channel.id).unwrap(), Some(kind));
             assert_eq!(repo.get_channel_type(&channel.id).unwrap(), Some(kind));
             assert_eq!(repo.get(&channel.id).unwrap().unwrap().channel_type, kind);
-            assert_eq!(conversation_type_for_channel(&repo, &channel.id), kind.conversation_type());
+            assert_eq!(
+                conversation_type_for_channel(&repo, &channel.id),
+                kind.conversation_type()
+            );
             if kind == ChannelType::Private {
                 assert!(returned.config.require_encryption);
             }

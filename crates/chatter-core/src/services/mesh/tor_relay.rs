@@ -257,14 +257,12 @@ async fn timeout_ws<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    tokio::time::timeout(limit, ws::handshake(stream, &target.authority, &target.path))
-        .await
-        .map_err(|_| {
-            relay_error(format!(
-                "websocket upgrade with {} timed out",
-                target.host
-            ))
-        })?
+    tokio::time::timeout(
+        limit,
+        ws::handshake(stream, &target.authority, &target.path),
+    )
+    .await
+    .map_err(|_| relay_error(format!("websocket upgrade with {} timed out", target.host)))?
 }
 
 impl RelayConnector for TorRelayConnector {

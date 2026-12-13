@@ -153,12 +153,12 @@ impl UnifiedMessageRepository {
         let mut total = 0;
         for &ts in timestamps {
             let rows = statement.execute(params![
-                    status,
-                    now,
-                    channel_id.to_string(),
-                    conversation_type.as_str(),
-                    ts as i64
-                ])?;
+                status,
+                now,
+                channel_id.to_string(),
+                conversation_type.as_str(),
+                ts as i64
+            ])?;
             total += rows;
         }
         drop(statement);
@@ -213,5 +213,4 @@ impl UnifiedMessageRepository {
         let mut rows = stmt.query(params![sender_id.to_string(), limit])?;
         collect_messages(&mut rows)
     }
-
 }

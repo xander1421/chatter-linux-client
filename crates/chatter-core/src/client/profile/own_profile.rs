@@ -67,9 +67,7 @@ impl ChatterClient {
                             .checked_add(28)
                             .is_none_or(|n| n > crate::domain::anon_dm_init::MAX_AVATAR_SIZE)
                 }) {
-                    return Err(UserError::InvalidInput(
-                        "that picture is too large.".into(),
-                    ));
+                    return Err(UserError::InvalidInput("that picture is too large.".into()));
                 }
                 let repositories = self.messages();
                 let settings = &repositories.settings_repo;
@@ -264,5 +262,4 @@ impl ChatterClient {
             }
         });
     }
-
 }
