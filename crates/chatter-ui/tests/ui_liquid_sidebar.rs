@@ -75,8 +75,9 @@ slint::slint! {
         }
         CreateMenu {
             show: root.menu-open;
+            fab-y: root.phone ? parent.height - 76px : -1px;
             card-x: root.phone ? parent.width - self.card-width - 16px : 80px;
-            card-y: root.phone ? parent.height - self.card-height - 20px : 56px;
+            card-y: root.phone ? self.fab-y - self.card-height - 8px : 56px;
         }
     }
 }
@@ -171,8 +172,11 @@ fn sidebar_frames_show_spring_states_in_both_themes_and_widths() {
             assert!(before != settled, "sidebar state should be visible in {prefix}");
             assert!(entering != settled, "sidebar arrival should animate in {prefix}");
             window.set_menu_open(false);
+            advance(80);
+            let closing = frame(&window, &format!("{prefix}-03-closing.png"));
             advance(400);
             let unswiped = frame(&window, &format!("{prefix}-04-rest.png"));
+            assert!(closing != settled && closing != unswiped, "missing Create exit in {prefix}");
             swipe_first_row(&window, phone);
             advance(400);
             let swiped = frame(&window, &format!("{prefix}-05-swipe.png"));

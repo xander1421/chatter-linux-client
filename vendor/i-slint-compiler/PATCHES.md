@@ -11,6 +11,9 @@ obsolete file was deleted:
 
 - `Backdrop`: public native item with `blur` and `border-radius` lengths,
   `saturation: 1.0`, `brightness: 0.0`, and `refraction: 0.0` floats. Supports
+  optional signed `tone` and a grouped panel with one or two circular controls.
+  `panel-top`, `orb-radius`, `orb-y`, `leading-x`, `trailing-x` and
+  `join-distance` are logical lengths. `group-tint` is a color. Supports
   children and expands to parent geometry. Both native item and public element
   are registered in `builtin_elements.rs`; no parallel lookup table is needed.
 - `StyledTextItem`: `link-clicked(link: string, display-text: string)` reports

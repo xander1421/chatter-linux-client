@@ -73,6 +73,10 @@ fn harness_never_reaches_the_os_keyring() {
 /// nothing underneath sees the press.
 fn settle_view_handoff() {
     slint::platform::update_timers_and_animations();
+    // The 1 ms arrival timer starts the slide. Let it fire before advancing
+    // through the animation so geometry queries see the final position.
+    testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+    slint::platform::update_timers_and_animations();
     testing::mock_elapsed_time(std::time::Duration::from_millis(1000));
     slint::platform::update_timers_and_animations();
 }
@@ -112,6 +116,30 @@ fn smoke_boots_and_view_roundtrips() {
     assert_eq!(w.get_current_view().as_str(), "login");
     w.set_current_view("main".into());
     assert_eq!(w.get_current_view().as_str(), "main");
+}
+
+#[test]
+fn register_photo_controls_are_centered_on_phone_and_desktop() {
+    require_element_queries();
+    let w = boot();
+    w.set_current_view("register".into());
+    w.global::<chatter_ui::AuthFlow>()
+        .set_register_has_avatar(true);
+    for (mobile, width) in [(true, 400.0), (false, 1000.0)] {
+        w.set_is_mobile_platform(mobile);
+        w.window().set_size(slint::LogicalSize::new(width, 860.0));
+        settle_view_handoff();
+        for label in ["Upload your own photo", "Remove photo"] {
+            let control = testing::ElementHandle::find_by_accessible_label(&w, label)
+                .find(|e| e.size().width > 0.0 && e.size().height > 0.0)
+                .unwrap_or_else(|| panic!("missing visible {label} at width {width}"));
+            let center = control.absolute_position().x + control.size().width / 2.0;
+            assert!(
+                (center - width / 2.0).abs() <= 1.0,
+                "{label} centered at {center} in a {width}px window"
+            );
+        }
+    }
 }
 
 #[test]
@@ -189,6 +217,36 @@ fn wired_offline() -> (
     // real production handlers from features/modals/settings.rs.
     chatter_ui::bin_ui::features::modals::settings::wire_settings_callbacks(&w, &client);
     (rt, tmp, client, w)
+}
+
+#[test]
+fn profile_tracks_outgoing_friend_requests() {
+    use chatter_ui::{FriendRequestData, ModalHostState};
+    use slint::{ModelRc, VecModel};
+
+    let (_rt, _tmp, client, w) = wired_offline();
+    chatter_ui::bin_ui::features::modals::profile::wire_profile_actions(&w, &client);
+    let host = w.global::<ModalHostState>();
+    let peer = "11111111-1111-4111-8111-111111111111";
+    host.set_profile_user_id(peer.into());
+    assert!(host.get_profile_request_label().is_empty());
+    host.set_friends_sent_requests(ModelRc::new(VecModel::from(vec![FriendRequestData {
+        user_id: peer.into(),
+        ..Default::default()
+    }])));
+    assert!(!host.get_profile_request_label().is_empty());
+    host.invoke_profile_add_friend();
+    assert!(!host.get_profile_loading(), "duplicate send started");
+
+    host.set_profile_user_id("other".into());
+    assert!(host.get_profile_request_label().is_empty());
+    host.set_profile_user_id(peer.into());
+    assert!(!host.get_profile_request_label().is_empty());
+    host.set_profile_is_friend(true);
+    assert!(host.get_profile_request_label().is_empty());
+    host.set_profile_is_friend(false);
+    host.set_friends_sent_requests(ModelRc::default());
+    assert!(host.get_profile_request_label().is_empty());
 }
 
 /// Settings > Privacy > Notification content: the selector's callback reaches
@@ -2043,6 +2101,14 @@ fn friends_modal_tab_switch_is_wired() {
     // The historical bug: FriendsModal set its local active-tab but never fired
     // switch-tab, so no Rust hook could ever run. Prove the .slint now fires it.
     let slint_src = include_str!("../../../ui/modals/friends.slint");
+    // Contacts normalizes "find" to "friends" while the Add sheet is open.
+    let shield_change = slint_src
+        .split_once("changed effective-private-mode => {")
+        .unwrap()
+        .1;
+    assert!(shield_change.trim_start().starts_with(
+        r#"if (root.showing-add || root.active-tab == "find") { root.switch-tab("find"); }"#
+    ));
     // Click, keyboard and screen-reader activation share `open-tab`.
     let open_tab = &slint_src[slint_src.find("function open-tab(id: string) {").expect("open-tab")..];
     assert!(
@@ -2215,54 +2281,115 @@ fn session_revoke_routes_through_sender_key_rotation() {
 // ============================================================================
 // CONNECTION BANNER DISMISSAL — the banner can be closed, the outage cannot.
 //
-// Dismissing is presentational only. If the dot on the sidebar's settings button
-// ever stops being conditional on server-unreachable, closing the banner starts
-// hiding the fact that the server is down, which is the one thing this must not
-// do. STATIC, because both halves live in .slint.
+// Dismissing is presentational only. Both sidebar layouts must still show
+// and announce the outage independently of the banner.
 // ============================================================================
 #[test]
-fn connection_banner_is_dismissible_without_hiding_the_outage() {
-    let notices = include_str!("../../../ui/main_status_notices.slint");
-    let banner = include_str!("../../../ui/components/connection_banner.slint");
-    // The status dot lives in the footer since 8271cc25: on the bell in the
-    // expanded footer, on the gear in the collapsed rail.
-    let sidebar = include_str!("../../../ui/sidebar/sidebar_footer.slint");
+fn phone_shows_one_outage_then_brief_recovery_across_retries() {
+    require_element_queries();
+    let w = boot();
+    w.set_is_mobile_platform(true);
+    w.window().set_size(slint::LogicalSize::new(400.0, 800.0));
+    w.set_current_view("main".into());
+    w.global::<chatter_ui::AuthFlow>().set_is_signed_in(true);
+    let button = |label: &str| {
+        testing::ElementHandle::find_by_accessible_label(&w, label)
+            .any(|e| e.accessible_enabled() == Some(true) && e.size().width > 0.0)
+    };
+    let status = |state: &str, offline| {
+        w.set_connection_status(state.into());
+        w.set_server_unreachable(offline);
+        settle_view_handoff();
+    };
+    let advance = |ms| {
+        testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    let dismiss = "Dismiss the connection banner";
+    let red = "Activity · Server unreachable";
+    let green = "Activity · Connection restored";
+    status("connecting", false);
+    assert!(!button(dismiss));
+    status("connected", false);
+    assert!(!button(dismiss) && !button(green));
+    status("disconnected", true);
+    assert!(button(dismiss) && button(red));
+    advance(2200);
+    assert!(!button(dismiss) && button(red));
 
-    // The banner offers a way out...
-    assert!(
-        banner.contains("callback dismissed()"),
-        "connection banner has no dismissed callback — nothing to close it with"
-    );
-    assert!(
-        notices.contains("dismissed => { root.connection-dismissed = true; }"),
-        "app does not handle the banner's dismissed callback (dead close button)"
-    );
-    assert!(
-        notices.contains("suppressed: root.connection-dismissed || root.mesh-view;")
-            && banner.contains("should-show: !root.suppressed && ("),
-        "the banner is not gated on the dismissal flag, so closing it does nothing"
-    );
+    status("connecting", false);
+    status("reconnecting", true);
+    status("failed", true);
+    assert!(!button(dismiss) && button(red));
+    status("connected", false);
+    assert!(button(dismiss) && button(green) && !button(red));
+    assert!(testing::ElementHandle::find_by_accessible_label(&w, "Connection restored")
+        .any(|e| e.size().width > 0.0));
+    // status() has advanced ~1s. Expire the 2s toast, then let it slide
+    // off the bell before checking the green dot on its own.
+    advance(1100);
+    advance(400);
+    assert!(!button(dismiss) && button(green));
+    advance(1100);
+    assert!(!button(dismiss) && !button(green) && button("Activity"));
 
-    // ...that resets, so a later outage is not swallowed by an old dismissal.
-    let reset = notices
-        .find("changed connection-status => {")
-        .expect("dismissal must be cleared on a status change");
-    assert!(
-        notices[reset..].contains("root.connection-dismissed = false;"),
-        "dismissal is never cleared — one dismissal would silence every future outage"
-    );
+    // A fresh outage during recovery must get its own full 3s notice.
+    status("failed", true);
+    status("connected", false);
+    status("failed", true);
+    advance(1600);
+    assert!(button(dismiss) && button(red) && !button(green));
+    advance(500);
+    assert!(!button(dismiss) && button(red));
+}
 
-    // ...and the fact survives the dismissal.
+#[test]
+fn sidebar_announces_a_dismissed_outage_until_reconnect() {
+    require_element_queries();
+    let w = boot();
+    w.window().set_size(slint::LogicalSize::new(1000.0, 800.0));
+    w.set_current_view("main".into());
+    let button = |label: &str| {
+        testing::ElementHandle::find_by_accessible_label(&w, label)
+            .find(|e| e.accessible_enabled() == Some(true) && e.size().width > 0.0)
+    };
+    let dismiss = "Dismiss the connection banner";
+    w.set_connection_status("failed".into());
+    w.set_server_unreachable(true);
+    settle_view_handoff();
+    button(dismiss)
+        .expect("outage banner")
+        .invoke_accessible_default_action();
+    settle_view_handoff();
+    assert!(button(dismiss).is_none());
+    assert!(button("Activity · Server unreachable").is_some());
+
+    w.global::<chatter_ui::SidebarPane>()
+        .set_sidebar_collapsed(true);
+    settle_view_handoff();
+    let warning = "Expand sidebar · Server unreachable";
+    assert!(button(warning).is_some());
+    w.set_connection_status("connected".into());
+    w.set_server_unreachable(false);
+    settle_view_handoff();
+    assert!(button(warning).is_none());
+    assert!(button("Expand sidebar · Connection restored").is_some());
+    button(dismiss)
+        .expect("recovery banner")
+        .invoke_accessible_default_action();
+    settle_view_handoff();
+    assert!(button(dismiss).is_none());
+    assert!(button("Expand sidebar · Connection restored").is_some());
+    testing::mock_elapsed_time(std::time::Duration::from_secs(4));
+    settle_view_handoff();
+    assert!(button("Expand sidebar").is_some());
+
+    w.set_connection_status("failed".into());
+    w.set_server_unreachable(true);
+    settle_view_handoff();
     assert!(
-        sidebar.contains("if root.server-unreachable: Rectangle")
-            && sidebar.contains("if root.server-unreachable || ActivityGlobal.unread-count > 0: Rectangle"),
-        "sidebar has no server-unreachable indicator, so a dismissed banner hides the outage"
-    );
-    assert_eq!(
-        sidebar.matches("\"Server unreachable\"").count(),
-        2,
-        "both the expanded and collapsed sidebar footers must carry the dot, \
-         and say so to a screen reader"
+        button(dismiss).is_some(),
+        "next outage must show a new banner"
     );
 }
 
@@ -3986,9 +4113,9 @@ fn channel_and_group_rows_show_their_latest_activity() {
             && channel_row.contains("text: root.timestamp;"),
         "the channel row must render the preview and the timestamp"
     );
-    assert!(
-        channel_row.contains("root.dot-opacity(0)"),
-        "the channel row must animate the typing indicator like the DM row does"
+    assert_eq!(
+        list.matches("typing-text: root.data.typing-text;").count(),
+        2
     );
     let group_row = include_str!("../../../ui/sidebar/private_group_list_item.slint");
     assert!(
@@ -3996,16 +4123,23 @@ fn channel_and_group_rows_show_their_latest_activity() {
         "the private-group row declared `timestamp` but never rendered it"
     );
 
-    // 4. Typing reaches every row kind, not just DMs: one model, matched on
-    // the conversation id or (DMs) the peer.
+    for row in [channel_row, group_row] {
+        assert!(squash(row).contains(
+            r#"if root.is-typing: Text { text: root.typing-text != "" ? root.typing-text : @tr("typing");"#
+        ));
+    }
+
+    // 4. Match the conversation only. A regular DM's id is already the peer id.
     let typing = include_str!("../src/bin_ui/features/auth/initial_data.rs");
     let t_idx = typing
         .find("pub fn update_sidebar_typing")
         .expect("update_sidebar_typing present");
-    let t_body = &typing[t_idx..t_idx + 700];
+    let t_body = block_around(typing, t_idx + typing[t_idx..].find('{').unwrap() + 1, 1);
     assert!(
-        t_body.contains("row.conversation_id.as_str() == id"),
-        "a typing event must animate a channel or group row too, not only a DM row"
+        t_body.contains("row.conversation_id.as_str() == id")
+            && t_body.contains("row.is_typing = is_typing;")
+            && t_body.contains("row.typing_text = text.into();"),
+        "a typing event must update a channel or group row too, not only a DM row"
     );
 }
 
@@ -5426,16 +5560,21 @@ fn toggle_rows_flip_from_anywhere_on_the_row() {
         .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Tab))
         .expect("no Privacy section tab on screen")
         .mock_single_click(slint::platform::PointerEventButton::Left);
-    let before = w
-        .global::<chatter_ui::SettingsPane>()
-        .get_settings_read_receipts();
-    tap_text(&w, "Read receipts");
-    assert_eq!(
-        w.global::<chatter_ui::SettingsPane>()
-            .get_settings_read_receipts(),
-        !before,
-        "tapping the Read Receipts label did not flip it"
-    );
+    settle_view_handoff();
+    let settings = w.global::<chatter_ui::SettingsPane>();
+    assert_eq!(settings.get_navigation_section().as_str(), "privacy");
+    let changes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let events = changes.clone();
+    settings.on_settings_read_receipts_changed(move |value| events.borrow_mut().push(value));
+    let before = settings.get_settings_read_receipts();
+    // The title names the switch. Tap the visible detail beneath it to
+    // exercise the row's TouchArea independently of the switch.
+    tap_text(&w, "Let others know when you've read their messages");
+    assert_eq!(settings.get_settings_read_receipts(), !before);
+    assert_eq!(*changes.borrow(), vec![!before]);
+    tap_switch(&w, "Read receipts");
+    assert_eq!(settings.get_settings_read_receipts(), before);
+    assert_eq!(*changes.borrow(), vec![!before, before]);
 }
 
 /// Disappearing messages: the picker's choices come from core in Signal's
@@ -5583,6 +5722,51 @@ fn channel_settings_moderation_reaches_core() {
     assert!(settings.contains("unban-member(arg0) => { root.unban-member(arg0); }"));
 }
 
+#[test]
+fn profile_mesh_switch_controls_the_phone_dock() {
+    use slint::ComponentHandle;
+    require_element_queries();
+    let w = boot();
+    w.set_is_mobile_platform(true);
+    w.window().set_size(slint::LogicalSize::new(400.0, 800.0));
+    w.global::<chatter_ui::AuthFlow>().set_is_signed_in(true);
+    w.set_current_view("main".into());
+    let sidebar = w.global::<chatter_ui::SidebarPane>();
+    sidebar.set_active_tab("profile".into());
+    settle_view_handoff();
+
+    let mesh = w.global::<chatter_ui::MeshGlobal>();
+    let visible = |role| {
+        testing::ElementHandle::find_by_accessible_label(&w, "Mesh")
+            .any(|e| e.accessible_role() == Some(role))
+    };
+    use testing::AccessibleRole::{Switch, Tab};
+    assert!(!visible(Switch) && !visible(Tab));
+    mesh.set_enabled(true);
+    settle_view_handoff();
+    assert!(visible(Switch) && !visible(Tab));
+
+    let requests = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = requests.clone();
+    mesh.on_set_mesh_on(move |value| recorded.borrow_mut().push(value));
+    for expected in [true, false] {
+        tap_switch(&w, "Mesh");
+        settle_view_handoff();
+        assert_eq!(mesh.get_mesh_on(), expected);
+        assert_eq!(visible(Tab), expected);
+        assert_eq!(sidebar.get_active_tab().as_str(), "profile");
+    }
+    assert_eq!(*requests.borrow(), [true, false]);
+
+    // Startup and permission rollback both push the value from Rust.
+    mesh.set_mesh_on(true);
+    settle_view_handoff();
+    assert!(visible(Tab));
+    mesh.set_mesh_on(false);
+    settle_view_handoff();
+    assert!(visible(Switch) && !visible(Tab));
+}
+
 /// UX3 (owner decisions 2026-09-26): Settings left the tab bar for the
 /// Profile tab's account menu, and the chat list's create actions moved from
 /// in-list rows to a '+' (a FAB on a phone).
@@ -5620,13 +5804,24 @@ fn ux3_account_menu_pushes_settings_and_fab_opens_create_menu() {
     let o = opened.clone();
     w.global::<chatter_ui::SidebarPane>()
         .on_settings_clicked(move || o.set(o.get() + 1));
+    w.global::<chatter_ui::AuthFlow>().set_is_signed_in(true);
     w.window().set_size(slint::LogicalSize::new(1000.0, 800.0));
-    w.global::<chatter_ui::SidebarPane>()
-        .set_active_tab("profile".into());
-    // The account menu's row, not the sidebar footer's gear, which is also a
-    // "Settings" button since 494ae5b2 made the footer keyboard accessible.
-    let settings_row = testing::ElementHandle::find_by_element_type_name(&w, "MenuRow")
-        .find(|e| e.accessible_label().as_deref() == Some("Settings"))
+    settle_view_handoff();
+    testing::ElementHandle::find_by_accessible_label(&w, "Profile")
+        .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Button))
+        .expect("sidebar Profile button")
+        .mock_single_click(slint::platform::PointerEventButton::Left);
+    settle_view_handoff();
+    // Exclude the sidebar gear, which has the same accessible name.
+    let settings_row = testing::ElementHandle::find_by_element_type_name(&w, "AccountMenu")
+        .next()
+        .expect("Profile did not open the account menu")
+        .query_descendants()
+        .match_predicate(|e| {
+            e.accessible_role() == Some(testing::AccessibleRole::Button)
+                && e.accessible_label().as_deref() == Some("Settings")
+        })
+        .find_first()
         .expect("the account menu has no Settings row");
     settings_row.mock_single_click(slint::platform::PointerEventButton::Left);
     assert_eq!(
@@ -5654,6 +5849,7 @@ fn ux3_account_menu_pushes_settings_and_fab_opens_create_menu() {
     // Night mode shows the palette in force and pins the opposite one.
     let appearance = w.global::<Appearance>();
     appearance.set_theme("dark".into());
+    settle_view_handoff();
     tap_switch(&w, "Night mode");
     assert_eq!(
         appearance.get_theme().as_str(),
@@ -5671,8 +5867,18 @@ fn ux3_account_menu_pushes_settings_and_fab_opens_create_menu() {
     // gone while anything is pushed over the list.
     w.set_is_mobile_platform(true);
     w.window().set_size(slint::LogicalSize::new(400.0, 800.0));
-    w.global::<chatter_ui::SidebarPane>()
-        .set_active_tab("chats".into());
+    settle_view_handoff();
+    testing::ElementHandle::find_by_accessible_label(&w, "Chats")
+        .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Tab))
+        .expect("phone Chats tab")
+        .mock_single_click(slint::platform::PointerEventButton::Left);
+    settle_view_handoff();
+    assert_eq!(
+        w.global::<chatter_ui::SidebarPane>()
+            .get_active_tab()
+            .as_str(),
+        "chats"
+    );
     let fab = || {
         testing::ElementHandle::find_by_accessible_label(&w, "Create")
             .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Button))
@@ -5681,6 +5887,7 @@ fn ux3_account_menu_pushes_settings_and_fab_opens_create_menu() {
         .expect("no create FAB on the phone Chats list")
         .mock_single_click(slint::platform::PointerEventButton::Left);
     assert_eq!(w.get_active_modal().as_str(), "create-menu");
+    settle_view_handoff();
     assert!(fab().is_none(), "the FAB stayed up over its own menu");
     assert!(
         testing::ElementHandle::find_by_accessible_label(&w, "New section")
@@ -5877,16 +6084,24 @@ fn floating_chrome_keeps_content_insets_and_clear_materials() {
         chat.find("message-list := MessageList").unwrap()
             < chat.find("top-chrome := VerticalLayout").unwrap()
     );
-    assert!(
-        // With the keyboard up the composer ends the viewport, so the inset
-        // drops to 0 (4336bff2).
-        chat.contains("top-inset: top-chrome.height;")
-            && squash(chat).contains(concat!(
-                "bottom-inset: root.keyboard-open ? 0px : bottom-chrome.height ",
-                "- composer.action-lift-height - (root.drawer-occupied-height > 0px ? Spacing.sm : 0px);"
-            ))
-            && chat.contains("bottom-chrome.y + composer.action-lift-height")
-    );
+    // Raised actions can outlive the keyboard. Clip above either and reserve
+    // the composer inset only when the list can scroll behind the glass.
+    let marker = "message-list := MessageList {";
+    let viewport = squash(block_around(chat, chat.find(marker).unwrap() + marker.len(), 1));
+    assert!(viewport.contains("top-inset: top-chrome.height;"));
+    assert!(viewport.contains("clip: true;"));
+    assert!(viewport.contains(
+        "property <bool> clip-at-composer: root.keyboard-open || composer.action-lift-height > 0px;"
+    ));
+    assert!(viewport.contains(concat!(
+        "height: self.clip-at-composer ? max(0px, bottom-chrome.y) ",
+        ": max(0px, root.height - root.drawer-occupied-height ",
+        "- (root.drawer-occupied-height > 0px ? Spacing.sm : 0px));"
+    )));
+    assert!(viewport.contains(concat!(
+        "bottom-inset: self.clip-at-composer ? 0px ",
+        ": bottom-chrome.height - (root.drawer-occupied-height > 0px ? Spacing.sm : 0px);"
+    )));
     assert!(chat.contains("y: root.height - self.height - root.drawer-occupied-height;"));
     assert!(list.contains("padding-top: idx == 0 ? root.top-inset + Spacing.md : Spacing.none;"));
     // The FAB clearance under the last row is the layout's tail-clearance (50ff37cf).
@@ -5897,7 +6112,9 @@ fn floating_chrome_keeps_content_insets_and_clear_materials() {
         list.contains("changed bottom-inset =>")
             && list.contains("root.is-at-bottom && !root.scrolling && root.jump-row < 0")
     );
-    assert!(list.contains("y: root.height - root.bottom-inset - 60px;"));
+    let marker = "MessageScrollPill {";
+    let pill = block_around(list, list.find(marker).unwrap() + marker.len(), 1);
+    assert!(pill.contains("y: root.height - root.bottom-inset - self.height - Spacing.sm;"));
     // The header floats over the list. On two-pane layouts the search
     // control and Create tile are adjacent children of the same layout.
     assert!(
@@ -6094,7 +6311,6 @@ fn chrome_over_the_list_pauses_backdrop_while_scrolling() {
         (composer, "GlassSurface {", "backdrop-paused: root.backdrop-paused;"),
         (composer, "ComposerRecordingPanel {", "surface-backdrop-paused: root.backdrop-paused;"),
         (recording, "GlassSurface {", "backdrop-paused: root.surface-backdrop-paused;"),
-        (recording, "HeaderButton {", "backdrop-paused: root.surface-backdrop-paused;"),
     ] {
         let elements: Vec<_> = src.match_indices(marker).collect();
         assert!(!elements.is_empty(), "composer must exercise {marker}");
@@ -6106,12 +6322,18 @@ fn chrome_over_the_list_pauses_backdrop_while_scrolling() {
             );
         }
     }
+    // Cancel and send share the panel's glass. Neither samples its own backdrop.
+    let marker = "GlassSurface {";
+    let panel = block_around(recording, recording.find(marker).unwrap() + marker.len(), 1);
+    assert_eq!(panel.matches("IconAction {").count(), 2);
+    assert!(panel.contains("VoiceRecording.cancel();") && panel.contains("VoiceRecording.finish();"));
+    assert!(!recording.contains("HeaderButton") && !recording.contains("Backdrop {"));
+    let action = include_str!("../../../ui/components/icon_action.slint");
+    assert!(!action.contains("GlassSurface") && !action.contains("Backdrop"));
 }
 
-/// The sidebar's typing dots fade through their background's alpha. An
-/// `opacity` binding becomes an Opacity item that Slint renders even when it
-/// is clipped away, so a row scrolled out of the sidebar kept the infinite
-/// animation, and a frame every vsync, running.
+/// Static typing labels replaced the three animated dots. An infinite
+/// animation on a clipped row used to keep a frame running every vsync.
 #[test]
 fn typing_dots_animate_only_while_drawn() {
     for (name, src) in [
@@ -6125,15 +6347,33 @@ fn typing_dots_animate_only_while_drawn() {
             include_str!("../../../ui/sidebar/private_group_list_item.slint"),
         ),
     ] {
+        let marker = "if root.is-typing: Text {";
+        let start = src
+            .find(marker)
+            .unwrap_or_else(|| panic!("{name} typing label"));
+        let label = block_around(src, start + marker.len(), 1);
         assert!(
-            !src.contains("opacity: root.dot-opacity("),
-            "{name} row fades its dots with opacity again"
-        );
-        assert_eq!(
-            src.matches(".with-alpha(root.dot-opacity(").count(),
-            3,
+            label.contains(r#"@tr("typing")"#) && label.contains("overflow: elide;"),
             "{name} row"
         );
+        let preview = if name == "dm" {
+            "if !root.is-typing: Rectangle {"
+        } else {
+            r#"if !root.is-typing && root.last-message != "": Rectangle {"#
+        };
+        let start = src.find(preview).expect("preview when not typing");
+        assert!(
+            block_around(src, start + preview.len(), 1).contains("root.last-message"),
+            "{name} preview"
+        );
+        for binding in [
+            "dot-opacity(",
+            "iteration-count:",
+            "animation-tick()",
+            "Timer {",
+        ] {
+            assert!(!src.contains(binding), "{name} row reintroduced {binding}");
+        }
     }
 }
 
@@ -6172,7 +6412,10 @@ fn fine_glass_rim_preserves_shared_childless_material() {
         !private.lines().any(|line| line.trim() == "@children"),
         "MEM1: material must remain childless"
     );
-    assert!(squash(glass).contains("GlassMaterial { x: 0; y: 0;"));
+    let marker = "GlassMaterial {";
+    let instance = squash(block_around(glass, glass.find(marker).unwrap() + marker.len(), 1));
+    assert!(instance.contains("x: 0; y: 0;"));
+    assert!(instance.contains("group: root.group;"));
 }
 
 #[test]
@@ -6228,11 +6471,16 @@ fn secondary_chrome_exposes_its_shared_material() {
         .unwrap();
     assert!(date.contains("background: transparent;"));
     assert!(date.contains("border-color: Colors.border;"));
-    assert_eq!(
-        list.matches("background: Materials.regular;").count(),
-        2,
-        "unread and history-retry chips"
-    );
+    // The unread label sits between two rules. Only the history retry has a fill.
+    let marker = "export component UnreadDivider inherits HorizontalLayout {";
+    let unread = block_around(separators, separators.find(marker).unwrap() + marker.len(), 1);
+    assert_eq!(unread.matches("background: Colors.border;").count(), 2);
+    assert_eq!(unread.matches("background:").count(), 2);
+    assert!(unread.contains("color: Colors.primary;"));
+    let marker = "export component MessageHistoryError inherits Rectangle {";
+    let retry = block_around(list, list.find(marker).unwrap() + marker.len(), 1);
+    assert!(retry.contains("background: Materials.regular;"));
+    assert_eq!(list.matches("background: Materials.regular;").count(), 1);
     assert!(!list.contains("Colors.action-fill.with-alpha(0.97)"));
     let profile = include_str!("../../../ui/modals/user_profile.slint");
     assert!(profile.contains("height: parent.height - self.y;"));
@@ -6414,15 +6662,26 @@ fn polish_shared_controls_and_rc28_regressions() {
         source("chat/chat_header.slint")
             .contains("root.mobile && root.is-dm ? @tr(\"Typing\") : root.typing-indicator")
     );
-    // D7: both cut edges are faded, and tabs share the ordinary Button family.
+    // D7: the shared thumb shows overflow on both sides of the visible range.
     let settings = source("settings/settings_screen.slint");
-    assert!(settings.contains("if tabs.viewport-x < 0px: Rectangle"));
+    let strip = source("components/tab_strip.slint");
+    let marker = "TabScrollIndicator {";
+    let start = settings.find(marker).expect("settings scroll indicator");
+    let indicator = block_around(settings, start + marker.len(), 1);
     assert!(
-        settings
-            .contains("if tab-layout.preferred-width + tabs.viewport-x > tabs.width: Rectangle")
+        indicator.contains("visible-width: tabs.width;")
+            && indicator.contains("content-width: tabs.viewport-width;")
+            && indicator.contains("scroll-offset: -tabs.viewport-x;")
     );
-    // Compact tabs share Button and select via its tint.
-    let marker = "component SectionTab inherits Button {";
+    let strip = squash(strip);
+    assert!(strip.contains("visible: root.content-width > root.visible-width;"));
+    assert!(strip.contains("x: clamp(root.scroll-offset, 0px, max(0px, root.content-width - root.visible-width)) * root.width / max(Spacing.xxs, root.content-width);"));
+    assert!(strip.contains(
+        "width: root.visible-width * root.width / max(Spacing.xxs, root.content-width);"
+    ));
+    // Compact tabs still use Button's selected tint through StripTab.
+    assert!(strip.contains("component StripTab inherits Button {"));
+    let marker = "component SectionTab inherits StripTab {";
     let start = settings.find(marker).expect("shared settings tab control");
     let tab = block_around(settings, start + marker.len(), 1);
     assert!(tab.contains(r#"variant: "ghost";"#));
@@ -6510,13 +6769,61 @@ fn shield_toggle_on_sign_in_and_create_account() {
 
     require_element_queries();
     let w = boot();
+    w.window().set_size(slint::LogicalSize::new(400.0, 1000.0));
     let hits = Rc::new(Cell::new(0));
     let counter = hits.clone();
-    w.global::<AnonMode>()
-        .on_toggle_before_login(move || counter.set(counter.get() + 1));
+    let weak = w.as_weak();
+    w.global::<AnonMode>().on_toggle_before_login(move || {
+        counter.set(counter.get() + 1);
+        // Mirror the successful core response without starting Tor.
+        let window = weak.upgrade().expect("live onboarding window");
+        let mode = window.global::<AnonMode>();
+        mode.set_enabled(!mode.get_enabled());
+    });
 
     for view in ["login", "register", "link-device"] {
         w.set_current_view(view.into());
+        settle_view_handoff();
+        if view == "register" {
+            let enter = |label: &str, value: &str| {
+                use slint::platform::WindowEvent;
+                testing::ElementHandle::find_by_accessible_label(&w, label)
+                    .find(|e| e.accessible_role() == Some(testing::AccessibleRole::TextInput))
+                    .unwrap_or_else(|| panic!("missing registration field {label}"))
+                    .mock_single_click(slint::platform::PointerEventButton::Left);
+                for c in value.chars() {
+                    let text = slint::SharedString::from(c.to_string());
+                    w.window()
+                        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                    w.window().dispatch_event(WindowEvent::KeyReleased { text });
+                }
+            };
+            let advance = |title: &str| {
+                testing::ElementHandle::find_by_accessible_label(&w, "Continue")
+                    .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Button))
+                    .expect("registration Continue button")
+                    .mock_single_click(slint::platform::PointerEventButton::Left);
+                settle_view_handoff();
+                assert!(
+                    testing::ElementHandle::find_by_accessible_label(&w, title)
+                        .next()
+                        .is_some(),
+                    "Continue did not reach {title}"
+                );
+            };
+            enter("Display name", "Test User");
+            enter("Username", "testuser");
+            advance("Secure your account");
+            enter("Password", "WizardFixture42");
+            enter("Confirm password", "WizardFixture42");
+            // boot() has no core password scorer.
+            w.global::<chatter_ui::AuthFlow>()
+                .set_register_password_strength(4);
+            advance("Create recovery PIN");
+            enter("Create a PIN (8+ characters)", "Fixture83Test");
+            enter("Confirm PIN", "Fixture83Test");
+            advance("Connect to your server");
+        }
         // No onion service in the build: offered, but disabled.
         w.global::<AnonMode>().set_shield_available(false);
         let off = testing::ElementHandle::find_by_accessible_label(
@@ -6525,6 +6832,7 @@ fn shield_toggle_on_sign_in_and_create_account() {
         )
         .next()
         .unwrap_or_else(|| panic!("no Shield control on the {view} screen"));
+        assert_eq!(off.accessible_enabled(), Some(false));
         let before = hits.get();
         off.invoke_accessible_default_action();
         assert_eq!(
@@ -6540,12 +6848,29 @@ fn shield_toggle_on_sign_in_and_create_account() {
         )
         .next()
         .unwrap_or_else(|| panic!("Shield not offered on the {view} screen"))
-        .invoke_accessible_default_action();
-        assert_eq!(
-            hits.get(),
-            before + 1,
-            "the {view} Shield did not reach the toggle callback"
-        );
+        .mock_single_click(slint::platform::PointerEventButton::Left);
+        assert_eq!(hits.get(), before + 1, "enable Shield on {view}");
+        assert!(w.global::<AnonMode>().get_enabled());
+        let direct_url = || {
+            testing::ElementHandle::find_by_accessible_label(&w, "Direct server URL")
+                .next()
+                .is_some()
+        };
+        if view == "register" {
+            assert!(!direct_url(), "direct server field still visible in Shield");
+        }
+        testing::ElementHandle::find_by_accessible_label(&w, "Shield on - tap to turn off")
+            .next()
+            .unwrap_or_else(|| panic!("Shield state not reflected on {view}"))
+            .invoke_accessible_default_action();
+        assert_eq!(hits.get(), before + 2, "disable Shield on {view}");
+        assert!(!w.global::<AnonMode>().get_enabled());
+        if view == "register" {
+            assert!(
+                direct_url(),
+                "missing direct server field after leaving Shield"
+            );
+        }
     }
 }
 
@@ -7860,9 +8185,13 @@ fn a_gif_finishing_after_an_account_change_is_discarded() {
     h.client.testing_set_logged_out();
     h.client
         .testing_set_logged_in(chatter_core::domain::ids::UserId::new(), 1, "B".into());
+    // Bind B to the same channel before staging. The first draft swap of a
+    // session clears the old account's trays, even when the channel is unchanged.
+    h.open(h.a);
     h.w.global::<chatter_ui::ChatPane>()
         .set_composer_text("B's draft".into());
     h.stage("b.png");
+    assert_eq!(h.staged(), ["b.png"]);
     tx.send(Ok(gif_attachment())).unwrap();
     assert!(
         test_rt().block_on(task).unwrap().is_none(),
@@ -8146,3 +8475,25 @@ fn reaction_converter_callback_preserves_author_and_nanosecond_clock() {
 // Compile the production JNI-independent publication bookkeeping on the host.
 #[path = "../../../vendor/i-slint-backend-android-activity/text_input_publication.rs"]
 mod text_input_publication;
+
+#[test]
+fn fullscreen_call_uses_entire_chat_panel() {
+    let shell = include_str!("../../../ui/main_chat_shell.slint");
+    let panel = shell
+        .split_once("chat-panel-area := Rectangle {")
+        .unwrap()
+        .1;
+    for binding in [
+        "framed: !root.compact-layout && !CallView.active-call-fullscreen;",
+        ": !self.framed ? 0px",
+        "y: self.framed ? Spacing.panel-gutter : 0px;",
+        "width: self.framed ? parent.width - self.x - Spacing.panel-gutter : parent.width;",
+        "height: self.framed ? parent.height - 2 * Spacing.panel-gutter : parent.height;",
+        "border-radius: self.framed ? Spacing.radius-panel : 0px;",
+        "border-width: self.framed && !ChatPane.thread-panel-visible ? 1px : 0px;",
+        "show-thread: ChatPane.thread-panel-visible && !CallView.active-call-fullscreen;",
+        "visible: chat-panel-area.show-thread;",
+    ] {
+        assert!(panel.contains(binding), "missing panel binding {binding}");
+    }
+}

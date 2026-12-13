@@ -38,7 +38,7 @@ impl GossipSyncManager {
         let Some(filter) = encode_fragment_id_filter(fragment_ids) else {
             return Ok(Vec::new());
         };
-        if connected_peers.is_empty() {
+        if !self.public_chat_enabled || connected_peers.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -62,9 +62,10 @@ impl GossipSyncManager {
         connected_peers: &[PeerId],
         now_unix_secs: u64,
     ) -> Result<Vec<SyncSend>, StoreError> {
-        if self.last_expiry_cleanup_secs.is_none_or(|last| {
-            now_unix_secs.saturating_sub(last) >= MAINTENANCE_INTERVAL_SECS
-        }) {
+        if self
+            .last_expiry_cleanup_secs
+            .is_none_or(|last| now_unix_secs.saturating_sub(last) >= MAINTENANCE_INTERVAL_SECS)
+        {
             self.cleanup_expired(now_unix_secs);
             self.last_expiry_cleanup_secs = Some(now_unix_secs);
         }
@@ -83,12 +84,7 @@ impl GossipSyncManager {
             if schedule.types == SyncTypeFlags::BOARD && !has_board {
                 continue;
             }
-            let mut types = schedule.types;
-            if !self.public_chat_enabled {
-                for kind in [MessageType::Message, MessageType::Fragment, MessageType::FileTransfer] {
-                    types.remove(kind);
-                }
-            }
+            let types = allowed_sync_types(schedule.types, self.public_chat_enabled);
             if !types.is_empty() && schedule.is_due(now_unix_secs) {
                 schedule.last_sent_secs = Some(now_unix_secs);
                 due.push(types);
@@ -122,7 +118,9 @@ impl GossipSyncManager {
                 now_unix_secs,
             )?]);
         }
-        let payload = self.build_gcs_payload(types, None, now_unix_secs).encode()?;
+        let payload = self
+            .build_gcs_payload(types, None, now_unix_secs)
+            .encode()?;
         let sends = connected_peers
             .iter()
             .map(|peer| self.request_with_payload(Some(peer), payload.clone(), now_unix_secs))

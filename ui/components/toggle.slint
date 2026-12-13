@@ -1,8 +1,7 @@
-import { Spacing } from "../theme/spacing.slint";
-import { Materials } from "../theme/materials.slint";
-// Toggle switch component with smooth animation
-
+import { GlassMotion, GlassPress } from "glass_motion.slint";
 import { Colors } from "../theme/colors.slint";
+import { Materials } from "../theme/materials.slint";
+import { Spacing } from "../theme/spacing.slint";
 
 export component Toggle inherits Rectangle {
     in-out property <bool> checked: false;
@@ -20,10 +19,12 @@ export component Toggle inherits Rectangle {
 
     callback toggled(bool);
 
-    // One travelling value drives both the thumb's position and its liquid
-    // stretch, so a quick reversal continues from the current shape.
+    // Keep the outside edge planted on press. The leading edge pulls ahead
+    // during travel, then the tail catches up smoothly on either side.
+    press := GlassPress { pressed: touch.pressed && !root.disabled; }
     property <float> travel: checked ? 1 : 0;
-    animate travel { duration: Materials.motion-standard; easing: Materials.spring; }
+    animate travel { duration: Materials.motion-standard; easing: Materials.steady; }
+    property <float> stretch: GlassMotion.strain(root.travel);
 
     // Computed track color
     property <color> track-color: {
@@ -74,16 +75,13 @@ export component Toggle inherits Rectangle {
 
         animate background { duration: Materials.motion-standard; easing: Materials.glide; }
 
-        // Thumb - 20px circle that slides
         Rectangle {
-            width: Spacing.switch-thumb + 8px * (root.travel < 0.5 ? root.travel * 2 : (1 - root.travel) * 2);
-            height: touch.pressed ? Spacing.switch-thumb - Spacing.xxs : Spacing.switch-thumb;
+            width: Spacing.switch-thumb + 8px * root.stretch + 4px * press.pressure * (1 - root.stretch);
+            height: Spacing.switch-thumb - Spacing.xxs * press.pressure;
             border-radius: self.height / 2;
             background: Colors.on-action;
             y: (parent.height - self.height) / 2;
-            x: Spacing.xxs + (parent.width - Spacing.switch-thumb - Spacing.xxs * 2) * root.travel
-                - (self.width - Spacing.switch-thumb) / 2;
-            animate height { duration: Materials.motion-quick; easing: Materials.spring; }
+            x: Spacing.xxs + (parent.width - self.width - Spacing.xxs * 2) * root.travel;
         }
     }
 

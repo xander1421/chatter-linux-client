@@ -1,3 +1,4 @@
+import { GlassMotion } from "glass_motion.slint";
 import { GlassSurface } from "glass_surface.slint";
 import { Appearance } from "../theme/appearance.slint";
 import { Colors } from "../theme/colors.slint";
@@ -5,8 +6,27 @@ import { Materials } from "../theme/materials.slint";
 import { Spacing } from "../theme/spacing.slint";
 
 export component PopupSurface inherits GlassSurface {
+    // Project the press onto the edge nearest the trigger, even when the
+    // card was clamped against a screen edge. The vertical axis catches up
+    // as the surface settles. No animated layout or extra opacity layer.
+    in property <length> pivot-x: self.width / 2;
+    in property <float> recoil: GlassMotion.bounce;
+    in property <length> seed-size: 8px;
+    private property <float> phase: root.enter-distance == 0px ? 1 : root.open-progress;
+    enter-duration: root.shown ? GlassMotion.expand : GlassMotion.retract;
+    // Spread across the short axis first. The trailing axis catches up as
+    // the rounded seed becomes a panel, then the two edges settle in turn.
+    out property <float> spread: GlassMotion.project(root.phase, 1.18 * root.recoil);
+    out property <float> reach: GlassMotion.project(root.phase, 0.72 * root.recoil);
+    curvature: GlassMotion.strain(root.phase);
+    // Slint only applies transforms at the instance, never on a component root.
+    out property <length> anchor-x: clamp(root.pivot-x, 0px, root.width);
+    out property <length> anchor-y: root.enter-distance < 0px ? root.height : root.enter-distance > 0px ? 0px : root.height / 2;
+    out property <float> zoom-x: root.spread + (1 - root.spread) * min(1, root.seed-size / max(1px, root.width));
+    out property <float> zoom-y: root.reach + (1 - root.reach) * min(1, root.seed-size / max(1px, root.height));
+
     material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
-    border-radius: Spacing.radius-panel;
+    border-radius: GlassMotion.corner(Spacing.radius-panel, min(root.width, root.height) / 2, root.phase);
     elevation: 4;
     popup-rim: true;
 }

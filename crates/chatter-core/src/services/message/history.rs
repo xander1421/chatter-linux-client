@@ -57,6 +57,7 @@ impl MessageService {
             ephemeral_service,
             mailbox_manager,
             shield_mode,
+            protocol_retries: Arc::new(parking_lot::Mutex::new(Some(tokio::task::JoinSet::new()))),
             pending_group_decrypts: Arc::new(parking_lot::Mutex::new(
                 std::collections::HashMap::new(),
             )),

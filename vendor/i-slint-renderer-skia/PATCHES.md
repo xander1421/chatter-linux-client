@@ -14,6 +14,13 @@ Keep upstream licensing files.
   the rounded rect. The explicit corner mask covers Skia surfaces that apply
   the backdrop before honoring a clip. Backdrop reads the
   current compositing layer, so an isolated ancestor layer defines its backdrop.
+- `backdrop.rs` and `itemrenderer.rs`: signed tone adjusts transmitted light
+  after channel dispersion. Positive panel-top with refraction enables one
+  shared sample for a rounded panel and one or two circular controls above it.
+  A zero trailing center omits the second control. The signed distance and
+  normal blend over the join distance. The shader masks the gap and applies
+  tint once, so the caller must leave the grouped layer's children clear.
+  A zero panel-top retains the ordinary rounded clip and child tint.
 - `lib.rs`: register the filter module. Core partial-rendering trait advertises
   backdrop support. Android/OpenGL Surface defaults to full repaint; core also
   handles Skia surfaces that opt into partial repaint conservatively.

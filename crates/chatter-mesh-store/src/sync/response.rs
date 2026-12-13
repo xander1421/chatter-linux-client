@@ -31,6 +31,11 @@ impl GossipSyncManager {
             None => SyncTypeFlags::PUBLIC_MESSAGES,
         };
 
+        let requested = allowed_sync_types(requested, self.public_chat_enabled);
+        if requested.is_empty() {
+            return Vec::new();
+        }
+
         // The requester's filter only covers packets at or after this cursor. Older
         // packets are outside the filter but not *missing*, and without the cursor
         // we would re-send that entire tail every single round.

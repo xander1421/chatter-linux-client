@@ -109,8 +109,8 @@ class MainActivity : GameActivity() {
     private var secureScreenRequested = false
     private var activityResumed = false
     private var messagingServiceRequested: Boolean? = null
-    private var torNetworkCallback: ConnectivityManager.NetworkCallback? = null
-    private external fun nativeNetworkChanged()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private external fun nativeNetworkChanged(available: Boolean)
 
     @Suppress("unused")
     fun isUpdateNetworkMetered(): Boolean {
@@ -260,11 +260,15 @@ class MainActivity : GameActivity() {
             as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                nativeNetworkChanged()
+                nativeNetworkChanged(true)
+            }
+
+            override fun onLost(network: Network) {
+                nativeNetworkChanged(false)
             }
         }
         connectivity.registerDefaultNetworkCallback(callback)
-        torNetworkCallback = callback
+        networkCallback = callback
         dispatchMessageNotification(intent)
         // Wire the JavaVM into libwebrtc from the Java main thread so its
         // FindClass for the bundled livekit.org.webrtc classes resolves via the
@@ -298,12 +302,12 @@ class MainActivity : GameActivity() {
         // A capture abandoned by Activity teardown leaves only a purgeable cache
         // temp; drop it eagerly rather than wait for the OS to clear the cache.
         clearPendingCapture()
-        torNetworkCallback?.let { callback ->
+        networkCallback?.let { callback ->
             val connectivity = getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
                 as ConnectivityManager
             connectivity.unregisterNetworkCallback(callback)
         }
-        torNetworkCallback = null
+        networkCallback = null
         for (request in runtimePermissionRequests.cancelAll()) {
             nativeOnPermissionsResult(request.id, emptyArray(), emptyArray())
         }
@@ -777,7 +781,7 @@ class MainActivity : GameActivity() {
         unifiedPushPrompt = null
         unifiedPushDialog?.dismiss()
         messagingBackground = true
-        meshBleAppVisible = false
+        meshScan.visible = false
         nativeSetAppVisible(false)
         updateMessagingService()
         super.onPause()
@@ -821,7 +825,7 @@ class MainActivity : GameActivity() {
         val visible = activityResumed && (hasFocus || fullScreenCallDialog?.isShowing == true ||
             unifiedPushDialog?.isShowing == true)
         messagingBackground = !visible
-        meshBleAppVisible = visible
+        meshScan.visible = visible
         nativeSetAppVisible(visible)
         updateMessagingService()
     }

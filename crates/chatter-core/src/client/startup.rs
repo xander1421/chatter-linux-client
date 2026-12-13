@@ -339,7 +339,7 @@ impl ChatterClient {
         // own-message notification gate among them) went blind until an app
         // restart. Fill it from the persisted identity.
         if self.auth_state().get().current_user_id.is_none() {
-            self.messages().reload_session_state().await;
+            self.messages().reload_session_state(None).await;
             self.signal().clear_account_state();
             self.anon_groups().held_posts.clear();
             let sessions = self.sessions();
@@ -349,6 +349,10 @@ impl ChatterClient {
                 let name = self.display_name(&user_id);
                 self.auth_state().set_logged_in(user_id, device_id, name);
             }
+        }
+
+        if let Some(owner) = self.auth_state().get().current_user_id {
+            self.messages().resume_protocol_retries(owner);
         }
 
         // Arm the Android background lifecycle before any network/bootstrap

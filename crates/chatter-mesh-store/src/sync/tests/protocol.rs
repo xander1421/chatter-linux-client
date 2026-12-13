@@ -72,6 +72,39 @@ fn a_backwards_clock_does_not_invalidate_an_open_request() {
 }
 
 #[test]
+fn public_chat_opt_out_withholds_retained_history_from_sync_responses() {
+    let mut sync = manager();
+    for packet in [
+        announcement(NOW_MS),
+        message(b"room", NOW_MS),
+        fragment([1; 8], 0, NOW_MS),
+        packet_of(MessageType::FileTransfer, b"file", NOW_MS),
+    ] {
+        sync.on_public_packet_seen(&packet, NOW);
+    }
+    let request = empty_request(
+        SyncTypeFlags::PUBLIC_MESSAGES
+            .union(SyncTypeFlags::FRAGMENT)
+            .union(SyncTypeFlags::FILE_TRANSFER),
+    );
+    sync.set_public_chat_enabled(false);
+    let sends = sync.handle_request_sync(&them(), &request, NOW);
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].packet.message_type(), Some(MessageType::Announce));
+    let mut legacy = request.clone();
+    legacy.types = None;
+    assert_eq!(sync.handle_request_sync(&them(), &legacy, NOW).len(), 1);
+    assert!(
+        sync.request_missing_fragments(&[[1; 8]], &[them()], NOW)
+            .unwrap()
+            .is_empty()
+    );
+
+    sync.set_public_chat_enabled(true);
+    assert_eq!(sync.handle_request_sync(&them(), &request, NOW).len(), 4);
+}
+
+#[test]
 fn public_chat_opt_out_requests_only_nonpublic_types() {
     let mut sync = manager();
     sync.set_public_chat_enabled(false);

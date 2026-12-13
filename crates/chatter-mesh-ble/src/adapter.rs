@@ -113,7 +113,9 @@ impl BleAdapter {
             Ok(Err(error)) if error.kind() == ErrorKind::NotFound => {
                 Err("install the BlueZ btmgmt tool to verify LE address privacy")
             }
-            _ => Err("could not verify LE address privacy with btmgmt"),
+            Ok(Err(_)) => Err("could not run btmgmt to verify LE address privacy"),
+            Ok(Ok(_)) => Err("btmgmt exited unsuccessfully while checking LE address privacy"),
+            Err(_) => Err("btmgmt timed out while checking LE address privacy"),
         }
         .map_err(|reason| self.private_radio_unavailable(reason))?;
         if !settings.powered {

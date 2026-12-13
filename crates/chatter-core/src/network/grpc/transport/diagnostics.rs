@@ -72,29 +72,19 @@ fn classify(route: Route, error: &(dyn Error + 'static)) -> Class {
     while let Some(cause) = current {
         #[cfg(feature = "quic")]
         if matches!(route, Route::H3) {
-            if cause.is::<super::quic_lifecycle::ConnectFailure>()
-                || cause.is::<quinn::ConnectError>()
-            {
+            if cause.is::<quinn::ConnectError>() {
                 return Class::Connect;
             }
-            if let Some(error) = cause.downcast_ref::<quinn::ConnectionError>() {
-                return if matches!(error, quinn::ConnectionError::TimedOut) {
-                    Class::Timeout
-                } else {
-                    Class::ConnectionClosed
-                };
+            if crate::error::network_error::is_h3_timeout(cause) {
+                return Class::Timeout;
             }
-            if let Some(error) = cause.downcast_ref::<h3::error::ConnectionError>() {
-                return classify_h3_connection(error);
+            if cause.is::<quinn::ConnectionError>() || cause.is::<h3::error::ConnectionError>() {
+                return Class::ConnectionClosed;
             }
             if let Some(error) = cause.downcast_ref::<h3::error::StreamError>() {
-                // h3's StreamError implements Error with no source(), including
-                // for variants that carry a more specific connection error.
                 match error {
-                    h3::error::StreamError::ConnectionError(error) => {
-                        return classify_h3_connection(error);
-                    }
-                    h3::error::StreamError::RemoteClosing => return Class::ConnectionClosed,
+                    h3::error::StreamError::ConnectionError(_)
+                    | h3::error::StreamError::RemoteClosing => return Class::ConnectionClosed,
                     h3::error::StreamError::Undefined(error) => {
                         current = Some(error.as_ref());
                         fallback = Class::Stream;
@@ -146,17 +136,6 @@ fn classify(route: Route, error: &(dyn Error + 'static)) -> Class {
         current = cause.source();
     }
     fallback
-}
-
-#[cfg(feature = "quic")]
-fn classify_h3_connection(error: &h3::error::ConnectionError) -> Class {
-    use h3::{error::ConnectionError, quic::ConnectionErrorIncoming};
-    match error {
-        ConnectionError::Timeout | ConnectionError::Remote(ConnectionErrorIncoming::Timeout) => {
-            Class::Timeout
-        }
-        _ => Class::ConnectionClosed,
-    }
 }
 
 pub(super) fn failure(route: Route, phase: Phase, family: Family, error: &(dyn Error + 'static)) {
@@ -263,11 +242,10 @@ mod tests {
     #[cfg(feature = "quic")]
     #[test]
     fn diagnostic_classifier_distinguishes_h3_dial_close_and_stream() {
-        use super::super::quic_lifecycle::ConnectFailure;
         assert_eq!(
             classify(
                 Route::H3,
-                &ConnectFailure(quinn::ConnectionError::TimedOut.into())
+                &tonic::ConnectError(quinn::ConnectionError::TimedOut.into())
             ),
             Class::Connect
         );

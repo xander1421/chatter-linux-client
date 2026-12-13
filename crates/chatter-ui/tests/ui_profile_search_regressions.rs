@@ -162,10 +162,27 @@ fn selected_second_url_and_search_clear_use_production_callbacks() {
     for width in [360.0, 1024.0] {
         w.window().set_size(slint::LogicalSize::new(width, 700.0));
         w.show().unwrap();
-        slint::Timer::single_shot(std::time::Duration::from_millis(20), || {
-            slint::quit_event_loop().unwrap();
-        });
-        w.run().unwrap();
+        // The palette grows from its sidebar or phone trigger. Measure the
+        // field once the open palette has stopped changing size.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut last = None;
+        loop {
+            slint::Timer::single_shot(std::time::Duration::from_millis(40), || {
+                slint::quit_event_loop().unwrap();
+            });
+            slint::run_event_loop().unwrap();
+            let now = testing::ElementHandle::find_by_element_id(&w, "UnifiedSearch::palette")
+                .next()
+                .map(|e| (e.size().width, e.size().height));
+            if now.is_some_and(|(_, h)| h > 350.0) && now == last {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "search palette never settled at width {width}: {now:?}"
+            );
+            last = now;
+        }
         let input = testing::ElementHandle::find_by_element_id(&w, "UnifiedSearch::search-input")
             .next()
             .expect("search input is rendered");
@@ -173,7 +190,22 @@ fn selected_second_url_and_search_clear_use_production_callbacks() {
             testing::ElementHandle::find_by_element_id(&w, "UnifiedSearch::search-placeholder")
                 .next()
                 .expect("focused empty field keeps its hint");
-        assert!(input.size().width > 100.0);
+        assert!(
+            input.size().width > 100.0,
+            "search input at {width}px is only {}px wide",
+            input.size().width,
+        );
+        let cancel = testing::ElementHandle::find_by_accessible_label(&w, "Cancel search")
+            .next()
+            .expect("cancel search button");
+        assert!(
+            cancel.size().width >= 48.0
+                && cancel.size().height >= 48.0
+                && cancel.size().width < input.size().width
+                && cancel.absolute_position().x >= input.absolute_position().x + input.size().width
+                && cancel.absolute_position().x + cancel.size().width <= width,
+            "Cancel must keep its touch target and leave spare width for the input at {width}px"
+        );
         assert!(
             (placeholder.absolute_position().x - input.absolute_position().x).abs() < 1.0,
             "placeholder must start where typed text starts at width {width}"

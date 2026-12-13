@@ -61,7 +61,6 @@ export component SidebarFooter inherits GlassSurface {
     in property <string> user-initials;
     in property <string> user-presence-status;
     in property <string> user-display-name;
-    in property <bool> server-unreachable;
     in property <int> missed-call-count;
     private property <bool> ai-available: JarvisGlobal.enabled && JarvisGlobal.opted-in;
     private property <int> primary-slot-count: 3
@@ -215,7 +214,7 @@ export component SidebarFooter inherits GlassSurface {
                     width: root.touch ? parent.width : 3 * (root.expanded-slot-width + root.expanded-gap) + Spacing.sm;
                     height: root.touch ? Spacing.touch-target-min : Spacing.composer-bar-height;
                     alignment: root.touch ? start : end;
-                    padding-left: root.touch ? Spacing.sm : 0px;
+                    padding-left: root.touch ? Spacing.sm : Spacing.none;
                     padding-right: Spacing.sm;
                     spacing: root.expanded-gap;
                 HeaderButton {
@@ -226,11 +225,11 @@ export component SidebarFooter inherits GlassSurface {
                     glyph: Spacing.header-glyph;
                     icon: Icons.bell;
                     label: (ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity"))
-                        + (root.server-unreachable ? " · " + @tr("Server unreachable") : "");
+                        + ActivityUi.status-label;
                     clicked => { ActivityUi.open(); }
 
-                    badge-color: root.server-unreachable ? Colors.error
-                        : ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
+                    status-color: ActivityUi.status-color;
+                    badge-color: ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
                 }
                 SidebarShieldToggle {
                     width: root.secondary-slot-width;
@@ -349,8 +348,9 @@ export component SidebarFooter inherits GlassSurface {
                             control-fill: root.rail-slot-bg;
                             icon: Icons.bell;
                             glyph: DesktopChrome.macos ? DesktopChrome.rail-glyph : Spacing.header-glyph;
+                            status-color: ActivityUi.status-color;
                             badge-color: ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
-                            label: ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity");
+                            label: (ActivityGlobal.unread-count > 0 ? @tr("Activity, {} unread", ActivityGlobal.unread-count) : @tr("Activity")) + ActivityUi.status-label;
                             clicked => { ActivityUi.open(); }
                         }
                     }
@@ -402,14 +402,6 @@ export component SidebarFooter inherits GlassSurface {
                         }
                         height: root.rail-slot-size; border-radius: root.rail-slot-radius; background: root.rail-slot-bg;
                         Image { source: Icons.settings; width: DesktopChrome.macos ? DesktopChrome.rail-glyph : 20px; height: self.width; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; colorize: Colors.text-secondary; }
-                        if root.server-unreachable: Rectangle {
-                            x: parent.width - self.width - 1px; y: 1px;
-                            width: 7px; height: 7px; border-radius: 3.5px;
-                            border-width: 1px; border-color: Colors.surface;
-                            background: Colors.error;
-                            accessible-role: text;
-                            accessible-label: @tr("Server unreachable");
-                        }
                         TouchArea { clicked => { root.settings-clicked(); } }
                     } }
                 }

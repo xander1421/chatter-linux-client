@@ -1,3 +1,4 @@
+import { GlassMotion } from "glass_motion.slint";
 // One material per chrome group. Never instantiate in a message or list row.
 // Tint alpha is local to the fill: labels and hit targets stay opaque.
 import { Colors } from "../theme/colors.slint";
@@ -6,10 +7,22 @@ import { Appearance } from "../theme/appearance.slint";
 import { Spacing } from "../theme/spacing.slint";
 import { Elevation } from "../theme/elevation.slint";
 
+// Controls moving out of a panel share its backdrop and tint. Positions
+// are measured from the top of the group's sampling rectangle.
+export struct GlassGroup {
+    panel-top: length,
+    orb-radius: length,
+    orb-y: length,
+    leading-x: length,
+    trailing-x: length,
+    join-distance: length,
+}
+
 // Callers supply @children, so Slint must inline GlassSurface at each use.
 // Keep the material in a childless component instance: its conditional layer
 // trees can then share generated code instead of being cloned into every caller.
 component GlassMaterial inherits Rectangle {
+    in property <GlassGroup> group;
     in property <bool> material-enabled;
     in property <int> material-level;
     in property <color> material-tint;
@@ -17,6 +30,7 @@ component GlassMaterial inherits Rectangle {
     in property <bool> highlighted;
     in property <bool> popup-rim: false;
     in property <bool> show-edge;
+    in property <float> curvature;
     in property <float> darkening: 1.0;
     in property <bool> opaque;
     // Keep the same optical treatment while the underlying list scrolls.
@@ -61,14 +75,29 @@ component GlassMaterial inherits Rectangle {
     }
     // SLINT1 builtin integration is intentionally confined to this one element.
     if root.material-enabled && Appearance.glass-effects: Backdrop {
+        x: 0px;
+        y: -root.group.panel-top;
+        width: root.width;
+        height: root.height + root.group.panel-top;
+        panel-top: root.group.panel-top;
+        leading-x: root.group.leading-x;
+        trailing-x: root.group.trailing-x;
+        orb-y: root.group.orb-y;
+        orb-radius: root.group.orb-radius;
+        join-distance: root.group.join-distance;
+        group-tint: root.material-tint;
         border-radius: root.border-radius;
         blur: root.material-level == 4 ? Materials.blur-header
-            : root.material-level == 3 ? Materials.blur-thick : Materials.blur-regular;
+            : root.material-level == 3 ? Materials.blur-thick
+            : root.material-level < 2 ? Materials.blur-thin : Materials.blur-regular;
         saturation: Materials.saturation;
         brightness: root.material-level >= 2 ? Materials.chrome-brightness * root.darkening : 0.0;
         // The lens and its directional rim share the same rounded outline.
-        refraction: root.show-edge ? Materials.refraction : 0.0;
-        Rectangle {
+        // Quantize the animated lens so identical sizes reuse filter entries.
+        refraction: root.show-edge ? Materials.refraction + 0.04 * round(6 * clamp(root.curvature, 0, 1)) : 0.0;
+        tone: Appearance.dark ? -0.43 : 0.38;
+        // Group tint is applied once inside the union mask in Skia.
+        if root.group.panel-top == 0px: Rectangle {
             border-radius: root.border-radius;
             background: root.material-tint;
         }
@@ -91,6 +120,7 @@ component GlassMaterial inherits Rectangle {
 }
 
 export component GlassSurface inherits Rectangle {
+    in property <GlassGroup> group;
     in property <bool> material-enabled: true;
     // 0 ultra-thin / 1 thin: controlled ambient backgrounds only; 2 regular /
     // 3 thick / 4 text-obscuring header chrome.
@@ -105,6 +135,7 @@ export component GlassSurface inherits Rectangle {
     in property <bool> highlighted: false;
     in property <bool> popup-rim: false;
     in property <bool> show-edge: true;
+    in property <float> curvature: 0;
     // Scales the chrome backdrop darkening; chat chrome uses Materials.chat-darkening.
     in property <float> darkening: 1.0;
     // With material-enabled false: an opaque fill inside the shared edge
@@ -118,17 +149,33 @@ export component GlassSurface inherits Rectangle {
     in property <bool> shown: true;
     in property <length> enter-distance: 0px;
     in property <duration> enter-duration: Materials.menu-duration;
-    property <float> open-progress: 0;
+    out property <float> open-progress: 0;
     out property <length> entrance-offset: root.enter-distance * (1 - root.open-progress);
-    init => { root.open-progress = root.shown ? 1 : 0; }
-    changed shown => { root.open-progress = root.shown ? 1 : 0; }
+    // A dynamically mounted panel needs one frame at its source geometry.
+    // Later reversals animate from the current position without a restart.
+    init => {
+        if root.shown && root.enter-distance != 0px && !Appearance.reduce-motion {
+            entrance.start();
+        } else {
+            root.open-progress = root.shown ? 1 : 0;
+        }
+    }
+    entrance := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => { self.stop(); root.open-progress = root.shown ? 1 : 0; }
+    }
+    changed shown => { entrance.stop(); root.open-progress = root.shown ? 1 : 0; }
     animate open-progress {
         duration: Appearance.reduce-motion || root.enter-distance == 0px ? 0ms : root.enter-duration;
-        easing: Materials.settle;
+        // A fast ease-out in reverse discards most of the surface in the
+        // first frame. Retain its shape as it starts back toward the trigger.
+        easing: root.shown ? GlassMotion.ease-in : Materials.steady;
     }
     border-radius: Spacing.radius-chrome;
 
     GlassMaterial {
+        group: root.group;
         x: 0;
         y: 0;
         width: root.width;
@@ -140,6 +187,7 @@ export component GlassSurface inherits Rectangle {
         elevation: root.elevation;
         highlighted: root.highlighted;
         show-edge: root.show-edge;
+        curvature: root.curvature;
         popup-rim: root.popup-rim;
         darkening: root.darkening;
         opaque: root.opaque;

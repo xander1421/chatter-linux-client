@@ -1,10 +1,61 @@
 use super::*;
 use crate::events::DomainEvent;
 use crate::network::grpc::client_pool::TransportMode;
+use chatter_proto::chat_v1::UserEvent;
 use std::time::Duration;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 const FRIEND_KEY_VERIFICATION_TIMEOUT: Duration = Duration::from_secs(20);
+// The server allows 30 seconds for the request workflow. Bound the whole
+// RPC, including opening the stream and receiving the final gRPC status.
+const FRIEND_RPC_TIMEOUT: Duration = Duration::from_secs(35);
+
+async fn confirm_friend_change<S>(
+    rpc: impl Future<Output = Result<S, NetworkError>>,
+    peer: &str,
+    expected: FriendStatus,
+) -> Result<(), NetworkError>
+where
+    S: tokio_stream::Stream<Item = Result<UserEvent, NetworkError>> + Unpin,
+{
+    let unconfirmed = || NetworkError::ServerError("friend change not confirmed".into());
+    let sending = expected == FriendStatus::Pending;
+    tokio::time::timeout(FRIEND_RPC_TIMEOUT, async {
+        let mut stream = rpc.await?;
+        let mut started = false;
+        let mut confirmed = false;
+        while let Some(event) = stream.next().await {
+            let Some(user_event::Event::FriendStatusChanged(change)) = event?.event else {
+                return Err(unconfirmed());
+            };
+            if confirmed {
+                return Err(unconfirmed());
+            }
+            // Send always starts with an untimestamped PENDING for the peer.
+            // Respond may send a PENDING progress event before the decision.
+            if !started
+                && change.status() == FriendStatus::Pending
+                && change.user_id == peer
+                && (!sending || change.updated_at == 0)
+            {
+                started = true;
+                continue;
+            }
+            // Legacy self-addressed events can precede a failed DB write.
+            // Only a peer-addressed confirmation proves workflow success.
+            if sending && (!started || change.updated_at == 0) {
+                return Err(unconfirmed());
+            }
+            if change.status() != expected || change.user_id != peer {
+                return Err(unconfirmed());
+            }
+            confirmed = true;
+        }
+        confirmed.then_some(()).ok_or_else(unconfirmed)
+    })
+    .await
+    .map_err(|_| NetworkError::Timeout)?
+}
 
 async fn wait_for_friend_request_key(
     mut events: Receiver<DomainEvent>,
@@ -78,16 +129,14 @@ impl UserService {
             return Err(UserError::NotLoggedIn);
         }
         let friend_id_str = friend_id.to_string();
-        let mut stream = user_client
-            .send_friend_request(&friend_id_str, Some(&envelope))
-            .await?;
-
-        while let Some(event_result) = stream.next().await {
-            let event = event_result?;
-            if let Some(user_event::Event::FriendStatusChanged(ref _status_response)) = event.event
-            {
-                break;
-            }
+        confirm_friend_change(
+            user_client.send_friend_request(&friend_id_str, Some(&envelope)),
+            &friend_id_str,
+            FriendStatus::Pending,
+        )
+        .await?;
+        if self.settings_repo.current_user_id()? != current_user {
+            return Err(UserError::NotLoggedIn);
         }
 
         let friendship = Friendship {
@@ -275,23 +324,14 @@ impl UserService {
 
         let mut user_client = self.user_client();
         let friend_id_str = friend_id.to_string();
-        let mut stream = user_client
-            .respond_friend_request(&friend_id_str, status, None)
-            .await?;
-
-        // DMs are channel-free (Signal-style) — the server no longer
-        // returns a DM channel_id here, just the terminal friend status.
-        while let Some(event_result) = stream.next().await {
-            let event = event_result?;
-            if let Some(user_event::Event::FriendStatusChanged(ref status_response)) = event.event {
-                let status = status_response.status();
-                tracing::debug!("Friend response event: status={:?}", status);
-
-                if status != FriendStatus::Pending {
-                    tracing::info!("Friend response final status: {:?}", status);
-                    break;
-                }
-            }
+        confirm_friend_change(
+            user_client.respond_friend_request(&friend_id_str, status, None),
+            &friend_id_str,
+            status,
+        )
+        .await?;
+        if self.settings_repo.current_user_id()? != current_user {
+            return Err(UserError::NotLoggedIn);
         }
 
         if accept {
@@ -513,8 +553,91 @@ impl UserService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chatter_proto::chat_v1::FriendStatusResponse;
     use std::cell::Cell;
     use tokio::sync::broadcast;
+
+    fn change(user: &str, status: FriendStatus, updated_at: u64) -> UserEvent {
+        UserEvent {
+            timestamp: 1,
+            event: Some(user_event::Event::FriendStatusChanged(
+                FriendStatusResponse {
+                    user_id: user.into(),
+                    status: status.into(),
+                    updated_at,
+                },
+            )),
+        }
+    }
+
+    async fn confirm(
+        expected: FriendStatus,
+        events: Vec<Result<UserEvent, NetworkError>>,
+    ) -> Result<(), NetworkError> {
+        confirm_friend_change(async { Ok(tokio_stream::iter(events)) }, "peer", expected).await
+    }
+
+    #[tokio::test]
+    async fn send_requires_peer_start_commit_and_clean_eof() {
+        let pending = FriendStatus::Pending;
+        let start = || Ok(change("peer", pending, 0));
+        let committed = || Ok(change("peer", pending, 1));
+        confirm(pending, vec![start(), committed()]).await.unwrap();
+        assert!(matches!(
+            confirm(
+                pending,
+                vec![start(), committed(), Err(NetworkError::Unavailable)]
+            )
+            .await,
+            Err(NetworkError::Unavailable)
+        ));
+        for events in [
+            vec![],
+            vec![start()],
+            vec![committed()],
+            vec![start(), Ok(change("me", pending, 1))],
+            vec![start(), committed(), committed()],
+            vec![start(), start()],
+            vec![start(), Ok(change("other", pending, 1))],
+            vec![
+                Ok(change("other", pending, 0)),
+                Ok(change("me", pending, 1)),
+            ],
+            vec![start(), Ok(change("peer", FriendStatus::None, 1))],
+        ] {
+            assert!(confirm(pending, events).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn response_requires_the_requested_decision_for_the_peer() {
+        use FriendStatus::{Accepted, Declined, Pending};
+        let progress = || Ok(change("peer", Pending, 1));
+        for (expected, opposite) in [(Accepted, Declined), (Declined, Accepted)] {
+            let done = || Ok(change("peer", expected, 2));
+            confirm(expected, vec![done()]).await.unwrap();
+            confirm(expected, vec![progress(), done()]).await.unwrap();
+            for events in [
+                vec![],
+                vec![progress()],
+                vec![progress(), Ok(change("peer", FriendStatus::None, 2))],
+                vec![Ok(change("peer", opposite, 2))],
+                vec![Ok(change("me", expected, 2))],
+                vec![done(), Err(NetworkError::Unavailable)],
+            ] {
+                assert!(confirm(expected, events).await.is_err());
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn friend_change_times_out_waiting_for_trailers() {
+        let stream = tokio_stream::iter([Ok(change("peer", FriendStatus::Accepted, 2))])
+            .chain(futures::stream::pending());
+        let result =
+            confirm_friend_change(async { Ok(stream) }, "peer", FriendStatus::Accepted).await;
+        assert!(matches!(result, Err(NetworkError::Timeout)));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn friend_request_key_waits_for_peer_update() {

@@ -50,6 +50,21 @@ impl MeshTimeline {
         // from bitchat" above before changing it.
         let stored = self.messages.insert_or_ignore(&row)?;
 
+        // Queue submission can still be cancelled by public chat opt-out.
+        // Only the worker's local echo establishes a broadcast.
+        if stored
+            && event.is_local
+            && matches!(
+                event.conversation,
+                MeshConversation::Room | MeshConversation::Channel(_)
+            )
+            && let Err(error) = self
+                .delivery
+                .set(&row.id.to_string(), MeshDelivery::Broadcast.as_str())
+        {
+            tracing::warn!(%error, "mesh: could not store a delivery state");
+        }
+
         // A message proves the conversation exists. Only a message we received
         // carries a nickname worth labelling a DM with.
         let nickname = (!event.is_local && matches!(&event.conversation, MeshConversation::Dm(_)))

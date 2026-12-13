@@ -425,7 +425,7 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
     w.set_is_mobile_platform(true);
     pump(&w);
     let notifications = ElementHandle::find_by_accessible_label(&w, "Notifications")
-        .find(|e| e.type_name().is_some_and(|name| name == "Button"))
+        .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Tab))
         .expect("compact Notifications tab");
     let back = ElementHandle::find_by_accessible_label(&w, "Back")
         .find(|e| e.absolute_position().y < 56.0 && e.size().width > 0.0)
@@ -451,6 +451,7 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
     );
     click(&w, &notifications);
     settle_on(&w, "the tab strip", strip(&notifications));
+    assert_eq!(notifications.accessible_item_selected(), Some(true));
     assert!(
         notifications.absolute_position().x >= back_right,
         "selected Notifications must be brought clear of fixed Back"
@@ -467,22 +468,30 @@ fn failed_privacy_writes_restore_effective_values_and_selected_gif_tab_keeps_sea
         });
     settle_on(&w, "the tab strip", strip(&notifications));
     let selected = ElementHandle::find_by_accessible_label(&w, "Privacy")
-        .find(|e| e.type_name().is_some_and(|name| name == "Button"))
+        .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Tab))
         .expect("compact Privacy tab");
     assert!(selected.absolute_position().x >= back_right);
     click(&w, &selected);
-    let position = slint::LogicalPosition::new(340.0, 28.0);
-    let button = slint::platform::PointerEventButton::Left;
-    w.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
-    w.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
     settle_on(&w, "the tab strip", strip(&selected));
+    assert_eq!(selected.accessible_item_selected(), Some(true));
+    // The strip now scrolls directly. Re-selecting a partly hidden active
+    // chip must reveal it even when the active section does not change.
+    w.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(200.0, 28.0),
+            delta_x: back_right - 16.0 - selected.absolute_position().x,
+            delta_y: 0.0,
+        });
+    settle_on(&w, "the tab strip", strip(&selected));
+    assert!(selected.absolute_position().x < back_right);
+    click(&w, &selected);
+    settle_on(&w, "the tab strip", strip(&selected));
+    assert_eq!(selected.accessible_item_selected(), Some(true));
     let left = selected.absolute_position().x;
     let right = left + selected.size().width;
     assert!(
-        right <= back_right || left >= back_right,
-        "right arrow must not leave the selected pill partly under Back: left={left}, right={right}, back={back_right}"
+        left >= back_right && right <= 352.0,
+        "reselected tab must be fully visible: left={left}, right={right}, back={back_right}"
     );
 
     chatter_ui::bin_ui::features::back::close(&w, "settings");

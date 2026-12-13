@@ -116,6 +116,38 @@ async fn hello_requires_pairing_even_when_public_chat_is_enabled() {
 }
 
 #[tokio::test]
+async fn room_send_cancelled_before_worker_admission_reports_drop_instead_of_broadcast() {
+    let (mut runtime, radio, _) = runtime();
+    let service = crate::services::mesh::tests::service(Some(radio.clone()), None);
+    let mut commands = service.ble.rebind();
+    runtime.config = service.config.clone();
+    runtime.events = service.events.clone();
+    service.set_public_chat(true);
+    let id = service.send_room("cancel me").unwrap();
+    service.set_public_chat(false);
+    let mut events = service.subscribe();
+    runtime.on_command(commands.try_recv().unwrap()).await;
+    assert!(matches!(events.try_recv(), Ok(MeshEvent::Delivery {
+        message_id, state: MeshDelivery::Dropped, ..
+    }) if message_id == id));
+    assert!(matches!(events.try_recv(), Ok(MeshEvent::Degraded(_))));
+    assert!(
+        service
+            .history(&MeshConversation::Room, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(radio.write_count(), 0);
+
+    service.set_public_chat(true);
+    service.send_room("broadcast me").unwrap();
+    runtime.on_command(commands.try_recv().unwrap()).await;
+    let history = service.history(&MeshConversation::Room, None, 10).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].delivery_status, MeshDelivery::Broadcast.as_str());
+}
+
+#[tokio::test]
 async fn public_chat_is_off_until_enabled_for_both_transmit_and_ingress() {
     let (mut runtime, radio, state, _) = runtime_with_config(MeshConfig::default());
     let author = MeshIdentity::generate(&mut os_rng());
@@ -135,7 +167,7 @@ async fn public_chat_is_off_until_enabled_for_both_transmit_and_ingress() {
         true,
     );
 
-    runtime.broadcast_public("MSG-1", "outgoing").await;
+    assert!(!runtime.transmit(&packet, None, None).await);
     runtime.on_packet(&link, packet.clone()).await;
     runtime.drain_writes().await;
     assert_eq!(radio.write_count(), 0);

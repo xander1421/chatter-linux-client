@@ -122,22 +122,10 @@ impl EventHandlers {
                 // TODO: Consider adding a presence state store if needed for caching
             }
 
-            DomainEvent::UserProfileUpdated {
-                user_id,
-                display_name,
-                status_message,
-                timestamp,
-                ..
-            } => {
+            DomainEvent::UserProfileUpdated { .. } => {
                 // Already persisted by the user events stream handler; UI subscribes
                 // directly to refresh display name + avatar caches.
-                trace!(
-                    ?user_id,
-                    ?display_name,
-                    ?status_message,
-                    ?timestamp,
-                    "Server-managed user profile updated"
-                );
+                trace!("Server-managed user profile updated");
             }
 
             // ================================================================

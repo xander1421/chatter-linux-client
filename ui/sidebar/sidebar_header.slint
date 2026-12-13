@@ -20,8 +20,6 @@ export component SidebarHeader inherits Rectangle {
     in property <bool> search-overlay-open;
     in property <bool> mobile-mode;
     in property <bool> touch;
-    in property <bool> server-unreachable;
-    in property <string> connection-status;
     callback search-clicked();
     callback create-clicked();
 
@@ -126,8 +124,6 @@ export component SidebarHeader inherits Rectangle {
     // Activity at the top of the chat list.
     if root.mobile-mode: ActivityBell {
         touch: root.touch;
-        server-unreachable: root.server-unreachable;
-        connection-status: root.connection-status;
         x: parent.width - self.width * 2 - Spacing.sm - Spacing.header-action-gap;
         y: (parent.height - self.height) / 2;
     }

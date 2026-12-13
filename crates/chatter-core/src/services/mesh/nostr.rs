@@ -14,7 +14,7 @@
 //! user's movements into a track. Nothing here may ever publish into one cell
 //! under another cell's key.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::crypto::os_rng;
@@ -78,6 +78,8 @@ pub struct NostrRuntime {
     /// transports at once rather than half of one.
     mesh_state: Arc<MeshState>,
     identities: NostrIdentities,
+    // Desired membership survives a bridge pause. Active subscriptions do not.
+    desired_cells: BTreeSet<String>,
     config: Arc<MeshConfig>,
     events: MeshEvents,
     router: Arc<RouterHandle>,
@@ -107,6 +109,7 @@ impl NostrRuntime {
             state,
             mesh_state,
             identities,
+            desired_cells: config.geohashes.iter().cloned().collect(),
             config,
             events,
             router,
@@ -172,7 +175,7 @@ impl NostrRuntime {
 
     async fn start_bridge(&mut self) {
         self.pool.ensure_relays(&self.relays).await;
-        for cell in self.config.geohashes.clone() {
+        for cell in self.desired_cells.clone() {
             self.join(&cell).await;
         }
     }
@@ -202,6 +205,16 @@ impl NostrRuntime {
             *relay_events = self.rotate_identity(identity).await;
             return;
         }
+        if matches!(command, NostrCommand::WipeBridge) {
+            self.desired_cells.clear();
+            self.stop_bridge().await;
+            return;
+        }
+        if let NostrCommand::Leave(cell) = &command {
+            self.desired_cells.remove(cell);
+            self.leave(cell).await;
+            return;
+        }
         if matches!(command, NostrCommand::BridgeModeChanged) {
             if self.config.bridge_mode_enabled() {
                 self.start_bridge().await;
@@ -218,10 +231,11 @@ impl NostrRuntime {
         }
         match command {
             NostrCommand::Stop
+            | NostrCommand::Leave(_)
+            | NostrCommand::WipeBridge
             | NostrCommand::BridgeModeChanged
             | NostrCommand::RotateIdentity(_) => {}
             NostrCommand::Join(cell) => self.join(&cell).await,
-            NostrCommand::Leave(cell) => self.leave(&cell).await,
             NostrCommand::GeohashMessage {
                 cell,
                 message_id,
@@ -272,6 +286,7 @@ impl NostrRuntime {
             self.degraded(format!("not a geohash: {cell}"));
             return;
         }
+        self.desired_cells.insert(cell.to_owned());
         if self
             .state
             .with(|state| !state.joined.insert(cell.to_string()))
@@ -865,6 +880,49 @@ fn decode_dm(content: &str) -> Option<(String, String, NoisePayloadType)> {
 mod tests {
     use super::*;
     use chatter_mesh_noise::MeshIdentity;
+
+    #[tokio::test]
+    async fn bridge_restart_restores_only_memberships_not_left_or_wiped() {
+        let service = super::super::tests::service(None, None);
+        let connector = Arc::new(super::super::mock::LoopbackConnector::new());
+        let (pool, mut events) = RelayPool::new(connector);
+        let mut runtime = NostrRuntime::new(
+            pool,
+            service.nostr_state.clone(),
+            service.state.clone(),
+            NostrIdentities::from_mesh(&MeshIdentity::generate(&mut os_rng())),
+            service.config.clone(),
+            service.events.clone(),
+            service.router.clone(),
+        );
+        runtime.relays = vec!["wss://relay.example".into()];
+        service.config.set_bridge_mode(true);
+        for cell in ["u4pruy", "u4pruz"] {
+            runtime
+                .on_command(NostrCommand::Join(cell.into()), &mut events)
+                .await;
+        }
+        service.config.set_bridge_mode(false);
+        runtime
+            .on_command(NostrCommand::BridgeModeChanged, &mut events)
+            .await;
+        assert!(runtime.state.joined_cells().is_empty());
+        runtime
+            .on_command(NostrCommand::Leave("u4pruz".into()), &mut events)
+            .await;
+        service.config.set_bridge_mode(true);
+        runtime
+            .on_command(NostrCommand::BridgeModeChanged, &mut events)
+            .await;
+        assert_eq!(runtime.state.joined_cells(), vec!["u4pruy"]);
+        runtime
+            .on_command(NostrCommand::WipeBridge, &mut events)
+            .await;
+        assert!(runtime.pool.relay_urls().await.is_empty());
+        runtime.start_bridge().await;
+        assert!(runtime.state.joined_cells().is_empty());
+        runtime.pool.shutdown().await;
+    }
 
     #[tokio::test]
     async fn broadcast_rotation_resubscribes_on_a_fresh_relay_connection() {

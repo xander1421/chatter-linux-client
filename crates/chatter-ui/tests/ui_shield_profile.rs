@@ -118,8 +118,23 @@ fn shield_banner_morphs_at_phone_and_desktop_widths() {
             advance(500);
             frame(&window, &format!("{theme}-{width}-03-onion-error.png"));
             assert!(banner_height(&window) >= travel_height);
-            // The warning stays at a readable line length on both widths.
-            assert!(banner_height(&window) > 40.0);
+            // The shorter Tor warning can fit on one line. Check the actual
+            // text fits with the banner's 8px vertical padding on each side.
+            let warning = testing::ElementHandle::find_by_element_id(
+                &window,
+                "ShieldNetworkBanner::warning-text",
+            )
+            .next()
+            .expect("visible Shield warning");
+            let size = warning.size();
+            let top = warning.absolute_position().y;
+            let height = banner_height(&window);
+            assert!(size.width > 0.0 && size.width <= 620.0 && size.height >= 12.0);
+            assert!(
+                (top - 8.0).abs() < 0.5 && (height - top - size.height - 8.0).abs() < 0.5,
+                "clipped or unpadded {width} warning: y={top}, text={}, banner={height}",
+                size.height,
+            );
             window.invoke_shield(true, 2);
             advance(500);
             frame(&window, &format!("{theme}-{width}-04-connected.png"));

@@ -6,6 +6,25 @@ use std::error::Error as StdError;
 use thiserror::Error;
 use tonic::{Code, Status};
 
+// h3's StreamError does not expose the nested connection error via source().
+#[cfg(feature = "quic")]
+pub(crate) fn is_h3_timeout(error: &(dyn StdError + 'static)) -> bool {
+    use h3::error::{ConnectionError, StreamError};
+    use h3::quic::ConnectionErrorIncoming;
+
+    let connection = match error.downcast_ref::<StreamError>() {
+        Some(StreamError::ConnectionError(inner)) => Some(inner),
+        _ => error.downcast_ref::<ConnectionError>(),
+    };
+    matches!(
+        connection,
+        Some(ConnectionError::Timeout | ConnectionError::Remote(ConnectionErrorIncoming::Timeout))
+    ) || matches!(
+        error.downcast_ref::<quinn::ConnectionError>(),
+        Some(quinn::ConnectionError::TimedOut)
+    )
+}
+
 /// Network error with gRPC status code classification.
 #[derive(Debug, Clone, Error)]
 pub enum NetworkError {
@@ -117,9 +136,15 @@ impl NetworkError {
             if matches!(error.downcast_ref::<Self>(), Some(Self::TransportChanged)) {
                 return Self::TransportChanged;
             }
-            if format!("{error:?}").contains("ConnectError") {
+            if error.is::<tonic::ConnectError>() || format!("{error:?}").contains("ConnectError") {
                 connect_error = true;
                 break;
+            }
+            // A live H3 stream may time out after submission. Keep the
+            // retained envelope for replay without claiming it never left.
+            #[cfg(feature = "quic")]
+            if code == Code::Unknown && is_h3_timeout(error) {
+                return Self::Timeout;
             }
             source = error.source();
         }

@@ -99,6 +99,8 @@ impl ChatterClient {
             let _ = handle.await;
         }
 
+        self.messages().stop_protocol_retries().await;
+
         // Abort the separately-tracked gRPC notification stream.
         if let Some(handle) = self.notif_stream_handle.lock().take() {
             handle.abort();

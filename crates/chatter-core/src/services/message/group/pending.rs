@@ -45,6 +45,13 @@ impl MessageService {
         let message_id = proto_msg.id.clone();
 
         let mut guard = self.pending_group_decrypts.lock();
+        let Some(owner) = self
+            .receive_auth
+            .get()
+            .and_then(|auth| auth.get().current_user_id)
+        else {
+            return;
+        };
 
         // A history sync can hand us the same message more than once. Park it
         // once: a second copy would decrypt as libsignal's DuplicatedMessage
@@ -52,11 +59,11 @@ impl MessageService {
         let parked = guard.entry((channel_id, sender_id, device_id)).or_default();
         if parked
             .iter()
-            .any(|(_, m)| m.id == proto_msg.id && m.content == proto_msg.content)
+            .any(|(_, m, _)| m.id == proto_msg.id && m.content == proto_msg.content)
         {
             return;
         }
-        parked.push((now, proto_msg));
+        parked.push((now, proto_msg, owner));
 
         // Enforce the global cap by evicting the globally-oldest parked message
         // until back within budget.
@@ -95,15 +102,47 @@ impl MessageService {
                 continue;
             }
             let svc = self.clone();
-            tokio::spawn(async move {
+            self.spawn_protocol_retry(async move {
                 svc.resend_parked(channel_id, sender_id, device_id, proto_msg)
                     .await;
             });
         }
 
+        self.schedule_group_expiry(channel_id, sender_id, device_id, message_id, now);
+    }
+
+    // A same-account login restores the original deadlines, including overdue requests.
+    pub(crate) fn resume_protocol_retries(&self, owner: UserId) {
+        let mut pending = self.pending_group_decrypts.lock();
+        {
+            let mut retries = self.protocol_retries.lock();
+            if retries.is_some() {
+                return;
+            }
+            *retries = Some(tokio::task::JoinSet::new());
+        }
+        pending.retain(|_, messages| {
+            messages.retain(|(_, _, user)| *user == owner);
+            !messages.is_empty()
+        });
+        for (&(channel, sender, device), messages) in pending.iter() {
+            for (at, msg, _) in messages {
+                self.schedule_group_expiry(channel, sender, device, msg.id.clone(), *at);
+            }
+        }
+    }
+
+    fn schedule_group_expiry(
+        &self,
+        channel_id: ChannelId,
+        sender_id: UserId,
+        device_id: u32,
+        message_id: String,
+        at: std::time::Instant,
+    ) {
         let svc = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(PENDING_GROUP_DECRYPT_TTL).await;
+        self.spawn_protocol_retry(async move {
+            tokio::time::sleep_until((at + PENDING_GROUP_DECRYPT_TTL).into()).await;
             svc.expire_pending_group_decrypt(channel_id, sender_id, device_id, &message_id)
                 .await;
         });
@@ -129,14 +168,14 @@ impl MessageService {
             };
             let (expired, kept): (Vec<_>, Vec<_>) = std::mem::take(parked)
                 .into_iter()
-                .partition(|(_, m)| m.id == message_id);
+                .partition(|(_, m, _)| m.id == message_id);
             *parked = kept;
             if parked.is_empty() {
                 guard.remove(&key);
             }
             expired
         };
-        let Some((_, proto_msg)) = expired.into_iter().next() else {
+        let Some((_, proto_msg, _)) = expired.into_iter().next() else {
             return;
         };
         tracing::info!(%channel_id, %sender_id, device_id, %message_id,
@@ -199,7 +238,7 @@ impl MessageService {
                 .remove(&(channel_id, sender_id, device_id))
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(_parked_at, msg)| msg)
+                .map(|(_parked_at, msg, _)| msg)
                 .collect()
         };
 

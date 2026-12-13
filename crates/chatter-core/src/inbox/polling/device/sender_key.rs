@@ -515,6 +515,9 @@ fn process_decrypted_data_message(
                 data_message.timestamp,
             );
             message.id = message_id;
+            // Private posts arrive without a server Message.parent_id. The
+            // validated DataMessage carries the root's shared queue GUID.
+            message.thread_id = data_message.thread_id.parse().ok();
 
             // Add attachment IDs to message (attachments are stored separately in attachment_repo)
             message.attachments = data_message
@@ -767,6 +770,71 @@ mod tests {
         );
         assert!(matches!(outcome, DataOutcome::Handled), "{outcome:?}");
         assert_eq!(count(&a), 1);
+    }
+
+    #[test]
+    fn private_channel_reply_stays_in_the_recipient_thread() {
+        use crate::domain::message::{ConversationType, Message as DomainMessage};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            crate::storage::Database::open(&dir.path().join("thread.db"), "fixture-only").unwrap(),
+        );
+        db.run_migrations().unwrap();
+        let messages = Arc::new(MessageRepository::new(db.clone()));
+        let channels = Arc::new(ChannelRepository::new(db.clone()));
+        let ephemeral = Arc::new(EphemeralRepository::new(db.clone()));
+        let attachments = crate::services::AttachmentService::new_local(Arc::new(
+            crate::storage::repositories::AttachmentRepository::new(db),
+        ));
+        let (events, _rx) = broadcast::channel(16);
+        let (domain, mut received) = broadcast::channel(16);
+        let stats = Arc::new(RwLock::new(InboxStats::default()));
+        let channel = ChannelId::new();
+        let kind = ConversationType::Channel;
+        let root = DomainMessage::new_text(
+            channel, kind.clone(), Some(UserId::new()), "root".into(), 1_763_070_000_000,
+        );
+        messages.insert(&root).unwrap();
+
+        // A different member replies to our post. There is no server row
+        // to re-fetch if the recipient forgets the root on first delivery.
+        let sender = UserId::new();
+        let reply = MessageId::new();
+        let msg = DeviceMessage {
+            message_guid: reply.to_string(),
+            server_timestamp: root.sent_at + 1,
+            ..Default::default()
+        };
+        let plaintext = padded(content::Content::DataMessage(DataMessage {
+            body: "reply".into(),
+            timestamp: root.sent_at + 1,
+            channel_id: channel.to_string(),
+            thread_id: root.id.to_string(),
+            ..Default::default()
+        }));
+        for _ in 0..2 {
+            let outcome = process_decrypted_data_message(
+                &msg, &plaintext, Some(channel), &sender, &events, &stats, &messages, &channels,
+                &ephemeral, &attachments, Some(&domain),
+            );
+            assert!(matches!(outcome, DataOutcome::Handled), "{outcome:?}");
+        }
+
+        assert!(matches!(
+            received.try_recv(),
+            Ok(DomainEvent::MessageReceived { message })
+                if message.id == reply && message.thread_id == Some(root.id)
+        ));
+        assert!(received.try_recv().is_err(), "duplicate delivery announced twice");
+        let main = messages.list_for_channel(&channel, &kind, None, 10).unwrap();
+        assert_eq!(main.len(), 1);
+        assert_eq!(main[0].id, root.id);
+        let replies = messages.list_for_thread(&root.id, None, 10).unwrap();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].id, reply);
+        let counts = messages.reply_counts_for_channel(&channel, &kind).unwrap();
+        assert_eq!(counts.get(&root.id), Some(&1));
     }
 
     /// Control content over a sender key is held to the same channel, and

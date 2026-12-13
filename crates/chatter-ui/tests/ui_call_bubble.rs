@@ -3,9 +3,9 @@ use chatter_ui::{ConversationKind, MainWindow, MessageItemData};
 use i_slint_backend_testing as testing;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-fn pump(w: &MainWindow) {
+fn pump(w: &MainWindow, millis: u64) {
     w.window().set_size(slint::LogicalSize::new(412.0, 891.0));
-    slint::Timer::single_shot(std::time::Duration::from_millis(80), || {
+    slint::Timer::single_shot(std::time::Duration::from_millis(millis), || {
         slint::quit_event_loop().unwrap();
     });
     w.show().unwrap();
@@ -19,7 +19,7 @@ fn visible(w: &MainWindow, label: &str) -> Vec<testing::ElementHandle> {
 }
 
 #[test]
-fn call_clock_is_below_status_and_icon_with_channel_identity_only() {
+fn call_metadata_is_below_status_beside_icon_with_channel_identity_only() {
     assert!(
         chatter_ui::SLINT_DEBUG_INFO_ENABLED,
         "requires ui-test-debug"
@@ -32,6 +32,8 @@ fn call_clock_is_below_status_and_icon_with_channel_identity_only() {
         .set_mobile_show_chat(true);
     w.global::<chatter_ui::ChatPane>()
         .set_channel_name("Call fixture".into());
+    // Let the phone's chat push finish before checking horizontal bounds.
+    pump(&w, 500);
     for kind in [ConversationKind::Channel, ConversationKind::ServerDm] {
         w.global::<chatter_ui::ChatPane>()
             .set_conversation_kind(kind);
@@ -69,8 +71,16 @@ fn call_clock_is_below_status_and_icon_with_channel_identity_only() {
                 };
                 w.global::<chatter_ui::ChatPane>()
                     .set_messages(ModelRc::new(VecModel::from(vec![row])));
-                pump(&w);
-                let clock = visible(&w, "17:42").into_iter().next().expect("call clock");
+                pump(&w, 80);
+                // MessageCall combines duration and clock in one caption.
+                let caption = if duration.is_empty() {
+                    "17:42".to_owned()
+                } else {
+                    format!("{duration} · 17:42")
+                };
+                let metadata = visible(&w, &caption);
+                assert_eq!(metadata.len(), 1, "expected one call caption {caption:?}");
+                let clock = &metadata[0];
                 let label = match status {
                     "started" if own => "Outgoing call started",
                     "started" => "Incoming call started",
@@ -91,34 +101,36 @@ fn call_clock_is_below_status_and_icon_with_channel_identity_only() {
                         .any(|e| e.accessible_role() == Some(testing::AccessibleRole::Button)),
                     "the call card does not speak {label:?}"
                 );
-                let status_el = testing::ElementHandle::find_by_element_id(&w, "MessageCall::call-status")
-                    .find(|e| e.size().height > 0.0 && e.size().width > 0.0)
-                    .expect("call status");
+                let status_el =
+                    testing::ElementHandle::find_by_element_id(&w, "MessageCall::call-status")
+                        .find(|e| e.size().height > 0.0 && e.size().width > 0.0)
+                        .expect("call status");
                 let cp = clock.absolute_position();
                 let sp = status_el.absolute_position();
                 assert!(
                     cp.y >= sp.y + status_el.size().height - 0.5,
-                    "clock must be a footer"
+                    "call caption must sit below the status"
                 );
                 assert!(
                     cp.x + clock.size().width >= sp.x + status_el.size().width - 0.5,
-                    "clock must align right"
+                    "call caption must span the status column"
                 );
                 let icon = visible(&w, "Call icon")
                     .into_iter()
                     .next()
                     .expect("call icon");
+                let ip = icon.absolute_position();
                 assert!(
-                    cp.y >= icon.absolute_position().y + icon.size().height - 0.5,
-                    "clock must sit below the entire call body"
+                    ip.x >= cp.x + clock.size().width - 0.5
+                        && ip.x >= sp.x + status_el.size().width - 0.5
+                        && ip.x + icon.size().width <= 412.5,
+                    "call icon must fit to the right of both labels"
                 );
-                if !duration.is_empty() {
-                    let d = visible(&w, duration)
-                        .into_iter()
-                        .next()
-                        .expect("distinct duration");
-                    assert!(cp.y >= d.absolute_position().y + d.size().height - 0.5);
-                }
+                let text_center = (sp.y + cp.y + clock.size().height) / 2.0;
+                assert!(
+                    (ip.y + icon.size().height / 2.0 - text_center).abs() <= 1.0,
+                    "call icon must center beside the status and caption"
+                );
                 let identity =
                     kind == ConversationKind::Channel && !own && !continuation && show_sender;
                 // The avatar is a profile button named for its action since

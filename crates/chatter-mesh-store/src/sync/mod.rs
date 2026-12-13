@@ -870,6 +870,19 @@ fn fragment_stream_id(packet: &BitchatPacket) -> Option<[u8; FRAGMENT_ID_LEN]> {
     <[u8; FRAGMENT_ID_LEN]>::try_from(head).ok()
 }
 
+fn allowed_sync_types(mut types: SyncTypeFlags, public_chat_enabled: bool) -> SyncTypeFlags {
+    if !public_chat_enabled {
+        for kind in [
+            MessageType::Message,
+            MessageType::Fragment,
+            MessageType::FileTransfer,
+        ] {
+            types.remove(kind);
+        }
+    }
+    types
+}
+
 /// One schedule per enabled type group, in Swift's order.
 fn build_schedules(config: &SyncConfig) -> Vec<SyncSchedule> {
     let mut schedules = Vec::new();

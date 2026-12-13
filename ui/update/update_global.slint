@@ -10,7 +10,13 @@ export global UpdateGlobal {
     in-out property <string> notice: "";
     in-out property <string> progress: "";
     in-out property <bool> play-distribution: false;
-    out property <bool> offer-visible: state == "available" || state == "confirm-cellular" || state == "downloading" || state == "ready" || state == "installing" || state == "error";
+    // Keep dismissal across tab changes and background checks of this offer.
+    // A new version or a new action such as Restart gets its own notice.
+    out property <string> offer-key: state + ":" + version;
+    in-out property <string> dismissed-offer: "";
+    out property <bool> offer-visible: dismissed-offer != offer-key
+        && (state == "available" || state == "confirm-cellular" || state == "downloading"
+            || state == "ready" || state == "installing" || state == "error");
     callback check();
     callback update();
 }

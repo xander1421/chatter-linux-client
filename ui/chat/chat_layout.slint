@@ -278,7 +278,6 @@ export component ChatLayout inherits Rectangle {
     in property <bool> selection-mode: false;
     in property <bool> mobile: false;
     in property <bool> page-active: true;
-    in property <bool> pane-in-motion: false;
     // A message menu (context menu or reaction picker) is up.
     in property <bool> menu-open: false;
     callback selection-toggled(string);
@@ -495,8 +494,6 @@ export component ChatLayout inherits Rectangle {
         // dock already shows channel name/encryption/timer.
         if !root.hide-header: ChatHeader {
             mobile: root.mobile;
-            material-enabled: !root.pane-in-motion;
-            opaque: root.pane-in-motion;
             backdrop-paused: message-list.scrolling;
             pinned-bar-shown: root.has-pinned-messages;
             channel-id: root.channel-id;
@@ -659,8 +656,6 @@ export component ChatLayout inherits Rectangle {
             vertical-stretch: 0;
             height: notice-column.preferred-height;
             elevation: 0;
-            material-enabled: !root.pane-in-motion;
-            opaque: root.pane-in-motion;
             backdrop-paused: message-list.scrolling;
 
             Rectangle {
@@ -720,7 +715,6 @@ export component ChatLayout inherits Rectangle {
         // Hidden while selecting messages: the selection bar owns the screen
         // then, and a live composer invited typing into a mode that ignores it.
         composer := MessageComposer {
-            pane-in-motion: root.pane-in-motion;
             keyboard-open: root.keyboard-open;
             enter-sends: root.composer-enter-sends;
             collapsed: root.composer-notice != "" || root.selection-mode;
@@ -848,10 +842,9 @@ export component ChatLayout inherits Rectangle {
         width: root.drawer-width;
         y: root.mobile ? root.height - Spacing.sm - root.drawer-occupied-height : root.desktop-drawer-y;
         height: root.mobile ? root.drawer-occupied-height : root.drawer-space;
-        // Touch retains its docked exit fade. Desktop glass samples the chat
-        // directly while the results animate in.
+        // Keep the backdrop live even when reopening during the exit fade.
         opacity: !root.mobile || root.drawer-visible ? 1 : 0;
-        animate opacity { duration: Materials.motion-quick; easing: Materials.glide; }
+        animate opacity { duration: root.drawer-visible ? 0ms : Materials.motion-quick; easing: Materials.glide; }
         elevation: root.mobile ? 3 : 4;
         material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
         border-radius: Spacing.radius-panel;

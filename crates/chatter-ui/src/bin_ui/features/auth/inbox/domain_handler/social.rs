@@ -194,10 +194,7 @@ pub(super) fn handle_friend_accepted(
             if state.get_profile_user_id().as_str() == friend_id.to_string() {
                 state.set_profile_is_friend(ui_ctx.is_friend(&friend_id));
             }
-            tracing::info!(
-                friend_id = %friend_id,
-                "Friend accepted - refreshed DM sidebar"
-            );
+            tracing::info!("Friend accepted - refreshed DM sidebar");
         }
     });
 }
@@ -208,7 +205,6 @@ pub(super) fn handle_presence_changed(
     ui_ctx: &Arc<ChatterClient>,
     user_id: UserId,
     presence: chatter_core::domain::user::PresenceStatus,
-    timestamp: u64,
 ) {
     let weak = window.clone();
     let user_id_str = user_id.to_string();
@@ -305,20 +301,8 @@ pub(super) fn handle_presence_changed(
             }
         }
 
-        tracing::debug!(
-            user_id = %user_id_str,
-            presence = presence_str,
-            timestamp,
-            "Updated presence in UI"
-        );
+        tracing::debug!("Updated presence in UI");
     });
-
-    tracing::info!(
-        user_id = %user_id,
-        presence = ?presence,
-        timestamp,
-        "User presence updated"
-    );
 }
 
 /// Handle anonymous DM profile updated event.
@@ -326,12 +310,9 @@ pub(super) fn handle_anon_dm_profile_updated(
     window: &Weak<MainWindow>,
     ui_ctx: &Arc<chatter_core::client::ChatterClient>,
     conversation_id: chatter_core::domain::anon_dm::AnonDmId,
-    user_id: UserId,
     display_name: Option<String>,
     avatar: Option<Vec<u8>>,
     avatar_url: Option<String>,
-    bio: Option<String>,
-    timestamp: u64,
 ) {
     let weak = window.clone();
     let channel_id_str = conversation_id.to_string();
@@ -378,7 +359,6 @@ pub(super) fn handle_anon_dm_profile_updated(
         // conversation-key-encrypted avatar above is the supported path; a URL
         // is ignored.
         tracing::debug!(
-            conversation_id = %conversation_id,
             "Ignoring peer-supplied avatar URL in anon-DM profile update (inline avatar only)"
         );
     } else {
@@ -399,15 +379,7 @@ pub(super) fn handle_anon_dm_profile_updated(
         }
     }
 
-    tracing::info!(
-        conversation_id = %conversation_id,
-        user_id = %user_id,
-        ?display_name,
-        ?avatar_url,
-        ?bio,
-        timestamp,
-        "Anonymous DM profile updated"
-    );
+    tracing::info!("Anonymous DM profile updated");
 }
 
 /// Update a DM's avatar in the sidebar. Must be called on the UI thread.
@@ -459,18 +431,10 @@ pub(super) fn handle_user_profile_updated(
     ui_ctx: &Arc<ChatterClient>,
     own: bool,
     user_id: UserId,
-    display_name: String,
     status_message: Option<String>,
     avatar_bytes: Option<Vec<u8>>,
-    timestamp: u64,
 ) {
-    tracing::info!(
-        user_id = %user_id,
-        %display_name,
-        ?status_message,
-        timestamp,
-        "Server-managed user profile updated"
-    );
+    tracing::info!("Server-managed user profile updated");
 
     let weak = window.clone();
     // Same resolution the DM open path uses (core already stored the profile).

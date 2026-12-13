@@ -66,6 +66,7 @@ export component UserProfileModal inherits Rectangle {
     in property <string> last-seen: "";
     in property <string> bio: "";
     in property <bool> is-friend: false;
+    in property <string> request-label;
     in property <string> contact-name: "";
     in property <bool> is-blocked: false;
     // Core's `can_start_secret_chat`: onion channel available, not Shield,
@@ -533,7 +534,8 @@ export component UserProfileModal inherits Rectangle {
                         // reveal the real identity), so the button is not shown.
                         Button {
                             border-radius: Spacing.radius-control;
-                            text: root.loading ? "" : @tr("Add friend");
+                            text: root.loading ? "" : root.request-label != "" ? root.request-label : @tr("Add friend");
+                            disabled: root.request-label != "";
                             variant: "secondary";
                             horizontal-stretch: 1;
                             loading: root.loading;

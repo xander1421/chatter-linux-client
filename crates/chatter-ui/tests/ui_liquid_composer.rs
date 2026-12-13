@@ -61,22 +61,40 @@ fn attachment_rows_fill_available_width_and_center_previews() {
                 )));
                 advance(600);
                 let frame = window.window().take_snapshot().unwrap();
-                let (x, _, w, _) = rect(&window, "ComposerAttachmentStrip::attachment-scroll");
-                let action = |label| testing::ElementHandle::find_by_accessible_label(&window, label)
-                    .find(|e| e.size().width > 0.0).expect("visible composer action");
-                let left = action("Emoji & GIF picker");
-                let right = action("Attach file");
-                assert!(x <= left.absolute_position().x + 8.0, "attachment row left inset at {width}px/{count}");
-                assert!(x + w >= right.absolute_position().x + right.size().width - 8.0,
-                    "attachment row leaves reserved action space at {width}px/{count}");
-                let remove = action("Remove attachment");
+                // Once an attachment is present the plus button moves into
+                // the centered tray, outside its scrolling strip of cards.
+                let (sx, _, sw, _) = rect(&window, "MessageComposer::attachment-strip");
+                let (x, y, w, h) = rect(&window, "ComposerAttachmentStrip::attachment-scroll");
+                let (ax, ay, aw, ah) = visible(&window, "Add attachment");
+                let expected = (180.0 * count as f32).min(sw - 16.0 - 48.0);
+                assert!(
+                    (w - expected).abs() < 0.5,
+                    "scroll width at {width}px/{count}: {w} vs {expected}"
+                );
+                assert!(
+                    (x + (w + aw) / 2.0 - sx - sw / 2.0).abs() < 0.5,
+                    "tray must be centered"
+                );
+                assert_eq!(aw, 48.0);
+                assert!((ax - x - w).abs() < 0.5 && (ay - y).abs() < 0.5 && (ah - h).abs() < 0.5);
+                let (px, py, pw, ph) = visible(&window, "photo-0.jpg");
+                let (rx, ry, rw, rh) = visible(&window, "Remove attachment");
+                assert_eq!((rw, rh), (48.0, 48.0));
+                assert!(
+                    (rx + rw - px - pw).abs() < 0.5 && (ry - py).abs() < 0.5,
+                    "remove button must sit at the preview's top right"
+                );
+                assert!(
+                    (py + ph / 2.0 - y - h / 2.0).abs() < 0.5,
+                    "preview must center in tray"
+                );
                 let ys: Vec<_> = frame.as_bytes().chunks_exact(4).enumerate()
                     .filter(|(_, p)| p[..3] == [241, 17, 139])
                     .map(|(i, _)| (i / frame.width() as usize) as f32).collect();
                 assert!(!ys.is_empty(), "fixture preview rendered");
                 let center = (ys.iter().copied().fold(f32::INFINITY, f32::min)
                     + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max) + 1.0) / 2.0;
-                let card_center = remove.absolute_position().y + remove.size().height / 2.0;
+                let card_center = y + h / 2.0;
                 assert!((center - card_center).abs() <= 1.0,
                     "preview is not centered: {center} vs {card_center} at {width}px/{count}");
                 assert!(native_input(&window) == input, "attachment changes retain the native input");

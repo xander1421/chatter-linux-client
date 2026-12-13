@@ -61,6 +61,28 @@ fn run_isolated_delete_test(test_name: &str) {
 }
 
 #[test]
+fn channel_settings_save_preserves_clears_and_skips_unchanged_text() {
+    assert_eq!(
+        channel_text_changes("Group", "Old", "Group", ""),
+        (None, Some(String::new()))
+    );
+    for original in ["", "Old"] {
+        assert_eq!(
+            channel_text_changes("Group", original, "Renamed", original),
+            (Some("Renamed".into()), None)
+        );
+        assert_eq!(
+            channel_text_changes("Group", original, "Group", original),
+            (None, None)
+        );
+    }
+    assert_eq!(
+        channel_text_changes("Group", "", "Group", "New"),
+        (None, Some("New".into()))
+    );
+}
+
+#[test]
 fn icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions() {
     let test_name = format!(
         "{}::icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions",

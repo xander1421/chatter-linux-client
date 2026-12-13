@@ -91,7 +91,7 @@ impl MeshService {
 
     /// Every mesh conversation, shaped for the unified sidebar.
     ///
-    /// Only include public BLE conversations while nearby public chat is enabled.
+    /// Hide the room and named BLE channels when nearby public chat is off.
     pub fn conversations(&self) -> Result<Vec<UnifiedConversation>, MeshError> {
         let mut rows = self.timeline.conversations()?;
         if !self.public_chat_enabled() {
@@ -126,13 +126,13 @@ impl MeshService {
             };
             let (reachable, verified, binding_label) = match &conversation {
                 MeshConversation::Dm(peer) => {
-                    let (reachable, verified) = peers.iter().find(|known| known.peer == *peer)
-                        .map(|known| (known.connected || known.reachable, known.account_verified))
-                        .unwrap_or((false, false));
-                    let label = owner.and_then(|id| self.binding_state(id, peer).ok())
-                        .map(|state| state.label())
-                        .unwrap_or("Mesh peer · self-asserted name");
-                    (reachable, verified, label)
+                    let reachable = peers.iter().find(|known| known.peer == *peer)
+                        .is_some_and(|known| known.connected || known.reachable);
+                    // Radio peers have no account owner. The badge and label
+                    // must both reflect this owner's private binding.
+                    let binding = owner.and_then(|id| self.binding_state(id, peer).ok())
+                        .unwrap_or(PeerBinding::Unverified);
+                    (reachable, matches!(binding, PeerBinding::Verified { .. }), binding.label())
                 }
                 _ => (false, false, ""),
             };

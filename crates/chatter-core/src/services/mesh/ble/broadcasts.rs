@@ -90,9 +90,43 @@ impl BleRuntime {
         self.config.public_chat_enabled() || !public_chat_type(frame_kind(bytes))
     }
 
+    pub(super) fn admit_public_send(&self, message_id: &str) -> bool {
+        if self.config.public_chat_enabled() {
+            return true;
+        }
+        self.report_public_drop(message_id);
+        false
+    }
+
+    fn report_public_drop(&self, message_id: &str) {
+        self.events.send(MeshEvent::Delivery {
+            message_id: message_id.to_owned(),
+            peer: None,
+            state: super::super::events::MeshDelivery::Dropped,
+        });
+        self.degraded("Public chat was disabled before the message could be sent.".into());
+    }
+
+    /// Public chat can be disabled while signing or staging a file. Only
+    /// remember and mirror a send accepted at the final broadcast check.
+    pub(super) async fn originate_public_send(
+        &mut self,
+        message_id: &str,
+        packet: &BitchatPacket,
+        now_ms: u64,
+    ) -> bool {
+        if !self.originate_broadcast(packet).await {
+            self.report_public_drop(message_id);
+            return false;
+        }
+        self.state
+            .with(|state| state.self_broadcasts.record(message_id, packet, now_ms));
+        true
+    }
+
     /// Broadcast a public message into the mesh room.
     pub async fn broadcast_public(&mut self, message_id: &str, content: &str) {
-        if !self.config.public_chat_enabled() {
+        if !self.admit_public_send(message_id) {
             return;
         }
         let now_ms = now_millis();
@@ -114,11 +148,12 @@ impl BleRuntime {
         // is dropped before its payload is even decoded
         // (`BLEPublicMessageHandler.swift:91`).
         let packet = self.maybe_sign(packet, true);
-        // Remember it so the copy that floods back to us is recognised as our
-        // own rather than displayed twice.
-        self.state
-            .with(|state| state.self_broadcasts.record(message_id, &packet, now_ms));
-        self.originate_broadcast(&packet).await;
+        if !self
+            .originate_public_send(message_id, &packet, now_ms)
+            .await
+        {
+            return;
+        }
 
         let local = self.identity.peer_id();
         let message =
@@ -134,7 +169,7 @@ impl BleRuntime {
     }
 
     pub(super) async fn broadcast_channel(&mut self, message_id: &str, name: &str, content: &str) {
-        if !self.config.public_chat_enabled() {
+        if !self.admit_public_send(message_id) {
             return;
         }
         let Some(payload) = chatter_mesh::channel::encode(name, content) else {
@@ -148,9 +183,12 @@ impl BleRuntime {
             chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
         );
         let packet = self.maybe_sign(packet, true);
-        self.state
-            .with(|state| state.self_broadcasts.record(message_id, &packet, now_ms));
-        self.originate_broadcast(&packet).await;
+        if !self
+            .originate_public_send(message_id, &packet, now_ms)
+            .await
+        {
+            return;
+        }
         let conversation = MeshConversation::Channel(name.to_owned());
         let sender = self.identity.peer_id();
         self.events.send(MeshEvent::Message(Box::new(MeshMessage {

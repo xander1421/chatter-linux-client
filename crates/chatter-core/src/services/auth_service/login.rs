@@ -340,10 +340,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let client = test_client(dir.path());
         let auth = client.auth();
-        #[cfg(feature = "mesh")]
-        let mesh_before = client.mesh();
         let settings = &auth.settings_repo;
         let db = settings.database();
+        #[cfg(feature = "mesh")]
+        let (mesh_before, mesh_store, old_peer) = {
+            // Off runtimes expose an empty peer and enabling rotates it. Seed the stored epoch directly.
+            let store = crate::storage::MeshIdentityStore::new(db.clone());
+            let peer = store.advance(1, true).unwrap().identity.peer_id();
+            (client.mesh(), store, peer)
+        };
         let messages = MessageRepository::new(db.clone());
         let old_owner = UserId::new();
         let new_owner = if switch_accounts {
@@ -506,8 +511,11 @@ mod tests {
         #[cfg(feature = "mesh")]
         {
             assert_eq!(Arc::ptr_eq(&mesh_before, &client.mesh()), !switch_accounts);
+            assert_eq!(
+                mesh_store.get().unwrap().map(|identity| identity.peer_id()),
+                (!switch_accounts).then_some(old_peer)
+            );
             if switch_accounts {
-                assert_ne!(mesh_before.local_peer(), client.mesh().local_peer());
                 assert!(matches!(
                     mesh_before.start().await,
                     Err(crate::services::mesh::MeshError::IdentityWiped)

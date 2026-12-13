@@ -1,3 +1,4 @@
+import { GlassPress } from "glass_motion.slint";
 import { DesktopChrome } from "../theme/desktop_chrome.slint";
 import { GlassSurface } from "glass_surface.slint";
 import { Materials } from "../theme/materials.slint";
@@ -83,11 +84,11 @@ export component HeaderButton inherits Rectangle {
 
     // Keeping opacity below the root lets childless header controls share
     // generated code; caller-supplied status marks remain inside this box.
+    press := GlassPress { pressed: touch-area.pressed && root.enabled; }
     box := GlassSurface {
-        transform-scale-x: touch-area.pressed && root.enabled ? 94% : 100%;
-        transform-scale-y: touch-area.pressed && root.enabled ? 94% : 100%;
-        animate transform-scale-x { duration: touch-area.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
-        animate transform-scale-y { duration: touch-area.pressed ? Materials.motion-quick : Materials.motion-standard; easing: Materials.spring; }
+        curvature: press.pressure;
+        transform-scale-x: press.scale-x;
+        transform-scale-y: press.scale-y;
         material-enabled: !root.plain;
         opacity: root.enabled ? 1.0 : 0.4;
         material-level: 1;

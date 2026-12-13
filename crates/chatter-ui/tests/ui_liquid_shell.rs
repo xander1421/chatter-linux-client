@@ -11,12 +11,15 @@ slint::slint! {
     export component ShellHarness inherits Window {
         in-out property <length> viewport-width: 412px;
         in-out property <string> tab: "chats";
+        in-out property <bool> mesh: false;
         in-out property <bool> search-open: false;
         width: viewport-width;
         height: 700px;
         background: Colors.background;
         callback theme(string);
         theme(value) => { Appearance.theme = value; }
+        callback reduce-motion(bool);
+        reduce-motion(value) => { Appearance.reduce-motion = value; }
 
         Rectangle {
             x: 16px; y: 90px;
@@ -29,6 +32,8 @@ slint::slint! {
             y: parent.height - self.height;
             width: parent.width;
             active-tab: root.tab;
+            mesh-available: root.mesh;
+            tab-selected(tab) => { root.tab = tab; }
         }
         UnifiedSearch {
             width: parent.width;
@@ -125,9 +130,13 @@ fn tab_drop_stretches_and_search_grows_on_phone_and_desktop() {
             advance(64);
             frame(&window, &format!("{size}-{theme}-02-stretch.png"));
             let travel_width = width(&window, "MobileBottomNav::selection-drop");
-            assert!(travel_width > rest_width + 1.0);
+            assert!(travel_width > rest_width + 1.0 && travel_width < rest_width * 1.6);
             advance(650);
             frame(&window, &format!("{size}-{theme}-03-settled.png"));
+            assert_eq!(
+                width(&window, "MobileBottomNav::selection-drop"),
+                rest_width
+            );
 
             window.set_search_open(true);
             advance(64);
@@ -141,4 +150,43 @@ fn tab_drop_stretches_and_search_grows_on_phone_and_desktop() {
             assert!(search_input(&window) == original_input);
         }
     }
+
+    // Press previews Mesh without navigating. A release outside its hit
+    // area should return the same drop to Profile.
+    use slint::platform::{PointerEventButton, WindowEvent};
+    window.set_mesh(true);
+    advance(500);
+    let drop =
+        testing::ElementHandle::find_by_element_id(&window, "MobileBottomNav::selection-drop")
+            .next()
+            .unwrap();
+    let mesh = testing::ElementHandle::find_by_accessible_label(&window, "Mesh")
+        .next()
+        .unwrap();
+    let rest = drop.absolute_position().x;
+    let position = slint::LogicalPosition::new(
+        mesh.absolute_position().x + mesh.size().width / 2.0,
+        mesh.absolute_position().y + mesh.size().height / 2.0,
+    );
+    let button = PointerEventButton::Left;
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    advance(100);
+    assert!(drop.absolute_position().x < rest);
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(position.x, 200.0),
+            button,
+        });
+    advance(500);
+    assert_eq!(window.get_tab().as_str(), "profile");
+    assert_eq!(drop.absolute_position().x, rest);
+
+    window.invoke_reduce_motion(true);
+    window.set_tab("mesh".into());
+    advance(16);
+    let center = drop.absolute_position().x + drop.size().width / 2.0;
+    assert!((center - position.x).abs() < 1.0);
 }

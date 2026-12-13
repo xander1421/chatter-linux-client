@@ -270,9 +270,10 @@ async fn android_core(
 pub extern "system" fn Java_com_chatter_client_MainActivity_nativeNetworkChanged(
     _env: jni::EnvUnowned<'_>,
     _this: jni::objects::JObject,
+    available: jni::sys::jboolean,
 ) {
     if let Some(client) = ANDROID_CLIENT.get() {
-        client.refresh_onion_routes();
+        client.default_network_changed(available);
     }
 }
 

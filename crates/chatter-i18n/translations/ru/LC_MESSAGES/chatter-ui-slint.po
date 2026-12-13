@@ -3016,7 +3016,7 @@ msgid ""
 "While Mesh is on, nearby devices that connect over Bluetooth may see your "
 "device name. You can change it in system settings."
 msgstr ""
-"Пока Mesh включён, устройства поблизости, подключившиеся по Bluetooth, могут "
+"Пока меш включён, устройства поблизости, подключившиеся по Bluetooth, могут "
 "увидеть имя вашего устройства. Его можно изменить в системных настройках."
 
 #: ui/mesh/mesh_setup_sheet.slint:138

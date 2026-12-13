@@ -21,11 +21,6 @@ impl MeshService {
                 content,
             })
             .map_err(|_| MeshError::WorkerGone)?;
-        // A broadcast has no recipient and therefore no later state to progress
-        // to. Recording it now is the whole of its delivery history; leaving it
-        // unrecorded would make it render as an ordinary one-to-one "sent".
-        self.timeline
-            .record_delivery(&message_id, MeshDelivery::Broadcast);
         Ok(message_id)
     }
 

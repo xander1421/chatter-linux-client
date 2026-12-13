@@ -1,3 +1,4 @@
+import { GlassMotion } from "glass_motion.slint";
 import { PopupSurface } from "popup_surface.slint";
 import { Button } from "button.slint";
 import { Avatar } from "avatar.slint";
@@ -336,7 +337,34 @@ component SearchEmptyState inherits VerticalLayout {
     }
 }
 
-// Full-window overlay palette (rendered at the window root via `if open`).
+// A screen-sized opacity layer would isolate the lens from the search
+// results until the very last frame. Dim only the scrim behind the sheet.
+component SearchFilterSheet inherits Rectangle {
+    in property <bool> show;
+    in property <length> sheet-height;
+    callback close();
+    width: 100%;
+    height: 100%;
+    visible: root.show || card.open-progress > 0;
+    Rectangle { background: Materials.scrim; opacity: card.open-progress; }
+    TouchArea { clicked => { if root.show { root.close(); } } }
+    card := PopupSurface {
+        shown: root.show;
+        enter-distance: -Spacing.sm;
+        seed-size: Spacing.touch-target-min;
+        x: (parent.width - self.width) / 2;
+        y: max(0px, parent.height - self.height - Spacing.md + self.entrance-offset);
+        width: min(420px, max(0px, parent.width - 2 * Spacing.panel-gutter));
+        height: min(root.sheet-height, max(0px, parent.height - 24px));
+        transform-origin: { x: self.anchor-x, y: self.anchor-y };
+        transform-scale-x: self.zoom-x;
+        transform-scale-y: self.zoom-y;
+        TouchArea { }
+        @children
+    }
+}
+
+// Full-window overlay palette.
 export component UnifiedSearch inherits Rectangle {
     private property <image> empty-image;
     // Screen readers and Tab stay inside while open (vendored winit
@@ -424,9 +452,12 @@ export component UnifiedSearch inherits Rectangle {
     property <int> visible-message-count: root.category == "chats" ? 0 : root.messages.length;
     property <int> total-count: root.visible-conversation-count + root.visible-message-count;
     property <float> open-progress: root.show ? 1 : 0;
-    animate open-progress { duration: Materials.motion-standard; easing: Materials.glide; }
-    property <float> shape-progress: root.show ? 1 : 0;
-    animate shape-progress { duration: Materials.motion-standard; easing: Materials.spring; }
+    animate open-progress {
+        duration: root.show ? GlassMotion.expand : GlassMotion.retract;
+        easing: root.show ? GlassMotion.ease-in : Materials.steady;
+    }
+    property <float> reach: GlassMotion.project(root.open-progress, 0.55);
+    property <float> shape-progress: min(1, root.reach);
     property <length> panel-width: min(940px, max(0px, root.width - 2 * Spacing.panel-gutter));
     changed show => {
         // Whatever the query is on open/close, the next edit compares to it.
@@ -474,9 +505,16 @@ export component UnifiedSearch inherits Rectangle {
 
     // Palette panel — near top, centered.
     palette := PopupSurface {
+        transform-origin: { x: self.width / 2, y: 0px };
+        transform-scale-y: max(1, root.reach);
+        curvature: GlassMotion.strain(root.open-progress);
+        border-radius: GlassMotion.corner(Spacing.radius-panel, Spacing.touch-target-min / 2, root.open-progress);
 
         x: root.source-x + ((root.width - root.panel-width) / 2 - root.source-x) * root.open-progress;
-        y: root.source-y + (max(Spacing.panel-gutter, min(42px, parent.height * 0.04)) - root.source-y) * root.open-progress;
+        // Align the resting glass and both horizontal edges to the display
+        // grid. Keep subpixel travel from the field throughout the spring.
+        private property <length> target-y: round(max(Spacing.panel-gutter, min(42px, parent.height * 0.04)) / 1phx) * 1phx;
+        y: root.source-y + (self.target-y - root.source-y) * root.open-progress;
         width: min(root.source-width, root.panel-width) + (root.panel-width - min(root.source-width, root.panel-width)) * root.shape-progress;
         height: Spacing.touch-target-min + (parent.height - 2 * self.y - Spacing.touch-target-min) * root.shape-progress;
         clip: true;
@@ -609,6 +647,7 @@ export component UnifiedSearch inherits Rectangle {
                         label: @tr("Cancel search");
                         variant: "ghost";
                         touch: true;
+                        horizontal-stretch: 0;
                         height: Spacing.touch-target-min;
                         border-radius: Spacing.radius-control;
                         clicked => { root.cancel(); }
@@ -1098,22 +1137,12 @@ export component UnifiedSearch inherits Rectangle {
             }
         }
     }
-    date-layer := Rectangle {
-        property <float> reveal: root.date-sheet-open ? 1 : 0;
-        animate reveal { duration: Materials.motion-standard; easing: Materials.glide; }
-        visible: root.date-sheet-open || self.reveal > 0;
-        opacity: self.reveal;
-        width: 100%; height: 100%; background: Materials.scrim;
-        TouchArea { enabled: root.date-sheet-open; clicked => { root.date-sheet-open = false; } }
-        PopupSurface {
-            x: (parent.width - self.width) / 2;
-            y: max(0px, min(parent.height - self.height - Spacing.md
-                + (1 - date-layer.reveal) * 48px, parent.height - self.height));
-            width: min(420px, max(0px, parent.width - 2 * Spacing.panel-gutter));
-            height: min(548px, parent.height - 24px);
-            transform-origin: { x: self.width / 2, y: self.height };
-            transform-scale-x: 94% + date-layer.reveal * 6%;
-            transform-scale-y: 94% + date-layer.reveal * 6%;
+    SearchFilterSheet {
+        show: root.date-sheet-open;
+        sheet-height: 548px;
+        close => { root.date-sheet-open = false; }
+        Rectangle {
+            visible: root.date-sheet-open;
             VerticalLayout {
                 padding: Spacing.lg;
                 spacing: Spacing.xs;
@@ -1264,22 +1293,12 @@ export component UnifiedSearch inherits Rectangle {
             }
         }
     }
-    picker-layer := Rectangle {
-        property <float> reveal: root.picker-mode != "" ? 1 : 0;
-        animate reveal { duration: Materials.motion-standard; easing: Materials.glide; }
-        visible: root.picker-mode != "" || self.reveal > 0;
-        opacity: self.reveal;
-        width: 100%; height: 100%; background: Materials.scrim;
-        TouchArea { enabled: root.picker-mode != ""; clicked => { root.picker-mode = ""; } }
-        PopupSurface {
-            x: (parent.width - self.width) / 2;
-            y: max(0px, min(parent.height - self.height - Spacing.md
-                + (1 - picker-layer.reveal) * 48px, parent.height - self.height));
-            width: min(420px, max(0px, parent.width - 2 * Spacing.panel-gutter));
-            height: min(560px, parent.height - 24px);
-            transform-origin: { x: self.width / 2, y: self.height };
-            transform-scale-x: 94% + picker-layer.reveal * 6%;
-            transform-scale-y: 94% + picker-layer.reveal * 6%;
+    SearchFilterSheet {
+        show: root.picker-mode != "";
+        sheet-height: 560px;
+        close => { root.picker-mode = ""; }
+        Rectangle {
+            visible: root.picker-mode != "";
             VerticalLayout {
                 // The list is capped at its rows: spare height goes below it,
                 // not above the field.

@@ -937,7 +937,7 @@ async fn private_channel_journal_and_actions_match_with_shield_on_and_off() {
                 target_timestamp: 17,
                 target_preview: Some("quoted text".into()),
             };
-            sending_client
+            let reply = sending_client
                 .send_channel_message_with_quote(
                     None,
                     &channel,
@@ -978,6 +978,10 @@ async fn private_channel_journal_and_actions_match_with_shield_on_and_off() {
                 )
                 .await;
             }
+            // The anonymous deposit has no server-side parent ID. The other
+            // member must recover the thread from the sender-key plaintext.
+            let received = receiving_client.get_message_local(&reply.id).unwrap();
+            assert_eq!(received.thread_id, Some(thread));
             assert!(
                 receiving_client
                     .attachments()

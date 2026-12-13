@@ -150,7 +150,14 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                         }
                         "mesh-invite" => {
                             super::back::reset_to_chats(&window);
-                            sidebar.set_active_tab("mesh".into());
+                            let tab = if window.get_compact_layout()
+                                && !window.global::<crate::MeshGlobal>().get_mesh_on()
+                            {
+                                "profile"
+                            } else {
+                                "mesh"
+                            };
+                            sidebar.set_active_tab(tab.into());
                         }
                         "missed-call" => {
                             super::back::reset_to_chats(&window);

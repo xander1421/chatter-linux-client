@@ -715,28 +715,16 @@ impl MessageService {
         let mut attachment_pointers = Vec::with_capacity(file_paths.len());
 
         for file_path in &file_paths {
-            tracing::info!(
-                path = %file_path.display(),
-                "Encrypting and uploading attachment to CDN"
-            );
+            tracing::info!("Encrypting and uploading attachment to CDN");
 
             match attachment_service.upload_to_cdn_encrypted(file_path).await {
                 Ok(result) => {
-                    tracing::info!(
-                        cdn_key = %result.cdn_key,
-                        attachment_id = %result.attachment_id,
-                        filename = %result.file_name,
-                        "Attachment uploaded to CDN"
-                    );
+                    tracing::info!("Attachment uploaded to CDN");
                     attachment_ids.push(result.attachment_id);
                     attachment_pointers.push(result.to_attachment_pointer());
                 }
                 Err(e) => {
-                    tracing::error!(
-                        path = %file_path.display(),
-                        error = %e,
-                        "Failed to upload attachment to CDN"
-                    );
+                    tracing::error!("Failed to upload attachment to CDN");
                     return Err(MessageError::AttachmentError(e.to_string()));
                 }
             }

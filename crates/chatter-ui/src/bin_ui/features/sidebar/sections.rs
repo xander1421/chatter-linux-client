@@ -975,8 +975,8 @@ fn wire_create_section(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 )
             };
             match result {
-                Ok(section) => {
-                    tracing::info!(section_id = %section.id, name = %name_str, "Created custom section");
+                Ok(_) => {
+                    tracing::info!("Created custom section");
                     run_ui!(weak_clone, |w| {
                         w.global::<crate::ModalHostState>().set_create_section_loading(false);
                         crate::bin_ui::features::back::close(&w, "create-section");
@@ -987,7 +987,7 @@ fn wire_create_section(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     }
                 }
                 Err(e) => {
-                    tracing::error!(error = %e, "Failed to create section");
+                    tracing::error!("Failed to create section");
                     run_ui!(weak_clone, |w| w.global::<crate::ModalHostState>().set_create_section_loading(false));
                     section_error(
                         &weak_clone,

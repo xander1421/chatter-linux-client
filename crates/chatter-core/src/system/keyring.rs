@@ -228,6 +228,20 @@ impl Keyring {
         Ok(pass.trim().to_string())
     }
 
+    // A former file-backed install can have no keyring entry even though its
+    // database key still exists. Never import that file or replace its key.
+    fn missing_keyring_entry(&self) -> SystemError {
+        match (self.db_path.try_exists(), self.local_path.try_exists()) {
+            (Ok(true), Ok(true)) => SystemError::Keyring(
+                "Existing database has a local passphrase file but no keyring entry. Restore the original key in the system keyring before starting.".into(),
+            ),
+            (Err(error), _) | (_, Err(error)) => {
+                SystemError::Keyring(format!("Cannot check existing database key files: {error}"))
+            }
+            _ => SystemError::KeyringNoEntry,
+        }
+    }
+
     pub fn get_passphrase_with_retry(
         &self,
         max_retries: u32,
@@ -248,7 +262,7 @@ impl Keyring {
             match self.entry() {
                 Ok(entry) => match entry.get_password() {
                     Ok(p) => return Ok(p),
-                    Err(keyring::Error::NoEntry) => return Err(SystemError::KeyringNoEntry),
+                    Err(keyring::Error::NoEntry) => return Err(self.missing_keyring_entry()),
                     // NoStorageAccess means the OS actually showed the
                     // interactive unlock prompt and the user denied/canceled
                     // it (or auth failed) — retrying re-triggers a brand new
@@ -511,6 +525,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn missing_entry_preserves_file_backed_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = Keyring::new(dir.path().join("history.db"));
+        assert!(matches!(
+            keyring.missing_keyring_entry(),
+            SystemError::KeyringNoEntry
+        ));
+        std::fs::write(&keyring.db_path, b"history").unwrap();
+        std::fs::write(&keyring.local_path, b"fixture").unwrap();
+        assert!(matches!(
+            keyring.missing_keyring_entry(),
+            SystemError::Keyring(_)
+        ));
+        assert_eq!(std::fs::read(&keyring.db_path).unwrap(), b"history");
+    }
 
     #[test]
     fn ios_database_identity_survives_container_relocation() {

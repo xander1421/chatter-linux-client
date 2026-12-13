@@ -7,13 +7,16 @@ import { Spacing } from "../theme/spacing.slint";
 // A callback bridge avoids importing ModalHostState into sidebar headers.
 export global ActivityUi {
     out property <int> open-request: 0;
+    in-out property <bool> offline: false;
+    in-out property <bool> restored: false;
+    out property <color> status-color: offline ? Colors.error : restored ? Colors.success : transparent;
+    out property <string> status-label: offline ? " · " + @tr("Server unreachable")
+        : restored ? " · " + @tr("Connection restored") : "";
     callback open();
     open => { open-request += 1; }
 }
 
 export component ActivityBell inherits HeaderButton {
-    in property <bool> server-unreachable: false;
-    in property <string> connection-status: "connected";
     width: root.touch ? Spacing.header-action-box-touch : Spacing.header-action-box;
     height: self.width;
     glyph: Spacing.header-glyph;
@@ -21,10 +24,9 @@ export component ActivityBell inherits HeaderButton {
     control-fill: root.plain ? transparent : Colors.surface-control;
     badge-count: ActivityGlobal.unread-count;
     badge-color: root.badge-count > 0 ? Colors.primary : transparent;
-    status-color: root.server-unreachable || root.connection-status == "failed" || root.connection-status == "disconnected"
-        ? Colors.error : root.connection-status != "connected" ? Colors.warning : transparent;
+    status-color: ActivityUi.status-color;
     label: (root.badge-count > 0
         ? @tr("Activity, {} unread", root.badge-count) : @tr("Activity"))
-        + (root.server-unreachable ? " · " + @tr("Server unreachable") : "");
+        + ActivityUi.status-label;
     clicked => { ActivityUi.open(); }
 }

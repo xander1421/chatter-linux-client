@@ -4005,15 +4005,15 @@ msgstr ""
 msgid "Not now"
 msgstr "Ahora no"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:557
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
 msgid "Mesh nickname updated."
 msgstr "Apodo de Mesh actualizado."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:576
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
 msgid "Could not change bridge mode: {}"
 msgstr "No se pudo cambiar el modo puente: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:601
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
 msgid "Could not change nearby public chat: {}"
 msgstr "No se pudo cambiar el chat público cercano: {}"
 

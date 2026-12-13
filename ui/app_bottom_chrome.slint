@@ -1,3 +1,4 @@
+import { GlassDepth } from "components/glass_motion.slint";
 import { SidebarPane } from "app_sidebar_pane.slint";
 import { ModalHostState } from "app_modal_host_state.slint";
 import { CallView } from "app_call_view.slint";
@@ -10,6 +11,7 @@ import { MeshGlobal } from "mesh/mesh_global.slint";
 // Inset content chrome shared by the call state and compact navigation.
 export component AppBottomChrome inherits Rectangle {
     in property <string> active-modal;
+    in property <bool> menu-open;
     in property <bool> bottom-nav-visible;
     in property <bool> compact-layout;
     in property <int> contacts-badge;
@@ -88,10 +90,14 @@ export component AppBottomChrome inherits Rectangle {
         create-clicked => { root.create-clicked(); }
     }
 
+    depth := GlassDepth { covered: root.active-modal != "none" || root.menu-open; }
     if root.bottom-nav-visible: AppBottomNavigation {
+        transform-origin: { x: self.width / 2, y: Spacing.bottom-nav-height / 2 };
+        transform-scale-x: depth.scale;
+        transform-scale-y: depth.scale;
         z: 0;
         width: parent.width;
-        y: parent.height - self.height;
+        y: parent.height - self.height + depth.retreat;
         selected-tab <=> SidebarPane.active-tab;
         mobile-show-chat <=> SidebarPane.mobile-show-chat;
         sidebar-user-collapsed <=> root.sidebar-user-collapsed;
@@ -99,7 +105,7 @@ export component AppBottomChrome inherits Rectangle {
         friends-modal-tab <=> ModalHostState.friends-modal-tab;
         user-avatar: SidebarPane.user-avatar-source;
         chats-badge: SidebarPane.total-unread-count;
-        mesh-available: MeshGlobal.enabled;
+        mesh-available: MeshGlobal.enabled && MeshGlobal.mesh-on;
         mesh-badge: MeshGlobal.unread-count;
         calls-badge: CallView.missed-call-count;
         contacts-badge: root.contacts-badge;

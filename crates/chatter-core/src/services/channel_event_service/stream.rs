@@ -277,11 +277,7 @@ impl ChannelEventService {
                 if let Err(e) = self.event_bus.domain_sender().send(event) {
                     tracing::warn!("Failed to publish ChannelUpdated event: {}", e);
                 }
-                tracing::info!(
-                    "Channel updated: channel={}, name={}",
-                    channel_id,
-                    updated.name
-                );
+                tracing::info!("Channel updated");
             }
             // ── INFRA-29: the arms that used to fall into a silent
             // `_ => debug!("Unhandled channel event type")`.
@@ -305,11 +301,7 @@ impl ChannelEventService {
                         channel_id,
                         name: created.name.clone(),
                     });
-                tracing::info!(
-                    "Channel created: channel={}, name={}",
-                    channel_id,
-                    created.name
-                );
+                tracing::info!("Channel created");
             }
 
             Event::ChannelDeleted(deleted_id) => {

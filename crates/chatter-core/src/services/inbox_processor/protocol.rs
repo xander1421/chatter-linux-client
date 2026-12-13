@@ -36,7 +36,7 @@ impl InboxEventProcessor {
                 let peer_id = *peer_id;
                 let peer_device_id = *peer_device_id;
                 let dem = dem_serialized.clone();
-                tokio::spawn(async move {
+                self.message_service.spawn_protocol_retry(async move {
                     if let Err(e) = message_service
                         .send_decryption_error_report(&peer_id, peer_device_id, dem)
                         .await
@@ -59,7 +59,7 @@ impl InboxEventProcessor {
                 let message_service = self.message_service.clone();
                 let (peer_id, peer_device_id, timestamp_ms) =
                     (*peer_id, *peer_device_id, *timestamp_ms);
-                tokio::spawn(async move {
+                self.message_service.spawn_protocol_retry(async move {
                     message_service
                         .resend_on_decryption_error(&peer_id, peer_device_id, timestamp_ms)
                         .await;
@@ -74,7 +74,7 @@ impl InboxEventProcessor {
                 let message_service = self.message_service.clone();
                 let (peer_id, peer_device_id, timestamp_ms) =
                     (*peer_id, *peer_device_id, *timestamp_ms);
-                tokio::spawn(async move {
+                self.message_service.spawn_protocol_retry(async move {
                     message_service
                         .resend_dm_on_decryption_error(&peer_id, peer_device_id, timestamp_ms)
                         .await;
@@ -233,7 +233,7 @@ impl InboxEventProcessor {
                 let msg_svc = self.message_service.clone();
                 let ch_id = *channel_id;
                 let s_id = *sender_id;
-                tokio::spawn(async move {
+                self.message_service.spawn_protocol_retry(async move {
                     if let Err(e) = msg_svc.send_sender_key_request(&ch_id, &s_id).await {
                         tracing::warn!(
                             channel_id = %ch_id,
@@ -266,7 +266,7 @@ impl InboxEventProcessor {
                 let ch_id = *channel_id;
                 let req_id = *requester_id;
                 let skdm_bytes = skdm_bytes.clone();
-                tokio::spawn(async move {
+                self.message_service.spawn_protocol_retry(async move {
                     match msg_svc
                         .answer_sender_key_request(&ch_id, &req_id, &skdm_bytes)
                         .await

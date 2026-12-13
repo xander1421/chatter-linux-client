@@ -52,6 +52,32 @@ impl ChatterClient {
         });
     }
 
+    /// A default route change is a reason to check the server. Only an
+    /// actual handshake or RPC can tell the monitor whether it is reachable.
+    pub fn default_network_changed(&self, available: bool) {
+        if available {
+            self.refresh_onion_routes();
+        }
+        let revision = self.auth_state().get().session_revision;
+        if !self.push_wakeup_allowed(revision) || self.server_contact_deferred.load(Ordering::SeqCst) {
+            return;
+        }
+        if available {
+            // A push may have been lost while the inbox was asleep.
+            if let Some(inbox) = self.services.device_inbox_provider.get() {
+                inbox.wake();
+            }
+            self.services.channel_stream_service.request_resubscribe();
+        }
+        let pool = self.services.grpc_pool.clone();
+        self.services.runtime_handle.spawn(async move {
+            // A cached HTTP/3 channel alone says nothing about this route.
+            if let Err(error) = pool.probe_for_confirmation().await {
+                tracing::debug!(%error, "network change probe failed");
+            }
+        });
+    }
+
     /// Refresh the Tor directory and replace potentially dead h2 connections
     /// after foreground resume or an Android default-network change.
     pub fn refresh_onion_routes(&self) {

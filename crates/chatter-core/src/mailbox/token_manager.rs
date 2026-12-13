@@ -84,18 +84,34 @@ fn manifest_skipped_rotation(
     cached: &GetBlindSignaturePublicKeyResponse,
     offered: &GetBlindSignaturePublicKeyResponse,
 ) -> Result<bool, MailboxError> {
-    if offered.key_id == cached.key_id && offered.public_key == cached.public_key {
+    // A fresh proof can cover the same schedule. Neither window is renewable.
+    if offered.key_id == cached.key_id
+        && offered.public_key == cached.public_key
+        && offered.valid_from == cached.valid_from
+        && offered.valid_until == cached.valid_until
+        && offered.next_key == cached.next_key
+    {
         return Ok(false);
     }
-    if let Some(next) = &cached.next_key {
-        if offered.key_id == next.key_id && offered.public_key == next.public_key {
-            return Ok(false);
-        }
-        if offered.key_id != cached.key_id
-            && offered.key_id != next.key_id
-            && offered.valid_from > next.valid_from
-        {
-            return Ok(true);
+    if let (Some(next), Some(future)) = (&cached.next_key, &offered.next_key) {
+        // Rotation mints fresh keys. Do not reintroduce either cached key under a new ID.
+        let fresh = |id: &str, der: &[u8]| {
+            id != cached.key_id
+                && id != next.key_id
+                && der != cached.public_key
+                && der != next.public_key
+        };
+        if fresh(&future.key_id, &future.public_key) {
+            if offered.key_id == next.key_id
+                && offered.public_key == next.public_key
+                && offered.valid_from == next.valid_from
+                && offered.valid_until == next.valid_until
+            {
+                return Ok(false);
+            }
+            if offered.valid_from > next.valid_from && fresh(&offered.key_id, &offered.public_key) {
+                return Ok(true);
+            }
         }
     }
     tracing::warn!(target: "token_manifest::continuity", "manifest verification failed");
@@ -367,6 +383,15 @@ impl TokenManager {
         pool: &GrpcClientPool,
         count: u32,
     ) -> Result<u32, MailboxError> {
+        Ok(self.request_tokens_with_quota(pool, count).await?.0)
+    }
+
+    /// Return the locally stored count and the server's remaining daily quota.
+    pub(crate) async fn request_tokens_with_quota(
+        &self,
+        pool: &GrpcClientPool,
+        count: u32,
+    ) -> Result<(u32, i32), MailboxError> {
         let mut client = pool.mailbox_client().with_purpose(self.purpose);
         let mut kt = pool.account_kt_client();
         tracing::info!("TokenManager: request_tokens called, count={}", count);
@@ -465,7 +490,7 @@ impl TokenManager {
             "TokenManager: request_tokens complete, got {} tokens",
             success_count
         );
-        Ok(success_count)
+        Ok((success_count, response.remaining_quota))
     }
 
     /// Fixed-rate batches can arrive even when the device has no work.
@@ -814,33 +839,83 @@ mod tests {
         assert!(tm.get_cached_server_key().unwrap().is_none());
     }
 
+    fn schedule(
+        attachment: bool,
+        gif: bool,
+        key: u8,
+        start: u64,
+    ) -> GetBlindSignaturePublicKeyResponse {
+        use chatter_proto::mailbox_v1::BlindSignatureNextKey;
+        GetBlindSignaturePublicKeyResponse {
+            attachment,
+            gif,
+            key_id: key.to_string(),
+            public_key: vec![key],
+            valid_from: start,
+            valid_until: start + 12,
+            next_key: Some(BlindSignatureNextKey {
+                key_id: (key + 1).to_string(),
+                public_key: vec![key + 1],
+                valid_from: start + 9,
+                valid_until: start + 21,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn manifest_refresh_preserves_both_windows_and_successor() {
+        for (attachment, gif) in [(false, false), (true, false), (false, true)] {
+            let cached = schedule(attachment, gif, 1, 10);
+            let mut offered = cached.clone();
+            offered.kt_proof = Some(Default::default());
+            assert!(!manifest_skipped_rotation(&cached, &offered).unwrap());
+
+            let mutations: [fn(&mut GetBlindSignaturePublicKeyResponse); 7] = [
+                |m| m.valid_from += 1,
+                |m| m.valid_until += 1,
+                |m| m.next_key.as_mut().unwrap().key_id = "3".into(),
+                |m| m.next_key.as_mut().unwrap().public_key = vec![3],
+                |m| m.next_key.as_mut().unwrap().valid_from += 1,
+                |m| m.next_key.as_mut().unwrap().valid_until += 1,
+                |m| m.next_key = None,
+            ];
+            for mutate in mutations {
+                let mut changed = offered.clone();
+                mutate(&mut changed);
+                assert!(manifest_skipped_rotation(&cached, &changed).is_err());
+            }
+            let mut swapped = offered;
+            swapped.next_key = schedule(attachment, gif, 2, 10).next_key;
+            assert!(manifest_skipped_rotation(&cached, &swapped).is_err());
+            assert!(manifest_skipped_rotation(&cached, &schedule(attachment, gif, 3, 19)).is_err());
+        }
+    }
+
     #[test]
     fn manifest_continuity_distinguishes_skipped_rotations_from_contradictions() {
-        let mut cached = GetBlindSignaturePublicKeyResponse {
-            attachment: false,
-            gif: false,
-            key_id: "current".into(),
-            public_key: vec![1],
-            next_key: Some(Default::default()),
-            ..Default::default()
-        };
-        let next = cached.next_key.as_mut().unwrap();
-        next.key_id = "next".into();
-        next.public_key = vec![2];
-        next.valid_from = 10;
-        let mut offered = cached.clone();
-        assert!(!manifest_skipped_rotation(&cached, &offered).unwrap());
+        for (attachment, gif) in [(false, false), (true, false), (false, true)] {
+            let cached = schedule(attachment, gif, 1, 10);
+            let promoted = schedule(attachment, gif, 2, 19);
+            assert!(!manifest_skipped_rotation(&cached, &promoted).unwrap());
+            let mut changed = promoted.clone();
+            changed.valid_from += 1;
+            assert!(manifest_skipped_rotation(&cached, &changed).is_err());
+            changed = promoted.clone();
+            changed.valid_until += 1;
+            assert!(manifest_skipped_rotation(&cached, &changed).is_err());
+            changed = promoted.clone();
+            changed.public_key = vec![4];
+            assert!(manifest_skipped_rotation(&cached, &changed).is_err());
+            changed = promoted;
+            changed.next_key.as_mut().unwrap().public_key = cached.public_key.clone();
+            assert!(manifest_skipped_rotation(&cached, &changed).is_err());
 
-        offered.key_id = "next".into();
-        offered.public_key = vec![2];
-        assert!(!manifest_skipped_rotation(&cached, &offered).unwrap());
-
-        offered.public_key = vec![3];
-        assert!(manifest_skipped_rotation(&cached, &offered).is_err());
-        offered.key_id = "unannounced".into();
-        assert!(manifest_skipped_rotation(&cached, &offered).is_err());
-        offered.valid_from = 20;
-        assert!(manifest_skipped_rotation(&cached, &offered).unwrap());
+            let mut later = schedule(attachment, gif, 4, 37);
+            assert!(manifest_skipped_rotation(&cached, &later).unwrap());
+            later.public_key = cached.public_key.clone();
+            assert!(manifest_skipped_rotation(&cached, &later).is_err());
+        }
     }
 
     #[test]

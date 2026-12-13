@@ -194,39 +194,97 @@ impl ChatterClient {
             .map_err(|e| ClientError::Validation(e.to_string()))
     }
 
-    /// Mark a peer as verified with their current safety number.
-    pub async fn mark_peer_verified(
+    fn verification_owner(&self, revision: u64) -> Result<crate::domain::ids::UserId, ClientError> {
+        let session = self.auth_snapshot();
+        if let (Some(owner), Some(device)) = (session.current_user_id, session.device_id)
+            && session.session_revision == revision
+            && self.is_logged_in()
+            && self.current_user() == Some((owner, device))
+        {
+            return Ok(owner);
+        }
+        Err(ClientError::Validation(
+            "Verification session changed".into(),
+        ))
+    }
+
+    /// Verify the safety number shown to the user, conditional on the same peer key
+    /// still being pinned when the verification is written.
+    pub async fn verify_peer_safety_number(
         &self,
         peer_user_id: &crate::domain::ids::UserId,
+        revision: u64,
+        expected_safety_number: &str,
     ) -> Result<(), ClientError> {
-        tracing::info!("Marking peer safety number as verified");
-        let safety_number = self.get_safety_number(peer_user_id).await?;
-        self.services
-            .signal_service
-            .set_peer_verified(&peer_user_id.to_string(), &safety_number, true)
-            .map_err(|e| ClientError::Validation(e.to_string()))?;
-        tracing::info!("Peer safety number marked as verified");
+        use crate::crypto::signal::SessionManager;
+        use libsignal_protocol::IdentityKey;
+
+        let _guard = self.auth_lifecycle_lock.lock().await;
+        let local = self.verification_owner(revision)?;
+        let changed = || ClientError::Validation("Peer safety number changed".into());
+        let peer = peer_user_id.to_string();
+        let key = self
+            .signal()
+            .get_peer_identity(&peer)
+            .map_err(|error| ClientError::Validation(error.to_string()))?
+            .ok_or_else(changed)?;
+        let local_key = self
+            .signal()
+            .get_identity_public_key()
+            .await
+            .map_err(|error| ClientError::Validation(error.to_string()))?;
+        let decode = |bytes: &[u8]| {
+            IdentityKey::decode(bytes)
+                .map_err(|_| ClientError::Validation("Invalid identity key".into()))
+        };
+        let safety_number = SessionManager::generate_fingerprint(
+            &local.to_string(),
+            &decode(&local_key)?,
+            &peer,
+            &decode(&key)?,
+        )
+        .map_err(|error| ClientError::Validation(error.to_string()))?;
+        if safety_number != expected_safety_number {
+            return Err(changed());
+        }
+        self.verification_owner(revision)?;
+        // Check the pin and the same trust gates as outbound Signal traffic
+        // in the write itself. A key change can race the fingerprint calculation.
+        let db_error = |_| ClientError::Validation("Could not save peer verification".into());
+        let conn = self.services.database.connection().map_err(|_| {
+            ClientError::Validation("Could not open peer verification store".into())
+        })?;
+        let written = conn.execute(
+            "INSERT INTO peer_verification (peer_user_id, safety_number, is_verified, verified_at)
+             SELECT ?1, ?2, 1, ?3
+             WHERE EXISTS (SELECT 1 FROM remote_identities WHERE address = ?1 AND identity_key = ?4)
+               AND NOT EXISTS (SELECT 1 FROM pending_identity_changes WHERE peer_user_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM peer_kt_split_views
+                               WHERE account = ?1 AND kind IN ('split', 'unverified'))
+               AND EXISTS (SELECT 1 FROM peer_key_transparency
+                           WHERE account = ?1 AND identity_key = ?4 AND state IN ('verified', 'legacy'))
+             ON CONFLICT(peer_user_id) DO UPDATE SET safety_number = excluded.safety_number,
+                 is_verified = excluded.is_verified, verified_at = excluded.verified_at",
+            rusqlite::params![peer, expected_safety_number, chrono::Utc::now().to_rfc3339(), key],
+        ).map_err(db_error)?;
+        if written == 0 {
+            return Err(changed());
+        }
         Ok(())
     }
 
-    /// Mark a peer as unverified.
-    pub fn mark_peer_unverified(
+    /// Remove verification only in the session that displayed the number.
+    pub async fn mark_peer_unverified(
         &self,
         peer_user_id: &crate::domain::ids::UserId,
+        revision: u64,
     ) -> Result<(), ClientError> {
-        // Get existing safety number to preserve it
-        if let Ok(Some((safety_number, _))) = self
-            .services
-            .signal_service
+        let _guard = self.auth_lifecycle_lock.lock().await;
+        self.verification_owner(revision)?;
+        self.signal()
             .key_store
-            .get_peer_verification(&peer_user_id.to_string())
-        {
-            self.services
-                .signal_service
-                .set_peer_verified(&peer_user_id.to_string(), &safety_number, false)
-                .map_err(|e| ClientError::Validation(e.to_string()))?;
-        }
-        Ok(())
+            .unverify_peer(&peer_user_id.to_string())
+            .map_err(|error| ClientError::Validation(error.to_string()))
     }
 
     /// Whether this peer has an identity change waiting on the user's decision,

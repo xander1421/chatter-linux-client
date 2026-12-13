@@ -874,7 +874,6 @@ export component MainWindow inherits Window {
                 composer-composed-text <=> root.composer-composed-text;
                 composer-composing <=> root.composer-composing;
                 connection-status : root.connection-status;
-                connection-reconnect-attempt: root.connection-reconnect-attempt;
                 context-menu-anchor-bottom <=> root.context-menu-anchor-bottom;
                 context-menu-anchor-left <=> root.context-menu-anchor-left;
                 context-menu-anchor-right <=> root.context-menu-anchor-right;
@@ -1008,6 +1007,7 @@ export component MainWindow inherits Window {
         }
 
         AppBottomChrome {
+            menu-open: root.other-menu-open || SidebarPane.row-context-menu-open || SidebarPane.section-context-menu-open;
             z: -1;
             width: parent.width;
             height: parent.height;
