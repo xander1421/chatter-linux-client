@@ -9,7 +9,7 @@ name: Linux Release
 # HTTPS server URL, and rejects the committed development CA.
 #
 # Run from the Actions tab (Run workflow) with a versionCode/name, or push a tag
-# `vNN` (CODE=NN, NAME=0.1.(NN-1)) to attach the archive to that Release.
+# `vNN` (CODE=NN, NAME=0.1.NN) to attach the archive to that Release.
 #
 # Requires, in repo Settings → Variables (public pins, from
 # ~/.chatter-release/offai-anchors.env):
@@ -95,6 +95,10 @@ jobs:
           # it can pin the baseline x86-64 ISA + mold itself.
           CARGO_BUILD_JOBS: "1"
           RUSTC_WRAPPER: ""
+          # Thin LTO partitions the release link instead of holding the full
+          # graph + libwebrtc.a in one LLVM process, preventing OOM/swap
+          # starvation on 7.7 GB GitHub runners (mirrors android-release.yml).
+          CARGO_PROFILE_RELEASE_LTO: "thin"
           # Public pinned anchors (audited by packaging/check-release-inputs.sh).
           CHATTER_SERVER_URL: ${{ vars.CHATTER_SERVER_URL }}
           CHATTER_TRUST_ROOT_PUBLIC_KEY_HEX: ${{ vars.CHATTER_TRUST_ROOT_PUBLIC_KEY_HEX }}
@@ -119,7 +123,7 @@ jobs:
           if [ -z "$code" ] && [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             code="${GITHUB_REF_NAME#v}"
             [[ "$code" =~ ^[0-9]+$ ]] || { echo "::error::tag must be vNN (digits), got '${GITHUB_REF_NAME}'"; exit 1; }
-            name="0.1.$((code-1))"
+            name="0.1.${code}"
           fi
           [[ "$code" =~ ^[0-9]+$ ]] || { echo "::error::version_code must be digits only"; exit 1; }
           [[ "$name" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::version_name must match ^[0-9A-Za-z.-]+\$"; exit 1; }

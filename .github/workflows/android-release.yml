@@ -228,7 +228,7 @@ jobs:
           if [ -z "${CHATTER_ANDROID_VERSION_CODE}" ] && [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             code="${GITHUB_REF_NAME#v}"
             export CHATTER_ANDROID_VERSION_CODE="$code"
-            export CHATTER_ANDROID_VERSION_NAME="0.1.$((code-1))"
+            export CHATTER_ANDROID_VERSION_NAME="0.1.${code}"
           fi
           # Memory monitor: the runner has only ~7.7 GB RAM; the build is
           # suspected to OOM at a high-memory rustc/link pass (which kills the

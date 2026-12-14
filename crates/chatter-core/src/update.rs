@@ -85,6 +85,12 @@ pub struct UpdateManifest {
 pub struct SignedManifest {
     pub manifest: UpdateManifest,
     pub signature: String,
+    /// Optional ML-DSA-65 post-quantum signature carried by v64+ dual-signed
+    /// manifests. Keeping it optional keeps v63 clients forward-compatible
+    /// while strictly verifying the mandatory Ed25519 signature over `manifest`
+    /// and still rejecting unknown fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<String>,
     /// Rekor entry for the artifact. Self-authenticating (log-signed), so it
     /// sits outside the Ed25519-signed bytes.
     pub rekor: rekor::RekorBundle,
@@ -961,6 +967,7 @@ mod tests {
         serde_json::to_vec(&SignedManifest {
             manifest,
             signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            pq_signature: None,
             rekor,
         })
         .unwrap()
@@ -994,6 +1001,50 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn pq_signature_is_forward_compatible_while_preserving_unknown_field_rejection() {
+        let (manifest, key) = fixture();
+        let bytes = encode(manifest.clone(), &key);
+        let public = key.verifying_key().to_bytes();
+
+        let mut dual_signed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        dual_signed.as_object_mut().unwrap().insert(
+            "pq_signature".into(),
+            serde_json::json!("bWwtZHNhLTY1LXNpZw=="),
+        );
+        let dual_bytes = serde_json::to_vec(&dual_signed).unwrap();
+        assert_eq!(
+            verify_manifest(&dual_bytes, &public, "android", "sideload", 121)
+                .unwrap()
+                .0,
+            manifest
+        );
+
+        let mut bad_ed25519 = dual_signed.clone();
+        bad_ed25519
+            .as_object_mut()
+            .unwrap()
+            .insert("signature".into(), serde_json::json!("AAAA"));
+        assert!(
+            verify_manifest(
+                &serde_json::to_vec(&bad_ed25519).unwrap(),
+                &public,
+                "android",
+                "sideload",
+                121
+            )
+            .is_err()
+        );
+
+        let mut with_unknown = dual_signed;
+        with_unknown
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".into(), serde_json::json!(true));
+        let with_unknown_bytes = serde_json::to_vec(&with_unknown).unwrap();
+        assert!(serde_json::from_slice::<SignedManifest>(&with_unknown_bytes).is_err());
+        assert!(verify_manifest(&with_unknown_bytes, &public, "android", "sideload", 121).is_err());
     }
     #[test]
     fn artifact_integrity() {
