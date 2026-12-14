@@ -843,34 +843,114 @@ fn sign_out_closes_media_overlays_and_drops_their_content() {
     assert!(preview_state::get_pdf_preview_content().is_none());
 }
 
-// Every path that ends the signed-in UI must close them: expiry or revocation
-// (`session_ended`), the Settings sign-out, and account deletion.
+// Every path that ends the signed-in UI must invoke the shared session reset:
+// expiry or revocation (`session_ended`), the Settings sign-out, and account deletion.
 #[test]
 fn every_sign_out_path_closes_media_overlays() {
-    let call = "chat_actions::close_media_overlays(&w)";
     let logout = include_str!("../src/bin_ui/features/auth/logout.rs");
+    let clear_fn = logout
+        .find("pub(crate) fn clear_session_ui(")
+        .expect("shared clear_session_ui helper");
+    let clear_end = clear_fn
+        + logout[clear_fn..]
+            .find("\npub fn wire_logout(")
+            .expect("end of clear_session_ui");
+    let clear_body = &logout[clear_fn..clear_end];
+    for required in [
+        "abort_session_event_subscribers()",
+        "decode_cache::on_logout()",
+        "composer::reset_session(w, ui_ctx)",
+        "chat_actions::close_media_overlays(w)",
+        "clear_channel_settings_session(w)",
+    ] {
+        assert!(
+            clear_body.contains(required),
+            "clear_session_ui must call {required}"
+        );
+    }
+
     let ended = logout
         .find("if !state.session_ended")
         .expect("session-ended branch");
     let ended_end = ended + logout[ended..].find("login_error").expect("end of branch");
     assert!(
-        logout[ended..ended_end].contains(call),
-        "session end must close media overlays before showing login"
+        logout[ended..ended_end].contains("clear_session_ui(&w, &client)"),
+        "session end must invoke clear_session_ui before showing login"
     );
     let manual = logout
         .find(".on_settings_logout(")
         .expect("settings sign-out handler");
     assert!(
-        logout[manual..].contains(call),
-        "Settings sign-out must close media overlays"
+        logout[manual..].contains("clear_session_ui(&w, &ui_ctx)"),
+        "Settings sign-out must invoke clear_session_ui"
     );
     let account = include_str!("../src/bin_ui/features/modals/settings/account.rs");
     let deleted = account
         .find("match ui_ctx.delete_account(")
         .expect("account deletion handler");
     assert!(
-        account[deleted..].contains(call),
-        "account deletion must close media overlays"
+        account[deleted..].contains("abort_session_event_subscribers()"),
+        "account deletion must abort session EventBus subscribers"
+    );
+    assert!(
+        account[deleted..].contains("decode_cache::on_logout()"),
+        "account deletion must wipe decode cache"
+    );
+    assert!(
+        account[deleted..].contains("clear_session_ui(&w, &ui_ctx)"),
+        "account deletion must invoke clear_session_ui"
+    );
+}
+
+#[test]
+fn leaving_main_view_clears_activity_connection_notices_and_overlays() {
+    let w = boot();
+    w.set_current_view("main".into());
+    settle_view_handoff();
+
+    let activity = w.global::<chatter_ui::ActivityUi>();
+    activity.set_offline(true);
+    activity.set_restored(true);
+    w.global::<chatter_ui::SearchPane>()
+        .set_unified_search_open(true);
+    w.global::<chatter_ui::ChatPane>()
+        .set_link_confirm_url("https://example.invalid".into());
+    w.global::<chatter_ui::ChatPane>()
+        .set_call_confirm_open(true);
+    w.global::<chatter_ui::ChatPane>()
+        .set_delete_confirm_count(1);
+    w.global::<chatter_ui::CallView>()
+        .set_device_picker_visible(true);
+    w.global::<chatter_ui::CallView>()
+        .set_shield_confirmation_open(true);
+
+    w.set_current_view("login".into());
+    settle_view_handoff();
+
+    assert!(!activity.get_offline());
+    assert!(!activity.get_restored());
+    assert!(
+        !w.global::<chatter_ui::SearchPane>()
+            .get_unified_search_open()
+    );
+    assert!(
+        w.global::<chatter_ui::ChatPane>()
+            .get_link_confirm_url()
+            .is_empty()
+    );
+    assert!(!w.global::<chatter_ui::ChatPane>().get_call_confirm_open());
+    assert_eq!(
+        w.global::<chatter_ui::ChatPane>()
+            .get_delete_confirm_count(),
+        0
+    );
+    assert!(
+        !w.global::<chatter_ui::CallView>()
+            .get_device_picker_visible()
+    );
+    assert!(
+        !w.global::<chatter_ui::CallView>()
+            .get_shield_confirmation_open()
     );
 }
 

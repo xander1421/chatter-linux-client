@@ -353,6 +353,8 @@ pub(crate) fn glass_filter(
             {
                 output = split;
             }
+        } else if glass.panel_top > 0.0 {
+            return None;
         }
     }
     FILTERS.with(|cache| {
@@ -981,6 +983,35 @@ mod tests {
         });
         assert!(pixels[0] > 160 && pixels[2] < 60);
         assert_eq!(pixels[3], 255);
+    }
+
+    #[test]
+    fn grouped_glass_returns_none_when_lens_shader_fails() {
+        std::thread::spawn(|| {
+            LENS.with(|cell| {
+                let _ = cell.set(Err("simulated SkSL failure".into()));
+            });
+            let bounds = Rect::from_wh(128.0, 128.0);
+            let grouped = Glass {
+                panel_top: 24.0,
+                orb_radius: 20.0,
+                orb_y: 22.0,
+                join_distance: 40.0,
+                centers: [32.0, 96.0],
+                ..Default::default()
+            };
+            assert!(
+                glass_filter(bounds, 12.0, 1.2, 0.0, 0.6, 16.0, &grouped).is_none(),
+                "grouped glass must fail closed when LENS compilation fails"
+            );
+            let plain = Glass::default();
+            assert!(
+                glass_filter(bounds, 12.0, 1.2, 0.0, 0.6, 16.0, &plain).is_some(),
+                "plain rounded glass still falls back to blur"
+            );
+        })
+        .join()
+        .unwrap();
     }
 
     // CPU-raster timing benchmark for the glass backdrop pipeline. Not a GPU

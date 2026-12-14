@@ -503,6 +503,22 @@ export component MainWindow inherits Window {
     changed current-view => {
         if root.current-view == "login" {
             root.own-identity-mismatch = false;
+            ActivityUi.offline = false;
+            ActivityUi.restored = false;
+        }
+        if root.current-view != "main" {
+            SearchPane.unified-search-open = false;
+            ChatPane.link-confirm-url = "";
+            ChatPane.call-confirm-open = false;
+            ChatPane.call-confirm-video = false;
+            ChatPane.delete-confirm-count = 0;
+            ChatPane.reaction-picker-visible = false;
+            ChatPane.context-menu-visible = false;
+            ChatPane.mention-autocomplete-visible = false;
+            SidebarPane.row-context-menu-open = false;
+            SidebarPane.section-context-menu-open = false;
+            CallView.device-picker-visible = false;
+            CallView.shield-confirmation-open = false;
         }
         root.refresh-screen-protection();
         CallView.calls-more-menu-visible = false;
@@ -953,6 +969,9 @@ export component MainWindow inherits Window {
             compact-layout : root.compact-layout;
             exiting-modal : modal-transitions.exiting-modal;
             fab-y : root.fab-y;
+            in-auth-flow : root.current-view == "login" || root.current-view == "register"
+                || root.current-view == "recovery" || root.current-view == "welcome"
+                || root.current-view == "link-device";
             is-mobile-platform : root.is-mobile-platform;
             macos-titlebar-height : root.native-chat-row ? root.macos-titlebar-height : 0px;
             presented-modal : modal-transitions.presented-modal;
@@ -974,7 +993,7 @@ export component MainWindow inherits Window {
             toggle-anon-mode() => { root.toggle-anon-mode(); }
         }
 
-        AppTopOverlays {
+        if root.current-view == "main": AppTopOverlays {
             width: parent.width;
             height: parent.height;
             active-modal: root.active-modal;

@@ -1074,6 +1074,8 @@ pub fn stop_gl_video() {
             state.output_size = (0, 0);
             state.next_frame = Arc::new(Mutex::new(None));
             state.native_size = Arc::new(Mutex::new((0, 0)));
+            state.staging.clear();
+            state.staging.shrink_to_fit();
         }
     });
 }

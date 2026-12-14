@@ -29,7 +29,11 @@ export component MainStatusNotices inherits Rectangle {
         notice-timeout.running = true;
         notice-timeout.restart();
     }
-    init => { root.sync-connection(); }
+    init => {
+        ActivityUi.offline = false;
+        ActivityUi.restored = false;
+        root.sync-connection();
+    }
     changed connection-status => { root.sync-connection(); }
     changed server-unreachable => { root.sync-connection(); }
     // The toast covers the bell on phones. Let it slide away before the

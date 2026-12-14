@@ -1235,7 +1235,11 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         self.save_state();
         // The group shader masks both the gap and the rounded panel. Clipping
         // its bounding box as one round rect would cut off the moving orbs.
-        let radius = if glass.panel_top > 0. { 0. } else { radius };
+        let radius = if glass.panel_top > 0. && filter.is_some() {
+            0.
+        } else {
+            radius
+        };
         let rounded = skia_safe::RRect::new_rect_xy(bounds, radius, radius);
         // SaveLayerRec::bounds is only an allocation hint, not a clip. Keep the
         // backdrop confined to this item before the layer samples the canvas;

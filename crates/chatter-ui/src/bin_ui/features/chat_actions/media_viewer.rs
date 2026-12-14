@@ -37,7 +37,12 @@ pub(crate) fn invalidate() {
 pub(super) fn clear_session() {
     invalidate();
     #[cfg(target_os = "android")]
-    crate::platform::android::media::invalidate_pending_video();
+    {
+        crate::platform::android::media::invalidate_pending_video();
+        HAS_PREVIOUS.store(false, Ordering::Relaxed);
+        HAS_NEXT.store(false, Ordering::Relaxed);
+        POSITION.store(0, Ordering::Relaxed);
+    }
     *GALLERY.lock().unwrap_or_else(|poison| poison.into_inner()) =
         (ActiveConversation::None, Vec::new(), false, 0);
 }

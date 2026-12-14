@@ -13,6 +13,7 @@ pub(crate) mod session_tasks;
 mod shield;
 
 pub use initial_data::load_initial_data;
+pub(crate) use logout::clear_session_ui;
 
 use std::sync::Arc;
 

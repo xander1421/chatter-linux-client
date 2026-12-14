@@ -220,6 +220,33 @@ fn settings_on_stack(w: &MainWindow) -> bool {
         .any(|s| s.as_str() == "channel-settings")
 }
 
+pub(crate) fn clear_session(w: &MainWindow) {
+    SETTINGS_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+    PRIVATE_ROSTER_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+    ICON_STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.generation = state.generation.wrapping_add(1);
+        state.pending = None;
+        state.staged = None;
+    });
+    SAVE_REQUEST.with(|request| *request.borrow_mut() = None);
+    let host = w.global::<crate::ModalHostState>();
+    host.set_channel_settings_id("".into());
+    host.set_channel_settings_name("".into());
+    host.set_channel_settings_description("".into());
+    host.set_channel_settings_name_draft("".into());
+    host.set_channel_settings_description_draft("".into());
+    host.set_channel_settings_icon_path("".into());
+    host.set_channel_settings_icon_preview(slint::Image::default());
+    host.set_channel_settings_has_icon_preview(false);
+    host.set_channel_settings_saving(false);
+    host.set_channel_settings_loading(false);
+    host.set_channel_settings_error("".into());
+    host.set_channel_settings_members(ModelRc::default());
+    host.set_channel_settings_banned_members(ModelRc::default());
+    host.set_channel_settings_roster_rows(ModelRc::default());
+}
+
 /// Show the settings screen before any local or network read. Destructive
 /// actions stay off until the channel row says the user may take them.
 pub(crate) fn show_channel_settings_shell(w: &MainWindow, id: &str, kind: &str) {
@@ -255,6 +282,8 @@ pub(crate) fn show_channel_settings_shell(w: &MainWindow, id: &str, kind: &str) 
         .set_channel_settings_notification_pref("all".into());
     w.global::<crate::ModalHostState>()
         .set_channel_settings_icon_path("".into());
+    w.global::<crate::ModalHostState>()
+        .set_channel_settings_icon_preview(slint::Image::default());
     w.global::<crate::ModalHostState>()
         .set_channel_settings_has_icon_preview(false);
     w.global::<crate::ModalHostState>()
@@ -356,6 +385,8 @@ fn present_local_channel_settings(w: &MainWindow, settings: &LocalChannelSetting
     // Clear any icon picked in a previous open.
     w.global::<crate::ModalHostState>()
         .set_channel_settings_icon_path("".into());
+    w.global::<crate::ModalHostState>()
+        .set_channel_settings_icon_preview(slint::Image::default());
     w.global::<crate::ModalHostState>()
         .set_channel_settings_has_icon_preview(false);
     w.global::<crate::ModalHostState>()

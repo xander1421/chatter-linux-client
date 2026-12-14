@@ -52,6 +52,57 @@ mod viewer_dimension_tests {
     }
 }
 
+#[cfg(test)]
+fn tracing_call_args(event: &str) -> &str {
+    let open = event
+        .find('(')
+        .unwrap_or_else(|| panic!("expected '(' in tracing call: {event}"));
+    let bytes = event.as_bytes();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = open;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if b == b'\'' {
+            if i + 2 < bytes.len() && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
+                i += 3;
+                continue;
+            }
+            if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
+                i += 4;
+                continue;
+            }
+        }
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return &event[open + 1..i];
+            }
+        }
+        i += 1;
+    }
+    panic!("unbalanced '(' in tracing call: {event}");
+}
+
 // The click, background lookup and transfer task run on separate threads.
 // A thread-local test subscriber would miss the actual download events.
 #[cfg(test)]
@@ -61,7 +112,7 @@ fn attachment_view_traces_omit_private_fields() {
         .split_once("\npub fn wire_view_attachment(")
         .unwrap();
     for event in viewer.split("tracing::").skip(1) {
-        let (args, _) = event.split_once(')').unwrap();
+        let args = tracing_call_args(event);
         for private in [
             "att_id",
             "attachment_id",
@@ -76,6 +127,16 @@ fn attachment_view_traces_omit_private_fields() {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tracing_call_args_inspects_past_nested_parens() {
+    let args = tracing_call_args(
+        "info!(has_remote_url = attachment.remote_url.is_some(), leaked = att_id, label = \"ok)\"); tail()",
+    );
+    assert!(args.contains("leaked = att_id"), "got {args}");
+    assert!(!args.contains("tail"), "overshot into tail: {args}");
 }
 
 fn show_attachment_error(weak: &slint::Weak<MainWindow>, request: u64, message: String) {

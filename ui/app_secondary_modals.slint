@@ -32,6 +32,7 @@ export component AppSecondaryModals inherits Rectangle {
     in property <bool> compact-layout;
     in property <string> exiting-modal;
     in property <length> fab-y;
+    in property <bool> in-auth-flow: false;
     in property <bool> is-mobile-platform;
     in property <length> macos-titlebar-height;
     in property <string> presented-modal;
@@ -108,7 +109,7 @@ export component AppSecondaryModals inherits Rectangle {
     UnifiedSearch {
         width: parent.width;
         height: parent.height;
-        show: SearchPane.unified-search-open;
+        show: !root.in-auth-flow && SearchPane.unified-search-open;
         source-x: root.compact-layout ? Spacing.sm : 0px;
         source-y: root.macos-titlebar-height;
         source-width: root.compact-layout ? root.width - 2 * Spacing.sm : root.sidebar-panel-width;

@@ -134,24 +134,18 @@ pub(super) fn wire_profile_and_deletion(window: &MainWindow, ui_ctx: &Arc<Chatte
                     Ok(()) => {
                         // Account is gone server-side and local auth state is cleared
                         // by the wrapper. Reflect it in the UI and route to login.
+                        crate::bin_ui::features::auth::session_tasks::abort_session_event_subscribers();
                         crate::bin_ui::decode_cache::on_logout();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
                                 w.global::<crate::SettingsPane>()
                                     .set_settings_delete_loading(false);
-                                crate::bin_ui::features::composer::reset_session(&w, &ui_ctx);
-                                crate::bin_ui::features::chat_actions::close_media_overlays(&w);
                                 w.global::<crate::SettingsPane>()
                                     .set_settings_delete_password("".into());
                                 w.global::<crate::SettingsPane>()
                                     .set_settings_delete_error("".into());
-                                w.global::<crate::AuthFlow>().set_is_signed_in(false);
-                                w.set_current_view("login".into());
-                                crate::bin_ui::features::back::reset_to_chats(&w);
+                                crate::bin_ui::features::auth::clear_session_ui(&w, &ui_ctx);
                                 w.global::<crate::AuthFlow>().set_login_username("".into());
-                                w.global::<crate::AuthFlow>().set_login_password("".into());
-                                w.global::<crate::AuthFlow>().set_login_pin("".into());
-                                w.global::<crate::AuthFlow>().set_login_error("".into());
                             }
                         });
                     }

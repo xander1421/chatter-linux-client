@@ -45,6 +45,10 @@ fn reconcile_shield_confirmation(window: &MainWindow, revision: u64, ringing: Op
     });
 }
 
+pub(crate) fn clear_shield_confirmation(window: &MainWindow) {
+    dismiss_shield_confirmation_if(window, |_| true);
+}
+
 fn dismiss_shield_confirmation_if(window: &MainWindow, stale: impl FnOnce(&ConfirmedCall) -> bool) {
     let cleared = SHIELD_CONFIRM.with(|slot| {
         let mut slot = slot.borrow_mut();

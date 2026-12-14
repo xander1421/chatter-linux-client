@@ -152,9 +152,12 @@ pub(super) fn stop(w: &MainWindow) {
         client.clear_now_playing();
     }
     super::timers::stop_audio_progress_timer();
+    *CLICK.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
     let pane = w.global::<crate::ChatPane>();
     pane.set_mini_player_loaded(false);
     pane.set_mini_player_elsewhere(false);
+    pane.set_mini_player_title("".into());
+    pane.set_mini_player_sender("".into());
     pane.set_current_playing_attachment_id("".into());
     pane.set_is_media_playing(false);
     pane.set_audio_progress(0.0);

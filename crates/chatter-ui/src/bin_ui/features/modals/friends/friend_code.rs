@@ -48,6 +48,80 @@ async fn friend_code_results_belong_to_one_session_and_shield_mode() {
     assert!(!generation_current(&client, revision, true));
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn connect_via_friend_code_ignores_stale_session_completions() {
+    use chatter_core::domain::anon_dm::AnonDmId;
+    use chatter_core::domain::ids::UserId;
+    use chatter_core::system::{Directories, keyring::NO_KEYRING_MARKER};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = Directories::with_base_dir(dir.path().to_owned()).unwrap();
+    std::fs::write(
+        dirs.database_path()
+            .parent()
+            .unwrap()
+            .join(NO_KEYRING_MARKER),
+        b"",
+    )
+    .unwrap();
+    let client = ChatterClient::builder()
+        .data_dir(dir.path().to_string_lossy())
+        .build()
+        .unwrap();
+    let w = MainWindow::new().unwrap();
+
+    let dm_selections = Arc::new(AtomicUsize::new(0));
+    let dm_hits = dm_selections.clone();
+    w.global::<crate::SidebarPane>().on_dm_selected(move |_| {
+        dm_hits.fetch_add(1, Ordering::SeqCst);
+    });
+
+    client.testing_set_logged_in(UserId::new(), 1, "Account A".into());
+    let stale_revision = client.session_revision();
+
+    // Account A signs out and Account B signs in before A's friend-code connect resolves.
+    client.testing_set_logged_out();
+    client.testing_set_logged_in(UserId::new(), 1, "Account B".into());
+    let current_revision = client.session_revision();
+
+    let host = w.global::<crate::ModalHostState>();
+    host.set_friends_loading(true);
+    host.set_friends_code_input("b-input".into());
+    host.set_friends_request_note("b-note".into());
+    host.set_friends_code_status("Account B status".into());
+
+    let stale_dm = AnonDmId::new();
+    for outcome in [
+        ConnectOutcome::FriendRequest,
+        ConnectOutcome::SecretChat(stale_dm),
+        ConnectOutcome::ExistingSecretChat(stale_dm),
+        ConnectOutcome::Error("late error".into()),
+    ] {
+        apply_connect_outcome(&w, &client, stale_revision, outcome);
+        assert!(host.get_friends_loading());
+        assert_eq!(host.get_friends_code_input().as_str(), "b-input");
+        assert_eq!(host.get_friends_request_note().as_str(), "b-note");
+        assert_eq!(host.get_friends_code_status().as_str(), "Account B status");
+        assert_eq!(dm_selections.load(Ordering::SeqCst), 0);
+    }
+
+    // Positive control: a completion from Account B's own revision updates UI & opens DM.
+    let b_dm = AnonDmId::new();
+    apply_connect_outcome(
+        &w,
+        &client,
+        current_revision,
+        ConnectOutcome::SecretChat(b_dm),
+    );
+    assert!(!host.get_friends_loading());
+    assert!(host.get_friends_code_input().is_empty());
+    assert!(host.get_friends_request_note().is_empty());
+    assert_eq!(dm_selections.load(Ordering::SeqCst), 1);
+}
+
 /// Wire callback to generate and display the current user's friend code.
 ///
 /// When private_mode is false: generates `chatter://connect/{user_id}` format.
@@ -500,6 +574,55 @@ fn wire_copy_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
         });
 }
 
+enum ConnectOutcome {
+    FriendRequest,
+    SecretChat(chatter_core::domain::anon_dm::AnonDmId),
+    ExistingSecretChat(chatter_core::domain::anon_dm::AnonDmId),
+    Error(String),
+}
+
+fn apply_connect_outcome(
+    w: &MainWindow,
+    ui_ctx: &Arc<ChatterClient>,
+    revision: u64,
+    outcome: ConnectOutcome,
+) {
+    if !ui_ctx.session_is_current(revision) {
+        return;
+    }
+    let host = w.global::<crate::ModalHostState>();
+    host.set_friends_loading(false);
+    match outcome {
+        ConnectOutcome::FriendRequest => {
+            host.set_friends_code_input("".into());
+            host.set_friends_request_note("".into());
+            host.set_friends_code_status(chatter_i18n::tr("Friend request sent!").into());
+        }
+        ConnectOutcome::SecretChat(dm_id) => {
+            crate::bin_ui::features::sidebar::refresh_chat_list(w, ui_ctx);
+            host.set_friends_code_input("".into());
+            host.set_friends_request_note("".into());
+            host.set_friends_code_status(chatter_i18n::tr("Secret chat started!").into());
+            crate::bin_ui::features::back::reset_to_chats(w);
+            w.global::<crate::SidebarPane>()
+                .invoke_dm_selected(dm_id.to_string().into());
+        }
+        ConnectOutcome::ExistingSecretChat(id) => {
+            host.set_friends_code_input("".into());
+            host.set_friends_request_note("".into());
+            host.set_friends_code_status(
+                chatter_i18n::tr("You already have a secret chat with them.").into(),
+            );
+            crate::bin_ui::features::back::reset_to_chats(w);
+            w.global::<crate::SidebarPane>()
+                .invoke_dm_selected(id.to_string().into());
+        }
+        ConnectOutcome::Error(message) => {
+            host.set_friends_code_status(message.into());
+        }
+    }
+}
+
 /// Connect using the code itself to choose a friend request or secret chat.
 pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak_window = window.as_weak();
@@ -526,6 +649,7 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                 return;
             }
 
+            let revision = ui_ctx.session_revision();
             let (note, display_name) = weak
                 .upgrade()
                 .map(|w| {
@@ -543,7 +667,11 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                 let is_private =
                     chatter_core::domain::PrivateFriendCode::is_private_code(&code_str);
                 let weak_loading = weak.clone();
+                let ui_ctx_loading = ui_ctx.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    if !ui_ctx_loading.session_is_current(revision) {
+                        return;
+                    }
                     if let Some(w) = weak_loading.upgrade() {
                         w.global::<crate::ModalHostState>()
                             .set_friends_loading(true);
@@ -560,7 +688,7 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
 
                 let note = note.trim();
                 let message = if note.is_empty() { None } else { Some(note) };
-                match ui_ctx
+                let outcome = match ui_ctx
                     .connect_friend_code(&code_str, message, display_name.as_deref())
                     .await
                 {
@@ -569,60 +697,15 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                             "Sent friend request via code to {}",
                             friendship.addressee_id
                         );
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = weak.upgrade() {
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_loading(false);
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_input("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>().set_friends_code_status(
-                                    chatter_i18n::tr("Friend request sent!").into(),
-                                );
-                            }
-                        });
+                        ConnectOutcome::FriendRequest
                     }
                     Ok(FriendCodeConnection::SecretChat(dm)) => {
                         tracing::info!("Started secret chat {} with {}", dm.id, dm.peer_id);
-                        let dm_id = dm.id;
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = weak.upgrade() {
-                                crate::bin_ui::features::sidebar::refresh_chat_list(&w, &ui_ctx);
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_loading(false);
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_input("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>().set_friends_code_status(
-                                    chatter_i18n::tr("Secret chat started!").into(),
-                                );
-                                crate::bin_ui::features::back::reset_to_chats(&w);
-                                w.global::<crate::SidebarPane>()
-                                    .invoke_dm_selected(dm_id.to_string().into());
-                            }
-                        });
+                        ConnectOutcome::SecretChat(dm.id)
                     }
                     Err(FriendCodeConnectionError::ExistingSecretChat(id)) => {
                         tracing::info!(%id, "Friend code points to an existing secret chat");
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = weak.upgrade() {
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_loading(false);
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_input("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>().set_friends_code_status(
-                                    chatter_i18n::tr("You already have a secret chat with them.")
-                                        .into(),
-                                );
-                                crate::bin_ui::features::back::reset_to_chats(&w);
-                                w.global::<crate::SidebarPane>()
-                                    .invoke_dm_selected(id.to_string().into());
-                            }
-                        });
+                        ConnectOutcome::ExistingSecretChat(id)
                     }
                     Err(error) => {
                         if matches!(
@@ -645,17 +728,17 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                         } else {
                             tracing::error!("Failed to connect via friend code: {}", error);
                         }
-                        let message = error.user_message();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = weak.upgrade() {
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_loading(false);
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(message.into());
-                            }
-                        });
+                        ConnectOutcome::Error(error.user_message())
                     }
-                }
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !ui_ctx.session_is_current(revision) {
+                        return;
+                    }
+                    if let Some(w) = weak.upgrade() {
+                        apply_connect_outcome(&w, &ui_ctx, revision, outcome);
+                    }
+                });
             });
         });
 }

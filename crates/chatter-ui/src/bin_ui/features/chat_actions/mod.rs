@@ -71,8 +71,10 @@ pub fn close_media_overlays(window: &MainWindow) {
     pane.set_pdf_preview_current_page(1);
     pane.set_pdf_preview_external_only(false);
     crate::bin_ui::gif_state::stop_gif_animation();
+    crate::bin_ui::gif_state::clear_inline_gifs();
     crate::bin_ui::video_state::stop_video();
     timers::stop_video_progress_timer();
+    mini_player::stop(window);
     crate::bin_ui::preview_state::clear_code_preview();
     pdf_preview::discard_content();
     viewer_image_cache::clear();
