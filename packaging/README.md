@@ -34,7 +34,8 @@ Operator inputs, all required unless marked optional:
 | `CHATTER_KEYSTORE` | release keystore file **outside** the repository |
 | `CHATTER_KEYSTORE_PASSWORD`, `CHATTER_KEY_ALIAS`, `CHATTER_KEY_PASSWORD` | the established external signing setup |
 | `CHATTER_NTFY_URL` (optional) | public HTTPS push edge or v3 onion; without it no push wake |
-| `CHATTER_ONION_ADDR` (optional) | provisioned v3 `.onion`; without it Shield cannot hide network location |
+| `CHATTER_ONION_ADDR` (optional) | provisioned v3 `.onion`; used when `ONION=1` is set |
+| `MESH`, `ONION` (optional, default `0` on `RELEASE=1`) | set to `1` to opt into BLE mesh or Tor onion transport in a release APK/AAB |
 
 The anchors are resolved and cross-checked against the server by
 `scripts/anchors.sh exec` (repository root), so the reproducible command is:
@@ -82,10 +83,12 @@ pins match the actual production server; local syntax checks cannot prove that.
 The existing Rust compile-time guards remain active.
 
 It runs a locked release build with
-`--no-default-features --features desktop,mesh,quic,onion`
-(full GStreamer decoding, LiveKit calls, desktop integration and the
-mesh/QUIC/Tor transports). Secret chats and Shield also need the provisioned v3
-`CHATTER_ONION_ADDR` pinned; without it they fail closed and the script warns.
+`--no-default-features --features desktop,quic` by default
+(full GStreamer decoding, LiveKit calls, desktop integration and QUIC/TCP
+transports; `mesh` and `onion` are off by default to keep release builds fast
+and lean — export `MESH=1` and/or `ONION=1` to opt in). When `ONION=1` is set,
+secret chats and Shield also need the provisioned v3 `CHATTER_ONION_ADDR`
+pinned; without it they fail closed and the script warns.
 It checks the hostname shape rather than inventing one.
 Public push configuration still uses `CHATTER_NTFY_URL`. The build targets
 `x86_64-unknown-linux-gnu` and `target-cpu=x86-64` rather than `native`. The existing
