@@ -467,8 +467,9 @@ async fn test_cannot_reprovision_already_provisioned_session() {
 
 #[test]
 fn test_provision_envelope_roundtrip_with_real_proto() {
-    // New device generates ephemeral keypair (would be embedded in QR).
+    // New device generates ephemeral keypair + 256-bit PSK (embedded in QR).
     let new_device = ProvisioningKeypair::generate();
+    let psk = chatter_core::crypto::provisioning::generate_psk().expect("psk");
 
     // Primary builds a ProvisionMessage as it would in approve_link.
     let identity = IdentityKeyPair::generate(&mut rand::rng());
@@ -494,16 +495,26 @@ fn test_provision_envelope_roundtrip_with_real_proto() {
         full_username: "alice.1234".into(),
     };
 
-    // Primary encrypts to new device's pub.
-    let envelope = encrypt_provision_envelope(&new_device.public_bytes(), &msg).expect("encrypt");
+    // Primary encrypts to new device's pub + PSK.
+    let envelope =
+        encrypt_provision_envelope(&new_device.public_bytes(), &psk, &msg).expect("encrypt");
 
-    // Wire format sanity: 33-byte prefixed pubkey + 0x01 version body.
+    // Wire format sanity: 33-byte prefixed pubkey + 0x02 version body.
     assert_eq!(envelope.public_key.len(), 33);
     assert_eq!(envelope.public_key[0], 0x05);
-    assert_eq!(envelope.body[0], 0x01);
+    assert_eq!(envelope.body[0], 0x02);
 
-    // New device decrypts.
-    let decoded = decrypt_provision_envelope(&new_device, &envelope).expect("decrypt");
+    // Wrong PSK fails decryption even with matching X25519 keypair.
+    let wrong_psk = [0x99u8; 32];
+    assert!(decrypt_provision_envelope(&new_device, &wrong_psk, &envelope).is_err());
+
+    // Legacy v1 version byte is rejected.
+    let mut v1_envelope = envelope.clone();
+    v1_envelope.body[0] = 0x01;
+    assert!(decrypt_provision_envelope(&new_device, &psk, &v1_envelope).is_err());
+
+    // New device decrypts with matching keypair + PSK.
+    let decoded = decrypt_provision_envelope(&new_device, &psk, &envelope).expect("decrypt");
     assert_eq!(decoded.aci, msg.aci);
     assert_eq!(decoded.provisioning_code, msg.provisioning_code);
     assert_eq!(decoded.aci_identity_key_private, identity_priv);
@@ -540,8 +551,9 @@ async fn test_full_link_flow_with_real_envelope_crypto() {
         let start = assert_ok(new_device_client.start_provisioning("Linux x86_64").await);
         let uuid = start.provisioning_uuid.clone();
 
-        // Step 3: new device generates ephemeral keypair.
+        // Step 3: new device generates ephemeral keypair + PSK.
         let new_device_kp = ProvisioningKeypair::generate();
+        let psk = chatter_core::crypto::provisioning::generate_psk().expect("psk");
 
         // Step 4: re-auth as primary, build + encrypt ProvisionMessage,
         // upload envelope.
@@ -571,8 +583,9 @@ async fn test_full_link_flow_with_real_envelope_crypto() {
             svr_salt_username: "alice".into(),
             full_username: "alice.1234".into(),
         };
-        let envelope = encrypt_provision_envelope(&new_device_kp.public_bytes(), &provision_msg)
-            .expect("encrypt envelope");
+        let envelope =
+            encrypt_provision_envelope(&new_device_kp.public_bytes(), &psk, &provision_msg)
+                .expect("encrypt envelope");
         assert_ok(
             primary_client
                 .provision_device(&uuid, envelope, &provision_msg.provisioning_code)
@@ -586,7 +599,7 @@ async fn test_full_link_flow_with_real_envelope_crypto() {
                 ProvisioningPollResult::Envelope(e) => e,
                 other => panic!("Expected Envelope, got {other:?}"),
             };
-        let decoded = decrypt_provision_envelope(&new_device_kp, &received_envelope)
+        let decoded = decrypt_provision_envelope(&new_device_kp, &psk, &received_envelope)
             .expect("decrypt envelope");
 
         // Step 6: code from decrypted envelope matches what primary sent.

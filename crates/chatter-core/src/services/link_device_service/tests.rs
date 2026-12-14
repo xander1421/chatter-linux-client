@@ -31,16 +31,22 @@ fn pending_links_keeps_only_open_approved_sessions() {
 fn parses_round_trip_link_url() {
     let pub_bytes = [0xAB; 32];
     let pub_b64 = base64_url(&pub_bytes);
+    let psk_bytes = [0xCD; 32];
+    let psk_b64 = base64_url(&psk_bytes);
+    assert_eq!(psk_b64.len(), 43);
     let url = build_link_url(
         "abc-123",
         &pub_b64,
+        &psk_b64,
         Some("https://chat.example.com"),
         Some("Alex's Laptop"),
     );
+    assert!(url.contains(&format!("&psk={psk_b64}")));
 
     let req = LinkDeviceService::parse_link(&url).expect("parse");
     assert_eq!(req.uuid, "abc-123");
     assert_eq!(req.peer_pub, pub_bytes);
+    assert_eq!(*req.psk, psk_bytes);
     assert_eq!(req.server_url.as_deref(), Some("https://chat.example.com"));
     assert_eq!(req.device_name.as_deref(), Some("Alex's Laptop"));
 }
@@ -60,15 +66,69 @@ fn rejects_wrong_host() {
 #[test]
 fn rejects_short_pubkey() {
     let pub_b64 = base64_url(&[0u8; 16]);
-    let url = build_link_url("u", &pub_b64, None, None);
+    let psk_b64 = base64_url(&[0xCD; 32]);
+    let url = build_link_url("u", &pub_b64, &psk_b64, None, None);
     let err = LinkDeviceService::parse_link(&url).expect_err("bad");
     assert!(matches!(err, LinkDeviceError::InvalidLinkUrl(_)));
 }
 
 #[test]
+fn rejects_missing_empty_and_wrong_length_psk() {
+    let pub_b64 = base64_url(&[0xAB; 32]);
+
+    // Missing psk query parameter (legacy v1 URI).
+    let missing = format!("chatter://link?uuid=u&pub_key={pub_b64}");
+    assert!(matches!(
+        LinkDeviceService::parse_link(&missing),
+        Err(LinkDeviceError::InvalidLinkUrl(_))
+    ));
+
+    // Empty psk.
+    let empty = build_link_url("u", &pub_b64, "", None, None);
+    assert!(matches!(
+        LinkDeviceService::parse_link(&empty),
+        Err(LinkDeviceError::InvalidLinkUrl(_))
+    ));
+
+    // Wrong decoded length (16, 31, 33 bytes).
+    for len in [16usize, 31, 33] {
+        let short_psk = base64_url(&vec![0xEF; len]);
+        let url = build_link_url("u", &pub_b64, &short_psk, None, None);
+        assert!(
+            matches!(
+                LinkDeviceService::parse_link(&url),
+                Err(LinkDeviceError::InvalidLinkUrl(_))
+            ),
+            "psk len {len} must be rejected"
+        );
+    }
+
+    // Invalid base64 / padded base64 rejected.
+    let padded = format!("{}=", base64_url(&[0xEF; 32]));
+    let padded_url = build_link_url("u", &pub_b64, &padded, None, None);
+    assert!(matches!(
+        LinkDeviceService::parse_link(&padded_url),
+        Err(LinkDeviceError::InvalidLinkUrl(_))
+    ));
+}
+
+#[test]
+fn link_request_debug_redacts_psk() {
+    let pub_b64 = base64_url(&[0xAB; 32]);
+    let psk_bytes = [0x9D; 32];
+    let psk_b64 = base64_url(&psk_bytes);
+    let url = build_link_url("u", &pub_b64, &psk_b64, None, None);
+    let req = LinkDeviceService::parse_link(&url).expect("parse");
+    let dbg = format!("{req:?}");
+    assert!(dbg.contains("[REDACTED]"));
+    assert!(!dbg.contains(&psk_b64));
+    assert!(!dbg.contains("157, 157, 157"));
+}
+
+#[test]
 fn random_code_is_unique() {
-    let a = random_provisioning_code();
-    let b = random_provisioning_code();
+    let a = random_provisioning_code().unwrap();
+    let b = random_provisioning_code().unwrap();
     assert_ne!(a, b);
     assert!(!a.is_empty());
 }
@@ -80,7 +140,14 @@ fn random_code_is_unique() {
 #[test]
 fn new_device_and_approver_show_the_same_code() {
     let eph = ProvisioningKeypair::generate();
-    let url = build_link_url("uuid-1", &base64_url(&eph.public_bytes()), None, None);
+    let psk_b64 = base64_url(&[0xCD; 32]);
+    let url = build_link_url(
+        "uuid-1",
+        &base64_url(&eph.public_bytes()),
+        &psk_b64,
+        None,
+        None,
+    );
     let approver_sees =
         verification_code_for_pub(&LinkDeviceService::parse_link(&url).unwrap().peer_pub);
     assert_eq!(

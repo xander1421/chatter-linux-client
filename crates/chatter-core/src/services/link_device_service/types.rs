@@ -102,6 +102,8 @@ pub struct NewDeviceSession {
     pub expires_at: u64,
     /// Owned ephemeral keypair; secret zeroizes on drop.
     pub(crate) ephemeral: ProvisioningKeypair,
+    /// 256-bit QR pre-shared key mixed into envelope KDF; zeroized on drop.
+    pub(crate) psk: Zeroizing<[u8; 32]>,
     pub device_info: String,
     pub device_name: String,
 }
@@ -118,15 +120,29 @@ impl NewDeviceSession {
 /// [`LinkDeviceService::prepare_link_from_url`], which gates installation
 /// on a separate `approve_link` step. Direct construction from outside the
 /// crate would let UI / external code skip the user-confirmation gate.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct LinkRequest {
     pub uuid: String,
     /// Raw 32-byte X25519 ephemeral public key from new device.
     pub peer_pub: [u8; 32],
+    /// 256-bit pre-shared key from QR URI (`psk` parameter). Zeroized on drop.
+    pub psk: Zeroizing<[u8; 32]>,
     /// Server URL hint embedded by the new device (so primary can warn on
     /// cross-server linking attempts).
     pub server_url: Option<String>,
     pub device_name: Option<String>,
+}
+
+impl std::fmt::Debug for LinkRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkRequest")
+            .field("uuid", &self.uuid)
+            .field("peer_pub", &self.peer_pub)
+            .field("psk", &"[REDACTED]")
+            .field("server_url", &self.server_url)
+            .field("device_name", &self.device_name)
+            .finish()
+    }
 }
 
 /// A parsed, previewed device-link request that has **not yet** been

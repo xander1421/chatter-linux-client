@@ -272,9 +272,10 @@ impl SessionService {
                     s.device_info
                 };
                 // The server cannot read names (they are encrypted to our
-                // identity key), so the name-else-info choice it used to make
+                // account keys), so the name-else-info choice it used to make
                 // is made here.
-                let name = readable_device_name(&self.key_store, &s.encrypted_name);
+                let name =
+                    readable_device_name(&self.settings_repo, &self.key_store, &s.encrypted_name);
                 Session {
                     device_id: s.device_id,
                     is_mobile: is_mobile_device_name(&platform),
