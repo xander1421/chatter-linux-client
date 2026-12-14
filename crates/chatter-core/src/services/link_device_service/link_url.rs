@@ -40,12 +40,14 @@ pub(super) fn base64_url_decode(s: &str) -> Result<Vec<u8>, base64::DecodeError>
 pub(super) fn build_link_url(
     uuid: &str,
     pub_key_b64: &str,
+    psk_b64: &str,
     server_url: Option<&str>,
     device_name: Option<&str>,
 ) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("uuid", uuid);
     query.append_pair("pub_key", pub_key_b64);
+    query.append_pair("psk", psk_b64);
     if let Some(server) = server_url {
         query.append_pair("server", server);
     }
@@ -55,10 +57,10 @@ pub(super) fn build_link_url(
     format!("{LINK_URL_SCHEME}://{LINK_URL_HOST}?{}", query.finish())
 }
 
-pub(super) fn random_provisioning_code() -> String {
+pub(super) fn random_provisioning_code() -> Result<String, CryptoError> {
     let mut bytes = [0u8; 24];
     rand::rngs::OsRng
         .try_fill_bytes(&mut bytes)
-        .expect("OS CSPRNG must not fail");
-    base64_url(&bytes)
+        .map_err(|e| CryptoError::EncryptionFailed(format!("OS CSPRNG failed: {e}")))?;
+    Ok(base64_url(&bytes))
 }

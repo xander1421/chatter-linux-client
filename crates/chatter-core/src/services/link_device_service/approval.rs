@@ -1,7 +1,7 @@
 use super::*;
 
 impl LinkDeviceService {
-    /// Parse a `chatter://link?uuid=…&pub_key=…&server=…&name=…` URL.
+    /// Parse a `chatter://link?uuid=…&pub_key=…&psk=…&server=…&name=…` URL.
     ///
     /// `pub(crate)` — external callers use [`Self::prepare_link_from_url`]
     /// which wraps this in a [`PendingDeviceLink`] gated by `approve_link`.
@@ -22,12 +22,14 @@ impl LinkDeviceService {
 
         let mut uuid = None;
         let mut pub_key_b64 = None;
+        let mut psk_b64: Option<Zeroizing<String>> = None;
         let mut server_url = None;
         let mut device_name = None;
         for (k, v) in parsed.query_pairs() {
             match k.as_ref() {
                 "uuid" => uuid = Some(v.to_string()),
                 "pub_key" => pub_key_b64 = Some(v.to_string()),
+                "psk" => psk_b64 = Some(Zeroizing::new(v.into_owned())),
                 "server" => server_url = Some(v.to_string()),
                 "name" => device_name = Some(v.to_string()),
                 _ => {}
@@ -48,9 +50,28 @@ impl LinkDeviceService {
         let mut peer_pub = [0u8; 32];
         peer_pub.copy_from_slice(&pub_key_bytes);
 
+        let psk_b64 =
+            psk_b64.ok_or_else(|| LinkDeviceError::InvalidLinkUrl("missing psk".into()))?;
+        if psk_b64.is_empty() {
+            return Err(LinkDeviceError::InvalidLinkUrl("empty psk".into()));
+        }
+        let psk_bytes = Zeroizing::new(
+            base64_url_decode(&psk_b64)
+                .map_err(|e| LinkDeviceError::InvalidLinkUrl(format!("psk decode: {e}")))?,
+        );
+        if psk_bytes.len() != 32 {
+            return Err(LinkDeviceError::InvalidLinkUrl(format!(
+                "psk must be 32 bytes, got {}",
+                psk_bytes.len()
+            )));
+        }
+        let mut psk = Zeroizing::new([0u8; 32]);
+        psk.copy_from_slice(&psk_bytes);
+
         Ok(LinkRequest {
             uuid,
             peer_pub,
+            psk,
             server_url,
             device_name,
         })
@@ -93,7 +114,7 @@ impl LinkDeviceService {
         // CompleteDeviceLinking. Today server validation of the code is
         // limited (no out-of-band channel between server and primary), so
         // we treat it as a freshness marker and put a random value here.
-        let provisioning_code = random_provisioning_code();
+        let provisioning_code = random_provisioning_code()?;
 
         // What the new device needs for PIN-derived flows and to show our
         // handle. Both are set on every device that registered, logged in or
@@ -122,7 +143,7 @@ impl LinkDeviceService {
             use rand::TryRngCore;
             rand::rngs::OsRng
                 .try_fill_bytes(ephemeral_backup_key.as_mut())
-                .expect("OS CSPRNG must not fail");
+                .map_err(|e| CryptoError::EncryptionFailed(format!("OS CSPRNG failed: {e}")))?;
         }
 
         let settings = crate::services::configuration_sync::current(&self.settings_repo);
@@ -147,7 +168,7 @@ impl LinkDeviceService {
             full_username,
         };
 
-        let envelope: ProvisionEnvelope = encrypt_envelope(&req.peer_pub, &message)?;
+        let envelope: ProvisionEnvelope = encrypt_envelope(&req.peer_pub, &req.psk, &message)?;
 
         let mut client = self.provisioning_client()?;
         // Send the same provisioning_code in cleartext alongside the envelope

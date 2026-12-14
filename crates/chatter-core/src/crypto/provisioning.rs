@@ -1,27 +1,21 @@
-//! Device provisioning envelope encryption.
+//! Device provisioning envelope encryption (v2).
 //!
 //! Implements Signal-style provisioning envelope cryptography for linking new
-//! devices to an existing account.
+//! devices to an existing account, augmented with a 256-bit QR pre-shared key
+//! (`psk`) for post-quantum confidentiality against harvest-now-decrypt-later.
 //!
 //! # Wire format (`ProvisionEnvelope`)
 //!
-//! Matches the Signal `ProvisioningCipher` byte structure (with our own HKDF
-//! info string for domain separation):
-//!
 //! - `public_key`: primary device's ephemeral X25519 key, **33 bytes**:
 //!   `DJB_TYPE (0x05) || raw_32_byte_pub`.
-//! - `body`: `VERSION (0x01) || IV (16) || AES-256-CBC ciphertext || HMAC-SHA256 (32)`.
-//!
-//! Adopting Signal's byte layout (version byte, 0x05 pubkey prefix, MAC over
-//! `version || iv || ct`) keeps the construction auditable against the
-//! reference Signal `ProvisioningCipher` even though we're not wire-compatible
-//! with Signal servers.
+//! - `body`: `VERSION (0x02) || IV (16) || AES-256-CBC ciphertext || HMAC-SHA256 (32)`.
 //!
 //! # Key schedule
 //!
 //! ```text
 //! shared       = X25519(my_priv, peer_pub)
-//! okm[64]      = HKDF-SHA256(IKM=shared, salt=[], info="Chatter Provisioning Message", L=64)
+//! ikm[64]      = shared (32) || psk (32)
+//! okm[64]      = HKDF-SHA256(IKM=ikm, salt=[], info="Chatter Provisioning Message v2", L=64)
 //! aes_key[32]  = okm[0..32]
 //! mac_key[32]  = okm[32..64]
 //! ```
@@ -31,12 +25,12 @@
 //!
 //! # Roles
 //!
-//! - **New device**: generates an ephemeral X25519 keypair, embeds its public
-//!   half in the QR code, then [`decrypt_envelope`] when the primary uploads
-//!   the encrypted `ProvisionMessage`.
-//! - **Primary device**: parses the new device's ephemeral public key from the
-//!   QR payload, builds a [`ProvisionMessage`] from local identity/profile
-//!   state, and calls [`encrypt_envelope`] before uploading.
+//! - **New device**: generates an ephemeral X25519 keypair and 256-bit `psk`,
+//!   embeds both in the QR code, then calls [`decrypt_envelope`] when the
+//!   primary uploads the encrypted `ProvisionMessage`.
+//! - **Primary device**: parses the new device's ephemeral public key and `psk`
+//!   from the QR payload, builds a [`ProvisionMessage`] from local
+//!   identity/profile state, and calls [`encrypt_envelope`] before uploading.
 
 use crate::crypto::os_rng;
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
@@ -60,13 +54,14 @@ const MAC_LEN: usize = 32;
 const AES_KEY_LEN: usize = 32;
 const MAC_KEY_LEN: usize = 32;
 const PUB_LEN: usize = 32;
+const PSK_LEN: usize = 32;
 /// Signal's DJB_TYPE prefix marking a Curve25519/X25519 public key.
 const DJB_TYPE: u8 = 0x05;
 const PUB_LEN_PREFIXED: usize = 1 + PUB_LEN;
-/// Provisioning protocol version.
-const VERSION: u8 = 0x01;
+/// Provisioning protocol version (v2 binds a 256-bit QR pre-shared key).
+const VERSION: u8 = 0x02;
 const VERSION_LEN: usize = 1;
-const HKDF_INFO: &[u8] = b"Chatter Provisioning Message";
+const HKDF_INFO: &[u8] = b"Chatter Provisioning Message v2";
 const MIN_BODY_LEN: usize = VERSION_LEN + IV_LEN + 16 + MAC_LEN; // version + IV + one AES block + MAC
 
 /// Ephemeral X25519 keypair for one provisioning session.
@@ -103,18 +98,29 @@ impl ProvisioningKeypair {
     }
 }
 
+/// Generate a fresh 256-bit OS-random pre-shared key for one linking session.
+pub fn generate_psk() -> Result<Zeroizing<[u8; PSK_LEN]>, CryptoError> {
+    use rand::TryRngCore;
+    let mut psk = Zeroizing::new([0u8; PSK_LEN]);
+    rand::rngs::OsRng
+        .try_fill_bytes(psk.as_mut())
+        .map_err(|e| CryptoError::KeyDerivationFailed(format!("OS CSPRNG failed: {e}")))?;
+    Ok(psk)
+}
+
 /// Encrypt a `ProvisionMessage` for the new device.
 ///
 /// Generates a fresh ephemeral X25519 keypair, performs ECDH against
-/// `recipient_pub` (the new device's raw 32-byte X25519 key), derives keys
-/// via HKDF, then encrypts with AES-256-CBC and authenticates with
-/// HMAC-SHA256 over `version || iv || ciphertext`.
+/// `recipient_pub` (the new device's raw 32-byte X25519 key), mixes in the
+/// 32-byte QR `psk` via HKDF-SHA256 (`shared || psk`), then encrypts with
+/// AES-256-CBC and authenticates with HMAC-SHA256 over `version || iv || ciphertext`.
 ///
 /// `recipient_pub` is the raw 32-byte key — callers strip the `0x05` DJB
 /// prefix before invocation. The returned envelope embeds our own ephemeral
 /// public with the `0x05` prefix per Signal convention.
 pub fn encrypt_envelope(
     recipient_pub: &[u8; PUB_LEN],
+    psk: &[u8; PSK_LEN],
     message: &ProvisionMessage,
 ) -> Result<ProvisionEnvelope, CryptoError> {
     let ephemeral = StaticSecret::random_from_rng(&mut os_rng());
@@ -134,14 +140,14 @@ pub fn encrypt_envelope(
 
     let shared = Zeroizing::new(shared_secret.to_bytes());
 
-    let (aes_key, mac_key) = derive_keys(&shared)?;
+    let (aes_key, mac_key) = derive_keys(&shared, psk)?;
 
     let mut iv = [0u8; IV_LEN];
     {
         use rand::TryRngCore;
         rand::rngs::OsRng
             .try_fill_bytes(&mut iv)
-            .expect("OS CSPRNG must not fail");
+            .map_err(|e| CryptoError::EncryptionFailed(format!("OS CSPRNG failed: {e}")))?;
     }
 
     // Carries the identity private key.
@@ -179,6 +185,7 @@ pub fn encrypt_envelope(
 /// generic [`CryptoError::DecryptionFailed`] without leaking position.
 pub fn decrypt_envelope(
     my_keypair: &ProvisioningKeypair,
+    psk: &[u8; PSK_LEN],
     envelope: &ProvisionEnvelope,
 ) -> Result<ProvisionMessage, CryptoError> {
     if envelope.public_key.len() != PUB_LEN_PREFIXED {
@@ -227,7 +234,7 @@ pub fn decrypt_envelope(
 
     let shared = Zeroizing::new(shared_secret.to_bytes());
 
-    let (aes_key, mac_key) = derive_keys(&shared)?;
+    let (aes_key, mac_key) = derive_keys(&shared, psk)?;
 
     let version = &envelope.body[..VERSION_LEN];
     let iv = &envelope.body[VERSION_LEN..VERSION_LEN + IV_LEN];
@@ -247,12 +254,12 @@ pub fn decrypt_envelope(
 
     // Decrypted in place: ends up holding the identity private key.
     let mut buf = Zeroizing::new(ct.to_vec());
-    let plaintext = Aes256CbcDec::new(
-        (&*aes_key).into(),
-        iv.try_into().expect("validated IV length"),
-    )
-    .decrypt_padded::<Pkcs7>(&mut buf)
-    .map_err(|_| CryptoError::DecryptionFailed("AES-CBC unpad".into()))?;
+    let iv_arr: &[u8; IV_LEN] = iv
+        .try_into()
+        .map_err(|_| CryptoError::DecryptionFailed("invalid IV length".into()))?;
+    let plaintext = Aes256CbcDec::new((&*aes_key).into(), iv_arr.into())
+        .decrypt_padded::<Pkcs7>(&mut buf)
+        .map_err(|_| CryptoError::DecryptionFailed("AES-CBC unpad".into()))?;
 
     ProvisionMessage::decode(plaintext)
         .map_err(|e| CryptoError::DecryptionFailed(format!("proto decode: {e}")))
@@ -260,8 +267,12 @@ pub fn decrypt_envelope(
 
 fn derive_keys(
     shared: &[u8; 32],
+    psk: &[u8; PSK_LEN],
 ) -> Result<(Zeroizing<[u8; AES_KEY_LEN]>, Zeroizing<[u8; MAC_KEY_LEN]>), CryptoError> {
-    let hk = Hkdf::<Sha256>::new(None, shared);
+    let mut ikm = Zeroizing::new([0u8; 32 + PSK_LEN]);
+    ikm[..32].copy_from_slice(shared);
+    ikm[32..].copy_from_slice(psk);
+    let hk = Hkdf::<Sha256>::new(None, &*ikm);
     let mut okm = Zeroizing::new([0u8; AES_KEY_LEN + MAC_KEY_LEN]);
     hk.expand(HKDF_INFO, okm.as_mut())
         .map_err(|e| CryptoError::KeyDerivationFailed(format!("HKDF expand: {e}")))?;
@@ -301,10 +312,11 @@ mod tests {
     #[test]
     fn roundtrip_succeeds() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = generate_psk().expect("psk");
         let msg = sample_message();
 
-        let envelope = encrypt_envelope(&new_device.public_bytes(), &msg).expect("encrypt");
-        let decoded = decrypt_envelope(&new_device, &envelope).expect("decrypt");
+        let envelope = encrypt_envelope(&new_device.public_bytes(), &psk, &msg).expect("encrypt");
+        let decoded = decrypt_envelope(&new_device, &psk, &envelope).expect("decrypt");
 
         assert_eq!(decoded.aci, msg.aci);
         assert_eq!(decoded.provisioning_code, msg.provisioning_code);
@@ -320,14 +332,66 @@ mod tests {
     }
 
     #[test]
+    fn wrong_psk_fails() {
+        let new_device = ProvisioningKeypair::generate();
+        let psk = generate_psk().expect("psk");
+        let wrong_psk = generate_psk().expect("wrong psk");
+
+        let envelope =
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
+        let err = decrypt_envelope(&new_device, &wrong_psk, &envelope).expect_err("must reject");
+        assert!(matches!(err, CryptoError::DecryptionFailed(_)));
+    }
+
+    #[test]
+    fn v1_envelope_rejected() {
+        let new_device = ProvisioningKeypair::generate();
+        let psk = generate_psk().expect("psk");
+
+        // Construct an authentic v1 envelope (version 0x01, v1 HKDF info, no PSK).
+        let eph = StaticSecret::random_from_rng(&mut os_rng());
+        let peer = PublicKey::from(new_device.public_bytes());
+        let shared = eph.diffie_hellman(&peer).to_bytes();
+        let hk = Hkdf::<Sha256>::new(None, &shared);
+        let mut okm = [0u8; AES_KEY_LEN + MAC_KEY_LEN];
+        hk.expand(b"Chatter Provisioning Message", &mut okm)
+            .expect("v1 hkdf");
+        let iv = [0x44u8; IV_LEN];
+        let pt = sample_message().encode_to_vec();
+        let v1_aes_key: &[u8; AES_KEY_LEN] = okm[..AES_KEY_LEN].try_into().expect("32-byte key");
+        let ct =
+            Aes256CbcEnc::new(v1_aes_key.into(), (&iv).into()).encrypt_padded_vec::<Pkcs7>(&pt);
+        let mut mac =
+            <HmacSha256 as hmac::KeyInit>::new_from_slice(&okm[AES_KEY_LEN..]).expect("hmac");
+        mac.update(&[0x01]);
+        mac.update(&iv);
+        mac.update(&ct);
+        let tag = mac.finalize().into_bytes();
+
+        let mut body = Vec::new();
+        body.push(0x01);
+        body.extend_from_slice(&iv);
+        body.extend_from_slice(&ct);
+        body.extend_from_slice(&tag);
+
+        let mut public_key = vec![DJB_TYPE];
+        public_key.extend_from_slice(PublicKey::from(&eph).as_bytes());
+        let v1_envelope = ProvisionEnvelope { public_key, body };
+
+        let err = decrypt_envelope(&new_device, &psk, &v1_envelope).expect_err("must reject v1");
+        assert!(matches!(err, CryptoError::DecryptionFailed(_)));
+    }
+
+    #[test]
     fn wrong_recipient_key_fails() {
         let intended = ProvisioningKeypair::generate();
         let attacker = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
 
         let envelope =
-            encrypt_envelope(&intended.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&intended.public_bytes(), &psk, &sample_message()).expect("encrypt");
 
-        let err = decrypt_envelope(&attacker, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&attacker, &psk, &envelope).expect_err("must reject");
         match err {
             CryptoError::DecryptionFailed(_) => {}
             other => panic!("expected DecryptionFailed, got {other:?}"),
@@ -337,14 +401,15 @@ mod tests {
     #[test]
     fn tampered_ciphertext_fails() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
 
         // Flip a byte inside the ciphertext (after version + IV, before MAC).
         let mid = VERSION_LEN + IV_LEN + 4;
         envelope.body[mid] ^= 0x01;
 
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         match err {
             CryptoError::DecryptionFailed(_) => {}
             other => panic!("expected DecryptionFailed, got {other:?}"),
@@ -354,33 +419,37 @@ mod tests {
     #[test]
     fn tampered_version_byte_fails() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
-        envelope.body[0] = 0x02; // bogus version
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
+        envelope.body[0] = 0x03; // bogus version
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         assert!(matches!(err, CryptoError::DecryptionFailed(_)));
     }
 
     #[test]
     fn missing_djb_prefix_rejected() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
         envelope.public_key[0] = 0x04; // wrong type prefix
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         assert!(matches!(err, CryptoError::InvalidKey(_)));
     }
 
     #[test]
     fn envelope_format_constants() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
         // 33-byte prefixed pubkey (0x05 || 32B)
         assert_eq!(envelope.public_key.len(), PUB_LEN_PREFIXED);
         assert_eq!(envelope.public_key[0], DJB_TYPE);
-        // body starts with version 0x01
+        // body starts with version 0x02
         assert_eq!(envelope.body[0], VERSION);
+        assert_eq!(VERSION, 0x02);
         // body = version(1) + IV(16) + ct(>=16) + mac(32), all ct blocks are 16
         let body_overhead = VERSION_LEN + IV_LEN + MAC_LEN;
         let ct_len = envelope.body.len() - body_overhead;
@@ -390,33 +459,36 @@ mod tests {
     #[test]
     fn tampered_mac_fails() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
 
         let last = envelope.body.len() - 1;
         envelope.body[last] ^= 0xff;
 
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         assert!(matches!(err, CryptoError::DecryptionFailed(_)));
     }
 
     #[test]
     fn wrong_pubkey_length_rejected() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
         envelope.public_key.push(0); // 34 bytes now
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         assert!(matches!(err, CryptoError::InvalidKeyLength { .. }));
     }
 
     #[test]
     fn truncated_body_rejected() {
         let new_device = ProvisioningKeypair::generate();
+        let psk = [0x33u8; PSK_LEN];
         let mut envelope =
-            encrypt_envelope(&new_device.public_bytes(), &sample_message()).expect("encrypt");
+            encrypt_envelope(&new_device.public_bytes(), &psk, &sample_message()).expect("encrypt");
         envelope.body.truncate(MIN_BODY_LEN - 1);
-        let err = decrypt_envelope(&new_device, &envelope).expect_err("must reject");
+        let err = decrypt_envelope(&new_device, &psk, &envelope).expect_err("must reject");
         assert!(matches!(err, CryptoError::DecryptionFailed(_)));
     }
 

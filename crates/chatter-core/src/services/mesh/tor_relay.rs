@@ -154,12 +154,27 @@ struct RelayTarget {
     authority: String,
 }
 
+/// Cleartext `ws://` relays are allowed only in tests and `dev-trust-root` builds.
+const ALLOW_PLAINTEXT_RELAY: bool = cfg!(any(test, feature = "dev-trust-root"));
+
 fn parse_relay_url(raw: &str) -> Result<RelayTarget, NostrError> {
+    parse_relay_url_with_policy(raw, ALLOW_PLAINTEXT_RELAY)
+}
+
+fn parse_relay_url_with_policy(
+    raw: &str,
+    allow_plaintext: bool,
+) -> Result<RelayTarget, NostrError> {
     let parsed =
         url::Url::parse(raw).map_err(|error| relay_error(format!("bad relay URL: {error}")))?;
     let secure = match parsed.scheme() {
         "wss" => true,
-        "ws" => false,
+        "ws" if allow_plaintext => false,
+        "ws" => {
+            return Err(relay_error(
+                "plaintext ws:// relay URLs are disabled in production (wss:// required)",
+            ));
+        }
         other => return Err(relay_error(format!("not a relay scheme: {other}"))),
     };
     let host = parsed
@@ -216,10 +231,26 @@ async fn upgrade<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    // Plain `ws://` over Tor: the exit node sees the traffic. Every relay in
-    // the default set is `wss://`, so this only happens for an operator-supplied
-    // URL, and it is their call to make.
+    upgrade_with_policy(stream, target, limit, ALLOW_PLAINTEXT_RELAY).await
+}
+
+async fn upgrade_with_policy<S>(
+    stream: S,
+    target: &RelayTarget,
+    limit: Duration,
+    allow_plaintext: bool,
+) -> Result<RelayConnection, NostrError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // Plain `ws://` over Tor exposes traffic to the exit node; only permit
+    // plaintext WebSockets in tests or `dev-trust-root` builds.
     if !target.secure {
+        if !allow_plaintext {
+            return Err(relay_error(
+                "plaintext ws:// relay URLs are disabled in production (wss:// required)",
+            ));
+        }
         let (sink, source) = timeout_ws(stream, target, limit).await?;
         return Ok((
             Box::new(sink) as Box<dyn RelaySink>,
@@ -325,6 +356,30 @@ mod tests {
             assert!(error.to_string().contains("timed out"), "{url}: {error}");
             assert!(started.elapsed() < Duration::from_secs(5), "{url}");
         }
+    }
+
+    #[test]
+    fn plaintext_ws_rejected_outside_dev_mode() {
+        assert!(parse_relay_url_with_policy("ws://relay.example", false).is_err());
+        assert!(parse_relay_url_with_policy("ws://127.0.0.1:7000/nostr?x=1", false).is_err());
+
+        let wss = parse_relay_url_with_policy("wss://relay.damus.io", false).expect("wss allowed");
+        assert!(wss.secure);
+
+        let ws_dev = parse_relay_url_with_policy("ws://127.0.0.1:7000/nostr?x=1", true)
+            .expect("ws allowed when explicitly enabled");
+        assert!(!ws_dev.secure);
+    }
+
+    #[tokio::test]
+    async fn upgrade_rejects_plaintext_target_when_disallowed() {
+        let target = parse_relay_url_with_policy("ws://relay.example", true).unwrap();
+        let (client, _peer) = tokio::io::duplex(64);
+        let err = match upgrade_with_policy(client, &target, Duration::from_secs(1), false).await {
+            Ok(_) => panic!("plaintext ws target must be rejected when allow_plaintext=false"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("wss:// required"), "{err}");
     }
 
     #[test]

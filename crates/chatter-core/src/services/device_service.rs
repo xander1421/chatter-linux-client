@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use libsignal_protocol::IdentityKeyPair;
+use zeroize::Zeroizing;
 
 use crate::crypto::device_name::{decrypt_device_name, encrypt_device_name};
 use crate::crypto::signal::identity::IdentityKeyManager;
@@ -16,8 +17,8 @@ use crate::services::signal::SignalService;
 use crate::storage::key_store::KeyStore;
 use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
 
-/// This account's identity key pair — the key every device name is encrypted
-/// to. Every device of the account holds it.
+/// This account's identity key pair — one of the two inputs every device name
+/// is keyed with. Every device of the account holds it.
 fn account_identity(key_store: &Arc<KeyStore>) -> Result<IdentityKeyPair, CryptoError> {
     IdentityKeyManager::new(key_store.clone())
         .get_identity()?
@@ -25,20 +26,49 @@ fn account_identity(key_store: &Arc<KeyStore>) -> Result<IdentityKeyPair, Crypto
         .ok_or(CryptoError::NoIdentity)
 }
 
+/// This account's 32-byte profile key — the symmetric secret mixed with the
+/// account identity private key so device names resist harvest-now-decrypt-later.
+fn account_profile_key(
+    settings_repo: &SettingsRepository,
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    let bytes = Zeroizing::new(
+        settings_repo
+            .get_bytes(keys::PROFILE_KEY)?
+            .ok_or_else(|| CryptoError::KeyNotFound("profile key missing".into()))?,
+    );
+    if bytes.len() != 32 {
+        return Err(CryptoError::InvalidKeyLength {
+            expected: 32,
+            got: bytes.len(),
+        });
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&bytes);
+    Ok(key)
+}
+
 /// Decrypt a device's `encrypted_name` from the server. `None` when the device
-/// was never named, or when the name does not decrypt under our identity key
+/// was never named, or when the name does not decrypt under our account keys
 /// (written by something other than one of our devices) — the caller then
 /// labels the device by its info instead.
-pub(crate) fn readable_device_name(key_store: &Arc<KeyStore>, encrypted: &[u8]) -> Option<String> {
+pub(crate) fn readable_device_name(
+    settings_repo: &SettingsRepository,
+    key_store: &Arc<KeyStore>,
+    encrypted: &[u8],
+) -> Option<String> {
     if encrypted.is_empty() {
         return None;
     }
-    let decrypted = account_identity(key_store).and_then(|id| decrypt_device_name(encrypted, &id));
+    let decrypted = (|| {
+        let profile_key = account_profile_key(settings_repo)?;
+        let identity = account_identity(key_store)?;
+        decrypt_device_name(encrypted, &profile_key, &identity)
+    })();
     match decrypted {
         Ok(name) if !name.is_empty() => Some(name),
         Ok(_) => None,
         Err(e) => {
-            tracing::warn!(error = %e, "device name did not decrypt under the account identity key");
+            tracing::warn!(error = %e, "device name did not decrypt under the account keys");
             None
         }
     }
@@ -144,7 +174,8 @@ impl DeviceService {
         }
 
         let identity = account_identity(&self.signal_service.key_store)?;
-        let encrypted = encrypt_device_name(new_name, identity.identity_key())?;
+        let profile_key = account_profile_key(&self.settings_repo)?;
+        let encrypted = encrypt_device_name(new_name, &profile_key, &identity)?;
         auth_client.rename_device(device_id, encrypted).await?;
         Ok(())
     }
@@ -240,5 +271,41 @@ impl DeviceService {
             return Err(DeviceError::RotationMarkingFailed { failures });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Database;
+    use rand::TryRngCore as _;
+
+    #[test]
+    fn readable_device_name_reads_stored_profile_key_and_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("dev.db"), "testpass").unwrap());
+        db.run_migrations().unwrap();
+        let settings = SettingsRepository::new(db.clone());
+        let key_store = Arc::new(KeyStore::new(db));
+
+        let identity = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+        key_store
+            .set_local_identity(1, &identity.serialize())
+            .unwrap();
+        let profile_key = [0x5Au8; 32];
+        settings.set_bytes(keys::PROFILE_KEY, &profile_key).unwrap();
+
+        let encrypted = encrypt_device_name("Work Laptop", &profile_key, &identity).unwrap();
+        assert_eq!(
+            readable_device_name(&settings, &key_store, &encrypted).as_deref(),
+            Some("Work Laptop")
+        );
+
+        // Missing profile key fails closed to None.
+        settings.delete(keys::PROFILE_KEY).unwrap();
+        assert_eq!(
+            readable_device_name(&settings, &key_store, &encrypted),
+            None
+        );
     }
 }

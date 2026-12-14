@@ -13,7 +13,9 @@ impl LinkDeviceService {
         device_name: &str,
     ) -> Result<NewDeviceSession, LinkDeviceError> {
         let ephemeral = ProvisioningKeypair::generate();
+        let psk = crate::crypto::provisioning::generate_psk()?;
         let pub_b64 = base64_url(&ephemeral.public_bytes());
+        let psk_b64 = Zeroizing::new(base64_url(psk.as_ref()));
 
         let mut client = self.provisioning_client()?;
         let response = client.start_provisioning(device_info).await?;
@@ -22,6 +24,7 @@ impl LinkDeviceService {
         let qr_url = build_link_url(
             &response.provisioning_uuid,
             &pub_b64,
+            &psk_b64,
             Some(&server_url),
             Some(device_name),
         );
@@ -31,6 +34,7 @@ impl LinkDeviceService {
             qr_url,
             expires_at: response.expires_at,
             ephemeral,
+            psk,
             device_info: device_info.to_string(),
             device_name: device_name.to_string(),
         })
@@ -51,7 +55,7 @@ impl LinkDeviceService {
             let result = client.poll_provisioning_message(&session.uuid).await?;
             match result {
                 ProvisioningPollResult::Envelope(env) => {
-                    return decrypt_envelope(&session.ephemeral, &env)
+                    return decrypt_envelope(&session.ephemeral, &session.psk, &env)
                         .map_err(LinkDeviceError::Crypto);
                 }
                 ProvisioningPollResult::Pending { retry_after_ms } => {
@@ -177,7 +181,7 @@ impl LinkDeviceService {
         // Profile key + auth token (server-side token is bootstrapped via
         // device_credentials::generate; the server also expects it in
         // CompleteDeviceLinkingRequest, supplied below).
-        let mut profile_key = [0u8; 32];
+        let mut profile_key = Zeroizing::new([0u8; 32]);
         profile_key.copy_from_slice(&provision.profile_key);
         let credentials = DeviceCredentials::generate(/* placeholder */ 1, &profile_key);
         let device_auth_token = credentials.auth_token().as_bytes();
@@ -331,11 +335,12 @@ impl LinkDeviceService {
             });
         }
 
-        // Encrypted to the account identity key we were just handed, so only
-        // the account's own devices can read it (Signal's encryptDeviceName).
+        // Encrypted to the account profile key + identity key we were just
+        // handed, so only the account's own devices can read it.
         let encrypted_name = crate::crypto::device_name::encrypt_device_name(
             &session.device_name,
-            identity_pair.identity_key(),
+            &profile_key,
+            &identity_pair,
         )?;
 
         let mut client = self.provisioning_client()?;
@@ -445,7 +450,7 @@ impl LinkDeviceService {
             self.settings_repo
                 .set(keys::CURRENT_DEVICE_ID, &device_id)?;
             self.settings_repo
-                .set_bytes(keys::PROFILE_KEY, &profile_key)?;
+                .set_bytes(keys::PROFILE_KEY, profile_key.as_slice())?;
             self.settings_repo
                 .set_bytes(keys::DEVICE_AUTH_TOKEN, device_auth_token)?;
             self.settings_repo
