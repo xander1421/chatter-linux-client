@@ -184,17 +184,21 @@ pub enum DmContent {
         ephemeral_pk: Vec<u8>,
         timestamp: u64,
     },
-    /// Call key offer (ephemeral key exchange for DM calls with PFS).
+    /// Call key offer (hybrid X25519 + ML-KEM-768 key exchange for DM calls).
     CallKeyOffer {
         call_id: String,
         ephemeral_public_key: [u8; 32],
+        /// Caller's ephemeral ML-KEM-768 encapsulation key (1184 bytes).
+        pq_encapsulation_key: Vec<u8>,
         timestamp: u64,
         call_type: String,
     },
-    /// Call key answer (response to ephemeral key offer).
+    /// Call key answer (response to hybrid call key offer).
     CallKeyAnswer {
         call_id: String,
         ephemeral_public_key: [u8; 32],
+        /// Callee's ML-KEM-768 ciphertext (1088 bytes).
+        pq_ciphertext: Vec<u8>,
         timestamp: u64,
     },
     /// Channel group-call signal (pairwise): ring, key rotation, key request.

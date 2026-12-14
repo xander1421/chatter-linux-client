@@ -265,7 +265,7 @@ impl CallWorkerHandle {
         is_video: bool,
         is_identity_verified: bool,
         identity_warning: String,
-        ephemeral_public_key: Option<[u8; 32]>,
+        ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
         channel_context: Option<String>,
         conversation_id: String,
     ) {
@@ -294,7 +294,7 @@ impl CallWorkerHandle {
         is_video: bool,
         is_identity_verified: bool,
         identity_warning: String,
-        ephemeral_public_key: Option<[u8; 32]>,
+        ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
         channel_context: Option<String>,
         conversation_id: String,
         timestamp: u64,

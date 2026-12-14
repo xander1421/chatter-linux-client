@@ -183,12 +183,14 @@ impl ChatterClient {
                         call_id,
                         peer_id,
                         ephemeral_public_key,
+                        pq_ciphertext,
                     }) => {
                         if tx
                             .send(events::CallKeyEvent::AnswerReceived {
                                 call_id,
                                 peer_id,
                                 ephemeral_public_key,
+                                pq_ciphertext,
                             })
                             .is_err()
                         {

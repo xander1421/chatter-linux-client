@@ -228,10 +228,14 @@ fn round3_finding_4_call_keys_are_random_per_draw() {
     // smoke test so a future regression in the OsRng wiring (e.g. someone
     // accidentally swapping back to `rand::rng()`) trips this integration
     // test, not just an internal one.
-    let k1 = EphemeralCallKey::generate();
-    let k2 = EphemeralCallKey::generate();
+    let k1 = EphemeralCallKey::generate().unwrap();
+    let k2 = EphemeralCallKey::generate().unwrap();
     assert_ne!(k1.public_key_bytes(), k2.public_key_bytes());
     assert_ne!(k1.public_key_bytes(), [0u8; 32]);
+    assert_ne!(
+        k1.pq_encapsulation_key_bytes().unwrap(),
+        k2.pq_encapsulation_key_bytes().unwrap()
+    );
 
     let g1 = generate_group_call_key();
     let g2 = generate_group_call_key();

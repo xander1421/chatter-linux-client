@@ -372,17 +372,10 @@ impl SignalActorHandle {
                             let _ = response.send(res);
                         }
 
-                        SignalCommand::CompleteCallKeyExchange { our_ephemeral_private, peer_ephemeral_public, peer_id, call_id, we_are_caller, response } => {
+                        SignalCommand::CompleteCallKeyExchange { hybrid_shared, peer_id, call_id, we_are_caller, response } => {
                             tracing::info!(target: "call_setup::dm_crypto_actor_begin", "Call setup diagnostic");
                             use libsignal_protocol::IdentityKeyStore;
-                            use crate::crypto::{EphemeralCallKey, derive_call_key_ephemeral};
-
-                            // ECDH: compute shared secret from ephemeral keys
-                            let ephemeral = EphemeralCallKey::from_private_bytes(our_ephemeral_private);
-                            let ephemeral_shared = match ephemeral.diffie_hellman(&peer_ephemeral_public) {
-                                Ok(s) => s,
-                                Err(e) => { let _ = response.send(Err(ServiceError::Crypto(e))); continue; }
-                            };
+                            use crate::crypto::derive_call_key_ephemeral;
 
                             let our_identity = match store.get_identity_key_pair().await
                                 .map_err(|e| ServiceError::Crypto(CryptoError::Protocol(e.to_string()))) {
@@ -404,7 +397,7 @@ impl SignalActorHandle {
                             };
 
                             let res = derive_call_key_ephemeral(
-                                &ephemeral_shared,
+                                &hybrid_shared,
                                 &our_identity,
                                 &peer_identity,
                                 &call_id,

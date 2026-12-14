@@ -453,12 +453,15 @@ fn test_build_saved_message_sync() {
 #[test]
 fn test_build_call_key_offer() {
     let ephemeral_pk = [42u8; 32];
-    let content = build_call_key_offer("call-123", ephemeral_pk, "video");
+    let pq_ek = vec![7u8; chatter_core::crypto::MLKEM768_EK_LEN];
+    let content = build_call_key_offer("call-123", ephemeral_pk, pq_ek.clone(), "video");
 
     match content.content.unwrap() {
         content::Content::CallKey(ck) => {
             assert_eq!(ck.call_id, "call-123");
             assert_eq!(ck.key_material.as_slice(), &ephemeral_pk[..]);
+            assert_eq!(ck.pq_kem, pq_ek);
+            assert!(ck.is_offer);
             assert_eq!(ck.call_type, "video");
         }
         other => panic!("Expected CallKey, got {:?}", other),
@@ -469,12 +472,15 @@ fn test_build_call_key_offer() {
 #[test]
 fn test_build_call_key_answer() {
     let ephemeral_pk = [99u8; 32];
-    let content = build_call_key_answer("call-123", ephemeral_pk);
+    let pq_ct = vec![8u8; chatter_core::crypto::MLKEM768_CT_LEN];
+    let content = build_call_key_answer("call-123", ephemeral_pk, pq_ct.clone());
 
     match content.content.unwrap() {
         content::Content::CallKey(ck) => {
             assert_eq!(ck.call_id, "call-123");
             assert_eq!(ck.key_material.as_slice(), &ephemeral_pk[..]);
+            assert_eq!(ck.pq_kem, pq_ct);
+            assert!(!ck.is_offer);
             // Answer has no call_type or channel_id (they were in the offer)
         }
         other => panic!("Expected CallKey, got {:?}", other),

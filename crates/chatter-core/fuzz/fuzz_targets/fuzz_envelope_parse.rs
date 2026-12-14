@@ -15,16 +15,22 @@
 //! about the parsing / AEAD-failure path, not real key material. Using a fixed
 //! key also makes the corpus reproducible.
 
-use libfuzzer_sys::fuzz_target;
+use std::sync::LazyLock;
 
-use chatter_core::crypto::decrypt_envelope;
+use libfuzzer_sys::fuzz_target;
+use zeroize::Zeroizing;
+
+use chatter_core::crypto::{decrypt_envelope, generate_mailbox_encryption_key};
+
+static RECIPIENT_KEY: LazyLock<Zeroizing<Vec<u8>>> = LazyLock::new(|| {
+    generate_mailbox_encryption_key()
+        .expect("fuzz recipient hybrid keygen")
+        .0
+});
 
 fuzz_target!(|data: &[u8]| {
-    // Fixed recipient secret — content doesn't matter, we only fuzz the parser
-    // and AEAD-rejection path. Using zeros keeps the corpus deterministic.
-    let recipient_seed = [0u8; 32];
-
-    // Both outcomes are valid corpus inputs: the fixed seed also lets callers
-    // construct a valid encrypted envelope for the success path.
-    let _ = std::hint::black_box(decrypt_envelope(data, &recipient_seed));
+    // Exercise the full hybrid X25519 + ML-KEM-768 + HKDF + AES-GCM path with
+    // a valid recipient key as well as the invalid-key-length rejection path.
+    let _ = std::hint::black_box(decrypt_envelope(data, &RECIPIENT_KEY));
+    let _ = std::hint::black_box(decrypt_envelope(data, &[0u8; 32]));
 });

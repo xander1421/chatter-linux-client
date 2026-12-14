@@ -435,17 +435,19 @@ pub(crate) fn build_stored_dm_delete_content(
 
 /// Create a Content proto for call key offer (caller initiating DM call).
 ///
-/// Sends caller's ephemeral X25519 public key. The callee will respond with
-/// their ephemeral key in an answer message.
+/// Sends caller's ephemeral X25519 public key (32 bytes) and ML-KEM-768
+/// encapsulation key (1184 bytes). The callee responds with their ephemeral
+/// X25519 public key and ML-KEM-768 ciphertext in an answer message.
 ///
 /// # Arguments
 /// * `call_id` - Unique call identifier
 /// * `ephemeral_public_key` - Caller's ephemeral X25519 public key (32 bytes)
+/// * `pq_encapsulation_key` - Caller's ephemeral ML-KEM-768 encapsulation key (1184 bytes)
 /// * `call_type` - "Voice Call" or "Video Call"
-/// * `channel_id` - DM channel ID for context
 pub fn build_call_key_offer(
     call_id: &str,
     ephemeral_public_key: [u8; 32],
+    pq_encapsulation_key: Vec<u8>,
     call_type: &str,
 ) -> Content {
     use chatter_proto::content_v1::CallKeyExchange;
@@ -458,6 +460,7 @@ pub fn build_call_key_offer(
             timestamp: now,
             is_offer: true,
             call_type: call_type.to_string(),
+            pq_kem: pq_encapsulation_key,
         })),
         ..Default::default()
     }
@@ -465,13 +468,19 @@ pub fn build_call_key_offer(
 
 /// Create a Content proto for call key answer (callee responding to offer).
 ///
-/// Sends callee's ephemeral X25519 public key in response to an offer.
-/// Both parties can then derive the call key using ECDH + HKDF.
+/// Sends callee's ephemeral X25519 public key (32 bytes) and ML-KEM-768
+/// ciphertext (1088 bytes) in response to an offer.
+/// Both parties then derive the call root key from the hybrid shared secret.
 ///
 /// # Arguments
 /// * `call_id` - Call ID from the offer
 /// * `ephemeral_public_key` - Callee's ephemeral X25519 public key (32 bytes)
-pub fn build_call_key_answer(call_id: &str, ephemeral_public_key: [u8; 32]) -> Content {
+/// * `pq_ciphertext` - Callee's ML-KEM-768 ciphertext (1088 bytes)
+pub fn build_call_key_answer(
+    call_id: &str,
+    ephemeral_public_key: [u8; 32],
+    pq_ciphertext: Vec<u8>,
+) -> Content {
     use chatter_proto::content_v1::CallKeyExchange;
     let now = TimestampNanos::now().as_u64();
     Content {
@@ -482,6 +491,7 @@ pub fn build_call_key_answer(call_id: &str, ephemeral_public_key: [u8; 32]) -> C
             timestamp: now,
             is_offer: false,
             call_type: String::new(),
+            pq_kem: pq_ciphertext,
         })),
         ..Default::default()
     }
@@ -620,7 +630,7 @@ mod call_self_sync_tests {
     /// Answering / declining tells our other devices; nothing else rings them.
     #[test]
     fn only_answer_and_decline_reach_our_other_devices() {
-        let answer = build_call_key_answer("c1", [1u8; 32]);
+        let answer = build_call_key_answer("c1", [1u8; 32], vec![2u8; 1088]);
         assert_eq!(
             synced(&answer),
             Some(("c1".into(), Reason::AcceptedElsewhere as i32, 6))
@@ -631,7 +641,10 @@ mod call_self_sync_tests {
             Some(("c2".into(), Reason::DeclinedElsewhere as i32, 6))
         );
 
-        assert_eq!(synced(&build_call_key_offer("c3", [1u8; 32], "")), None);
+        assert_eq!(
+            synced(&build_call_key_offer("c3", [1u8; 32], vec![3u8; 1184], "")),
+            None
+        );
         assert_eq!(
             synced(&build_call_hangup_content("c4", CallHangupReason::Normal)),
             None

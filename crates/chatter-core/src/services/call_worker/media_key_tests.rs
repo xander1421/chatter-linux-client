@@ -214,7 +214,10 @@ mod failed_accept_tests {
             false,
             true,
             String::new(),
-            Some([0; 32]),
+            Some((
+                [0; 32],
+                vec![0u8; crate::crypto::call_key_provider::MLKEM768_EK_LEN],
+            )),
             None,
             String::new(),
         );

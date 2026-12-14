@@ -177,6 +177,7 @@ mod tests {
             Ok(DmContent::CallKeyOffer {
                 call_id: "call".into(),
                 ephemeral_public_key: [1; 32],
+                pq_encapsulation_key: vec![2; crate::crypto::call_key_provider::MLKEM768_EK_LEN],
                 timestamp: 1,
                 call_type: "voice".into(),
             })

@@ -28,6 +28,7 @@ pub async fn handle_call_key_answer(
     weak_window: &slint::Weak<MainWindow>,
     ui_ctx: &Arc<ChatterClient>,
     peer_ephemeral_pk: [u8; 32],
+    peer_pq_ciphertext: Vec<u8>,
     call_id: String,
     peer_id: UserId,
 ) {
@@ -45,8 +46,14 @@ pub async fn handle_call_key_answer(
         let cid = call_id.clone();
         let pid = peer_id;
         tokio::spawn(async move {
-            ctx.complete_dm_call_for_session(peer_ephemeral_pk, &cid, &pid, revision)
-                .await
+            ctx.complete_dm_call_for_session(
+                peer_ephemeral_pk,
+                peer_pq_ciphertext,
+                &cid,
+                &pid,
+                revision,
+            )
+            .await
         })
         .await
     };

@@ -9,8 +9,12 @@ use std::time::Duration;
 
 use prost::Message as ProstMessage;
 
+use chatter_core::crypto::envelope_crypto::{
+    MAILBOX_ENC_PUBLIC_LEN, generate_mailbox_encryption_key,
+};
 use chatter_core::domain::{ChannelId, UserId};
 use chatter_core::events::EventBus;
+use chatter_core::mailbox::dm::bootstrap::{DmBootstrap, MailboxAnnouncement};
 use chatter_core::testing::inbox::handlers::DomainEvent;
 use chatter_core::testing::services::gateway::SealedSenderResult;
 use chatter_proto::content_v1::{Content, KeyExchange, content};
@@ -20,7 +24,7 @@ use chatter_proto::content_v1::{Content, KeyExchange, content};
 fn test_sealed_sender_result_key_exchange_variant() {
     let sender_id = UserId::new();
     let conversation_id = "test-conversation-123".to_string();
-    let ephemeral_pk: Vec<u8> = (0..64).collect(); // 64-byte bootstrap key
+    let ephemeral_pk = vec![0xABu8; MailboxAnnouncement::LEN]; // 1280-byte hybrid bootstrap key
 
     let result = SealedSenderResult::KeyExchange {
         sender_id,
@@ -41,7 +45,7 @@ fn test_sealed_sender_result_key_exchange_variant() {
         } => {
             assert_eq!(s, sender_id);
             assert_eq!(c, conversation_id);
-            assert_eq!(k.len(), 64);
+            assert_eq!(k.len(), MailboxAnnouncement::LEN);
             assert_eq!(t, 1704067200000);
         }
         _ => panic!("Expected KeyExchange variant"),
@@ -75,10 +79,10 @@ fn test_domain_event_key_exchange_received_32_bytes() {
 }
 
 #[test]
-fn test_domain_event_key_exchange_received_64_bytes() {
+fn test_domain_event_key_exchange_received_announcement() {
     let sender_id = UserId::new();
     let conversation_id = ChannelId::new();
-    let ephemeral_pk: Vec<u8> = (0..64).collect(); // 64-byte bootstrap key
+    let ephemeral_pk = vec![0x5Au8; MailboxAnnouncement::LEN];
 
     let event = DomainEvent::KeyExchangeReceived {
         sender_id,
@@ -93,7 +97,8 @@ fn test_domain_event_key_exchange_received_64_bytes() {
         ..
     } = event
     {
-        assert_eq!(ephemeral_public_key.len(), 64);
+        assert_eq!(ephemeral_public_key.len(), MailboxAnnouncement::LEN);
+        assert!(DmBootstrap::is_bootstrap_message(&ephemeral_public_key));
     } else {
         panic!("Expected KeyExchangeReceived event");
     }
@@ -173,10 +178,17 @@ async fn test_event_bus_multiple_subscribers_key_exchange() {
     assert!(matches!(event2, DomainEvent::KeyExchangeReceived { .. }));
 }
 
-/// Test Content proto encoding/decoding with KeyExchange.
+/// Test Content proto encoding/decoding with hybrid 1280-byte KeyExchange.
 #[test]
 fn test_content_proto_key_exchange_round_trip() {
-    let ephemeral_pk: Vec<u8> = (0..64).collect();
+    let (_, enc_pk) = generate_mailbox_encryption_key().unwrap();
+    let announcement = MailboxAnnouncement {
+        mailbox_pk: [1u8; 32],
+        conversation_pk: [2u8; 32],
+        mailbox_encryption_pk: enc_pk,
+    };
+    let ephemeral_pk = announcement.encode().unwrap();
+    assert_eq!(ephemeral_pk.len(), 1280);
     let conversation_id = uuid::Uuid::new_v4().to_string();
 
     let key_exchange = KeyExchange {
@@ -193,16 +205,19 @@ fn test_content_proto_key_exchange_round_trip() {
         kt_head: None,
     };
 
-    // Encode
+    // Encode and validate against protovalidate rules
     let mut encoded = Vec::new();
     content.encode(&mut encoded).expect("Should encode");
-
-    // Decode
-    let decoded = Content::decode(encoded.as_slice()).expect("Should decode");
+    let decoded = chatter_proto::protovalidate::decode_validated::<Content>(&encoded)
+        .expect("1280-byte KeyExchange must pass protovalidate");
 
     // Verify
     if let Some(content::Content::KeyExchange(kx)) = decoded.content {
         assert_eq!(kx.ephemeral_pk, ephemeral_pk);
+        assert_eq!(
+            MailboxAnnouncement::parse(&kx.ephemeral_pk),
+            Some(announcement)
+        );
         assert_eq!(kx.conversation_id, conversation_id);
         assert_eq!(kx.timestamp, 1704067200000);
     } else {
@@ -210,53 +225,62 @@ fn test_content_proto_key_exchange_round_trip() {
     }
 }
 
-/// Test that 64-byte bootstrap messages are correctly identified.
+/// Test that only 1280-byte hybrid announcements are identified as bootstrap messages.
 #[test]
 fn test_bootstrap_message_detection_by_key_length() {
-    // 32 bytes = regular key exchange
-    let regular_key: Vec<u8> = (0..32).collect();
-    assert_eq!(regular_key.len(), 32);
-    assert!(regular_key.len() != 64, "32-byte is not bootstrap");
+    for non_bootstrap_len in [0usize, 32, 64, 96, 1279, 1281] {
+        let bytes = vec![0x11u8; non_bootstrap_len];
+        assert!(
+            !DmBootstrap::is_bootstrap_message(&bytes),
+            "len {non_bootstrap_len} must not be treated as a bootstrap announcement"
+        );
+        assert!(MailboxAnnouncement::parse(&bytes).is_none());
+    }
 
-    // 64 bytes = bootstrap (mailbox pk || conversation pk)
-    let bootstrap_key: Vec<u8> = (0..64).collect();
-    assert_eq!(bootstrap_key.len(), 64);
-    assert!(bootstrap_key.len() == 64, "64-byte is bootstrap");
+    let bootstrap_key = vec![0x22u8; MailboxAnnouncement::LEN];
+    assert_eq!(bootstrap_key.len(), 1280);
+    assert!(DmBootstrap::is_bootstrap_message(&bootstrap_key));
 }
 
-/// Test bootstrap key structure (first 32 = mailbox pk, next 32 = conversation pk).
+/// Test hybrid bootstrap key structure:
+/// 32 mailbox_pk || 32 conversation_pk || 1216 mailbox_encryption_pk.
 #[test]
 fn test_bootstrap_key_structure() {
     let mailbox_pk: [u8; 32] = [1u8; 32];
     let conversation_pk: [u8; 32] = [2u8; 32];
+    let (_, enc_pk) = generate_mailbox_encryption_key().unwrap();
+    assert_eq!(enc_pk.len(), MAILBOX_ENC_PUBLIC_LEN);
 
-    // Combine into 64-byte bootstrap key
-    let mut bootstrap_key = Vec::with_capacity(64);
-    bootstrap_key.extend_from_slice(&mailbox_pk);
-    bootstrap_key.extend_from_slice(&conversation_pk);
+    let announcement = MailboxAnnouncement {
+        mailbox_pk,
+        conversation_pk,
+        mailbox_encryption_pk: enc_pk.clone(),
+    };
+    let bootstrap_key = announcement.encode().unwrap();
+    assert_eq!(bootstrap_key.len(), 1280);
 
-    assert_eq!(bootstrap_key.len(), 64);
-
-    // Extract parts
-    let extracted_mailbox_pk: [u8; 32] = bootstrap_key[..32].try_into().unwrap();
-    let extracted_conversation_pk: [u8; 32] = bootstrap_key[32..].try_into().unwrap();
-
-    assert_eq!(extracted_mailbox_pk, mailbox_pk);
-    assert_eq!(extracted_conversation_pk, conversation_pk);
+    let parsed = MailboxAnnouncement::parse(&bootstrap_key).expect("parse 1280-byte announcement");
+    assert_eq!(parsed.mailbox_pk, mailbox_pk);
+    assert_eq!(parsed.conversation_pk, conversation_pk);
+    assert_eq!(parsed.mailbox_encryption_pk, enc_pk);
 }
 
-/// Test that KeyExchange with 64-byte key creates valid domain event.
+/// Test that KeyExchange with 1280-byte hybrid announcement creates valid domain event.
 #[tokio::test]
 async fn test_key_exchange_to_domain_event_flow() {
     let event_bus = EventBus::new();
     let mut rx = event_bus.subscribe_domain();
 
-    // Create 64-byte bootstrap key
     let mailbox_pk: [u8; 32] = [1u8; 32];
     let conversation_pk: [u8; 32] = [2u8; 32];
-    let mut bootstrap_key = Vec::with_capacity(64);
-    bootstrap_key.extend_from_slice(&mailbox_pk);
-    bootstrap_key.extend_from_slice(&conversation_pk);
+    let (_, enc_pk) = generate_mailbox_encryption_key().unwrap();
+    let bootstrap_key = MailboxAnnouncement {
+        mailbox_pk,
+        conversation_pk,
+        mailbox_encryption_pk: enc_pk.clone(),
+    }
+    .encode()
+    .unwrap();
 
     let sender_id = UserId::new();
     let conversation_id = ChannelId::new();
@@ -283,60 +307,50 @@ async fn test_key_exchange_to_domain_event_flow() {
     {
         assert_eq!(s, sender_id);
         assert_eq!(c, conversation_id);
-        assert_eq!(k.len(), 64, "Should be 64-byte bootstrap key");
+        assert_eq!(k.len(), MailboxAnnouncement::LEN);
         assert_eq!(t, 1704067200000);
 
-        // Can extract parts for bootstrap processing
-        let extracted_mailbox: [u8; 32] = k[..32].try_into().unwrap();
-        let extracted_conv: [u8; 32] = k[32..].try_into().unwrap();
-        assert_eq!(extracted_mailbox, mailbox_pk);
-        assert_eq!(extracted_conv, conversation_pk);
+        let parsed = MailboxAnnouncement::parse(&k).expect("parse announcement");
+        assert_eq!(parsed.mailbox_pk, mailbox_pk);
+        assert_eq!(parsed.conversation_pk, conversation_pk);
+        assert_eq!(parsed.mailbox_encryption_pk, enc_pk);
     } else {
         panic!("Expected KeyExchangeReceived event");
     }
 }
 
-/// Test that dm_bootstrap_handler correctly identifies bootstrap messages by length.
+/// Test that dm_bootstrap_handler ignores 32/64/96-byte keys.
 #[tokio::test]
-async fn test_bootstrap_handler_ignores_32_byte_keys() {
+async fn test_bootstrap_handler_ignores_non_announcement_keys() {
     let event_bus = EventBus::new();
     let mut rx = event_bus.subscribe_domain();
 
-    // Emit 32-byte key (should be ignored by bootstrap handler)
-    let regular_key: Vec<u8> = (0..32).collect();
-    event_bus.emit_domain(DomainEvent::KeyExchangeReceived {
-        sender_id: UserId::new(),
-        sender_device_id: 1,
-        conversation_id: ChannelId::new(),
-        ephemeral_public_key: regular_key,
-        timestamp: 1704067200000,
-    });
-
-    let event = rx.recv().await.expect("Should receive event");
-
-    if let DomainEvent::KeyExchangeReceived {
-        ephemeral_public_key,
-        ..
-    } = event
-    {
-        // Bootstrap handler checks: if ephemeral_public_key.len() == 64
-        // For 32-byte keys, it should NOT trigger bootstrap processing
-        assert_eq!(ephemeral_public_key.len(), 32);
-        assert!(
-            ephemeral_public_key.len() != 64,
-            "32-byte keys should not trigger bootstrap"
-        );
+    for bad_len in [32usize, 64, 96] {
+        event_bus.emit_domain(DomainEvent::KeyExchangeReceived {
+            sender_id: UserId::new(),
+            sender_device_id: 1,
+            conversation_id: ChannelId::new(),
+            ephemeral_public_key: vec![0x33u8; bad_len],
+            timestamp: 1704067200000,
+        });
+        let event = rx.recv().await.expect("Should receive event");
+        if let DomainEvent::KeyExchangeReceived {
+            ephemeral_public_key,
+            ..
+        } = event
+        {
+            assert!(!DmBootstrap::is_bootstrap_message(&ephemeral_public_key));
+        }
     }
 }
 
-/// Test that dm_bootstrap_handler processes 64-byte keys.
+/// Test that dm_bootstrap_handler processes 1280-byte hybrid announcements.
 #[tokio::test]
-async fn test_bootstrap_handler_processes_64_byte_keys() {
+async fn test_bootstrap_handler_processes_1280_byte_announcements() {
     let event_bus = EventBus::new();
     let mut rx = event_bus.subscribe_domain();
 
-    // Emit 64-byte key (should be processed by bootstrap handler)
-    let bootstrap_key: Vec<u8> = (0..64).collect();
+    let bootstrap_key = vec![0x44u8; MailboxAnnouncement::LEN];
     event_bus.emit_domain(DomainEvent::KeyExchangeReceived {
         sender_id: UserId::new(),
         sender_device_id: 1,
@@ -352,13 +366,8 @@ async fn test_bootstrap_handler_processes_64_byte_keys() {
         ..
     } = event
     {
-        // Bootstrap handler checks: if ephemeral_public_key.len() == 64
-        // For 64-byte keys, it SHOULD trigger bootstrap processing
-        assert_eq!(ephemeral_public_key.len(), 64);
-        assert!(
-            ephemeral_public_key.len() == 64,
-            "64-byte keys should trigger bootstrap"
-        );
+        assert_eq!(ephemeral_public_key.len(), MailboxAnnouncement::LEN);
+        assert!(DmBootstrap::is_bootstrap_message(&ephemeral_public_key));
     }
 }
 
@@ -375,7 +384,7 @@ async fn test_event_bus_doesnt_block_on_slow_receiver() {
             sender_id: UserId::new(),
             sender_device_id: 1,
             conversation_id: ChannelId::new(),
-            ephemeral_public_key: vec![i as u8; 64],
+            ephemeral_public_key: vec![i as u8; MailboxAnnouncement::LEN],
             timestamp: i as u64,
         });
     }
@@ -389,12 +398,6 @@ async fn test_event_bus_doesnt_block_on_slow_receiver() {
 }
 
 /// Test the full flow: emit KeyExchange -> handler receives -> identifies bootstrap.
-///
-/// This simulates what happens when:
-/// 1. Device polling receives a KeyExchange in sealed sender
-/// 2. Emits DomainEvent::KeyExchangeReceived
-/// 3. DM bootstrap handler subscriber receives it
-/// 4. Handler identifies 64-byte key as bootstrap and would process it
 #[tokio::test]
 async fn test_full_key_exchange_event_flow() {
     use std::sync::Arc;
@@ -404,7 +407,6 @@ async fn test_full_key_exchange_event_flow() {
     let bootstrap_detected = Arc::new(AtomicBool::new(false));
     let bootstrap_detected_clone = bootstrap_detected.clone();
 
-    // Spawn a "handler" that simulates dm_bootstrap_handler behavior
     let mut rx = event_bus.subscribe_domain();
     let handler = tokio::spawn(async move {
         while let Ok(event) = rx.recv().await {
@@ -413,22 +415,19 @@ async fn test_full_key_exchange_event_flow() {
                 ..
             } = event
             {
-                // This is what dm_bootstrap_handler does: check for 64-byte bootstrap
-                if ephemeral_public_key.len() == 64 {
+                if DmBootstrap::is_bootstrap_message(&ephemeral_public_key) {
                     bootstrap_detected_clone.store(true, Ordering::SeqCst);
-                    return; // Exit after detecting
+                    return;
                 }
             }
         }
     });
 
-    // Give handler time to start
     tokio::time::sleep(Duration::from_millis(10)).await;
 
-    // Simulate device polling emitting KeyExchange event
     let sender_id = UserId::new();
     let conversation_id = ChannelId::new();
-    let bootstrap_key: Vec<u8> = (0..64).collect();
+    let bootstrap_key = vec![0x55u8; MailboxAnnouncement::LEN];
 
     event_bus.emit_domain(DomainEvent::KeyExchangeReceived {
         sender_id,
@@ -438,19 +437,18 @@ async fn test_full_key_exchange_event_flow() {
         timestamp: 1704067200000,
     });
 
-    // Wait for handler to process (with timeout)
     let result = tokio::time::timeout(Duration::from_secs(1), handler).await;
 
     assert!(result.is_ok(), "Handler should complete within timeout");
     assert!(
         bootstrap_detected.load(Ordering::SeqCst),
-        "Bootstrap should be detected for 64-byte key"
+        "Bootstrap should be detected for 1280-byte hybrid announcement"
     );
 }
 
-/// Test that 32-byte keys don't trigger bootstrap detection in handler simulation.
+/// Test that non-1280-byte keys don't trigger bootstrap detection in handler simulation.
 #[tokio::test]
-async fn test_32_byte_key_does_not_trigger_bootstrap() {
+async fn test_non_announcement_key_does_not_trigger_bootstrap() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -460,7 +458,6 @@ async fn test_32_byte_key_does_not_trigger_bootstrap() {
     let event_received = Arc::new(AtomicBool::new(false));
     let event_received_clone = event_received.clone();
 
-    // Spawn handler
     let mut rx = event_bus.subscribe_domain();
     let handler = tokio::spawn(async move {
         if let Ok(event) = rx.recv().await {
@@ -470,27 +467,25 @@ async fn test_32_byte_key_does_not_trigger_bootstrap() {
                 ..
             } = event
             {
-                if ephemeral_public_key.len() == 64 {
+                if DmBootstrap::is_bootstrap_message(&ephemeral_public_key) {
                     bootstrap_detected_clone.store(true, Ordering::SeqCst);
                 }
             }
         }
     });
 
-    // Give handler time to start
     tokio::time::sleep(Duration::from_millis(10)).await;
 
-    // Emit 32-byte key (regular key exchange, not bootstrap)
-    let regular_key: Vec<u8> = (0..32).collect();
+    // Legacy 96-byte key (not a 1280-byte hybrid announcement)
+    let legacy_key = vec![0x66u8; 96];
     event_bus.emit_domain(DomainEvent::KeyExchangeReceived {
         sender_id: UserId::new(),
         sender_device_id: 1,
         conversation_id: ChannelId::new(),
-        ephemeral_public_key: regular_key,
+        ephemeral_public_key: legacy_key,
         timestamp: 1704067200000,
     });
 
-    // Wait for handler
     let _ = tokio::time::timeout(Duration::from_secs(1), handler).await;
 
     assert!(
@@ -499,6 +494,6 @@ async fn test_32_byte_key_does_not_trigger_bootstrap() {
     );
     assert!(
         !bootstrap_detected.load(Ordering::SeqCst),
-        "Bootstrap should NOT be detected for 32-byte key"
+        "Bootstrap should NOT be detected for legacy 96-byte key"
     );
 }

@@ -22,19 +22,26 @@ pub enum AcceptedIncomingCall {
 /// Presentation snapshot: membership comes from the live room, never Call::participants.
 
 impl ChatterClient {
-    /// Complete an outgoing DM call after receiving the peer's ephemeral key answer.
+    /// Complete an outgoing DM call after receiving the peer's hybrid key answer.
     ///
     /// Returns verification data (emojis) for the UI.
     #[cfg(feature = "media")]
     pub async fn complete_dm_call(
         &self,
         peer_ephemeral_pk: [u8; 32],
+        peer_pq_ciphertext: Vec<u8>,
         call_id: &str,
         peer_id: &crate::domain::ids::UserId,
     ) -> Result<crate::domain::call::CallSetupResult, ClientError> {
         let revision = self.auth_state().get().session_revision;
-        self.complete_dm_call_for_session(peer_ephemeral_pk, call_id, peer_id, revision)
-            .await
+        self.complete_dm_call_for_session(
+            peer_ephemeral_pk,
+            peer_pq_ciphertext,
+            call_id,
+            peer_id,
+            revision,
+        )
+        .await
     }
 
     /// Retain answer ownership before UI dispatch, even if logout clears its registry.
@@ -47,6 +54,7 @@ impl ChatterClient {
     pub async fn complete_dm_call_for_session(
         &self,
         peer_ephemeral_pk: [u8; 32],
+        peer_pq_ciphertext: Vec<u8>,
         call_id: &str,
         peer_id: &crate::domain::ids::UserId,
         revision: u64,
@@ -67,6 +75,7 @@ impl ChatterClient {
             .call_signaling()
             .complete_dm_call(
                 peer_ephemeral_pk,
+                peer_pq_ciphertext,
                 call_id,
                 peer_id,
                 self.signal(),
@@ -80,13 +89,15 @@ impl ChatterClient {
         result
     }
 
-    /// Accept an incoming DM call: generate ephemeral key, derive shared secret, join call.
+    /// Accept an incoming DM call: run hybrid X25519 + ML-KEM-768 encapsulation,
+    /// derive call key, send answer, join call.
     ///
     /// Returns verification data (emojis) for the UI.
     #[cfg(feature = "media")]
     pub async fn accept_dm_call(
         &self,
         caller_ephemeral_pk: [u8; 32],
+        caller_pq_ek: Vec<u8>,
         call_id: &str,
         caller_id: &crate::domain::ids::UserId,
         user_id: crate::domain::ids::UserId,
@@ -101,6 +112,7 @@ impl ChatterClient {
         self.call_signaling()
             .accept_dm_call(
                 caller_ephemeral_pk,
+                caller_pq_ek,
                 call_id,
                 caller_id,
                 self.signal(),
@@ -200,16 +212,24 @@ impl ChatterClient {
         let accepted = async {
             Ok::<_, ClientError>(match kind {
                 OrchestratedCallKind::DmStandard => {
-                    let ephemeral = snapshot.ephemeral_public_key.ok_or_else(|| {
+                    let (ephemeral, pq_ek) = snapshot.ephemeral_public_key.ok_or_else(|| {
                         ClientError::Inbox(
-                            "DM accept missing ephemeral key in orchestrator snapshot".into(),
+                            "DM accept missing ephemeral hybrid key in orchestrator snapshot"
+                                .into(),
                         )
                     })?;
                     let user_id = self
                         .session_current_user_id()
                         .ok_or_else(|| ClientError::Inbox("Not logged in".into()))?;
                     let setup = self
-                        .accept_dm_call(ephemeral, call_id, &peer_id, user_id, shield_confirmed)
+                        .accept_dm_call(
+                            ephemeral,
+                            pq_ek,
+                            call_id,
+                            &peer_id,
+                            user_id,
+                            shield_confirmed,
+                        )
                         .await?;
                     worker
                         .orch_mark_connected_reliably(

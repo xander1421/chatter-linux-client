@@ -77,6 +77,7 @@ pub async fn handle_domain_event(
             call_id,
             peer_id,
             ephemeral_public_key,
+            pq_encapsulation_key: _,
             call_type,
             is_identity_verified,
             identity_warning,

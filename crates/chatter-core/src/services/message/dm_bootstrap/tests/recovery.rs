@@ -113,13 +113,14 @@ async fn half_open_conversation_recovers_by_re_announce() {
     let mut new_lo_key = ConversationKey::new();
     let new_lo_mailbox = [0x5Au8; 32];
     let (_, new_lo_encryption_pk) =
-        crate::crypto::envelope_crypto::generate_mailbox_encryption_key();
+        crate::crypto::envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let rebootstrap = crate::mailbox::dm::bootstrap::MailboxAnnouncement {
         mailbox_pk: new_lo_mailbox,
         conversation_pk: new_lo_key.our_ephemeral_public,
-        mailbox_encryption_pk: new_lo_encryption_pk,
+        mailbox_encryption_pk: new_lo_encryption_pk.clone(),
     }
-    .encode();
+    .encode()
+    .unwrap();
     let response = bootstrap
         .handle_incoming_bootstrap(
             lower,
@@ -157,12 +158,15 @@ async fn half_open_conversation_recovers_by_re_announce() {
     // A bootstrap from any other identity is filed under that identity:
     // it cannot touch the conversation with `lower`.
     let mallory = UserId::from_uuid(uuid::Uuid::from_u128(2));
+    let (_, hostile_enc_pk) =
+        crate::crypto::envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let hostile = crate::mailbox::dm::bootstrap::MailboxAnnouncement {
         mailbox_pk: [0x66u8; 32],
         conversation_pk: ConversationKey::new().our_ephemeral_public,
-        mailbox_encryption_pk: [0x67u8; 32],
+        mailbox_encryption_pk: hostile_enc_pk,
     }
-    .encode();
+    .encode()
+    .unwrap();
     match bootstrap
         .handle_incoming_bootstrap(
             mallory,

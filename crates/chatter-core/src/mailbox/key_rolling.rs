@@ -148,10 +148,11 @@ impl KeyRollingService {
         let mut private_key = [0u8; 64];
         public_key.copy_from_slice(&token.public_key);
         private_key.copy_from_slice(&token.private_key);
-        // A fresh X25519 encryption key for the new mailbox, never the
-        // signing key's conversion.
+        // A fresh hybrid X25519 + ML-KEM-768 encryption key for the new mailbox,
+        // never the signing key's conversion.
         let (encryption_private_key, _) =
-            crate::crypto::envelope_crypto::generate_mailbox_encryption_key();
+            crate::crypto::envelope_crypto::generate_mailbox_encryption_key()
+                .map_err(|e| MailboxError::KeyDerivationFailed(e.to_string()))?;
         let new_mailbox = DmMailbox {
             id: response.mailbox_id.clone(),
             public_key,
@@ -599,7 +600,10 @@ mod tests {
                 id: "dm-old".into(),
                 public_key: [1u8; 32],
                 private_key: [2u8; 64],
-                encryption_private_key: [2u8; 32],
+                encryption_private_key: zeroize::Zeroizing::new(vec![
+                    2u8;
+                    crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+                ]),
                 signature: vec![1, 2, 3],
                 token_id: TEST_TOKEN_ID.into(),
                 created_at: now - Duration::hours(40),

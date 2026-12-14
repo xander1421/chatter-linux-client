@@ -9,6 +9,7 @@ fn validated_clients() {
         if path.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
+        println!("cargo:rerun-if-changed={}", path.display());
         let mut code = std::fs::read_to_string(&path).unwrap();
         let original = "tonic_prost::ProstCodec::default()";
         if path

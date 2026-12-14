@@ -133,10 +133,10 @@ pub enum CallOrchestratorEvent {
         is_video: bool,
         is_identity_verified: bool,
         identity_warning: String,
-        /// For DM-standard calls: caller's ephemeral X25519 pk (32 bytes) to
-        /// be passed back on accept. `None` for transports that derive the
-        /// key elsewhere (group channel calls).
-        ephemeral_public_key: Option<[u8; 32]>,
+        /// For DM-standard calls: caller's hybrid offer keys
+        /// `(x25519_pub (32B), mlkem768_ek (1184B))` passed back on accept.
+        /// `None` for transports that derive the key elsewhere (group channel calls).
+        ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
         /// Caller-reported channel context (DM channel id, group id) —
         /// opaque to the orchestrator, used by the UI and
         /// the signalling services for accept/decline.
@@ -248,7 +248,7 @@ struct PendingIncoming {
     is_video: bool,
     is_identity_verified: bool,
     identity_warning: String,
-    ephemeral_public_key: Option<[u8; 32]>,
+    ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
     channel_context: Option<String>,
     conversation_id: String,
 }
@@ -510,7 +510,7 @@ pub struct PendingIncomingSnapshot {
     pub is_video: bool,
     pub is_identity_verified: bool,
     pub identity_warning: String,
-    pub ephemeral_public_key: Option<[u8; 32]>,
+    pub ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
     pub channel_context: Option<String>,
     pub conversation_id: String,
 }

@@ -21,10 +21,11 @@ fn check(name: &str, r: Result<String, String>) -> String {
     }
 }
 
-/// HPKE round-trip through chatter_core's mailbox envelope (libsignal HPKE).
+/// Hybrid X25519 + ML-KEM-768 round-trip through chatter_core's mailbox envelope.
 fn check_crypto() -> Result<String, String> {
     use chatter_core::crypto::envelope_crypto;
-    let (sk, pk) = envelope_crypto::generate_mailbox_encryption_key();
+    let (sk, pk) =
+        envelope_crypto::generate_mailbox_encryption_key().map_err(|e| format!("{e:?}"))?;
     let msg = b"chatter on iphone";
     let sealed = envelope_crypto::encrypt_envelope(msg, &pk).map_err(|e| format!("{e:?}"))?;
     let opened = envelope_crypto::decrypt_envelope(&sealed, &sk).map_err(|e| format!("{e:?}"))?;
@@ -32,7 +33,7 @@ fn check_crypto() -> Result<String, String> {
         return Err("round-trip mismatch".into());
     }
     Ok(format!(
-        "X25519 + HPKE round-trip, {} byte envelope",
+        "X25519 + ML-KEM-768 envelope round-trip, {} byte envelope",
         sealed.len()
     ))
 }

@@ -39,6 +39,7 @@ pub fn wire_call_key_answer_handler(window: &MainWindow, ui_ctx: &Arc<ChatterCli
                     call_id,
                     peer_id,
                     ephemeral_public_key,
+                    pq_ciphertext,
                 } => {
                     tracing::info!(
                         call_id = %call_id,
@@ -52,6 +53,7 @@ pub fn wire_call_key_answer_handler(window: &MainWindow, ui_ctx: &Arc<ChatterCli
                             &weak,
                             &ui_ctx,
                             ephemeral_public_key,
+                            pq_ciphertext,
                             call_id,
                             peer_id,
                         )

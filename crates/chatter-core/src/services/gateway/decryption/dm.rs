@@ -218,8 +218,12 @@ impl MessageGateway {
                 })
             }
             Some(content::Content::CallKey(call_key)) => {
-                // Call key exchange with ephemeral keys for PFS
-                // key_material contains ephemeral X25519 public key (32 bytes)
+                // Hybrid X25519 + ML-KEM-768 ephemeral call key exchange for PQ-PFS:
+                // - key_material: 32-byte ephemeral X25519 public key
+                // - pq_kem: 1184-byte ML-KEM-768 encapsulation key on offer,
+                //           1088-byte ML-KEM-768 ciphertext on answer.
+                use crate::crypto::call_key_provider::{MLKEM768_CT_LEN, MLKEM768_EK_LEN};
+
                 let ephemeral_pk: [u8; 32] =
                     call_key.key_material.as_slice().try_into().map_err(|_| {
                         ServiceError::Validation(format!(
@@ -229,18 +233,32 @@ impl MessageGateway {
                     })?;
 
                 if call_key.is_offer {
+                    if call_key.pq_kem.len() != MLKEM768_EK_LEN {
+                        return Err(ServiceError::Validation(format!(
+                            "Invalid call offer ML-KEM-768 key length: {} (expected {MLKEM768_EK_LEN})",
+                            call_key.pq_kem.len()
+                        )));
+                    }
                     // Offer from caller - they're initiating a call
                     Ok(DmContent::CallKeyOffer {
                         call_id: call_key.call_id,
                         ephemeral_public_key: ephemeral_pk,
+                        pq_encapsulation_key: call_key.pq_kem,
                         timestamp: call_key.timestamp,
                         call_type: call_key.call_type,
                     })
                 } else {
+                    if call_key.pq_kem.len() != MLKEM768_CT_LEN {
+                        return Err(ServiceError::Validation(format!(
+                            "Invalid call answer ML-KEM-768 ciphertext length: {} (expected {MLKEM768_CT_LEN})",
+                            call_key.pq_kem.len()
+                        )));
+                    }
                     // Answer from callee - response to our offer
                     Ok(DmContent::CallKeyAnswer {
                         call_id: call_key.call_id,
                         ephemeral_public_key: ephemeral_pk,
+                        pq_ciphertext: call_key.pq_kem,
                         timestamp: call_key.timestamp,
                     })
                 }
@@ -577,5 +595,63 @@ mod null_message_tests {
             matches!(parsed, DmContent::SecretChatOffMailbox),
             "got {parsed:?}"
         );
+    }
+
+    #[test]
+    fn call_key_exchange_enforces_exact_role_pq_kem_lengths() {
+        use crate::crypto::call_key_provider::{MLKEM768_CT_LEN, MLKEM768_EK_LEN};
+        use chatter_proto::content_v1::CallKeyExchange;
+
+        let make = |is_offer: bool, pq_len: usize| Content {
+            content: Some(content::Content::CallKey(CallKeyExchange {
+                call_id: "550e8400-e29b-41d4-a716-446655440000".into(),
+                key_material: vec![7u8; 32],
+                timestamp: 1,
+                is_offer,
+                call_type: if is_offer {
+                    "voice".into()
+                } else {
+                    String::new()
+                },
+                pq_kem: vec![9u8; pq_len],
+            })),
+            ..Default::default()
+        };
+
+        // Valid lengths pass.
+        assert!(matches!(
+            MessageGateway::parse_content(make(true, MLKEM768_EK_LEN)),
+            Ok(DmContent::CallKeyOffer { pq_encapsulation_key, .. }) if pq_encapsulation_key.len() == MLKEM768_EK_LEN
+        ));
+        assert!(matches!(
+            MessageGateway::parse_content(make(false, MLKEM768_CT_LEN)),
+            Ok(DmContent::CallKeyAnswer { pq_ciphertext, .. }) if pq_ciphertext.len() == MLKEM768_CT_LEN
+        ));
+
+        // Swapped or wrong lengths fail closed.
+        for bad_offer_len in [
+            0,
+            32,
+            MLKEM768_CT_LEN,
+            MLKEM768_EK_LEN - 1,
+            MLKEM768_EK_LEN + 1,
+        ] {
+            assert!(
+                MessageGateway::parse_content(make(true, bad_offer_len)).is_err(),
+                "offer with pq_kem len {bad_offer_len} must be rejected"
+            );
+        }
+        for bad_answer_len in [
+            0,
+            32,
+            MLKEM768_EK_LEN,
+            MLKEM768_CT_LEN - 1,
+            MLKEM768_CT_LEN + 1,
+        ] {
+            assert!(
+                MessageGateway::parse_content(make(false, bad_answer_len)).is_err(),
+                "answer with pq_kem len {bad_answer_len} must be rejected"
+            );
+        }
     }
 }

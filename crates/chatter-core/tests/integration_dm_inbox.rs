@@ -174,7 +174,10 @@ fn test_dm_conversation_ready_states() {
         id: "test".to_string(),
         public_key: [0u8; 32],
         private_key: [0u8; 64],
-        encryption_private_key: [0u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            0u8;
+            chatter_core::crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![],
         token_id: "token".to_string(),
         created_at: Utc::now(),
@@ -255,7 +258,10 @@ fn create_test_mailbox(
         id: mailbox_id.to_string(),
         public_key: [1u8; 32],
         private_key: [2u8; 64],
-        encryption_private_key: [2u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            2u8;
+            chatter_core::crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![3, 4, 5],
         token_id: token_id.to_string(),
         created_at: Utc::now(),

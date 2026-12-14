@@ -443,12 +443,11 @@ pub enum InboxEvent {
     // =========================================================================
     // Call Events (Signal-style ephemeral key exchange)
     // =========================================================================
-    /// Call key offer received (DM call initiation with ephemeral key).
+    /// Call key offer received (DM call initiation with hybrid X25519 + ML-KEM-768 key).
     ///
-    /// Caller sends their ephemeral X25519 public key. Callee should:
-    /// 1. Generate their own ephemeral keypair
-    /// 2. Send CallKeyAnswer with their ephemeral public key
-    /// 3. Derive call key: HKDF(ECDH(eph, peer_eph) || identities)
+    /// Caller sends their ephemeral X25519 public key (32B) and ML-KEM-768
+    /// encapsulation key (1184B). Callee encapsulates, sends CallKeyAnswer
+    /// with `(callee_x25519_pub, mlkem768_ct)`, and derives the call key.
     CallKeyOfferReceived {
         /// Peer user ID (caller).
         peer_id: UserId,
@@ -456,6 +455,8 @@ pub enum InboxEvent {
         call_id: String,
         /// Caller's ephemeral X25519 public key (32 bytes).
         ephemeral_public_key: [u8; 32],
+        /// Caller's ephemeral ML-KEM-768 encapsulation key (1184 bytes).
+        pq_encapsulation_key: Vec<u8>,
         /// Call type: "Voice Call", "Video Call", etc.
         call_type: String,
         /// When the server received the offer (ns) — what the ring timeout
@@ -463,12 +464,11 @@ pub enum InboxEvent {
         /// server gave none.
         timestamp: u64,
     },
-    /// Call key answer received (response to our offer).
+    /// Call key answer received (response to our hybrid offer).
     ///
-    /// Callee responds with their ephemeral X25519 public key. Caller should:
-    /// 1. Derive call key: HKDF(ECDH(our_eph, peer_eph) || identities)
-    /// 2. Connect to LiveKit with derived key
-    /// 3. Delete ephemeral private key
+    /// Callee responds with their ephemeral X25519 public key (32B) and
+    /// ML-KEM-768 ciphertext (1088B). Caller decapsulates, derives the call
+    /// root key, installs it in LiveKit, and zeroizes ephemeral private keys.
     CallKeyAnswerReceived {
         /// Peer user ID (callee).
         peer_id: UserId,
@@ -476,6 +476,8 @@ pub enum InboxEvent {
         call_id: String,
         /// Callee's ephemeral X25519 public key (32 bytes).
         ephemeral_public_key: [u8; 32],
+        /// Callee's ML-KEM-768 ciphertext (1088 bytes).
+        pq_ciphertext: Vec<u8>,
         /// Timestamp when answer was sent.
         timestamp: u64,
     },

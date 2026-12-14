@@ -177,17 +177,23 @@ proptest! {
         envelope in proptest::collection::vec(any::<u8>(), 0..=10_000),
         recipient_seed in proptest::array::uniform32(any::<u8>()),
     ) {
-        // `std::panic::catch_unwind` is only useful if the function might
-        // panic on logic bugs — proptest itself will surface a panic as a
-        // failure with the offending seed.  We rely on proptest's failure
-        // reporting and just call the function: any panic = test failure.
-        let result = decrypt_envelope(&envelope, &recipient_seed);
+        use std::sync::LazyLock;
+        use zeroize::Zeroizing;
 
-        // Either Ok (astronomically unlikely) or Err — both fine. The
-        // property is "no panic", which is enforced by control reaching
-        // this assertion at all.
-        match result {
-            Ok(_) | Err(_) => {}
-        }
+        static VALID_RECIPIENT_KEY: LazyLock<Zeroizing<Vec<u8>>> = LazyLock::new(|| {
+            chatter_core::crypto::envelope_crypto::generate_mailbox_encryption_key()
+                .expect("hybrid keygen")
+                .0
+        });
+
+        // Exercise both the full hybrid X25519 + ML-KEM-768 + HKDF + AES-GCM path
+        // (including valid v3 prefix + arbitrary ciphertext) and the wrong-key-length
+        // rejection path.
+        let _ = decrypt_envelope(&envelope, &VALID_RECIPIENT_KEY);
+        let mut with_v3_header = Vec::with_capacity(envelope.len() + 1);
+        with_v3_header.push(chatter_core::crypto::envelope_crypto::ENVELOPE_VERSION);
+        with_v3_header.extend_from_slice(&envelope);
+        let _ = decrypt_envelope(&with_v3_header, &VALID_RECIPIENT_KEY);
+        let _ = decrypt_envelope(&envelope, &recipient_seed);
     }
 }
