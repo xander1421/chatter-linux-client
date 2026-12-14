@@ -105,6 +105,30 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bootstrap.validate_tree(Path(tmp))
 
+    def test_incomplete_managed_cache_is_wiped_and_redownloaded(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            stage = Path(tmp)
+            (stage / "Cargo.lock").write_text('[[package]]\nname = "webrtc-sys-build"\nversion = "0.3.18"\n')
+            stale = stage / "target" / "livekit_webrtc" / bootstrap.TAG / bootstrap.TRIPLE
+            (stale / "lib").mkdir(parents=True)
+            (stale / "webrtc.ninja").write_text("partial")
+            archive = self.archive(stage, {f"{bootstrap.TRIPLE}/{n}": b"fixture" for n in REAL_LAYOUT})
+            with patch.object(bootstrap.urllib.request, "urlopen", side_effect=lambda *a, **k: archive.open("rb")) as download:
+                root = bootstrap.bootstrap(stage, stage / "target")
+                self.assertEqual(root, stale)
+                bootstrap.validate_tree(root)
+                download.assert_called_once()
+
+    def test_incomplete_custom_tree_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            (stage / "Cargo.lock").write_text('[[package]]\nname = "webrtc-sys-build"\nversion = "0.3.18"\n')
+            incomplete = stage / "custom"
+            incomplete.mkdir()
+            with patch.dict(os.environ, {"LK_CUSTOM_WEBRTC": str(incomplete)}, clear=True):
+                with self.assertRaisesRegex(ValueError, "missing lib/libwebrtc.a"):
+                    bootstrap.bootstrap(stage, stage / "target")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,8 +74,14 @@ def bootstrap(project, target):
     with (parent / ".bootstrap.lock").open("w") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         if root.exists():
-            validate_tree(root)
-            return root
+            try:
+                validate_tree(root)
+                return root
+            except ValueError:
+                # CI caches (e.g. Swatinem/rust-cache) can restore an empty or
+                # archive-stripped skeleton under target/; heal the managed dir
+                # rather than failing closed on a stale partial cache.
+                shutil.rmtree(root)
         with tempfile.TemporaryDirectory(prefix=".bootstrap-", dir=parent) as scratch:
             stage = Path(scratch)
             archive = stage / "webrtc.zip"
