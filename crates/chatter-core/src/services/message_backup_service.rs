@@ -402,11 +402,17 @@ impl MessageBackupService {
                 return Err(NetworkError::SecretChatNeedsTor("this build has none").into());
                 #[cfg(feature = "onion")]
                 {
+                    let tls_origin = self.grpc_pool.update_origin();
                     let tor = self.grpc_pool.onion_tor();
-                    let resp =
-                        crate::network::anon_http::put(&tor, url, body, "application/octet-stream")
-                            .await
-                            .map_err(|e| MessageBackupError::Generic(format!("{context}: {e}")))?;
+                    let resp = crate::network::anon_http::put(
+                        &tor,
+                        &tls_origin,
+                        url,
+                        body,
+                        "application/octet-stream",
+                    )
+                    .await
+                    .map_err(|e| MessageBackupError::Generic(format!("{context}: {e}")))?;
                     if !(200..300).contains(&resp.status) {
                         return Err(MessageBackupError::Generic(format!(
                             "{context} with status {}",
@@ -446,10 +452,16 @@ impl MessageBackupService {
                 return Err(NetworkError::SecretChatNeedsTor("this build has none").into());
                 #[cfg(feature = "onion")]
                 {
+                    let tls_origin = self.grpc_pool.update_origin();
                     let tor = self.grpc_pool.onion_tor();
-                    return crate::network::anon_http::get_with_limit(&tor, url, MAX_ARCHIVE_BYTES)
-                        .await
-                        .map_err(|e| MessageBackupError::Generic(format!("{context}: {e}")));
+                    return crate::network::anon_http::get_with_limit(
+                        &tor,
+                        &tls_origin,
+                        url,
+                        MAX_ARCHIVE_BYTES,
+                    )
+                    .await
+                    .map_err(|e| MessageBackupError::Generic(format!("{context}: {e}")));
                 }
             }
 

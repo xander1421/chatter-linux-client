@@ -424,8 +424,9 @@ impl AttachmentService {
         if tor {
             #[cfg(feature = "onion")]
             {
+                let tls_origin = self.grpc_pool()?.update_origin();
                 let tor = self.storage_tor().await?;
-                return crate::network::anon_http::get(&tor, url)
+                return crate::network::anon_http::get(&tor, &tls_origin, url)
                     .await
                     .map_err(AttachmentError::NetworkError);
             }
@@ -489,8 +490,9 @@ impl AttachmentService {
         if tor {
             #[cfg(feature = "onion")]
             {
+                let tls_origin = self.grpc_pool()?.update_origin();
                 let tor = self.storage_tor().await?;
-                return crate::network::anon_http::get_to_file(&tor, url, file, limit)
+                return crate::network::anon_http::get_to_file(&tor, &tls_origin, url, file, limit)
                     .await
                     .map_err(AttachmentError::NetworkError);
             }
@@ -539,10 +541,12 @@ impl AttachmentService {
         if tor {
             #[cfg(feature = "onion")]
             {
+                let tls_origin = self.grpc_pool()?.update_origin();
                 let tor = self.storage_tor().await?;
-                let resp = crate::network::anon_http::put(&tor, url, body, content_type)
-                    .await
-                    .map_err(AttachmentError::NetworkError)?;
+                let resp =
+                    crate::network::anon_http::put(&tor, &tls_origin, url, body, content_type)
+                        .await
+                        .map_err(AttachmentError::NetworkError)?;
                 return Ok((resp.status, resp.etag));
             }
             #[cfg(not(feature = "onion"))]

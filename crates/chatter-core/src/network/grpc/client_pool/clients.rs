@@ -206,6 +206,7 @@ impl GrpcClientPool {
             ))?;
         #[cfg(feature = "onion")]
         {
+            self.validate_onion_tls()?;
             let endpoint = Self::create_endpoint(&onion, self.timeout)?;
             let ch = GrpcTransport::from_onion(
                 endpoint.connect_with_connector_lazy(self.onion_connector()),

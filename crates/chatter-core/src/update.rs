@@ -267,7 +267,14 @@ async fn fetch_optional(
     if mode == TransportMode::Onion {
         #[cfg(feature = "onion")]
         {
-            return crate::network::anon_http::get_optional(&pool.onion_tor(), url, limit).await;
+            let tls_origin = pool.update_origin();
+            return crate::network::anon_http::get_optional(
+                &pool.onion_tor(),
+                &tls_origin,
+                url,
+                limit,
+            )
+            .await;
         }
         #[cfg(not(feature = "onion"))]
         {
@@ -499,8 +506,10 @@ pub(crate) async fn download_verified_with_progress(
             if mode == TransportMode::Onion {
                 #[cfg(feature = "onion")]
                 {
+                    let tls_origin = pool.update_origin();
                     crate::network::anon_http::get_to_file_with_progress(
                         &pool.onion_tor(),
+                        &tls_origin,
                         &manifest.url,
                         &mut file,
                         manifest.size,
