@@ -98,7 +98,9 @@ pub fn is_color_default(emoji: &str) -> bool {
 /// Unicode's own toned sequences, so 🧑‍🤝‍🧑 gets both people toned.
 fn with_skin_tone(row: &TableRow, tone: i32) -> &'static str {
     match (row.3, tone) {
-        (Some(tones), 1..=5) if is_color_default(tones[(tone - 1) as usize]) => tones[(tone - 1) as usize],
+        (Some(tones), 1..=5) if is_color_default(tones[(tone - 1) as usize]) => {
+            tones[(tone - 1) as usize]
+        }
         _ => row.0,
     }
 }
@@ -166,7 +168,10 @@ pub fn search(query: &str) -> Vec<PickerEmoji> {
     let rank = |name: &str| {
         if name == query {
             0
-        } else if name.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&query)) {
+        } else if name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.starts_with(&query))
+        {
             1
         } else {
             2
@@ -243,7 +248,10 @@ mod picker_tests {
 
         assert_eq!(search("HEART"), search("heart"));
         let hits = search("heart");
-        assert!(hits.iter().any(|e| e.name == "smiling face with heart-eyes"));
+        assert!(
+            hits.iter()
+                .any(|e| e.name == "smiling face with heart-eyes")
+        );
         assert!(hits.iter().any(|e| e.emoji == "\u{2764}\u{FE0F}"));
         assert!(hits.iter().all(|e| e.name.contains("heart")));
         assert!(search("").len() <= 50);

@@ -245,7 +245,11 @@ fn round3_finding_4_call_keys_are_random_per_draw() {
 
 fn fresh_signal_store() -> (SignalStore, Arc<Database>, NamedTempFile) {
     let (db, dbf) = fresh_db();
-    (SignalStore::new(Arc::new(KeyStore::new(db.clone()))), db, dbf)
+    (
+        SignalStore::new(Arc::new(KeyStore::new(db.clone()))),
+        db,
+        dbf,
+    )
 }
 
 fn verify_fixture_key(db: &Database, peer: &str, identity: &IdentityKey) {

@@ -872,10 +872,12 @@ impl BleRuntime {
                 && inner.sender_id == packet.sender_id
                 && inner.message_type() != Some(MessageType::Fragment)
             {
-                if private_group || matches!(
-                    inner.message_type(),
-                    Some(MessageType::NoiseHandshake | MessageType::NoiseEncrypted)
-                ) {
+                if private_group
+                    || matches!(
+                        inner.message_type(),
+                        Some(MessageType::NoiseHandshake | MessageType::NoiseEncrypted)
+                    )
+                {
                     inner.ttl = inner.ttl.min(received.ttl);
                 }
                 if private_group {
@@ -883,11 +885,15 @@ impl BleRuntime {
                     // fragment data. Forward only after checking the complete
                     // envelope, and deduplicate the packet across fragment IDs.
                     let key = MessageDeduplicator::dedup_key(&inner);
-                    if self.state.with(|state| state.dedup.is_duplicate(&key, now_s)) {
+                    if self
+                        .state
+                        .with(|state| state.dedup.is_duplicate(&key, now_s))
+                    {
                         return;
                     }
                     if self.handle_typed(link, &inner, claimed).await {
-                        self.state.with(|state| state.dedup.mark_processed(&key, now_s));
+                        self.state
+                            .with(|state| state.dedup.mark_processed(&key, now_s));
                         self.relay(link, &inner, local).await;
                         return;
                     }

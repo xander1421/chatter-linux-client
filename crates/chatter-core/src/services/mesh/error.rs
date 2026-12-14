@@ -61,6 +61,9 @@ pub enum MeshError {
     #[error("invalid geohash: {0}")]
     InvalidGeohash(String),
 
+    #[error("join the geohash channel before sending")]
+    GeohashNotJoined,
+
     /// A DM was addressed to a peer whose transport cannot be determined from
     /// its ID namespace.
     #[error("cannot route to peer: {0}")]

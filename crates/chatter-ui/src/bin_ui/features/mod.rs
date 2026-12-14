@@ -11,9 +11,9 @@
 //!
 //! Services encapsulate all repository access - UI code never touches repos directly.
 
+pub mod activity;
 pub mod app_lock;
 pub mod auth;
-pub mod activity;
 pub(crate) mod avatar_defaults;
 /// Android hardware/gesture Back. Compiled everywhere; inert on desktop.
 pub mod back;
@@ -35,8 +35,8 @@ pub mod modals;
 pub mod navigation;
 pub mod server_records;
 pub mod sidebar;
-pub mod status;
 mod static_images;
+pub mod status;
 pub mod thread;
 pub mod unified_search;
 pub mod update;

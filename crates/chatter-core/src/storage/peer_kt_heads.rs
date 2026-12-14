@@ -111,11 +111,20 @@ impl KeyStore {
     }
 
     /// Retry later without a verdict: the route has no client right now.
-    pub(crate) fn delay_peer_kt_head(&self, job: &PeerKtHead, now: i64) -> Result<(), StorageError> {
+    pub(crate) fn delay_peer_kt_head(
+        &self,
+        job: &PeerKtHead,
+        now: i64,
+    ) -> Result<(), StorageError> {
         let attempts = job.attempts.saturating_add(1).min(8);
         self.db.connection()?.execute(
             "UPDATE peer_kt_heads SET attempts=?3,due_at=?4 WHERE account=?1 AND route=?2",
-            params![job.peer, job.route as i64, attempts, now + retry_delay(attempts)],
+            params![
+                job.peer,
+                job.route as i64,
+                attempts,
+                now + retry_delay(attempts)
+            ],
         )?;
         Ok(())
     }
@@ -292,14 +301,11 @@ impl KeyStore {
 
     /// Whether any account's head checks raised the warn-only streak.
     pub(crate) fn kt_suspect_exists(&self) -> Result<bool, StorageError> {
-        Ok(self
-            .db
-            .read_connection()?
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM peer_kt_split_views WHERE kind='suspect')",
-                [],
-                |row| row.get(0),
-            )?)
+        Ok(self.db.read_connection()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM peer_kt_split_views WHERE kind='suspect')",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     /// The user's explicit decision on the block. A split is cleared. An

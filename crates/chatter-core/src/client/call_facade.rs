@@ -33,11 +33,13 @@ impl ChatterClient {
             .call_client()
             .get_active_call_in_channel(channel_id)
             .await?;
-        Ok(call.map(|call| (
-            call.id,
-            call.r#type == chatter_proto::chat_v1::CallType::Video as i32,
-            call.current_participant_count,
-        )))
+        Ok(call.map(|call| {
+            (
+                call.id,
+                call.r#type == chatter_proto::chat_v1::CallType::Video as i32,
+                call.current_participant_count,
+            )
+        }))
     }
     /// Get the call signaling service (persistent instance for pending state).
     pub fn call_signaling(&self) -> &crate::services::call_signaling::CallSignalingService {
@@ -48,5 +50,4 @@ impl ChatterClient {
             )
         })
     }
-
 }

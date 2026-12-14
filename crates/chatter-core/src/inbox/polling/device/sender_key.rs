@@ -1,6 +1,6 @@
 use super::*;
-use crate::services::gateway::inbound::content_channel;
 use crate::services::gateway::inbound::PairwiseChannelContent;
+use crate::services::gateway::inbound::content_channel;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -24,7 +24,8 @@ pub(crate) async fn retry_pairwise_channel(
         return None;
     };
     let result = gateway.route_pairwise_channel(pending).await;
-    if matches!(&result, Ok(outcome) if !matches!(outcome, SealedSenderResult::AwaitingChannelMembership(_))) {
+    if matches!(&result, Ok(outcome) if !matches!(outcome, SealedSenderResult::AwaitingChannelMembership(_)))
+    {
         PENDING_DEVICE_CONTENT.lock().remove(envelope_id);
     }
     Some(result)
@@ -55,7 +56,10 @@ pub(crate) fn retain_pairwise_channel(
     if decision.should_ack() {
         cache.remove(&msg.message_guid);
     } else {
-        cache.insert(msg.message_guid.clone(), PendingDeviceContent::Pairwise(pending));
+        cache.insert(
+            msg.message_guid.clone(),
+            PendingDeviceContent::Pairwise(pending),
+        );
     }
     decision
 }
@@ -91,7 +95,10 @@ pub(super) async fn process_sender_key_message(
             .ok()
             .and_then(|ge| ge.channel_id.parse().ok());
 
-    let cached = PENDING_DEVICE_CONTENT.lock().get(&msg.message_guid).cloned();
+    let cached = PENDING_DEVICE_CONTENT
+        .lock()
+        .get(&msg.message_guid)
+        .cloned();
     let routed = if let Some(PendingDeviceContent::Data(plaintext)) = cached {
         Ok(RouteResult::Decrypted(plaintext))
     } else {
@@ -127,9 +134,10 @@ pub(super) async fn process_sender_key_message(
             ) {
                 DataOutcome::Handled => {}
                 DataOutcome::StoreFailed => {
-                    PENDING_DEVICE_CONTENT
-                        .lock()
-                        .insert(msg.message_guid.clone(), PendingDeviceContent::Data(plaintext));
+                    PENDING_DEVICE_CONTENT.lock().insert(
+                        msg.message_guid.clone(),
+                        PendingDeviceContent::Data(plaintext),
+                    );
                     return AckDecision::Retain;
                 }
                 DataOutcome::Malformed(reason) => {
@@ -180,7 +188,11 @@ pub(super) async fn process_sender_key_message(
                             );
                         }
                         if let Some(decision) = apply_exact_saved_delete(
-                            &inner, *sender_id, message_gateway, event_tx, stats,
+                            &inner,
+                            *sender_id,
+                            message_gateway,
+                            event_tx,
+                            stats,
                         ) {
                             return decision;
                         }
@@ -334,7 +346,8 @@ pub(super) async fn process_sender_key_message(
             if let Some(channel_id) = channel_id
                 && matches!(e, ServiceError::Validation(_))
                 && crate::services::message::GroupStateGate::new(&message_gateway.settings_repo)
-                    .content_admission(&channel_id, sender_id).is_none()
+                    .content_admission(&channel_id, sender_id)
+                    .is_none()
             {
                 return sender_key_nonmember_decision(
                     channel_id,
@@ -539,9 +552,8 @@ fn process_decrypted_data_message(
             );
 
             if !message.attachments.is_empty() {
-                let storage = attachment_service.for_conversation(
-                    &crate::state::ActiveConversation::Channel(channel_id),
-                );
+                let storage = attachment_service
+                    .for_conversation(&crate::state::ActiveConversation::Channel(channel_id));
                 if let Err(error) = storage.create_from_pointers(&data_message.attachments) {
                     tracing::warn!(%error, "Channel attachment pointers await persistence");
                     return DataOutcome::StoreFailed;
@@ -749,8 +761,17 @@ mod tests {
         };
 
         let outcome = process_decrypted_data_message(
-            &msg, &data(b), Some(a), &sender, &event_tx, &stats, &messages, &channels,
-            &ephemeral, &attachments, None,
+            &msg,
+            &data(b),
+            Some(a),
+            &sender,
+            &event_tx,
+            &stats,
+            &messages,
+            &channels,
+            &ephemeral,
+            &attachments,
+            None,
         );
         assert!(matches!(outcome, DataOutcome::Malformed(_)), "{outcome:?}");
         assert_eq!(count(&b), 0, "nothing written into the named channel");
@@ -758,15 +779,33 @@ mod tests {
 
         // No envelope channel recovered: refused too.
         let outcome = process_decrypted_data_message(
-            &msg, &data(a), None, &sender, &event_tx, &stats, &messages, &channels, &ephemeral,
-            &attachments, None,
+            &msg,
+            &data(a),
+            None,
+            &sender,
+            &event_tx,
+            &stats,
+            &messages,
+            &channels,
+            &ephemeral,
+            &attachments,
+            None,
         );
         assert!(matches!(outcome, DataOutcome::Malformed(_)));
 
         // The bound case still stores.
         let outcome = process_decrypted_data_message(
-            &msg, &data(a), Some(a), &sender, &event_tx, &stats, &messages, &channels,
-            &ephemeral, &attachments, None,
+            &msg,
+            &data(a),
+            Some(a),
+            &sender,
+            &event_tx,
+            &stats,
+            &messages,
+            &channels,
+            &ephemeral,
+            &attachments,
+            None,
         );
         assert!(matches!(outcome, DataOutcome::Handled), "{outcome:?}");
         assert_eq!(count(&a), 1);
@@ -793,7 +832,11 @@ mod tests {
         let channel = ChannelId::new();
         let kind = ConversationType::Channel;
         let root = DomainMessage::new_text(
-            channel, kind.clone(), Some(UserId::new()), "root".into(), 1_763_070_000_000,
+            channel,
+            kind.clone(),
+            Some(UserId::new()),
+            "root".into(),
+            1_763_070_000_000,
         );
         messages.insert(&root).unwrap();
 
@@ -815,8 +858,17 @@ mod tests {
         }));
         for _ in 0..2 {
             let outcome = process_decrypted_data_message(
-                &msg, &plaintext, Some(channel), &sender, &events, &stats, &messages, &channels,
-                &ephemeral, &attachments, Some(&domain),
+                &msg,
+                &plaintext,
+                Some(channel),
+                &sender,
+                &events,
+                &stats,
+                &messages,
+                &channels,
+                &ephemeral,
+                &attachments,
+                Some(&domain),
             );
             assert!(matches!(outcome, DataOutcome::Handled), "{outcome:?}");
         }
@@ -826,8 +878,13 @@ mod tests {
             Ok(DomainEvent::MessageReceived { message })
                 if message.id == reply && message.thread_id == Some(root.id)
         ));
-        assert!(received.try_recv().is_err(), "duplicate delivery announced twice");
-        let main = messages.list_for_channel(&channel, &kind, None, 10).unwrap();
+        assert!(
+            received.try_recv().is_err(),
+            "duplicate delivery announced twice"
+        );
+        let main = messages
+            .list_for_channel(&channel, &kind, None, 10)
+            .unwrap();
         assert_eq!(main.len(), 1);
         assert_eq!(main[0].id, root.id);
         let replies = messages.list_for_thread(&root.id, None, 10).unwrap();

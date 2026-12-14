@@ -52,7 +52,9 @@ impl ResultScope {
 
 impl std::fmt::Debug for ResultScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ResultScope").field("view", &self.view).finish_non_exhaustive()
+        f.debug_struct("ResultScope")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 
@@ -128,8 +130,7 @@ impl ChatterClient {
     }
 
     pub fn is_logged_in(&self) -> bool {
-        !self.auth_state().get().session_ended
-            && self.auth().is_logged_in()
+        !self.auth_state().get().session_ended && self.auth().is_logged_in()
     }
 
     pub fn has_registered_before(&self) -> bool {
@@ -230,7 +231,10 @@ impl ChatterClient {
         // The local AI channel is a channel row with nobody to call, invite
         // or configure.
         #[cfg(feature = "jarvis")]
-        if conversation.channel_id().is_some_and(|id| super::is_jarvis_channel(&id)) {
+        if conversation
+            .channel_id()
+            .is_some_and(|id| super::is_jarvis_channel(&id))
+        {
             return ConversationActions::default();
         }
         let can_call = matches!(kind, Kind::Channel | Kind::ServerDm)

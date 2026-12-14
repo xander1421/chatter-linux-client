@@ -29,7 +29,10 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 let ui_ctx = ui_ctx.clone();
                 let weak = weak_window.clone();
                 let opened = ActiveConversation::AnonGroup(group_id);
-                if !crate::bin_ui::features::modals::settings_open_allowed(ui_ctx.active_conversation(), opened) {
+                if !crate::bin_ui::features::modals::settings_open_allowed(
+                    ui_ctx.active_conversation(),
+                    opened,
+                ) {
                     return;
                 }
                 let group_id_str = group_id.to_string();
@@ -126,7 +129,10 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                             .set_channel_settings_muted(muted);
                         w.global::<crate::ModalHostState>()
                             .set_channel_settings_notification_pref(
-                                crate::bin_ui::features::modals::preference_label(notification_preference).into(),
+                                crate::bin_ui::features::modals::preference_label(
+                                    notification_preference,
+                                )
+                                .into(),
                             );
                         w.global::<crate::ModalHostState>()
                             .set_channel_settings_type("private-group".into());
@@ -142,7 +148,9 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                             .set_channel_settings_error("".into());
                         // A join may have committed between the initial roster read and paint.
                         crate::bin_ui::features::modals::refresh_members_if_open(
-                            w.as_weak(), ui_ctx, group_id.into(),
+                            w.as_weak(),
+                            ui_ctx,
+                            group_id.into(),
                         );
                         tracing::debug!("Opened settings for private group {}", group_id);
                     });
@@ -161,7 +169,11 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 let ui_ctx = ui_ctx.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
-                        crate::bin_ui::features::modals::open_user_profile(&w, &peer_id, Some(&ui_ctx));
+                        crate::bin_ui::features::modals::open_user_profile(
+                            &w,
+                            &peer_id,
+                            Some(&ui_ctx),
+                        );
                         crate::bin_ui::features::back::push(&w, "user-profile");
                     }
                 });
@@ -177,7 +189,11 @@ fn wire_chat_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 }
             };
 
-            crate::bin_ui::features::modals::open_channel_settings(weak_window.clone(), ui_ctx.clone(), channel_id);
+            crate::bin_ui::features::modals::open_channel_settings(
+                weak_window.clone(),
+                ui_ctx.clone(),
+                channel_id,
+            );
         });
 }
 

@@ -451,9 +451,11 @@ mod tests {
         // Header tamper (flip a byte in the header) breaks the AAD bind.
         let mut tampered = file.clone();
         tampered[MAGIC.len() + 4] ^= 0x01;
-        assert!(parse_backup_file(&tampered)
-            .and_then(|p| decrypt_backup_file(&p, &kek))
-            .is_err());
+        assert!(
+            parse_backup_file(&tampered)
+                .and_then(|p| decrypt_backup_file(&p, &kek))
+                .is_err()
+        );
     }
 
     /// Passphrase KEK: deterministic for same (passphrase, salt), distinct

@@ -34,8 +34,7 @@ pub mod token_manager;
 
 // Re-export key types for easier access
 pub use blind_signature::{
-    BlindingOperation, BlindingSecret, ServerPublicKey, UnblindedToken,
-    blind_key, unblind, verify,
+    BlindingOperation, BlindingSecret, ServerPublicKey, UnblindedToken, blind_key, unblind, verify,
 };
 pub use token_manager::{
     DEFAULT_TOKEN_REQUEST_COUNT,

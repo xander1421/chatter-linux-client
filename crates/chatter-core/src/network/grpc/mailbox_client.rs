@@ -101,7 +101,9 @@ impl MailboxClient {
         &mut self,
         consistency: chatter_proto::chat_v1::KtConsistency,
     ) -> Result<GetBlindSignaturePublicKeyResponse, NetworkError> {
-        let request = GetBlindSignaturePublicKeyRequest { consistency: Some(consistency) };
+        let request = GetBlindSignaturePublicKeyRequest {
+            consistency: Some(consistency),
+        };
 
         let response = match self.purpose {
             CredentialPurpose::Mailbox => self.inner.get_blind_signature_public_key(request).await,

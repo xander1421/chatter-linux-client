@@ -67,9 +67,7 @@ pub(super) fn wire_share_link(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                 #[cfg(not(target_os = "android"))]
                 std::thread::spawn(copy);
                 w.global::<crate::ModalHostState>()
-                    .set_profile_share_status(
-                        chatter_i18n::tr("Link copied to clipboard").into(),
-                    );
+                    .set_profile_share_status(chatter_i18n::tr("Link copied to clipboard").into());
             }
         });
 }

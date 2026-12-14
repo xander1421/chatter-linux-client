@@ -44,7 +44,9 @@ pub(super) fn apply_exact_saved_delete(
         Err(error) => {
             tracing::warn!(%error, "Exact Saved deletion not admitted before acknowledgement");
             match error {
-                ServiceError::Storage(crate::error::StorageError::InvalidData(_)) => AckDecision::Ack,
+                ServiceError::Storage(crate::error::StorageError::InvalidData(_)) => {
+                    AckDecision::Ack
+                }
                 _ => AckDecision::Retain,
             }
         }
@@ -337,7 +339,10 @@ pub fn dispatch_control_content(
                     return;
                 } else if let (Ok(channel_id), Some(target_author_id)) = (
                     dm.channel_id.parse::<ChannelId>(),
-                    delete.target_author_aci.as_deref().and_then(|a| a.parse::<UserId>().ok()),
+                    delete
+                        .target_author_aci
+                        .as_deref()
+                        .and_then(|a| a.parse::<UserId>().ok()),
                 ) {
                     tracing::debug!(
                         sender_id = %sender_id,
@@ -445,8 +450,8 @@ pub fn dispatch_control_content(
             stats.write().messages_processed += 1;
         }
         content::Content::CallEvent(ev) => {
-            use chatter_proto::content_v1::call_event::Type;
             use crate::services::message::ChannelCallPhase;
+            use chatter_proto::content_v1::call_event::Type;
             let phase = match Type::try_from(ev.r#type) {
                 Ok(Type::Started) => Some(ChannelCallPhase::Started),
                 Ok(Type::Ended) => Some(ChannelCallPhase::Ended),

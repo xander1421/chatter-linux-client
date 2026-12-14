@@ -3,8 +3,12 @@ use super::Migration;
 pub struct V128AnonGroupInviteEpoch;
 
 impl Migration for V128AnonGroupInviteEpoch {
-    fn version(&self) -> u32 { 128 }
-    fn description(&self) -> &'static str { "Bind pending anonymous invitations to admission epochs" }
+    fn version(&self) -> u32 {
+        128
+    }
+    fn description(&self) -> &'static str {
+        "Bind pending anonymous invitations to admission epochs"
+    }
     fn up(&self) -> &'static str {
         "DROP TABLE pending_anon_group_invites;
          CREATE TABLE pending_anon_group_invites (

@@ -719,7 +719,9 @@ impl ChatterClient {
         .await
         {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "could not recover a previous Mesh adapter alias"),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not recover a previous Mesh adapter alias")
+            }
             Err(_) => tracing::warn!("timed out recovering a previous Mesh adapter alias"),
         }
         if !self.is_logged_in() {

@@ -274,9 +274,16 @@ async fn checkpoint_survives_unsigned_not_found_and_is_reused_after_refresh() {
     let refreshed_at = now + CHECKPOINT_REFRESH;
     for at in [now, refreshed_at, refreshed_at + Duration::from_secs(10)] {
         assert_eq!(
-            search_contact(&mut client, &settings, PinScope::Account, MISSING, &verifier, at)
-                .await
-                .unwrap(),
+            search_contact(
+                &mut client,
+                &settings,
+                PinScope::Account,
+                MISSING,
+                &verifier,
+                at
+            )
+            .await
+            .unwrap(),
             None
         );
     }
@@ -299,17 +306,44 @@ async fn anonymous_pin_starts_independent_of_the_account_pin() {
     let (_dir, settings) = database();
     let mut client = Script {
         searches: [
-            (DISTINGUISHED, None, None, Some(search_proof(&vectors, "checkpoint 1"))),
-            (DISTINGUISHED, None, None, Some(search_proof(&vectors, "checkpoint 1"))),
-        ].into(),
+            (
+                DISTINGUISHED,
+                None,
+                None,
+                Some(search_proof(&vectors, "checkpoint 1")),
+            ),
+            (
+                DISTINGUISHED,
+                None,
+                None,
+                Some(search_proof(&vectors, "checkpoint 1")),
+            ),
+        ]
+        .into(),
         ..Default::default()
     };
-    Pin::load_at(&mut client, &settings, PinScope::Account, &verifier, now).await.unwrap();
-    assert!(load_head(&settings, PinScope::Anonymous.distinguished()).unwrap().is_none());
-    Pin::load_at(&mut client, &settings, PinScope::Anonymous, &verifier, now).await.unwrap();
+    Pin::load_at(&mut client, &settings, PinScope::Account, &verifier, now)
+        .await
+        .unwrap();
+    assert!(
+        load_head(&settings, PinScope::Anonymous.distinguished())
+            .unwrap()
+            .is_none()
+    );
+    Pin::load_at(&mut client, &settings, PinScope::Anonymous, &verifier, now)
+        .await
+        .unwrap();
     assert!(client.searches.is_empty());
-    assert!(load_head(&settings, PinScope::Account.distinguished()).unwrap().is_some());
-    assert!(load_head(&settings, PinScope::Anonymous.distinguished()).unwrap().is_some());
+    assert!(
+        load_head(&settings, PinScope::Account.distinguished())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        load_head(&settings, PinScope::Anonymous.distinguished())
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[tokio::test]
@@ -442,11 +476,25 @@ async fn stalled_route_cannot_block_or_overwrite_a_faster_pin() {
         ..Default::default()
     };
     let (slow, ()) = tokio::join!(
-        search_contact(&mut slow, &settings, PinScope::Account, PEER, &verifier, now),
+        search_contact(
+            &mut slow,
+            &settings,
+            PinScope::Account,
+            PEER,
+            &verifier,
+            now
+        ),
         async {
             let value = tokio::time::timeout(
                 Duration::from_secs(2),
-                search_contact(&mut fast, &settings, PinScope::Account, PEER, &verifier, now),
+                search_contact(
+                    &mut fast,
+                    &settings,
+                    PinScope::Account,
+                    PEER,
+                    &verifier,
+                    now,
+                ),
             )
             .await
             .unwrap()
@@ -495,16 +543,38 @@ async fn monitors_contacts_and_rejects_previously_listed_not_found() {
         .into(),
         ..Default::default()
     };
-    let first = search_contact(&mut client, &settings, PinScope::Account, PEER, &verifier, now)
-        .await
-        .unwrap();
+    let first = search_contact(
+        &mut client,
+        &settings,
+        PinScope::Account,
+        PEER,
+        &verifier,
+        now,
+    )
+    .await
+    .unwrap();
     assert!(first.is_some());
-    let unchanged = search_contact(&mut client, &settings, PinScope::Account, PEER, &verifier, now)
-        .await
-        .unwrap();
+    let unchanged = search_contact(
+        &mut client,
+        &settings,
+        PinScope::Account,
+        PEER,
+        &verifier,
+        now,
+    )
+    .await
+    .unwrap();
     assert_eq!(unchanged, first);
     assert!(matches!(
-        search_contact(&mut client, &settings, PinScope::Account, PEER, &verifier, now).await,
+        search_contact(
+            &mut client,
+            &settings,
+            PinScope::Account,
+            PEER,
+            &verifier,
+            now
+        )
+        .await,
         Err(KtError::Invalid("previously verified label is missing"))
     ));
 }
@@ -666,14 +736,28 @@ async fn contact_researches_an_advanced_version_even_if_the_key_is_restored() {
         monitors: [(request, Ok(proof))].into(),
         ..Default::default()
     };
-    let initial = search_contact(&mut client, &settings, PinScope::Account, PEER, &verifier, now)
-        .await
-        .unwrap();
+    let initial = search_contact(
+        &mut client,
+        &settings,
+        PinScope::Account,
+        PEER,
+        &verifier,
+        now,
+    )
+    .await
+    .unwrap();
     assert!(initial.is_some());
     assert_eq!(
-        search_contact(&mut client, &settings, PinScope::Account, PEER, &verifier, now)
-            .await
-            .unwrap(),
+        search_contact(
+            &mut client,
+            &settings,
+            PinScope::Account,
+            PEER,
+            &verifier,
+            now
+        )
+        .await
+        .unwrap(),
         initial
     );
     assert!(
@@ -1148,13 +1232,27 @@ async fn concurrent_proofs_at_the_same_head_commit_distinct_labels_without_retry
     };
 
     let (slow, ()) = tokio::join!(
-        search_contact(&mut slow, &settings, PinScope::Account, OTHER, &verifier, now),
+        search_contact(
+            &mut slow,
+            &settings,
+            PinScope::Account,
+            OTHER,
+            &verifier,
+            now
+        ),
         async {
             assert!(
-                search_contact(&mut fast, &settings, PinScope::Account, PEER, &verifier, now)
-                    .await
-                    .unwrap()
-                    .is_some()
+                search_contact(
+                    &mut fast,
+                    &settings,
+                    PinScope::Account,
+                    PEER,
+                    &verifier,
+                    now
+                )
+                .await
+                .unwrap()
+                .is_some()
             );
             release.send(()).unwrap();
         },

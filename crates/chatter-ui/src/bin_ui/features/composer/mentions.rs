@@ -19,7 +19,8 @@ pub(crate) fn wire_mention_triggered(window: &MainWindow, ui_ctx: Arc<ChatterCli
             let ui_ctx = ui_ctx.clone();
 
             if let Some(w) = weak.upgrade() {
-                w.global::<crate::ChatPane>().set_mention_query(query.clone());
+                w.global::<crate::ChatPane>()
+                    .set_mention_query(query.clone());
             }
 
             if query_str.is_empty() {
@@ -36,11 +37,15 @@ pub(crate) fn wire_mention_triggered(window: &MainWindow, ui_ctx: Arc<ChatterCli
                     Some(id) => id,
                     None => return,
                 };
-                let suggestions = ui_ctx.search_mention_suggestions(&channel_id, &query_str[1..]).await;
+                let suggestions = ui_ctx
+                    .search_mention_suggestions(&channel_id, &query_str[1..])
+                    .await;
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
-                        if w.global::<crate::ChatPane>().get_mention_query().as_str() != query_str.as_str() {
+                        if w.global::<crate::ChatPane>().get_mention_query().as_str()
+                            != query_str.as_str()
+                        {
                             return;
                         }
                         if suggestions.is_empty() {
@@ -53,7 +58,9 @@ pub(crate) fn wire_mention_triggered(window: &MainWindow, ui_ctx: Arc<ChatterCli
                                     id: suggestion.id.into(),
                                     name: suggestion.name.into(),
                                     mention_type: suggestion.kind.as_str().into(),
-                                    avatar: suggestion.avatar_bytes.as_deref()
+                                    avatar: suggestion
+                                        .avatar_bytes
+                                        .as_deref()
                                         .and_then(crate::bin_ui::converters::avatar_bytes_to_image)
                                         .unwrap_or_default(),
                                 })
@@ -107,4 +114,3 @@ pub(crate) fn wire_mention_selected(window: &MainWindow) {
             });
         });
 }
-

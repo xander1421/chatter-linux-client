@@ -49,9 +49,7 @@ pub(crate) fn clear_shared_content(w: &MainWindow) {
         page.conversation = conversation;
     });
     let host = w.global::<crate::ModalHostState>();
-    host.set_profile_shared_items(ModelRc::new(VecModel::<SharedContentItem>::from(
-        vec![],
-    )));
+    host.set_profile_shared_items(ModelRc::new(VecModel::<SharedContentItem>::from(vec![])));
     host.set_profile_shared_has_previous(false);
     host.set_profile_shared_has_more(false);
     host.set_profile_shared_loading(false);
@@ -98,8 +96,16 @@ pub(super) fn load_shared_tabs(
                 tracing::warn!(%error, "Could not load shared content tabs");
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
-                    if SHARED_PAGE.with(|p| (p.borrow().peer, p.borrow().conversation, p.borrow().generation))
-                        != (Some(peer_id), Some(conversation), generation) { return; }
+                    if SHARED_PAGE.with(|p| {
+                        (
+                            p.borrow().peer,
+                            p.borrow().conversation,
+                            p.borrow().generation,
+                        )
+                    }) != (Some(peer_id), Some(conversation), generation)
+                    {
+                        return;
+                    }
                     let host = w.global::<crate::ModalHostState>();
                     host.set_profile_shared_loading(false);
                     host.set_profile_shared_error(
@@ -112,12 +118,10 @@ pub(super) fn load_shared_tabs(
         let first = tabs.first().map(|t| t.id.clone());
         let rows: Vec<SharedTab> = tabs
             .into_iter()
-            .map(|t| {
-                SharedTab {
-                    id: t.id.into(),
-                    label: t.label.into(),
-                    count: t.count,
-                }
+            .map(|t| SharedTab {
+                id: t.id.into(),
+                label: t.label.into(),
+                count: t.count,
             })
             .collect();
         let _ = slint::invoke_from_event_loop(move || {
@@ -283,15 +287,19 @@ fn request_shared_page(
                 .map(|item| {
                     let (title, subtitle, is_video) =
                         chatter_core::ui::format::shared_content_lines(item);
-                    let thumbnail = chatter_core::media::ImageProcessor::decode_untrusted(&item.thumbnail)
-                        .ok()
-                        .map(|image| {
-                            let rgba = image.thumbnail(SHARED_TILE_PX, SHARED_TILE_PX).to_rgba8();
-                            crate::bin_ui::slint_conversions::rgba_to_slint_image(
-                                rgba.as_raw(), rgba.width(), rgba.height(),
-                            )
-                        })
-                        .unwrap_or_default();
+                    let thumbnail =
+                        chatter_core::media::ImageProcessor::decode_untrusted(&item.thumbnail)
+                            .ok()
+                            .map(|image| {
+                                let rgba =
+                                    image.thumbnail(SHARED_TILE_PX, SHARED_TILE_PX).to_rgba8();
+                                crate::bin_ui::slint_conversions::rgba_to_slint_image(
+                                    rgba.as_raw(),
+                                    rgba.width(),
+                                    rgba.height(),
+                                )
+                            })
+                            .unwrap_or_default();
                     let has_thumbnail = thumbnail.size().width > 0;
                     SharedContentItem {
                         message_id: item.message_id.clone().into(),
@@ -358,17 +366,24 @@ fn shared_content_display_title(category: &str, title: &str) -> String {
 pub(super) fn wire_shared_content(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak_window = window.as_weak();
     let ui_ctx_retry = ui_ctx.clone();
-    window.global::<crate::ModalHostState>().on_profile_shared_retry(move || {
-        let Some(w) = weak_window.upgrade() else { return };
-        let (peer, conversation, tab) = SHARED_PAGE.with(|p| {
-            let p = p.borrow();
-            (p.peer, p.conversation, p.tab.clone())
+    window
+        .global::<crate::ModalHostState>()
+        .on_profile_shared_retry(move || {
+            let Some(w) = weak_window.upgrade() else {
+                return;
+            };
+            let (peer, conversation, tab) = SHARED_PAGE.with(|p| {
+                let p = p.borrow();
+                (p.peer, p.conversation, p.tab.clone())
+            });
+            if let (Some(peer), Some(conversation)) = (peer, conversation) {
+                if tab.is_empty() {
+                    load_shared_tabs(w.as_weak(), ui_ctx_retry.clone(), peer, conversation);
+                } else {
+                    request_shared_page(&w, &ui_ctx_retry, peer, tab, false, false);
+                }
+            }
         });
-        if let (Some(peer), Some(conversation)) = (peer, conversation) {
-            if tab.is_empty() { load_shared_tabs(w.as_weak(), ui_ctx_retry.clone(), peer, conversation); }
-            else { request_shared_page(&w, &ui_ctx_retry, peer, tab, false, false); }
-        }
-    });
     let weak_window = window.as_weak();
     let ui_ctx_tab = ui_ctx.clone();
     window
@@ -410,21 +425,32 @@ pub(super) fn wire_shared_content(window: &MainWindow, ui_ctx: &Arc<ChatterClien
 
     let weak_window = window.as_weak();
     let ui_ctx_previous = ui_ctx.clone();
-    window.global::<crate::ModalHostState>().on_profile_shared_load_previous(move || {
-        let Some(w) = weak_window.upgrade() else { return };
-        let Some(peer) = SHARED_PAGE.with(|p| p.borrow().peer) else { return };
-        let tab = w.global::<crate::ModalHostState>().get_profile_shared_tab().to_string();
-        if !tab.is_empty() {
-            request_shared_page(&w, &ui_ctx_previous, peer, tab, false, true);
-        }
-    });
+    window
+        .global::<crate::ModalHostState>()
+        .on_profile_shared_load_previous(move || {
+            let Some(w) = weak_window.upgrade() else {
+                return;
+            };
+            let Some(peer) = SHARED_PAGE.with(|p| p.borrow().peer) else {
+                return;
+            };
+            let tab = w
+                .global::<crate::ModalHostState>()
+                .get_profile_shared_tab()
+                .to_string();
+            if !tab.is_empty() {
+                request_shared_page(&w, &ui_ctx_previous, peer, tab, false, true);
+            }
+        });
 
     let weak_window = window.as_weak();
-    window.global::<crate::ModalHostState>().on_profile_shared_page_closed(move || {
-        if let Some(w) = weak_window.upgrade() {
-            clear_shared_content(&w);
-        }
-    });
+    window
+        .global::<crate::ModalHostState>()
+        .on_profile_shared_page_closed(move || {
+            if let Some(w) = weak_window.upgrade() {
+                clear_shared_content(&w);
+            }
+        });
 
     // Opening an item: a link goes to the browser, everything else jumps the
     // conversation to the message it arrived in — which is the existing

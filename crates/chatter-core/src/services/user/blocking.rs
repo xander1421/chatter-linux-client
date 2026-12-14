@@ -39,7 +39,8 @@ impl UserService {
             }
         }
         if self.user_repo.is_blocked(&current_user, user_id)? {
-            self.user_repo.start_block_interval(&current_user, user_id)?;
+            self.user_repo
+                .start_block_interval(&current_user, user_id)?;
         }
 
         Ok(())

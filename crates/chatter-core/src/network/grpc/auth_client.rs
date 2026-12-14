@@ -25,14 +25,12 @@ use chatter_proto::chat_v1::{
     LoginStartRequest, LoginStartResponse, LogoutRequest, PasswordProof, PasswordProofStartRequest,
     PasswordProofStartResponse, RefreshPreKeysRequest, RegenerateRecoveryCodesRequest,
     RegisterPushEndpointRequest, RegisterRequest, RegistrationResult, RenameDeviceRequest,
-    RepublishIdentityKeyRequest,
-    RepublishIdentityKeyResponse, RequestSenderCertificateRequest,
+    RepublishIdentityKeyRequest, RepublishIdentityKeyResponse, RequestSenderCertificateRequest,
     RequestSenderCertificateResponse, RevokeDeviceRequest, SetSealedSenderPolicyRequest,
     SetSealedSenderPolicyResponse, SetUnidentifiedAccessKeyRequest, SignalPreKeyBundle,
     UploadPreKeyBundleRequest, UseRecoveryCodeFinishRequest, UseRecoveryCodeFinishResponse,
     UseRecoveryCodeStartRequest, UseRecoveryCodeStartResponse, auth_event,
-    auth_service_client::AuthServiceClient,
-    signal_pre_key_bundle,
+    auth_service_client::AuthServiceClient, signal_pre_key_bundle,
 };
 // NOTE: ServerTrustRootResponse removed - trust root is hardcoded in config.rs per Signal's security model
 

@@ -201,11 +201,16 @@ mod tests {
 
         for control in [
             offer().unwrap(),
-            DmContent::Typing { action: 1, timestamp: 1 },
+            DmContent::Typing {
+                action: 1,
+                timestamp: 1,
+            },
         ] {
             assert!(matches!(
                 admit_dm_mailbox_content(&users, &settings, &peer, &peer, || Ok(control)).unwrap(),
-                DmContent::DroppedMailboxContent { reason: "blocked sender" },
+                DmContent::DroppedMailboxContent {
+                    reason: "blocked sender"
+                },
             ));
         }
     }

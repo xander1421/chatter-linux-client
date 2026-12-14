@@ -1,9 +1,9 @@
 use crate::domain::UserId;
 use crate::domain::anon_dm::{AnonDm, AnonDmId, AnonDmStatus, RequestState};
 use crate::domain::private_friend_code::PrivateFriendCode;
+use crate::util::time::TimestampNanos;
 use chatter_proto::chat_v1::SealedSenderMessage;
 use chatter_proto::content_v1::{self, AnonDmRequest, Content};
-use crate::util::time::TimestampNanos;
 
 use super::{AnonDmError, AnonDmService};
 
@@ -158,7 +158,8 @@ impl AnonDmService {
         let dm = AnonDm::new_initiated(peer_id);
         self.anon_dm_repo.insert_conversation(&dm)?;
         crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo, &self.message_repo,
+            &self.settings_repo,
+            &self.message_repo,
             crate::services::disappearing::SecretChat::Dm(dm.id),
             &current_user,
             TimestampNanos::now().as_u64(),
@@ -325,7 +326,8 @@ impl AnonDmService {
         let dm = AnonDm::new_initiated(peer_id);
         self.anon_dm_repo.insert_conversation(&dm)?;
         crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo, &self.message_repo,
+            &self.settings_repo,
+            &self.message_repo,
             crate::services::disappearing::SecretChat::Dm(dm.id),
             &current_user,
             TimestampNanos::now().as_u64(),

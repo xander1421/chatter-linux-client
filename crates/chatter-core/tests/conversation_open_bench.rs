@@ -19,7 +19,9 @@ use chatter_core::domain::attachment::{
 use chatter_core::domain::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use chatter_core::domain::message::{ConversationType, Message};
 use chatter_core::testing::storage::repositories::{AnonDmRepository, AnonGroupRepository};
-use chatter_core::testing::storage::{AttachmentRepository, Database, MessageRepository, UserRepository};
+use chatter_core::testing::storage::{
+    AttachmentRepository, Database, MessageRepository, UserRepository,
+};
 use tempfile::TempDir;
 
 const PAGE: u32 = chatter_core::config::MESSAGE_PAGE_SIZE as u32;
@@ -260,7 +262,11 @@ fn bench_conversation_open() {
             continue;
         }
         q2 += 1;
-        if anon_dm.get_live_conversation_by_peer(&id).unwrap().is_some() {
+        if anon_dm
+            .get_live_conversation_by_peer(&id)
+            .unwrap()
+            .is_some()
+        {
             continue;
         }
         q2 += 1;

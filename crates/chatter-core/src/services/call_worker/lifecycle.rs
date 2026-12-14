@@ -395,9 +395,13 @@ pub(super) async fn end_call_impl(
     // Final local cleanup runs even if signaling fails or times out.
     let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         let mut client = call_client.lock().await;
-        client.end_call(&call_id, reason.unwrap_or(""))
-            .await.map_err(|e| CallError::ServerError(e.to_string()))
-    }).await.unwrap_or_else(|_| Err(CallError::ServerError("End call timed out".into())));
+        client
+            .end_call(&call_id, reason.unwrap_or(""))
+            .await
+            .map_err(|e| CallError::ServerError(e.to_string()))
+    })
+    .await
+    .unwrap_or_else(|_| Err(CallError::ServerError("End call timed out".into())));
     room_manager.disconnect().await;
     *active_call.borrow_mut() = None;
     result
@@ -417,10 +421,14 @@ pub(super) fn cancels_recovery(
 ) -> bool {
     match command {
         CallCommand::LeaveCall { .. } => true,
-        CallCommand::EndCall { session_revision, .. } => {
-            session_revision.is_none() || presentation.accepts_session(*session_revision)
-        }
-        CallCommand::DisconnectLocal { call: target, session_revision, .. } => {
+        CallCommand::EndCall {
+            session_revision, ..
+        } => session_revision.is_none() || presentation.accepts_session(*session_revision),
+        CallCommand::DisconnectLocal {
+            call: target,
+            session_revision,
+            ..
+        } => {
             (target.is_none() || target.as_ref() == Some(call))
                 && (session_revision.is_none() || presentation.accepts_session(*session_revision))
         }
@@ -441,19 +449,25 @@ pub(super) async fn recover_session(
     owner_session: Option<Option<u64>>,
 ) -> Result<(), RecoveryFailure> {
     stop_key_ratchet_timer(ratchet_cancel);
-    let session_current = || owner_session.is_none_or(|revision| presentation.accepts_session(revision));
+    let session_current =
+        || owner_session.is_none_or(|revision| presentation.accepts_session(revision));
     let mut session_changes = presentation.changes.subscribe();
     if !session_current() {
         return Err(RecoveryFailure::Failed(CallError::CallEnded));
     }
-    if let Some(index) = deferred.iter().position(|cmd| cancels_recovery(cmd, call, presentation)) {
+    if let Some(index) = deferred
+        .iter()
+        .position(|cmd| cancels_recovery(cmd, call, presentation))
+    {
         let command = deferred.remove(index).unwrap();
         deferred.push_front(command);
         return Err(RecoveryFailure::Cancelled);
     }
     {
         let mut active = active_call.borrow_mut();
-        let state = active.as_mut().ok_or(RecoveryFailure::Failed(CallError::NotInCall))?;
+        let state = active
+            .as_mut()
+            .ok_or(RecoveryFailure::Failed(CallError::NotInCall))?;
         if derive_call_handle(state) != *call || state.fresh_rejoin_used {
             return Err(RecoveryFailure::Failed(CallError::CallEnded));
         }
@@ -465,9 +479,16 @@ pub(super) async fn recover_session(
             ratchet_cancel,
             reconnect_impl(call_client, room_manager, active_call, pool),
             || start_key_ratchet_timer(room_manager, ratchet_cancel, active_call),
-        ).await?;
+        )
+        .await?;
         if !session_current()
-            || active_call.borrow().as_ref().map(derive_call_handle).as_ref() != Some(call) {
+            || active_call
+                .borrow()
+                .as_ref()
+                .map(derive_call_handle)
+                .as_ref()
+                != Some(call)
+        {
             return Err(CallError::CallEnded);
         }
         restore_reconnected_media(room_manager, active_call).await;
@@ -516,12 +537,17 @@ pub(super) async fn finish_failed_recovery(
 ) {
     stop_key_ratchet_timer(ratchet_cancel);
     let _ = leave_call_impl(call_client, room_manager, active_call).await;
-    if orchestrator.active.as_ref().is_some_and(|active| active.call == call) {
+    if orchestrator
+        .active
+        .as_ref()
+        .is_some_and(|active| active.call == call)
+    {
         orchestrator.active = None;
     }
     orchestrator.outgoing.remove(&call);
     let _ = events.send(CallOrchestratorEvent::ActiveEnded {
-        call, reason: CallEndReason::Error(CONNECTION_LOST.to_string()),
+        call,
+        reason: CallEndReason::Error(CONNECTION_LOST.to_string()),
     });
 }
 
@@ -697,4 +723,3 @@ pub(super) async fn restore_reconnected_media(
         tracing::warn!(%error, "reconnect camera restoration failed");
     }
 }
-

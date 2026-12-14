@@ -382,10 +382,9 @@ impl CoreServices {
         if count == 0 {
             return Ok(0);
         }
-        self.token_manager.request_tokens(
-            &self.grpc_pool,
-            count,
-        ).await
+        self.token_manager
+            .request_tokens(&self.grpc_pool, count)
+            .await
     }
 
     /// Run credential issuance on its own clock. Every signed-in tick sends
@@ -652,9 +651,9 @@ impl CoreServices {
         use crate::mailbox::key_rolling::{
             DEFAULT_CHECK_INTERVAL_SECS, KeyRollingService, RotationTarget,
         };
-        use chatter_proto::content_v1;
         use crate::services::message::SendDmContentParams;
         use crate::util::time::TimestampNanos;
+        use chatter_proto::content_v1;
         use std::time::Duration;
 
         let grpc_pool = self.grpc_pool.clone();
@@ -841,9 +840,9 @@ async fn announce_rotated_group_mailbox(
     grpc_pool: &crate::network::grpc::client_pool::GrpcClientPool,
 ) {
     use crate::mailbox::key_rolling::group_mailbox_rotation_plaintext;
+    use crate::util::time::TimestampNanos;
     use chatter_proto::chat_v1::SealedSenderMessage;
     use chatter_proto::mailbox_v1::EnvelopeType;
-    use crate::util::time::TimestampNanos;
 
     let me = match message_service.settings_repo.current_user_id() {
         Ok(id) => id,

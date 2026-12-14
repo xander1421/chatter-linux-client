@@ -7,7 +7,6 @@
 use crate::domain::ids::{MessageId, UserId};
 use crate::services::message::{MessageError, MessageService};
 
-
 /// One independently scheduled retry tick. This reads only local pool state;
 /// neither an empty pool nor a queued post can initiate a token request.
 pub(crate) async fn retry_parked_with<F, Fut>(
@@ -26,8 +25,11 @@ where
     {
         return Ok(0);
     }
-    let tokens = service.token_manager.available_token_count()
-        .map_err(|e| MessageError::DmError(e.to_string()))? > 0;
+    let tokens = service
+        .token_manager
+        .available_token_count()
+        .map_err(|e| MessageError::DmError(e.to_string()))?
+        > 0;
     let ids = {
         let conn = service.database.read_connection()?;
         let mut stmt = conn

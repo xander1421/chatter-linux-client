@@ -132,7 +132,9 @@ pub(crate) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let ui_ctx = ui_ctx.clone();
         pane.on_timeout_selected(move |key| {
             let Some(w) = weak.upgrade() else { return };
-            let Some(timeout) = LockTimeout::from_key(&key) else { return };
+            let Some(timeout) = LockTimeout::from_key(&key) else {
+                return;
+            };
             if let Err(error) = ui_ctx.set_app_lock_timeout(timeout) {
                 w.global::<AppLockPane>()
                     .set_settings_error(error.to_string().into());

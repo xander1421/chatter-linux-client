@@ -3,11 +3,11 @@
 //! Persistent storage for Signal Protocol keys including identity keys,
 //! prekeys, sessions, and sender keys.
 
+use super::peer_verification::KtRoute;
 use crate::error::StorageError;
 use crate::storage::Database;
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
-use super::peer_verification::KtRoute;
 use std::sync::Arc;
 
 /// Signal key store.
@@ -25,7 +25,11 @@ pub struct KeyStore {
 impl KeyStore {
     /// Create a new KeyStore.
     pub fn new(db: Arc<Database>) -> Self {
-        Self { db, kt_work: tokio::sync::Notify::new(), kt_permits: Default::default() }
+        Self {
+            db,
+            kt_work: tokio::sync::Notify::new(),
+            kt_permits: Default::default(),
+        }
     }
 
     // ========================================================================
@@ -120,7 +124,9 @@ impl KeyStore {
             params![registration_id],
         )?;
         if rows != 1 {
-            return Err(StorageError::InvalidData("no local identity to update".into()));
+            return Err(StorageError::InvalidData(
+                "no local identity to update".into(),
+            ));
         }
         Ok(())
     }
@@ -208,11 +214,13 @@ impl KeyStore {
         let mut conn = self.db.connection()?;
         let tx = conn.transaction()?;
         let now = Utc::now().to_rfc3339();
-        let existing: Option<Vec<u8>> = tx.query_row(
-            "SELECT identity_key FROM remote_identities WHERE address = ?1",
-            [address],
-            |row| row.get(0),
-        ).optional()?;
+        let existing: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT identity_key FROM remote_identities WHERE address = ?1",
+                [address],
+                |row| row.get(0),
+            )
+            .optional()?;
         tx.execute(
             "INSERT INTO remote_identities (address, identity_key, first_seen_at, updated_at)
              VALUES (?1, ?2, ?3, ?3)
@@ -1348,18 +1356,36 @@ impl KeyStore {
         for (address, identity) in &changes.identities {
             tx.execute("INSERT INTO remote_identities(address,identity_key,first_seen_at,updated_at) VALUES(?1,?2,?3,?3) ON CONFLICT(address) DO UPDATE SET identity_key=excluded.identity_key,updated_at=excluded.updated_at",params![address,identity,now])?;
         }
-        let kt_due_at = super::peer_verification::receive_key_due_at(changes.group_scope.as_deref(), |channel| {
-            super::repositories::ChannelRepository::routing_type_in(&tx, channel).ok().flatten()
-                == Some(crate::domain::ChannelType::Public)
-        });
+        let kt_due_at = super::peer_verification::receive_key_due_at(
+            changes.group_scope.as_deref(),
+            |channel| {
+                super::repositories::ChannelRepository::routing_type_in(&tx, channel)
+                    .ok()
+                    .flatten()
+                    == Some(crate::domain::ChannelType::Public)
+            },
+        );
         if let Some((address, identity)) = &changes.prekey_identity {
             if address != &key.local_account {
-                queued_kt |= Self::enqueue_inbound_kt_in(&tx, address, identity, KtRoute::AnonymousTor, kt_due_at)?;
+                queued_kt |= Self::enqueue_inbound_kt_in(
+                    &tx,
+                    address,
+                    identity,
+                    KtRoute::AnonymousTor,
+                    kt_due_at,
+                )?;
             }
         }
         for (address, pinned, archived) in &changes.archived_identities {
             if address != &key.local_account {
-                queued_kt |= Self::enqueue_archived_kt_in(&tx, address, pinned, archived, KtRoute::AnonymousTor, kt_due_at)?;
+                queued_kt |= Self::enqueue_archived_kt_in(
+                    &tx,
+                    address,
+                    pinned,
+                    archived,
+                    KtRoute::AnonymousTor,
+                    kt_due_at,
+                )?;
             }
         }
         for (id, record) in &changes.signed {

@@ -41,11 +41,16 @@ impl DeviceQueueCursor {
     fn processed_page(&mut self, batch_max: i64, lowest_retained: Option<i64>, has_more: bool) {
         let high = batch_max.max(self.scan_after_id.unwrap_or(self.after_id));
         if let Some(retained) = lowest_retained {
-            self.retained_floor = Some(self.retained_floor.map_or(retained, |old| old.min(retained)));
+            self.retained_floor = Some(
+                self.retained_floor
+                    .map_or(retained, |old| old.min(retained)),
+            );
         }
         self.after_id = next_after_id(high, self.retained_floor);
         self.scan_after_id = has_more.then_some(high);
-        if !has_more { self.retained_floor = None; }
+        if !has_more {
+            self.retained_floor = None;
+        }
     }
 }
 
@@ -55,7 +60,8 @@ async fn ack_response_deadline<T>(
     budget: std::time::Duration,
     operation: impl std::future::Future<Output = Result<T, crate::error::NetworkError>>,
 ) -> Result<T, crate::error::NetworkError> {
-    tokio::time::timeout(budget, operation).await
+    tokio::time::timeout(budget, operation)
+        .await
         .unwrap_or(Err(crate::error::NetworkError::Timeout))
 }
 
@@ -198,7 +204,11 @@ impl InboxPoller {
 
                 // Update last activity if we got messages
                 if count == 0 {
-                    let _ = self.empty_polls.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |value| Some(value.saturating_add(1)));
+                    let _ = self.empty_polls.fetch_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |value| Some(value.saturating_add(1)),
+                    );
                 } else {
                     self.reset_idle_backoff();
                 }
@@ -233,7 +243,9 @@ impl InboxPoller {
     /// requested again, and a retained message below it is one the server still
     /// holds and we will never ask for. See [`next_after_id`].
     pub fn advance_after_id(&self, batch_max: i64, lowest_retained: Option<i64>, has_more: bool) {
-        self.cursor.write().processed_page(batch_max, lowest_retained, has_more);
+        self.cursor
+            .write()
+            .processed_page(batch_max, lowest_retained, has_more);
     }
 
     /// Perform a single poll request.
@@ -329,14 +341,17 @@ impl InboxPoller {
     /// retains its original privacy pacing and responsive leases still override.
     pub fn direct_idle_interval(&self) -> std::time::Duration {
         let base = self.current_interval();
-        if base != self.config.poll_interval_idle { return base }
+        if base != self.config.poll_interval_idle {
+            return base;
+        }
         let empty = self.empty_polls.load(std::sync::atomic::Ordering::Relaxed);
         base.saturating_mul(1u32 << empty.saturating_sub(1).min(3))
             .min(base.max(std::time::Duration::from_secs(30)))
     }
 
     pub fn reset_idle_backoff(&self) {
-        self.empty_polls.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.empty_polls
+            .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Set the current state.
@@ -369,7 +384,8 @@ impl InboxPoller {
             let result = ack_response_deadline(budget, async {
                 let mut client = self.message_client.lock().await;
                 client.acknowledge_messages(chunk_ids.clone()).await
-            }).await;
+            })
+            .await;
 
             if let Err(e) = result {
                 let _ = self.event_tx.send(InboxEvent::AcknowledgeFailed {
@@ -394,30 +410,51 @@ mod tests {
         let result = ack_response_deadline(std::time::Duration::from_millis(20), async {
             let _guard = client.lock().await;
             std::future::pending::<Result<(), crate::error::NetworkError>>().await
-        }).await;
+        })
+        .await;
         assert!(matches!(result, Err(crate::error::NetworkError::Timeout)));
-        assert!(client.try_lock().is_ok(), "timed-out RPC must release poll/ACK client admission");
+        assert!(
+            client.try_lock().is_ok(),
+            "timed-out RPC must release poll/ACK client admission"
+        );
         let next = ack_response_deadline(std::time::Duration::from_secs(1), async {
             let _guard = client.lock().await;
             Ok::<_, crate::error::NetworkError>(())
-        }).await;
-        assert!(next.is_ok(), "the GUID retry must be able to use the same client");
+        })
+        .await;
+        assert!(
+            next.is_ok(),
+            "the GUID retry must be able to use the same client"
+        );
     }
 
     #[test]
     fn retained_full_pages_do_not_starve_newer_mail_and_are_revisited() {
         let mut cursor = DeviceQueueCursor::default();
         cursor.processed_page(100, Some(1), true);
-        assert_eq!(cursor.after_id, 0, "retained envelope stays above the redelivery floor");
+        assert_eq!(
+            cursor.after_id, 0,
+            "retained envelope stays above the redelivery floor"
+        );
         assert_eq!(cursor.scan_after_id, Some(100));
         cursor.processed_page(200, Some(101), true);
         assert_eq!(cursor.after_id, 0);
-        assert_eq!(cursor.scan_after_id, Some(200), "two poison pages cannot hide valid newer mail");
+        assert_eq!(
+            cursor.scan_after_id,
+            Some(200),
+            "two poison pages cannot hide valid newer mail"
+        );
         cursor.processed_page(201, None, false);
         assert_eq!(cursor.scan_after_id, None);
-        assert_eq!(cursor.after_id, 0, "end of traversal must re-offer every retained envelope");
+        assert_eq!(
+            cursor.after_id, 0,
+            "end of traversal must re-offer every retained envelope"
+        );
         cursor.processed_page(101, None, false);
-        assert_eq!(cursor.after_id, 101, "after successful redelivery the floor may advance");
+        assert_eq!(
+            cursor.after_id, 101,
+            "after successful redelivery the floor may advance"
+        );
     }
 
     #[test]

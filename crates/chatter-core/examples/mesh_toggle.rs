@@ -23,9 +23,9 @@
 //! Reads the database the client uses, so the client should not be running — two
 //! writers on one SQLCipher file is not a thing to arrange casually.
 
+use chatter_core::system::directories::Directories;
 use chatter_core::testing::storage::Database;
 use chatter_core::testing::storage::repositories::settings_repo::{SettingsRepository, keys};
-use chatter_core::system::directories::Directories;
 use std::sync::Arc;
 
 fn main() {

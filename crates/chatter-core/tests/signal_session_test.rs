@@ -14,7 +14,7 @@ use libsignal_protocol::{
     DeviceId, GenericSignedPreKey, IdentityKeyPair, InMemSignalProtocolStore, KeyPair,
     KyberPreKeyRecord, KyberPreKeyStore, PreKeyBundle, PreKeyId, PreKeyRecord, PreKeyStore,
     ProtocolAddress, SessionStore, SignedPreKeyId, SignedPreKeyRecord, SignedPreKeyStore,
-    Timestamp, kem, initiate_session,
+    Timestamp, initiate_session, kem,
 };
 
 /// Alice is the local party in these fixtures; libsignal >= 0.99 wants her

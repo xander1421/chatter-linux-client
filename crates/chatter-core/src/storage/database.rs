@@ -193,12 +193,18 @@ impl Database {
         T: Send + 'static,
         F: FnOnce() -> Result<T, StorageError> + Send + 'static,
     {
-        let permit = self.blocking_jobs.clone().acquire_owned().await
+        let permit = self
+            .blocking_jobs
+            .clone()
+            .acquire_owned()
+            .await
             .map_err(|_| StorageError::ConnectionPool("Database worker closed".into()))?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             operation()
-        }).await.map_err(|_| StorageError::ConnectionPool("Database worker failed".into()))?
+        })
+        .await
+        .map_err(|_| StorageError::ConnectionPool("Database worker failed".into()))?
     }
 
     /// Coalesced wake hints: durable receipt obligations live in SQL.
@@ -452,20 +458,37 @@ mod blocking_tests {
                     let _ = entered.blocking_send(());
                     let _ = wait.recv_timeout(Duration::from_secs(2));
                     Ok(())
-                }).await
+                })
+                .await
             }));
         }
-        for _ in 0..=READER_POOL_SIZE { entries.recv().await.unwrap(); }
-        for task in tasks { task.abort(); }
+        for _ in 0..=READER_POOL_SIZE {
+            entries.recv().await.unwrap();
+        }
+        for task in tasks {
+            task.abort();
+        }
         let entered_fourth = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed = entered_fourth.clone();
         let waiting = db.run_blocking(move || {
             observed.store(true, Ordering::SeqCst);
             Ok(())
         });
-        assert!(tokio::time::timeout(Duration::from_millis(20), waiting).await.is_err());
-        assert!(!entered_fourth.load(Ordering::SeqCst), "cancelling async callers must not admit extra blocking operations");
-        for gate in gates { let _ = gate.send(()); }
-        tokio::time::timeout(Duration::from_secs(2), db.run_blocking(|| Ok(()))).await.unwrap().unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), waiting)
+                .await
+                .is_err()
+        );
+        assert!(
+            !entered_fourth.load(Ordering::SeqCst),
+            "cancelling async callers must not admit extra blocking operations"
+        );
+        for gate in gates {
+            let _ = gate.send(());
+        }
+        tokio::time::timeout(Duration::from_secs(2), db.run_blocking(|| Ok(())))
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

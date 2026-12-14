@@ -240,8 +240,7 @@ pub fn wire_pin_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     if new_pinned_state {
                         w.global::<crate::ChatPane>()
                             .set_pinned_message_preview(preview_text.into());
-                        w.global::<crate::ChatPane>()
-                            .set_pinned_current_index(1);
+                        w.global::<crate::ChatPane>().set_pinned_current_index(1);
                         w.global::<crate::ChatPane>()
                             .set_pinned_total_count(pinned_count as i32);
                     } else {
@@ -252,7 +251,9 @@ pub fn wire_pin_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 .set_pinned_message_preview("".into());
                         }
                     }
-                    crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);
+                    crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(
+                        &w, &ui_ctx,
+                    );
                 });
             });
         },

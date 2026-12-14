@@ -121,7 +121,8 @@ impl AnonGroupService {
         let discard = |error: AnonGroupError| {
             if let Some(key) = retained.as_ref() {
                 crate::services::gateway::submission::discard_before_encryption(
-                    self.settings_repo.database(), key,
+                    self.settings_repo.database(),
+                    key,
                 );
             }
             error
@@ -129,12 +130,18 @@ impl AnonGroupService {
         if !has_session {
             self.check_recipient_session(retained.as_deref())?;
             let token = self.claim_token().map_err(discard)?;
-            self.pairwise_service.prepare_anonymous_session(peer_id, Some(device), &token)
-                .await.map_err(|error| discard(error.into()))?;
+            self.pairwise_service
+                .prepare_anonymous_session(peer_id, Some(device), &token)
+                .await
+                .map_err(|error| discard(error.into()))?;
         }
         self.check_group_recipient(&content, peer_id, mailbox_pk)?;
         self.admit_recipient_encryption(retained.as_deref())?;
-        let ciphertext = match self.pairwise_service.encrypt_existing_session(peer_id, device, &plaintext).await {
+        let ciphertext = match self
+            .pairwise_service
+            .encrypt_existing_session(peer_id, device, &plaintext)
+            .await
+        {
             Ok(ciphertext) => ciphertext,
             Err(error @ crate::services::pairwise::PairwiseError::Identity(_)) => {
                 return Err(discard(error.into()));

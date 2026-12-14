@@ -3,8 +3,12 @@ use super::Migration;
 pub struct V140ActivityActorNames;
 
 impl Migration for V140ActivityActorNames {
-    fn version(&self) -> u32 { 140 }
-    fn description(&self) -> &'static str { "Resolve activity actor names when reading the feed" }
+    fn version(&self) -> u32 {
+        140
+    }
+    fn description(&self) -> &'static str {
+        "Resolve activity actor names when reading the feed"
+    }
     fn up(&self) -> &'static str {
         "DROP TABLE activity_items;
          DROP TABLE activity_outages;

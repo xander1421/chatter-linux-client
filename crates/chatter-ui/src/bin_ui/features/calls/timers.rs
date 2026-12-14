@@ -65,7 +65,8 @@ where
                 .map(|call| chatter_core::client::calls::CallRoomSnapshot {
                     call,
                     remotes: None,
-                    verification: chatter_core::client::calls::CallEncryptionVerification::ExistingHandshake,
+                    verification:
+                        chatter_core::client::calls::CallEncryptionVerification::ExistingHandshake,
                 })
         }
     });
@@ -629,8 +630,8 @@ pub(super) mod tests {
     }
 
     fn verification_tracks_snapshot_with_identity_fences() {
-        use chatter_core::client::calls::CallRoomSnapshot;
         use chatter_core::client::calls::CallEncryptionVerification as Verification;
+        use chatter_core::client::calls::CallRoomSnapshot;
         let window = MainWindow::new().unwrap();
         let call = Call::new(ChannelId::new(), UserId::new(), CallType::Group);
         let mut data = window.global::<crate::CallView>().get_active_call_data();

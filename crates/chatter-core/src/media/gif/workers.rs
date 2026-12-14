@@ -13,22 +13,27 @@ static POOL: LazyLock<Arc<(Mutex<Queue>, Condvar)>> = LazyLock::new(|| {
     let pool = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
     for _ in 0..2 {
         let pool = pool.clone();
-        std::thread::spawn(move || loop {
-            let (lock, wake) = &*pool;
-            let (id, job) = {
+        std::thread::spawn(move || {
+            loop {
+                let (lock, wake) = &*pool;
+                let (id, job) = {
+                    let mut queue = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    while queue.jobs.is_empty() {
+                        queue = wake.wait(queue).unwrap_or_else(|p| p.into_inner());
+                    }
+                    let job = queue.jobs.pop_front().unwrap();
+                    trace::counter(c"chatter.media.gif.queue_waiting", queue.jobs.len() as i64);
+                    job
+                };
+                // A malformed GIF must not permanently kill a pool worker.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
                 let mut queue = lock.lock().unwrap_or_else(|p| p.into_inner());
-                while queue.jobs.is_empty() {
-                    queue = wake.wait(queue).unwrap_or_else(|p| p.into_inner());
-                }
-                let job = queue.jobs.pop_front().unwrap();
-                trace::counter(c"chatter.media.gif.queue_waiting", queue.jobs.len() as i64);
-                job
-            };
-            // A malformed GIF must not permanently kill a pool worker.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-            let mut queue = lock.lock().unwrap_or_else(|p| p.into_inner());
-            queue.pending.remove(&id);
-            trace::counter(c"chatter.media.gif.queue_pending", queue.pending.len() as i64);
+                queue.pending.remove(&id);
+                trace::counter(
+                    c"chatter.media.gif.queue_pending",
+                    queue.pending.len() as i64,
+                );
+            }
         });
     }
     pool

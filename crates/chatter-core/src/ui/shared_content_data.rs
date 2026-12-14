@@ -67,7 +67,9 @@ pub fn shared_tabs(counts: &[(String, u32)]) -> Vec<SharedTabData> {
         .iter()
         .filter_map(|id| {
             let count = counts.iter().find(|(c, _)| c == id).map(|(_, n)| *n)?;
-            if count == 0 { return None; }
+            if count == 0 {
+                return None;
+            }
             let n = u64::from(count);
             let label = match *id {
                 "photo" => chatter_i18n::trn("{n} photo", "{n} photos", n, &[]),

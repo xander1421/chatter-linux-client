@@ -138,7 +138,9 @@ impl ChatterClient {
         self.refresh_and_emit_friend_requests().await
     }
 
-    pub(crate) async fn refresh_and_emit_friend_requests(&self) -> Result<(), crate::error::NetworkError> {
+    pub(crate) async fn refresh_and_emit_friend_requests(
+        &self,
+    ) -> Result<(), crate::error::NetworkError> {
         use crate::inbox::events::FriendRequestInfo;
         use chatter_proto::chat_v1::friend_requests_filter;
 
@@ -273,5 +275,4 @@ impl ChatterClient {
     ) -> Result<(), crate::services::anon_group::AnonGroupError> {
         self.anon_groups().invite_members(group_id, members).await
     }
-
 }

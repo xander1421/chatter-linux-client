@@ -15,8 +15,8 @@
 //! be replayed.
 
 use chatter_attachment_crypto::AttachmentCrypto;
-use chatter_core::crypto::envelope_crypto::decrypt_envelope;
 use chatter_attachment_crypto::AttachmentCryptoError;
+use chatter_core::crypto::envelope_crypto::decrypt_envelope;
 
 use proptest::prelude::*;
 

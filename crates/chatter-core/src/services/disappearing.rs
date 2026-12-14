@@ -257,7 +257,11 @@ pub fn secret_chat_state(settings: &SettingsRepository, chat: SecretChat) -> DmT
 /// has not until the owner's timer update or a stamped post arrives.
 #[must_use]
 pub fn secret_chat_timer_known(settings: &SettingsRepository, chat: SecretChat) -> bool {
-    settings.get::<DmTimer>(&chat.key()).ok().flatten().is_some()
+    settings
+        .get::<DmTimer>(&chat.key())
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 /// Install the one-day default timer when a secret chat (1:1 or private
@@ -269,12 +273,15 @@ pub fn initialize_secret_chat_timer(
     author: &UserId,
     sent_at: u64,
 ) -> Result<(), StorageError> {
-    settings.set(&chat.key(), &DmTimer {
-        seconds: SECRET_CHAT_DEFAULT_SECONDS,
-        version: INITIAL_TIMER_VERSION,
-        enabled_until: 0,
-        activation_seconds: 0,
-    })?;
+    settings.set(
+        &chat.key(),
+        &DmTimer {
+            seconds: SECRET_CHAT_DEFAULT_SECONDS,
+            version: INITIAL_TIMER_VERSION,
+            enabled_until: 0,
+            activation_seconds: 0,
+        },
+    )?;
     file_secret_notice(messages, chat, author, SECRET_CHAT_DEFAULT_SECONDS, sent_at)?;
     Ok(())
 }

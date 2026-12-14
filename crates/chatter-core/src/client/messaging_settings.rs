@@ -8,7 +8,9 @@ impl ChatterClient {
         self.sessions()
             .set_bool_setting(settings_keys::SEND_READ_RECEIPTS, enabled)?;
         if !enabled {
-            self.pending_receipts.lock().retain(|entry| !entry.is_read());
+            self.pending_receipts
+                .lock()
+                .retain(|entry| !entry.is_read());
         }
         self.sync_configuration_to_own_devices();
         Ok(())
@@ -64,9 +66,11 @@ impl ChatterClient {
 
     /// Check if delivery receipts are enabled (defaults to true).
     pub fn delivery_receipts_enabled(&self) -> Result<bool, SessionError> {
-        Ok(crate::services::configuration_sync::delivery_receipts_enabled(
-            &self.messages().settings_repo,
-        ))
+        Ok(
+            crate::services::configuration_sync::delivery_receipts_enabled(
+                &self.messages().settings_repo,
+            ),
+        )
     }
 
     /// Check if typing indicators are enabled (defaults to true).
@@ -76,5 +80,4 @@ impl ChatterClient {
             .get_bool_setting(settings_keys::SHOW_TYPING_INDICATORS)?
             .unwrap_or(true))
     }
-
 }

@@ -29,7 +29,9 @@ struct Fixture {
 }
 
 fn decode(encoded: &str) -> Vec<u8> {
-    base64::engine::general_purpose::STANDARD.decode(encoded).unwrap()
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .unwrap()
 }
 
 impl Fixture {
@@ -58,7 +60,11 @@ impl Fixture {
     }
 
     fn search(&self, name: &str) -> KtSearchResponse {
-        let vector = self.vectors.iter().find(|vector| vector.name == name).unwrap();
+        let vector = self
+            .vectors
+            .iter()
+            .find(|vector| vector.name == name)
+            .unwrap();
         KtSearchResponse::decode(decode(&vector.proof).as_slice()).unwrap()
     }
 
@@ -89,15 +95,29 @@ impl Fixture {
         db.run_migrations().unwrap();
         let settings = SettingsRepository::new(Arc::new(db));
         let mut client = Operator {
-            searches: [(DISTINGUISHED, self.search("checkpoint")), (BOB, self.search(search))].into(),
+            searches: [
+                (DISTINGUISHED, self.search("checkpoint")),
+                (BOB, self.search(search)),
+            ]
+            .into(),
             ..Default::default()
         };
-        search_contact(&mut client, &settings, PinScope::Account, BOB, &self.verifier, self.now)
-            .await
-            .unwrap()
-            .unwrap();
+        search_contact(
+            &mut client,
+            &settings,
+            PinScope::Account,
+            BOB,
+            &self.verifier,
+            self.now,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(client.searches.is_empty());
-        Device { _dir: dir, settings }
+        Device {
+            _dir: dir,
+            settings,
+        }
     }
 }
 
@@ -114,7 +134,12 @@ impl Device {
     }
 
     fn pinned_size(&self) -> u64 {
-        load_head(&self.settings, HEAD).unwrap().unwrap().head.0.tree_size
+        load_head(&self.settings, HEAD)
+            .unwrap()
+            .unwrap()
+            .head
+            .0
+            .tree_size
     }
 
     async fn check(
@@ -141,7 +166,12 @@ impl Device {
         verdict
     }
 
-    async fn receive(&self, fixture: &Fixture, answers: Vec<Answer>, head: &KtHeadGossip) -> Verdict {
+    async fn receive(
+        &self,
+        fixture: &Fixture,
+        answers: Vec<Answer>,
+        head: &KtHeadGossip,
+    ) -> Verdict {
         let mut operator = Operator {
             monitors: answers.into(),
             ..Default::default()
@@ -208,14 +238,20 @@ async fn split_operator_withholds_the_check_on_both_branches() {
             fixture.monitor("B check 5/4"),
             fixture.monitor("B control 5/1"),
         ];
-        assert_eq!(bob.receive(&fixture, answers, &alice.send()).await, Verdict::Withheld);
+        assert_eq!(
+            bob.receive(&fixture, answers, &alice.send()).await,
+            Verdict::Withheld
+        );
         // Bob -> Alice. Alice's branch has no size 5 to prove.
         let answers = vec![
             fixture.monitor("A control 4/1"),
             beyond_log(),
             fixture.monitor("A control 4/1"),
         ];
-        assert_eq!(alice.receive(&fixture, answers, &bob.send()).await, Verdict::Withheld);
+        assert_eq!(
+            alice.receive(&fixture, answers, &bob.send()).await,
+            Verdict::Withheld
+        );
     }
     assert_eq!((alice.pinned_size(), bob.pinned_size()), (4, 5));
 }
@@ -230,7 +266,10 @@ async fn a_stalled_check_on_an_answering_connection_is_withheld() {
         Answer::Stall,
         fixture.monitor("B control 5/1"),
     ];
-    assert_eq!(bob.receive(&fixture, answers, &alice.send()).await, Verdict::Withheld);
+    assert_eq!(
+        bob.receive(&fixture, answers, &alice.send()).await,
+        Verdict::Withheld
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -240,11 +279,21 @@ async fn connection_setup_and_dropped_connections_are_never_withheld() {
     let bob = fixture.device("B bob at 5").await;
     // The opening routine request fails: nothing is learned.
     for opening in [Answer::Stall, Answer::Fail(NetworkError::Unavailable)] {
-        assert_eq!(bob.receive(&fixture, vec![opening], &alice.send()).await, Verdict::Undecided);
+        assert_eq!(
+            bob.receive(&fixture, vec![opening], &alice.send()).await,
+            Verdict::Undecided
+        );
     }
     // The connection dies with the check: the routine request after it fails too.
-    let answers = vec![fixture.monitor("B control 5/1"), Answer::Stall, Answer::Stall];
-    assert_eq!(bob.receive(&fixture, answers, &alice.send()).await, Verdict::Undecided);
+    let answers = vec![
+        fixture.monitor("B control 5/1"),
+        Answer::Stall,
+        Answer::Stall,
+    ];
+    assert_eq!(
+        bob.receive(&fixture, answers, &alice.send()).await,
+        Verdict::Undecided
+    );
 }
 
 #[tokio::test]
@@ -253,7 +302,10 @@ async fn same_size_heads_from_two_branches_are_a_split_without_a_request() {
     let alice = fixture.device("A bob at 4").await;
     let bob = fixture.device("B bob at 4").await;
     for (from, to) in [(&alice, &bob), (&bob, &alice)] {
-        assert_eq!(to.receive(&fixture, Vec::new(), &from.send()).await, Verdict::Split);
+        assert_eq!(
+            to.receive(&fixture, Vec::new(), &from.send()).await,
+            Verdict::Split
+        );
     }
 }
 
@@ -267,7 +319,10 @@ async fn a_later_signed_smaller_head_is_a_signed_rollback() {
         beyond_log(),
         fixture.monitor("R control 4/1"),
     ];
-    assert_eq!(restored.receive(&fixture, answers, &peer.send()).await, Verdict::Split);
+    assert_eq!(
+        restored.receive(&fixture, answers, &peer.send()).await,
+        Verdict::Split
+    );
 }
 
 #[tokio::test]
@@ -277,7 +332,12 @@ async fn a_restored_log_beyond_our_own_pin_is_no_split() {
     // too, and an error code is not evidence against the peer.
     let device = fixture.device("H bob at 5").await;
     let peer = fixture.device("A bob at 4").await;
-    assert_eq!(device.receive(&fixture, vec![beyond_log()], &peer.send()).await, Verdict::Undecided);
+    assert_eq!(
+        device
+            .receive(&fixture, vec![beyond_log()], &peer.send())
+            .await,
+        Verdict::Undecided
+    );
     assert_eq!(device.pinned_size(), 5);
 }
 
@@ -287,19 +347,34 @@ async fn honest_operator_raises_no_alarm_over_a_conversation() {
     let alice = fixture.device("H bob at 4").await;
     let bob = fixture.device("H bob at 5").await;
 
-    let answers = vec![fixture.monitor("H control 5/1"), fixture.monitor("H check 5/4")];
-    assert_eq!(bob.receive(&fixture, answers, &alice.send()).await, Verdict::Consistent);
+    let answers = vec![
+        fixture.monitor("H control 5/1"),
+        fixture.monitor("H check 5/4"),
+    ];
+    assert_eq!(
+        bob.receive(&fixture, answers, &alice.send()).await,
+        Verdict::Consistent
+    );
     assert_eq!(bob.pinned_size(), 5);
 
     // Alice advances to the joint head, so both now share one pin.
-    let answers = vec![fixture.monitor("H control 4/1"), fixture.monitor("H check 4/5")];
-    assert_eq!(alice.receive(&fixture, answers, &bob.send()).await, Verdict::Consistent);
+    let answers = vec![
+        fixture.monitor("H control 4/1"),
+        fixture.monitor("H check 4/5"),
+    ];
+    assert_eq!(
+        alice.receive(&fixture, answers, &bob.send()).await,
+        Verdict::Consistent
+    );
     assert_eq!(alice.pinned_size(), 5);
 
     // Every later message carries the shared head and needs no request.
     for _ in 0..4 {
         for (from, to) in [(&alice, &bob), (&bob, &alice)] {
-            assert_eq!(to.receive(&fixture, Vec::new(), &from.send()).await, Verdict::Consistent);
+            assert_eq!(
+                to.receive(&fixture, Vec::new(), &from.send()).await,
+                Verdict::Consistent
+            );
         }
     }
 }
@@ -312,7 +387,10 @@ async fn the_check_never_monitors_our_own_label() {
     // Bob's only observed label is his own, so there is nothing to blend in:
     // no request is sent and nothing is counted.
     let mut operator = Operator::default();
-    assert_eq!(bob.check(&fixture, &mut operator, &alice.send(), BOB).await, Verdict::Skipped);
+    assert_eq!(
+        bob.check(&fixture, &mut operator, &alice.send(), BOB).await,
+        Verdict::Skipped
+    );
 }
 
 #[tokio::test]
@@ -328,7 +406,10 @@ async fn a_head_without_the_operator_signature_is_ignored() {
     ] {
         let mut head = alice.send();
         tamper(&mut head);
-        assert_eq!(bob.receive(&fixture, Vec::new(), &head).await, Verdict::Invalid);
+        assert_eq!(
+            bob.receive(&fixture, Vec::new(), &head).await,
+            Verdict::Invalid
+        );
     }
     let mut malformed = alice.send();
     malformed.root.pop();
@@ -356,7 +437,12 @@ async fn a_padded_content_stays_on_an_exact_bucket_and_names_its_route() {
     for (body, bucket) in [(10, 256), (200, 512), (250, 512), (420, 1024)] {
         let before = padded(body);
         let sent = attach(&device.settings, KtRoute::Normal, before.clone());
-        assert_eq!(sent.len(), bucket, "body {body}, {} bytes before the head", before.len());
+        assert_eq!(
+            sent.len(),
+            bucket,
+            "body {body}, {} bytes before the head",
+            before.len()
+        );
     }
     assert_eq!(padded(250).len(), 256);
     // Past the largest bucket the message keeps its size and goes without a head.
@@ -368,7 +454,10 @@ async fn a_padded_content_stays_on_an_exact_bucket_and_names_its_route() {
     let head = received(&attach(&device.settings, KtRoute::Normal, padded(10))).unwrap();
     assert_eq!(route(&head), KtRoute::Normal);
     // This device has no anonymous pin, so a Tor send carries nothing.
-    assert_eq!(attach(&device.settings, KtRoute::AnonymousTor, padded(10)), padded(10));
+    assert_eq!(
+        attach(&device.settings, KtRoute::AnonymousTor, padded(10)),
+        padded(10)
+    );
     let anonymous = KtHeadGossip {
         anonymous: true,
         ..head

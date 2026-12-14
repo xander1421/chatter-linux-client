@@ -1,7 +1,7 @@
 use super::*;
 
-use chatter_core::ui::message_row::initials_from_name;
 use crate::{SharedContentItem, SharedTab};
+use chatter_core::ui::message_row::initials_from_name;
 use slint::{ModelRc, VecModel};
 
 /// Open the user profile modal with all properties populated correctly.
@@ -37,9 +37,16 @@ pub fn open_user_profile_in_conversation(
     w.global::<crate::ModalHostState>()
         .set_profile_user_id(profile_user_id.into());
     w.global::<crate::ModalHostState>()
-        .set_profile_contact_name(if is_self || scoped_member { String::new() } else {
-            ui_ctx.and_then(|ctx| ctx.contact_name(user_id)).unwrap_or_default()
-        }.into());
+        .set_profile_contact_name(
+            if is_self || scoped_member {
+                String::new()
+            } else {
+                ui_ctx
+                    .and_then(|ctx| ctx.contact_name(user_id))
+                    .unwrap_or_default()
+            }
+            .into(),
+        );
     w.global::<crate::ModalHostState>()
         .set_profile_is_anonymous(conversation.is_anon());
     // Offered for another user only (set again on that path below).

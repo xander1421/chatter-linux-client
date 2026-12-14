@@ -400,7 +400,9 @@ impl VideoPlayback {
         let frame_key = screen_share_frame_id(participant_id, is_screen_share);
         let mut streams = self.streams.write();
         if sid.is_some_and(|sid| {
-            streams.get(&frame_key).is_none_or(|stream| stream.track_sid != sid)
+            streams
+                .get(&frame_key)
+                .is_none_or(|stream| stream.track_sid != sid)
         }) {
             return false;
         }

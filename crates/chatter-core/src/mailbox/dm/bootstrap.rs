@@ -23,9 +23,9 @@ use crate::error::MailboxError;
 use crate::mailbox::dm::{ConversationKey, DmConversationManager, DmMailbox};
 use crate::mailbox::{MailboxToken, TokenManager};
 use crate::network::grpc::AnonymousMailboxClient;
-use chatter_proto::content_v1::{Content, KeyExchange, content};
 use crate::storage::Database;
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{Content, KeyExchange, content};
 
 /// Default mailbox TTL: 48 hours in seconds. Paired with a 12h rotation
 /// threshold (key_rolling.rs) → ~36h effective epoch, 12h overlap.
@@ -280,13 +280,13 @@ impl DmBootstrap {
             // re-delivery, so repeating it is safe while a RESPONSE is due.
             if let (Some(mailbox), Some(key)) = (&conv.our_mailbox, &conv.conversation_key) {
                 if !mailbox.is_expired() {
-                tracing::info!(peer_id = %peer_id, "DM bootstrap: re-announcing our live mailbox");
-                return Ok(BootstrapResult {
-                    our_mailbox: mailbox.clone(),
-                    our_ephemeral_public: key.our_ephemeral_public,
-                    bootstrap_message: self.build_bootstrap_message(mailbox, key, &peer_id)?,
-                    peer_id,
-                });
+                    tracing::info!(peer_id = %peer_id, "DM bootstrap: re-announcing our live mailbox");
+                    return Ok(BootstrapResult {
+                        our_mailbox: mailbox.clone(),
+                        our_ephemeral_public: key.our_ephemeral_public,
+                        bootstrap_message: self.build_bootstrap_message(mailbox, key, &peer_id)?,
+                        peer_id,
+                    });
                 }
             }
         } else {

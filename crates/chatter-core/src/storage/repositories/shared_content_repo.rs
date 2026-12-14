@@ -429,10 +429,15 @@ fn resolve_unsorted(
              WHERE conversation_type = ?1 AND conversation_id = ?2
                AND category = 'unsorted' AND attachment_id != ''",
         )?
-        .query_map(params![conversation_type.as_str(), conversation_id], |row| row.get(0))?
+        .query_map(
+            params![conversation_type.as_str(), conversation_id],
+            |row| row.get(0),
+        )?
         .collect::<Result<_, _>>()?;
     for id in ids {
-        let Ok(id) = id.parse::<AttachmentId>() else { continue };
+        let Ok(id) = id.parse::<AttachmentId>() else {
+            continue;
+        };
         if let Some(meta) = load_metadata(conn, &id)? {
             resolve_attachment(conn, &id, &meta)?;
         }
@@ -780,9 +785,15 @@ mod tests {
         assert_eq!(page.len(), 2, "only this conversation's photos");
         assert_eq!(page[0].title, "b.png", "newest first");
         assert_eq!(page[1].title, "a.jpg");
-        let videos = shared.list(
-            &ConversationType::ServerDm, &conv.to_string(), SharedCategory::Video, 10, 0,
-        ).unwrap();
+        let videos = shared
+            .list(
+                &ConversationType::ServerDm,
+                &conv.to_string(),
+                SharedCategory::Video,
+                10,
+                0,
+            )
+            .unwrap();
         assert_eq!(videos.len(), 1);
         assert_eq!(videos[0].title, "c.mp4");
 

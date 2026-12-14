@@ -44,7 +44,8 @@ pub fn set_conversation_kind(
 ) {
     w.global::<crate::ChatPane>()
         .set_conversation_kind(conversation_kind(ct));
-    w.global::<crate::ChatPane>().set_can_thread(ct.can_thread());
+    w.global::<crate::ChatPane>()
+        .set_can_thread(ct.can_thread());
     w.global::<crate::ChatPane>()
         .set_plain_delete_confirmation(ct.uses_plain_delete_confirmation());
     w.global::<crate::ChatPane>()

@@ -4,11 +4,9 @@
 //! GStreamer provides desktop decoding and audio playback. Android playback
 //! and thumbnail extraction use the platform media service through the UI.
 
-pub mod audio_player;
 pub mod album;
+pub mod audio_player;
 pub mod audio_recorder;
-#[cfg(target_os = "ios")]
-pub(crate) mod ios_audio_session;
 pub mod decoder;
 pub mod display_frame;
 #[cfg(all(
@@ -18,9 +16,11 @@ pub mod display_frame;
 pub mod file_picker;
 pub mod gif;
 pub mod image_processor;
-pub mod static_preview;
+#[cfg(target_os = "ios")]
+pub(crate) mod ios_audio_session;
 #[doc(hidden)]
 pub mod performance_trace;
+pub mod static_preview;
 pub mod video_playback;
 #[cfg(feature = "desktop-gstreamer")]
 pub mod video_processor;

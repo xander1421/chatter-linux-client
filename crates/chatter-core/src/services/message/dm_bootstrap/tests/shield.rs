@@ -18,7 +18,10 @@ async fn shield_bootstrap_without_cached_devices_is_not_reachable_privately() {
     let ms = client.messages();
 
     let sent = ms
-        .send_friend_dm_content(&friend, crate::services::gateway::builders::build_text_content("hi", 1))
+        .send_friend_dm_content(
+            &friend,
+            crate::services::gateway::builders::build_text_content("hi", 1),
+        )
         .await;
     assert!(
         matches!(sent, Err(MessageError::NotReachablePrivately(p)) if p == friend),
@@ -45,7 +48,9 @@ async fn shield_rebind_needs_a_tor_route_before_spending_discovery_credentials()
 
     assert!(matches!(
         ms.bootstrap_devices(&peer).await,
-        Err(MessageError::Network(crate::error::NetworkError::SecretChatNeedsTor(_)))
+        Err(MessageError::Network(
+            crate::error::NetworkError::SecretChatNeedsTor(_)
+        ))
     ));
     assert!(ms.live_session_devices(&peer).await.unwrap().is_empty());
     assert_eq!(ms.token_manager.available_token_count().unwrap(), 2);
@@ -87,11 +92,7 @@ async fn public_core_shield_refusals_release_admission_including_no_tor_route() 
     )
     .await;
     assert_eq!(
-        client
-            .messages()
-            .bootstrap_devices(&friend)
-            .await
-            .unwrap(),
+        client.messages().bootstrap_devices(&friend).await.unwrap(),
         vec![1]
     );
     seed_tokens(client.messages(), 2);
@@ -103,8 +104,18 @@ async fn public_core_shield_refusals_release_admission_including_no_tor_route() 
     assert!(later.send_error.is_none(), "got {:?}", later.send_error);
     let row = later.message.unwrap();
     assert_eq!(row.delivery_status, "failed");
-    assert_eq!(row.failure_reason.as_deref(), Some(crate::services::message::core::NO_TOR_ROUTE));
-    assert_eq!(client.messages().token_manager.available_token_count().unwrap(), 2);
+    assert_eq!(
+        row.failure_reason.as_deref(),
+        Some(crate::services::message::core::NO_TOR_ROUTE)
+    );
+    assert_eq!(
+        client
+            .messages()
+            .token_manager
+            .available_token_count()
+            .unwrap(),
+        2
+    );
     client.ensure_send_available(conversation).unwrap();
     assert!(
         client
@@ -129,18 +140,12 @@ async fn shield_bootstrap_targets_cached_devices_newest_first() {
         cache_device(ms, &friend, device, &mut rng).await;
     }
 
-    assert_eq!(
-        ms.bootstrap_devices(&friend).await.unwrap(),
-        vec![6, 3, 1]
-    );
+    assert_eq!(ms.bootstrap_devices(&friend).await.unwrap(), vec![6, 3, 1]);
 
     ms.retired_peer_devices
         .lock()
         .insert((friend, 6), std::time::Instant::now());
-    assert_eq!(
-        ms.bootstrap_devices(&friend).await.unwrap(),
-        vec![3, 1]
-    );
+    assert_eq!(ms.bootstrap_devices(&friend).await.unwrap(), vec![3, 1]);
 }
 
 /// Cache a sender certificate for `me` (device 1) that chains to the dev
@@ -186,7 +191,10 @@ async fn shield_send_with_empty_token_batch_fails_without_requesting_tokens() {
     cache_device(ms, &friend, 2, &mut StdRng::seed_from_u64(9)).await;
 
     let sent = ms
-        .send_friend_dm_content(&friend, crate::services::gateway::builders::build_text_content("hi", 1))
+        .send_friend_dm_content(
+            &friend,
+            crate::services::gateway::builders::build_text_content("hi", 1),
+        )
         .await;
     match sent {
         Err(MessageError::ShieldNotReady) => {}

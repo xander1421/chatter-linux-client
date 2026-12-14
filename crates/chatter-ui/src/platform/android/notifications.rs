@@ -39,7 +39,12 @@ pub(crate) fn consume_call_consent(call_id: &str, action: &str, token: &str) -> 
 
 pub(crate) fn authorize_full_screen(call_id: &str, token: &str, accepted: impl FnOnce()) {
     if let Ok(mut state) = CALL_CONSENT.lock() {
-        if state.consume(call_id, call_consent::FULL_SCREEN, token, std::time::Instant::now()) {
+        if state.consume(
+            call_id,
+            call_consent::FULL_SCREEN,
+            token,
+            std::time::Instant::now(),
+        ) {
             accepted();
         }
     }
@@ -107,11 +112,9 @@ impl AndroidNotifications {
             let channel_id = env
                 .new_string(CHANNEL_ID)
                 .map_err(|e| SystemError::NotificationInit(format!("channel_id string: {}", e)))?;
-            let channel_name = env
-                .new_string(chatter_i18n::tr("Messages"))
-                .map_err(|e| {
-                    SystemError::NotificationInit(format!("channel_name string: {}", e))
-                })?;
+            let channel_name = env.new_string(chatter_i18n::tr("Messages")).map_err(|e| {
+                SystemError::NotificationInit(format!("channel_name string: {}", e))
+            })?;
 
             let channel = env
                 .new_object(
@@ -984,9 +987,7 @@ fn build_message_activity_intent<'a>(
     context: &JObject<'a>,
     key: Option<&str>,
 ) -> Result<JObject<'a>, SystemError> {
-    let key = key.filter(|key| {
-        chatter_core::ui::is_opaque_notification_key(key)
-    });
+    let key = key.filter(|key| chatter_core::ui::is_opaque_notification_key(key));
     let intent = new_activity_intent(env, context)?;
     let action = env
         .new_string("com.chatter.client.MESSAGE_OPEN")

@@ -48,11 +48,9 @@ use std::sync::Arc;
 use tokio::sync::broadcast::Receiver;
 
 use chatter_core::client::ChatterClient;
+use chatter_core::client::{MeshConversation, MeshDelivery, MeshError, MeshEvent, MeshStatus};
 use chatter_core::domain::ids::UserId;
 use chatter_core::domain::message::Message;
-use chatter_core::client::{
-    MeshConversation, MeshDelivery, MeshError, MeshEvent, MeshStatus,
-};
 
 /// One sidebar row, as the Slint model wants it.
 #[derive(Clone, Debug)]

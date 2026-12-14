@@ -274,7 +274,12 @@ impl AnonGroupService {
                         for event in &events {
                             // Arm stored rows only (a pending delete stores none).
                             if let DomainEvent::MessageReceived { message } = event {
-                                if self.message_service.message_repo.get(&message.id)?.is_some() {
+                                if self
+                                    .message_service
+                                    .message_repo
+                                    .get(&message.id)?
+                                    .is_some()
+                                {
                                     ephemeral
                                         .insert_armed(&message.id, data.ephemeral_ttl_seconds)?;
                                 }

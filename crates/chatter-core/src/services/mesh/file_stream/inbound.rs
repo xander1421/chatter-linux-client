@@ -259,11 +259,7 @@ impl FileStreamSpool {
                 "too many active transfers from this peer",
             ));
         }
-        let declared: u64 = self
-            .transfers
-            .values()
-            .map(|t| t.manifest.total_size)
-            .sum();
+        let declared: u64 = self.transfers.values().map(|t| t.manifest.total_size).sum();
         if declared.saturating_add(manifest.total_size) > MAX_ACTIVE_DECLARED_BYTES {
             return Err(MeshError::TransferSpoolFull(
                 "declared bytes of active transfers exceed the budget",

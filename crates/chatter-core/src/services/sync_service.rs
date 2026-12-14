@@ -81,7 +81,9 @@ impl SyncService {
         let _ = self.shutdown_tx.send(true);
     }
 
-    pub async fn catch_up_messages(&self) -> Result<crate::sync::message_sync::FullMessageSyncResult, String> {
+    pub async fn catch_up_messages(
+        &self,
+    ) -> Result<crate::sync::message_sync::FullMessageSyncResult, String> {
         self.engine.catch_up_messages().await
     }
 

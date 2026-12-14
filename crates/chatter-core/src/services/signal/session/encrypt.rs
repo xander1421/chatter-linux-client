@@ -46,7 +46,8 @@ impl SignalService {
         self.ensure_session(auth_client, recipient_id, device_id)
             .await?;
 
-        self.seal_to_session(auth_client, recipient_id, device_id, plaintext).await
+        self.seal_to_session(auth_client, recipient_id, device_id, plaintext)
+            .await
     }
 
     /// Encrypt after anonymous discovery or after receiving a bootstrap.
@@ -57,10 +58,13 @@ impl SignalService {
         device_id: u32,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, ServiceError> {
-        let lock = self.get_encrypt_lock(&format!("{recipient_id}:{device_id}")).await;
+        let lock = self
+            .get_encrypt_lock(&format!("{recipient_id}:{device_id}"))
+            .await;
         let _guard = lock.lock().await;
         self.refuse_pending_identity_change(recipient_id)?;
-        self.seal_to_session(auth_client, recipient_id, device_id, plaintext).await
+        self.seal_to_session(auth_client, recipient_id, device_id, plaintext)
+            .await
     }
 
     async fn seal_to_session(
@@ -316,9 +320,13 @@ impl SignalService {
             devices.extend(echo_registration.map(|_| local));
         }
         self.encrypt_cached_devices_bounded(
-            recipient_id, &devices, plaintext, group_id,
+            recipient_id,
+            &devices,
+            plaintext,
+            group_id,
             SealedBatchShape::PrivateChannelKey { echo_registration },
-        ).await
+        )
+        .await
     }
 
     /// Seal only to established sessions, using a cached certificate. This
@@ -331,8 +339,16 @@ impl SignalService {
         group_id: Option<&[u8]>,
         shape: SealedBatchShape,
     ) -> Result<HashMap<u32, DeviceCiphertext>, ServiceError> {
-        self.encrypt_prepared_devices_bounded(None, recipient_id, devices, plaintext, group_id, false, shape)
-            .await
+        self.encrypt_prepared_devices_bounded(
+            None,
+            recipient_id,
+            devices,
+            plaintext,
+            group_id,
+            false,
+            shape,
+        )
+        .await
     }
 
     /// Original-recipient retry uses precisely these devices. Never replace
@@ -394,14 +410,28 @@ impl SignalService {
             let mut blocked = None;
             for destination in destinations {
                 let device = u32::from(destination.device_id());
-                let result = if usable.contains(&device) { Ok(()) } else {
+                let result = if usable.contains(&device) {
+                    Ok(())
+                } else {
                     self.ensure_session(auth_client, recipient_id, device).await
                 };
                 match result {
                     Ok(()) => ready.push(destination),
-                    Err(error @ ServiceError::Crypto(CryptoError::KeyVerificationPending { .. }
-                        | CryptoError::UntrustedIdentity { new_identity_key: None, .. })) => {
-                        if blocked.is_none() || matches!(error, ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })) {
+                    Err(
+                        error @ ServiceError::Crypto(
+                            CryptoError::KeyVerificationPending { .. }
+                            | CryptoError::UntrustedIdentity {
+                                new_identity_key: None,
+                                ..
+                            },
+                        ),
+                    ) => {
+                        if blocked.is_none()
+                            || matches!(
+                                error,
+                                ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })
+                            )
+                        {
                             blocked = Some(error);
                         }
                     }
@@ -417,7 +447,9 @@ impl SignalService {
         }
         let certificate = match auth_client {
             Some(client) => self.get_or_request_sender_certificate(client).await?,
-            None => self.get_cached_sender_certificate()?.ok_or(crate::error::NetworkError::Unavailable)?,
+            None => self
+                .get_cached_sender_certificate()?
+                .ok_or(crate::error::NetworkError::Unavailable)?,
         };
         let batch = self
             .actor
@@ -475,13 +507,27 @@ impl SignalService {
                 Ok(ciphertext) => {
                     ciphertexts.insert(device_id, ciphertext);
                 }
-                Err(e @ ServiceError::Crypto(CryptoError::KeyVerificationPending { .. }
-                    | CryptoError::UntrustedIdentity { new_identity_key: None, .. })) => {
-                    if blocked.is_none() || matches!(e, ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })) {
+                Err(
+                    e @ ServiceError::Crypto(
+                        CryptoError::KeyVerificationPending { .. }
+                        | CryptoError::UntrustedIdentity {
+                            new_identity_key: None,
+                            ..
+                        },
+                    ),
+                ) => {
+                    if blocked.is_none()
+                        || matches!(
+                            e,
+                            ServiceError::Crypto(CryptoError::KeyVerificationPending { .. })
+                        )
+                    {
                         blocked = Some(e);
                     }
                 }
-                Err(e @ ServiceError::Crypto(CryptoError::UntrustedIdentity { .. })) => return Err(e),
+                Err(e @ ServiceError::Crypto(CryptoError::UntrustedIdentity { .. })) => {
+                    return Err(e);
+                }
                 Err(e) => tracing::warn!(
                     recipient = %recipient_id,
                     device_id,
@@ -491,9 +537,11 @@ impl SignalService {
             }
         }
         if ciphertexts.is_empty() {
-            return Err(blocked.unwrap_or_else(|| ServiceError::Validation(format!(
-                "no usable session with any device of {recipient_id}"
-            ))));
+            return Err(blocked.unwrap_or_else(|| {
+                ServiceError::Validation(format!(
+                    "no usable session with any device of {recipient_id}"
+                ))
+            }));
         }
         Ok(ciphertexts)
     }

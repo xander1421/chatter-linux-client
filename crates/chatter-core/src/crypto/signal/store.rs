@@ -15,11 +15,11 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::error::{CryptoError, IdentityChangeSource, StorageError};
-use crate::storage::peer_kt_heads::PermitUse;
-use crate::storage::peer_verification::{KtRoute, PeerVerification};
 use crate::storage::KeyStore;
 #[cfg(feature = "mesh")]
 use crate::storage::mesh_binding_store::MeshBindingStore;
+use crate::storage::peer_kt_heads::PermitUse;
+use crate::storage::peer_verification::{KtRoute, PeerVerification};
 #[cfg(feature = "mesh")]
 use chatter_mesh::ids::PeerId;
 
@@ -185,24 +185,43 @@ impl SignalStore {
     }
 
     // SSv2 and sealed plaintext do not invoke is_trusted_identity themselves.
-    pub(crate) fn require_sendable_peer(&self, address: &ProtocolAddress) -> std::result::Result<(), CryptoError> {
-        if self.is_local_account(address.name()).map_err(|e| CryptoError::Protocol(e.to_string()))? {
+    pub(crate) fn require_sendable_peer(
+        &self,
+        address: &ProtocolAddress,
+    ) -> std::result::Result<(), CryptoError> {
+        if self
+            .is_local_account(address.name())
+            .map_err(|e| CryptoError::Protocol(e.to_string()))?
+        {
             return Ok(());
         }
         let key = self.key_store.get_identity(address.name())?;
         let Some(key) = key else {
             return Err(CryptoError::SessionNotFound(address.to_string()));
         };
-        self.check_outbound_key(address.name(), u32::from(address.device_id()), &key, Some(&key))
+        self.check_outbound_key(
+            address.name(),
+            u32::from(address.device_id()),
+            &key,
+            Some(&key),
+        )
     }
 
     /// The same decision is used by the libsignal store callback and operations
     /// which take a raw identity key instead of a Signal session.
     pub(crate) fn require_sendable_key(
-        &self, peer: &str, key: &[u8],
+        &self,
+        peer: &str,
+        key: &[u8],
     ) -> std::result::Result<(), CryptoError> {
-        if self.is_local_account(peer).map_err(|e| CryptoError::Protocol(e.to_string()))? {
-            let ours = self.key_store.get_local_identity()?.ok_or(CryptoError::NoIdentity)?;
+        if self
+            .is_local_account(peer)
+            .map_err(|e| CryptoError::Protocol(e.to_string()))?
+        {
+            let ours = self
+                .key_store
+                .get_local_identity()?
+                .ok_or(CryptoError::NoIdentity)?;
             let identity = IdentityKeyPair::try_from(ours.1.as_slice())
                 .map_err(|e| CryptoError::Protocol(e.to_string()))?;
             return if identity.identity_key().serialize().as_ref() == key {
@@ -216,9 +235,15 @@ impl SignalStore {
     }
 
     fn check_outbound_key(
-        &self, peer: &str, device: u32, key: &[u8], stored: Option<&[u8]>,
+        &self,
+        peer: &str,
+        device: u32,
+        key: &[u8],
+        stored: Option<&[u8]>,
     ) -> std::result::Result<(), CryptoError> {
-        if let Some((candidate, source, device_id)) = self.key_store.get_pending_identity_change(peer)? {
+        if let Some((candidate, source, device_id)) =
+            self.key_store.get_pending_identity_change(peer)?
+        {
             return Err(CryptoError::UntrustedIdentity {
                 peer_id: peer.to_owned(),
                 device_id,
@@ -239,16 +264,28 @@ impl SignalStore {
         match state {
             PeerVerification::Rejected => Err(untrusted_send(peer, device, None)),
             PeerVerification::UnverifiedInbound => {
-                self.key_store.enqueue_kt_at(peer, key, self.kt_route.ok_or_else(|| {
-                    CryptoError::Protocol("outbound verification route absent".into())
-                })?, self.outbound_kt_due_at)?;
-                Err(CryptoError::KeyVerificationPending { peer_id: peer.to_owned() })
+                self.key_store.enqueue_kt_at(
+                    peer,
+                    key,
+                    self.kt_route.ok_or_else(|| {
+                        CryptoError::Protocol("outbound verification route absent".into())
+                    })?,
+                    self.outbound_kt_due_at,
+                )?;
+                Err(CryptoError::KeyVerificationPending {
+                    peer_id: peer.to_owned(),
+                })
             }
             permitted => {
                 if permitted == PeerVerification::Legacy {
-                    self.key_store.enqueue_kt_at(peer, key, self.kt_route.ok_or_else(|| {
-                    CryptoError::Protocol("outbound verification route absent".into())
-                })?, self.outbound_kt_due_at)?;
+                    self.key_store.enqueue_kt_at(
+                        peer,
+                        key,
+                        self.kt_route.ok_or_else(|| {
+                            CryptoError::Protocol("outbound verification route absent".into())
+                        })?,
+                        self.outbound_kt_due_at,
+                    )?;
                 }
                 if stored.is_some_and(|old| old != key) {
                     return Err(untrusted_send(peer, device, None));
@@ -315,8 +352,17 @@ enum OutboundTrustError {
 fn outbound_callback_error(error: CryptoError) -> SignalProtocolError {
     let cause = match error {
         CryptoError::KeyVerificationPending { peer_id } => OutboundTrustError::Pending(peer_id),
-        CryptoError::UntrustedIdentity { peer_id, device_id, new_identity_key, attribution } =>
-            OutboundTrustError::Changed { peer_id, device_id, candidate: new_identity_key, attribution },
+        CryptoError::UntrustedIdentity {
+            peer_id,
+            device_id,
+            new_identity_key,
+            attribution,
+        } => OutboundTrustError::Changed {
+            peer_id,
+            device_id,
+            candidate: new_identity_key,
+            attribution,
+        },
         CryptoError::Storage(error) => return storage_to_signal_error(error),
         error => return SignalProtocolError::InvalidState("outbound identity", error.to_string()),
     };
@@ -329,15 +375,20 @@ pub(crate) fn outbound_identity_error(error: &SignalProtocolError) -> Option<Cry
     };
     let cause: &dyn std::error::Error = cause.as_ref();
     Some(match cause.downcast_ref::<OutboundTrustError>()? {
-        OutboundTrustError::Pending(peer_id) =>
-            CryptoError::KeyVerificationPending { peer_id: peer_id.clone() },
-        OutboundTrustError::Changed { peer_id, device_id, candidate, attribution } =>
-            CryptoError::UntrustedIdentity {
-                peer_id: peer_id.clone(),
-                device_id: *device_id,
-                new_identity_key: candidate.clone(),
-                attribution: *attribution,
-            },
+        OutboundTrustError::Pending(peer_id) => CryptoError::KeyVerificationPending {
+            peer_id: peer_id.clone(),
+        },
+        OutboundTrustError::Changed {
+            peer_id,
+            device_id,
+            candidate,
+            attribution,
+        } => CryptoError::UntrustedIdentity {
+            peer_id: peer_id.clone(),
+            device_id: *device_id,
+            new_identity_key: candidate.clone(),
+            attribution: *attribution,
+        },
     })
 }
 
@@ -399,15 +450,22 @@ impl IdentityKeyStore for SignalStore {
         if is_local && self.get_identity_key_pair().await?.identity_key() != identity {
             return Err(SignalProtocolError::UntrustedIdentity(address.clone()));
         }
-        if self.authenticated_whisper_receive && self.key_store.get_identity(account)
-            .map_err(storage_to_signal_error)?
-            .is_some_and(|old| old.as_slice() != identity.serialize().as_ref())
+        if self.authenticated_whisper_receive
+            && self
+                .key_store
+                .get_identity(account)
+                .map_err(storage_to_signal_error)?
+                .is_some_and(|old| old.as_slice() != identity.serialize().as_ref())
         {
             return Err(SignalProtocolError::UntrustedIdentity(address.clone()));
         }
         let key_changed = self
             .key_store
-            .save_routed_identity(account, &identity.serialize(), self.kt_route.filter(|_| !is_local))
+            .save_routed_identity(
+                account,
+                &identity.serialize(),
+                self.kt_route.filter(|_| !is_local),
+            )
             .map_err(storage_to_signal_error)?;
 
         if key_changed {
@@ -452,10 +510,18 @@ impl IdentityKeyStore for SignalStore {
         let peer = address.name();
         let observed = identity.serialize();
         let route = self.kt_route.unwrap_or(KtRoute::AnonymousTor);
-        match self.key_store.get_identity(peer).map_err(storage_to_signal_error)? {
-            Some(pinned) if pinned.as_slice() != observed.as_ref() => self.key_store
-                .enqueue_archived_kt(peer, &pinned, &observed, route, self.inbound_kt_due_at).map_err(storage_to_signal_error),
-            Some(_) => self.key_store.enqueue_inbound_kt(peer, &observed, route, self.inbound_kt_due_at)
+        match self
+            .key_store
+            .get_identity(peer)
+            .map_err(storage_to_signal_error)?
+        {
+            Some(pinned) if pinned.as_slice() != observed.as_ref() => self
+                .key_store
+                .enqueue_archived_kt(peer, &pinned, &observed, route, self.inbound_kt_due_at)
+                .map_err(storage_to_signal_error),
+            Some(_) => self
+                .key_store
+                .enqueue_inbound_kt(peer, &observed, route, self.inbound_kt_due_at)
                 .map_err(storage_to_signal_error),
             None => Ok(()),
         }
@@ -493,9 +559,12 @@ impl IdentityKeyStore for SignalStore {
 
         if matches!(direction, Direction::Sending) {
             self.check_outbound_key(
-                address.name(), u32::from(address.device_id()), &identity.serialize(),
+                address.name(),
+                u32::from(address.device_id()),
+                &identity.serialize(),
                 stored_key.as_deref(),
-            ).map_err(outbound_callback_error)?;
+            )
+            .map_err(outbound_callback_error)?;
             return Ok(true);
         }
 

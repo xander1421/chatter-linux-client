@@ -122,8 +122,10 @@ fn set_stack(w: &MainWindow, stack: Vec<SharedString>) {
     {
         crate::bin_ui::features::modals::profile::clear_shared_content(w);
         // The profile reopens on its own page, not inside a layer it left.
-        w.global::<crate::ModalHostState>().set_profile_shared_page_open(false);
-        w.global::<crate::ModalHostState>().set_profile_edit_contact_open(false);
+        w.global::<crate::ModalHostState>()
+            .set_profile_shared_page_open(false);
+        w.global::<crate::ModalHostState>()
+            .set_profile_edit_contact_open(false);
     }
     if w.global::<crate::ModalHostState>()
         .get_modal_stack()
@@ -226,7 +228,9 @@ pub fn handle_back(window: &MainWindow) -> bool {
         return true;
     }
     if window.global::<crate::ChatPane>().get_link_confirm_url() != "" {
-        window.global::<crate::ChatPane>().set_link_confirm_url("".into());
+        window
+            .global::<crate::ChatPane>()
+            .set_link_confirm_url("".into());
         return true;
     }
     // The ring covers everything, so Back belonged to it — and fell through
@@ -443,7 +447,10 @@ pub fn handle_back(window: &MainWindow) -> bool {
     // Info tab; Back closed all of settings from them. Same as their "‹ Info".
     if window.get_active_modal().as_str() == "channel-settings" {
         let host = window.global::<crate::ModalHostState>();
-        if matches!(host.get_channel_settings_section().as_str(), "general" | "destructive") {
+        if matches!(
+            host.get_channel_settings_section().as_str(),
+            "general" | "destructive"
+        ) {
             host.set_channel_settings_section("overview".into());
             return true;
         }
@@ -480,13 +487,24 @@ pub fn handle_back(window: &MainWindow) -> bool {
     // conversation before leaving that destination.
     if window.get_compact_layout()
         && window.global::<crate::SidebarPane>().get_mobile_show_chat()
-        && window.global::<crate::SidebarPane>().get_active_tab().as_str() == "mesh"
+        && window
+            .global::<crate::SidebarPane>()
+            .get_active_tab()
+            .as_str()
+            == "mesh"
     {
-        if window.global::<crate::ChatPane>().get_thread_panel_visible() {
-            window.global::<crate::ChatPane>().invoke_close_thread_clicked();
+        if window
+            .global::<crate::ChatPane>()
+            .get_thread_panel_visible()
+        {
+            window
+                .global::<crate::ChatPane>()
+                .invoke_close_thread_clicked();
             return true;
         }
-        window.global::<crate::SidebarPane>().set_mobile_show_chat(false);
+        window
+            .global::<crate::SidebarPane>()
+            .set_mobile_show_chat(false);
         return true;
     }
 

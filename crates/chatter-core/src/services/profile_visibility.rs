@@ -144,7 +144,10 @@ fn is_accepted_friend(users: &UserRepository, us: &UserId, peer: &UserId) -> boo
 /// Who must be sent our new key after a rotation finishes: every accepted
 /// friend we have not blocked, whatever the visibility, so each can derive
 /// our new UAK and keep reaching us sealed. Fails closed to nobody.
-pub fn key_rotation_recipients(settings: &SettingsRepository, users: &UserRepository) -> Vec<UserId> {
+pub fn key_rotation_recipients(
+    settings: &SettingsRepository,
+    users: &UserRepository,
+) -> Vec<UserId> {
     let Ok(us) = settings.current_user_id() else {
         return Vec::new();
     };
@@ -153,7 +156,13 @@ pub fn key_rotation_recipients(settings: &SettingsRepository, users: &UserReposi
         .unwrap_or_default()
         .into_iter()
         .filter(|f| f.status == FriendshipStatus::Accepted)
-        .map(|f| if f.requester_id == us { f.addressee_id } else { f.requester_id })
+        .map(|f| {
+            if f.requester_id == us {
+                f.addressee_id
+            } else {
+                f.requester_id
+            }
+        })
         .filter(|peer| *peer != us && !users.is_blocked(&us, peer).unwrap_or(true))
         .collect();
     peers.sort_by_key(|p| p.to_string());
@@ -394,7 +403,9 @@ mod tests {
                 // The handshake carries exactly the key the server UAK moved to.
                 assert_eq!(shareable_profile_key(&t.settings, &t.users, to), Some(next));
                 assert_eq!(
-                    crate::crypto::derive_uak(&shareable_profile_key(&t.settings, &t.users, to).unwrap()),
+                    crate::crypto::derive_uak(
+                        &shareable_profile_key(&t.settings, &t.users, to).unwrap()
+                    ),
                     crate::crypto::derive_uak(&own_profile_key(&t.settings).unwrap()),
                 );
             }
@@ -405,7 +416,13 @@ mod tests {
     /// the key) see only the username; Nobody→Contacts uploads it again.
     #[test]
     fn nobody_uploads_an_empty_profile_and_contacts_restores_it() {
-        let real = || (Some("Ada".to_string()), Some("hi".to_string()), Some(vec![1, 2, 3]));
+        let real = || {
+            (
+                Some("Ada".to_string()),
+                Some("hi".to_string()),
+                Some(vec![1, 2, 3]),
+            )
+        };
         let (n, s, a) = real();
         assert_eq!(
             server_profile_plaintext(ProfileVisibility::Nobody, n, s, a),

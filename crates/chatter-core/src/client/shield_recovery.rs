@@ -35,21 +35,31 @@ pub(crate) fn spawn_shield_send_recovery(
                          AND delivery_status='failed' AND failure_reason=?2 AND is_deleted=0
                          ORDER BY sent_at,id LIMIT 4",
                     )?;
-                    Ok(stmt.query_map(rusqlite::params![owner.to_string(),
-                        crate::services::message::core::VERIFYING_KEY], |row| row.get(0))?
+                    Ok(stmt
+                        .query_map(
+                            rusqlite::params![
+                                owner.to_string(),
+                                crate::services::message::core::VERIFYING_KEY
+                            ],
+                            |row| row.get(0),
+                        )?
                         .collect::<Result<_, _>>()?)
                 })()
             };
             match secret {
-                Ok(ids) => for id in ids {
-                    if let Ok(message) = client.retry_failed_message(&id).await {
-                        client.event_bus().emit_domain(crate::events::DomainEvent::MessageDeliveryChanged {
-                            message_id: message.id,
-                            channel_id: message.conversation_id,
-                            status: message.delivery_status,
-                        });
+                Ok(ids) => {
+                    for id in ids {
+                        if let Ok(message) = client.retry_failed_message(&id).await {
+                            client.event_bus().emit_domain(
+                                crate::events::DomainEvent::MessageDeliveryChanged {
+                                    message_id: message.id,
+                                    channel_id: message.conversation_id,
+                                    status: message.delivery_status,
+                                },
+                            );
+                        }
                     }
-                },
+                }
                 Err(error) => tracing::warn!(%error, "Could not read parked secret posts"),
             }
             if let Err(error) = retry_parked_with(client.messages(), owner, |id| {

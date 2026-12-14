@@ -162,29 +162,43 @@ impl Storage for MeshStorage {
     }
 
     fn load_archive_packets(&self) -> Result<Vec<([u8; 16], Vec<u8>)>, StoreError> {
-        let conn = self.db.read_connection()
+        let conn = self
+            .db
+            .read_connection()
             .map_err(|e| storage_error("load", "public archive", e))?;
-        let mut stmt = conn.prepare(
-            "SELECT packet_id, packet FROM mesh_archive_packets ORDER BY inserted_order"
-        ).map_err(|e| storage_error("load", "public archive", e))?;
-        let rows = stmt.query_map([], |row| {
-            let id: Vec<u8> = row.get(0)?;
-            let packet: Vec<u8> = row.get(1)?;
-            Ok((id, packet))
-        }).map_err(|e| storage_error("load", "public archive", e))?;
+        let mut stmt = conn
+            .prepare("SELECT packet_id, packet FROM mesh_archive_packets ORDER BY inserted_order")
+            .map_err(|e| storage_error("load", "public archive", e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let id: Vec<u8> = row.get(0)?;
+                let packet: Vec<u8> = row.get(1)?;
+                Ok((id, packet))
+            })
+            .map_err(|e| storage_error("load", "public archive", e))?;
         rows.map(|row| {
             let (id, packet) = row.map_err(|e| storage_error("load", "public archive", e))?;
-            let id: [u8; 16] = id.try_into()
+            let id: [u8; 16] = id
+                .try_into()
                 .map_err(|_| storage_error("load", "public archive", "invalid packet id length"))?;
             Ok((id, packet))
-        }).collect()
+        })
+        .collect()
     }
 
-    fn apply_archive_changes(&self, changes: &[([u8; 16], Option<Vec<u8>>)]) -> Result<(), StoreError> {
-        if changes.is_empty() { return Ok(()); }
-        let conn = self.db.connection()
+    fn apply_archive_changes(
+        &self,
+        changes: &[([u8; 16], Option<Vec<u8>>)],
+    ) -> Result<(), StoreError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let conn = self
+            .db
+            .connection()
             .map_err(|e| storage_error("save", "public archive", e))?;
-        let tx = conn.unchecked_transaction()
+        let tx = conn
+            .unchecked_transaction()
             .map_err(|e| storage_error("save", "public archive", e))?;
         for (id, packet) in changes {
             if let Some(packet) = packet {
@@ -195,15 +209,21 @@ impl Storage for MeshStorage {
                     params![id.as_slice(), packet],
                 ).map_err(|e| storage_error("save", "public archive", e))?;
             } else {
-                tx.execute("DELETE FROM mesh_archive_packets WHERE packet_id = ?1", params![id.as_slice()])
-                    .map_err(|e| storage_error("delete", "public archive", e))?;
+                tx.execute(
+                    "DELETE FROM mesh_archive_packets WHERE packet_id = ?1",
+                    params![id.as_slice()],
+                )
+                .map_err(|e| storage_error("delete", "public archive", e))?;
             }
         }
-        tx.commit().map_err(|e| storage_error("save", "public archive", e))
+        tx.commit()
+            .map_err(|e| storage_error("save", "public archive", e))
     }
 
     fn wipe_archive(&self) -> Result<(), StoreError> {
-        let conn = self.db.connection()
+        let conn = self
+            .db
+            .connection()
             .map_err(|e| storage_error("wipe", "public archive", e))?;
         conn.execute("DELETE FROM mesh_archive_packets", [])
             .map_err(|e| storage_error("wipe", "public archive", e))?;
@@ -224,13 +244,15 @@ impl Storage for MeshStorage {
             .connection()
             .map_err(|e| storage_error("wipe_all", "all", e))?;
 
-        let tx = conn.unchecked_transaction()
+        let tx = conn
+            .unchecked_transaction()
             .map_err(|e| storage_error("wipe_all", "all", e))?;
         tx.execute("DELETE FROM mesh_store", [])
             .map_err(|e| storage_error("wipe_all", "all", e))?;
         tx.execute("DELETE FROM mesh_archive_packets", [])
             .map_err(|e| storage_error("wipe_all", "all", e))?;
-        tx.commit().map_err(|e| storage_error("wipe_all", "all", e))?;
+        tx.commit()
+            .map_err(|e| storage_error("wipe_all", "all", e))?;
         Ok(())
     }
 }
@@ -1161,27 +1183,35 @@ mod tests {
     fn wipe_removes_only_that_key() {
         let storage = MeshStorage::new(test_db());
         storage.save(StorageKey::Outbox, b"mail").expect("save");
-        storage.apply_archive_changes(&[([1; 16], Some(b"history".to_vec()))]).expect("save");
+        storage
+            .apply_archive_changes(&[([1; 16], Some(b"history".to_vec()))])
+            .expect("save");
 
         storage.wipe(StorageKey::Outbox).expect("wipe");
 
         assert_eq!(storage.load(StorageKey::Outbox).expect("load"), None);
-        assert_eq!(storage.load_archive_packets().expect("load"), vec![([1; 16], b"history".to_vec())]);
+        assert_eq!(
+            storage.load_archive_packets().expect("load"),
+            vec![([1; 16], b"history".to_vec())]
+        );
     }
 
     #[test]
     fn public_archive_rows_are_independent_and_wiped_with_mesh_state() {
         let storage = MeshStorage::new(test_db());
-        storage.apply_archive_changes(&[
-            ([1; 16], Some(b"one".to_vec())),
-            ([2; 16], Some(b"two".to_vec())),
-        ]).expect("insert");
-        storage.apply_archive_changes(&[
-            ([1; 16], None),
-            ([2; 16], Some(b"updated".to_vec())),
-        ]).expect("update");
-        assert_eq!(storage.load_archive_packets().expect("load"),
-            vec![([2; 16], b"updated".to_vec())]);
+        storage
+            .apply_archive_changes(&[
+                ([1; 16], Some(b"one".to_vec())),
+                ([2; 16], Some(b"two".to_vec())),
+            ])
+            .expect("insert");
+        storage
+            .apply_archive_changes(&[([1; 16], None), ([2; 16], Some(b"updated".to_vec()))])
+            .expect("update");
+        assert_eq!(
+            storage.load_archive_packets().expect("load"),
+            vec![([2; 16], b"updated".to_vec())]
+        );
         storage.wipe_all().expect("wipe all");
         assert!(storage.load_archive_packets().expect("load").is_empty());
     }

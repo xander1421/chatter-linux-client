@@ -34,7 +34,6 @@ const INSERT_MESSAGE_IGNORE_SQL: &str = "INSERT OR IGNORE INTO messages (
                 ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
             )";
 
-
 impl UnifiedMessageRepository {
     /// Insert the local echo of a message THIS device just sent.
     ///
@@ -147,11 +146,22 @@ impl UnifiedMessageRepository {
         saved_pin_clock: Option<u64>,
         local_saved: bool,
     ) -> Result<bool, StorageError> {
-        self.store_with_row(message, or_ignore, saved_pin_clock, local_saved, false, None).map(|(inserted, _)| inserted)
+        self.store_with_row(
+            message,
+            or_ignore,
+            saved_pin_clock,
+            local_saved,
+            false,
+            None,
+        )
+        .map(|(inserted, _)| inserted)
     }
 
     /// Return authoritative modifier/dedup state before releasing the writer.
-    pub(crate) fn insert_or_ignore_with_row(&self, message: &Message) -> Result<(bool, Option<Message>), StorageError> {
+    pub(crate) fn insert_or_ignore_with_row(
+        &self,
+        message: &Message,
+    ) -> Result<(bool, Option<Message>), StorageError> {
         self.store_with_row(message, true, None, false, true, None)
     }
 
@@ -163,10 +173,20 @@ impl UnifiedMessageRepository {
         known_present: bool,
         session: &crate::state::receive_session::ReceiveSession,
     ) -> Result<(bool, Option<Message>), StorageError> {
-        if !matches!(message.conversation_type, ConversationType::Channel | ConversationType::AnonGroup) {
+        if !matches!(
+            message.conversation_type,
+            ConversationType::Channel | ConversationType::AnonGroup
+        ) {
             return Err(StorageError::InvalidData("Expected a channel row".into()));
         }
-        self.store_with_row(message, true, None, false, true, Some((session, known_present)))
+        self.store_with_row(
+            message,
+            true,
+            None,
+            false,
+            true,
+            Some((session, known_present)),
+        )
     }
 
     /// Replay can fill missing transport/quote data, never replace local or
@@ -177,7 +197,9 @@ impl UnifiedMessageRepository {
         mut existing: Message,
     ) -> Result<Message, StorageError> {
         Self::validate_channel_identity(incoming, &existing)?;
-        if existing.is_deleted { return Ok(existing); }
+        if existing.is_deleted {
+            return Ok(existing);
+        }
         let mut changed = false;
         macro_rules! fill {
             ($field:ident) => {
@@ -185,7 +207,7 @@ impl UnifiedMessageRepository {
                     existing.$field = incoming.$field.clone();
                     changed = true;
                 }
-            }
+            };
         }
         fill!(encrypted_content);
         fill!(reply_to);
@@ -198,32 +220,50 @@ impl UnifiedMessageRepository {
             changed = true;
         }
         if changed {
-            tx.prepare_cached("UPDATE messages SET encrypted_content=?1, attachments_blob=?2,
+            tx.prepare_cached(
+                "UPDATE messages SET encrypted_content=?1, attachments_blob=?2,
                 reply_to=?3, reply_to_author_id=?4, reply_to_text=?5,
-                reply_to_thumbnail=?6, reply_to_thumbnail_mime=?7 WHERE id=?8")?.execute(params![
-                    existing.encrypted_content.as_deref(), db_serialize(&existing.attachments)?,
-                    existing.reply_to.map(|id| id.to_string()), existing.reply_to_author_id.map(|id| id.to_string()),
-                    existing.reply_to_text.as_deref(), existing.reply_to_thumbnail.as_deref(),
-                    existing.reply_to_thumbnail_mime.as_deref(), existing.id.to_string(),
-                ])?;
+                reply_to_thumbnail=?6, reply_to_thumbnail_mime=?7 WHERE id=?8",
+            )?
+            .execute(params![
+                existing.encrypted_content.as_deref(),
+                db_serialize(&existing.attachments)?,
+                existing.reply_to.map(|id| id.to_string()),
+                existing.reply_to_author_id.map(|id| id.to_string()),
+                existing.reply_to_text.as_deref(),
+                existing.reply_to_thumbnail.as_deref(),
+                existing.reply_to_thumbnail_mime.as_deref(),
+                existing.id.to_string(),
+            ])?;
         }
         Ok(existing)
     }
 
-    fn validate_channel_identity(incoming: &Message, existing: &Message) -> Result<(), StorageError> {
+    fn validate_channel_identity(
+        incoming: &Message,
+        existing: &Message,
+    ) -> Result<(), StorageError> {
         if existing.conversation_type != incoming.conversation_type
             || existing.conversation_id != incoming.conversation_id
             || existing.sender_id != incoming.sender_id
             || existing.thread_id != incoming.thread_id
             || existing.sent_at != incoming.sent_at
         {
-            return Err(StorageError::InvalidData("Channel dedup identity mismatch".into()));
+            return Err(StorageError::InvalidData(
+                "Channel dedup identity mismatch".into(),
+            ));
         }
         Ok(())
     }
 
-    fn channel_dedup_winner(&self, conn: &rusqlite::Connection, message: &Message) -> Result<Option<Message>, StorageError> {
-        if let Some(existing) = self.get_with_connection(conn, &message.id)? { return Ok(Some(existing)); }
+    fn channel_dedup_winner(
+        &self,
+        conn: &rusqlite::Connection,
+        message: &Message,
+    ) -> Result<Option<Message>, StorageError> {
+        if let Some(existing) = self.get_with_connection(conn, &message.id)? {
+            return Ok(Some(existing));
+        }
         conn.query_row(
             &format!("SELECT {} FROM messages WHERE conversation_type=?1 AND conversation_id=?2 AND sender_id=?3 AND sent_at=?4", *QUALIFIED_MESSAGE_COLUMNS),
             params![message.conversation_type.as_str(), message.conversation_id.to_string(), message.sender_id.map(|id| id.to_string()), message.sent_at as i64], row_to_message,
@@ -231,17 +271,30 @@ impl UnifiedMessageRepository {
     }
 
     /// Advisory membership only; never hydrate or retain page-wide Messages.
-    pub(crate) fn existing_ids(&self, ids: &[MessageId]) -> Result<std::collections::HashSet<MessageId>, StorageError> {
-        let ids = ids.iter().copied().collect::<std::collections::HashSet<_>>();
+    pub(crate) fn existing_ids(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<std::collections::HashSet<MessageId>, StorageError> {
+        let ids = ids
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
         let ids = ids.into_iter().collect::<Vec<_>>();
         let conn = self.db.read_connection()?;
         let mut existing = std::collections::HashSet::new();
         for chunk in ids.chunks(500) {
-            let sql = format!("SELECT id FROM messages WHERE id IN ({})", vec!["?"; chunk.len()].join(","));
+            let sql = format!(
+                "SELECT id FROM messages WHERE id IN ({})",
+                vec!["?"; chunk.len()].join(",")
+            );
             let mut stmt = conn.prepare_cached(&sql)?;
             let values = chunk.iter().map(ToString::to_string).collect::<Vec<_>>();
-            for id in stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| row.get::<_, String>(0))? {
-                existing.insert(id?.parse().map_err(|_| StorageError::InvalidData("Invalid retained message ID".into()))?);
+            for id in stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
+                row.get::<_, String>(0)
+            })? {
+                existing.insert(id?.parse().map_err(|_| {
+                    StorageError::InvalidData("Invalid retained message ID".into())
+                })?);
             }
         }
         Ok(existing)
@@ -257,21 +310,27 @@ impl UnifiedMessageRepository {
         channel: Option<(&crate::state::receive_session::ReceiveSession, bool)>,
     ) -> Result<(bool, Option<Message>), StorageError> {
         let local_owner = super::super::settings_repo::SettingsRepository::new(self.db.clone())
-            .current_user_id().ok();
+            .current_user_id()
+            .ok();
         let own_server_message = matches!(
             message.conversation_type,
             ConversationType::ServerDm | ConversationType::Channel
         ) && !matches!(
             message.content,
             MessageContent::System(_) | MessageContent::Call(_)
-        ) && message.sender_id.is_some_and(|sender| local_owner == Some(sender));
+        ) && message
+            .sender_id
+            .is_some_and(|sender| local_owner == Some(sender));
         let is_read = self.stored_is_read(message);
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
         if let Some((session, known_present)) = channel {
             session.check_owner(&tx)?;
-            if tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)",
-                [message.id.to_string()], |row| row.get::<_, bool>(0))? {
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?1)",
+                [message.id.to_string()],
+                |row| row.get::<_, bool>(0),
+            )? {
                 return Ok((false, None));
             }
             if known_present && let Some(existing) = self.get_with_connection(&tx, &message.id)? {
@@ -322,7 +381,9 @@ impl UnifiedMessageRepository {
         {
             return Ok((false, None));
         }
-        if channel.is_some() { tx.execute_batch("SAVEPOINT channel_arrival")?; }
+        if channel.is_some() {
+            tx.execute_batch("SAVEPOINT channel_arrival")?;
+        }
         let initial_saved_pin = saved_pin_clock.map(|_| message.is_pinned);
         let (mut message, reactions) =
             match super::super::message_modifier_repo::take_on_arrival(&tx, message)? {
@@ -330,19 +391,25 @@ impl UnifiedMessageRepository {
                     (message, reactions)
                 }
                 super::super::message_modifier_repo::Arrival::CallDeleted => {
-                    if let Some((session, _)) = channel { session.check()?; }
+                    if let Some((session, _)) = channel {
+                        session.check()?;
+                    }
                     tx.commit()?;
                     return Ok((false, None));
                 }
                 super::super::message_modifier_repo::Arrival::Deleted => {
-                    if channel.is_some() && let Some(existing) = self.channel_dedup_winner(&tx, message)? {
+                    if channel.is_some()
+                        && let Some(existing) = self.channel_dedup_winner(&tx, message)?
+                    {
                         Self::validate_channel_identity(message, &existing)?;
                     }
                     tx.execute(
                         "INSERT OR IGNORE INTO deleted_messages (id) VALUES (?1)",
                         params![message.id.to_string()],
                     )?;
-                    if let Some((session, _)) = channel { session.check()?; }
+                    if let Some((session, _)) = channel {
+                        session.check()?;
+                    }
                     tx.commit()?;
                     return Ok((false, None));
                 }
@@ -360,10 +427,13 @@ impl UnifiedMessageRepository {
         let current_user_reactions_blob = db_serialize(&message.current_user_reactions)?;
         let mentioned_integrations_blob = db_serialize(&message.mentioned_integrations)?;
 
-        let rows = tx.prepare_cached(
-            if or_ignore { INSERT_MESSAGE_IGNORE_SQL } else { INSERT_MESSAGE_SQL },
-        )?.execute(
-            params![
+        let rows = tx
+            .prepare_cached(if or_ignore {
+                INSERT_MESSAGE_IGNORE_SQL
+            } else {
+                INSERT_MESSAGE_SQL
+            })?
+            .execute(params![
                 message.id.to_string(),
                 message.conversation_id.to_string(),
                 message.conversation_type.as_str(),
@@ -394,8 +464,7 @@ impl UnifiedMessageRepository {
                 message.reply_to_thumbnail_mime.as_deref(),
                 message.failure_reason.as_deref(),
                 MessageId::from_timestamp(message.sent_at).to_string(),
-            ],
-        )?;
+            ])?;
         if channel.is_some() {
             if rows == 0 {
                 // The insert lost after an advisory absence hint. Do not consume
@@ -459,7 +528,10 @@ impl UnifiedMessageRepository {
                 && !message.is_deleted
                 && message.sender_id.is_some()
                 && !own_server_message
-                && !matches!(message.content, MessageContent::System(_) | MessageContent::Call(_))
+                && !matches!(
+                    message.content,
+                    MessageContent::System(_) | MessageContent::Call(_)
+                )
                 && let Some(owner) = local_owner
             {
                 tx.execute(
@@ -468,20 +540,34 @@ impl UnifiedMessageRepository {
                      SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
                          SELECT 1 FROM channels WHERE id=?3 AND channel_type=1
                      )",
-                    params![owner.to_string(),message.id.to_string(),message.conversation_id.to_string(),message.sent_at as i64],
+                    params![
+                        owner.to_string(),
+                        message.id.to_string(),
+                        message.conversation_id.to_string(),
+                        message.sent_at as i64
+                    ],
                 )?;
             }
         }
         let stored = if channel.is_some() {
             if rows == 0 {
-                let existing = self.channel_dedup_winner(&tx, message)?.ok_or_else(||
-                    StorageError::InvalidData("Channel insert ignored without a dedup winner".into()))?;
+                let existing = self.channel_dedup_winner(&tx, message)?.ok_or_else(|| {
+                    StorageError::InvalidData(
+                        "Channel insert ignored without a dedup winner".into(),
+                    )
+                })?;
                 Some(Self::merge_channel_row(&tx, message, existing)?)
             } else {
                 self.get_with_connection(&tx, &message.id)?
             }
-        } else if return_row { self.get_with_connection(&tx, &message.id)? } else { None };
-        if let Some((session, _)) = channel { session.check()?; }
+        } else if return_row {
+            self.get_with_connection(&tx, &message.id)?
+        } else {
+            None
+        };
+        if let Some((session, _)) = channel {
+            session.check()?;
+        }
         tx.commit()?;
         if rows > 0 {
             self.db.announce_message_store(message);

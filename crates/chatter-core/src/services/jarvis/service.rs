@@ -40,8 +40,7 @@ impl JarvisService {
         ai: SharedJarvisEngine,
     ) -> Self {
         let context_builder = ContextBuilder::new(memory_repo.clone());
-        let memory_manager =
-            MemoryManager::new(memory_repo.clone(), graph_repo.clone());
+        let memory_manager = MemoryManager::new(memory_repo.clone(), graph_repo.clone());
 
         Self {
             memory_repo,
@@ -178,7 +177,6 @@ impl JarvisService {
             .get_connected_entities(entity_id, max_depth)
             .map_err(JarvisError::from)
     }
-
 }
 
 #[cfg(test)]
@@ -187,22 +185,41 @@ mod tests {
 
     #[tokio::test]
     async fn unavailable_or_private_remote_requests_do_not_write_history() {
+        use crate::ai_policy::policy::Silo;
         use crate::services::jarvis::engine::JarvisEngine;
         use crate::storage::Database;
-        use crate::ai_policy::policy::Silo;
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(Database::open(&dir.path().join("remote.db"), "fixture-pass").unwrap());
         db.run_migrations().unwrap();
         let memory = Arc::new(JarvisMemoryRepository::new(db.clone()));
-        let service = JarvisService::new(memory.clone(), Arc::new(JarvisGraphRepository::new(db)), SharedJarvisEngine::new(JarvisEngine::Disabled));
+        let service = JarvisService::new(
+            memory.clone(),
+            Arc::new(JarvisGraphRepository::new(db)),
+            SharedJarvisEngine::new(JarvisEngine::Disabled),
+        );
         let owner = UserId::new();
         let general = JarvisContext::general();
-        assert!(matches!(service.ask_in(&general, "fixture", Some(&owner), Silo::Cloud).await, Err(JarvisError::NoModel)));
+        assert!(matches!(
+            service
+                .ask_in(&general, "fixture", Some(&owner), Silo::Cloud)
+                .await,
+            Err(JarvisError::NoModel)
+        ));
         let private = JarvisContext::dm(crate::domain::ChannelId::new());
-        assert!(matches!(service.ask_in(&private, "fixture", Some(&owner), Silo::Cloud).await, Err(JarvisError::NotPermitted(_))));
+        assert!(matches!(
+            service
+                .ask_in(&private, "fixture", Some(&owner), Silo::Cloud)
+                .await,
+            Err(JarvisError::NotPermitted(_))
+        ));
         for context in [general, private] {
             assert_eq!(memory.count_conversations(&context).unwrap(), 0);
-            assert_eq!(memory.count_conversations(&context.for_remote(&owner)).unwrap(), 0);
+            assert_eq!(
+                memory
+                    .count_conversations(&context.for_remote(&owner))
+                    .unwrap(),
+                0
+            );
         }
     }
 }

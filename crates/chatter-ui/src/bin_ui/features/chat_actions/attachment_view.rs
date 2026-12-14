@@ -20,9 +20,9 @@ use chatter_core::system::ExternalOpener;
 
 use crate::MainWindow;
 use crate::bin_ui::audio_state;
-use chatter_core::ui::format::format_file_size;
 use crate::bin_ui::preview_state;
 use crate::bin_ui::video_state;
+use chatter_core::ui::format::format_file_size;
 
 use super::timers::start_video_progress_timer;
 use super::transfer_status::update_attachment_transfer_status;
@@ -175,9 +175,7 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         show_attachment_error(
                             &weak,
                             request,
-                            chatter_i18n::tr(
-                                "Download is taking longer than expected. Try again.",
-                            ),
+                            chatter_i18n::tr("Download is taking longer than expected. Try again."),
                         );
                         return;
                     }
@@ -272,7 +270,14 @@ fn handle_local_attachment(
             toggle_audio_playback(&weak);
             return;
         }
-        play_audio(&weak, &ui_ctx, &att_id, attachment_id.as_str(), &mime_type, file_size);
+        play_audio(
+            &weak,
+            &ui_ctx,
+            &att_id,
+            attachment_id.as_str(),
+            &mime_type,
+            file_size,
+        );
         return;
     }
 
@@ -341,7 +346,8 @@ fn handle_local_attachment(
                     match ui_ctx_for_gif.decrypt_attachment_auto(&att_id_for_gif) {
                         Ok(buffer) => {
                             let data = buffer.as_slice().to_vec();
-                            let first_frame = crate::bin_ui::gif_state::prepare_first_gif_frame(&data);
+                            let first_frame =
+                                crate::bin_ui::gif_state::prepare_first_gif_frame(&data);
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = weak_decrypt.upgrade() {
                                     if !super::media_viewer::is_current(request) {
@@ -669,7 +675,11 @@ fn display_decrypted_content(
         // this runs both on a plain thread and inside a runtime task, and
         // `block_on` in the latter panics.
         #[cfg(not(target_os = "android"))]
-        handle.spawn(save_file_from_buffer(weak, secure_buffer, filename.to_string()));
+        handle.spawn(save_file_from_buffer(
+            weak,
+            secure_buffer,
+            filename.to_string(),
+        ));
         #[cfg(target_os = "android")]
         {
             // Android generic files are exported from authenticated ranges
@@ -944,16 +954,13 @@ fn display_image_from_buffer(
             Err(e) => {
                 tracing::error!("Failed to load image from memory: {:?}", e);
                 // Never leave the viewer on "Decrypting..." forever.
-                show_attachment_error(
-                    &weak,
-                    request,
-                    chatter_i18n::tr("Image can't be opened"),
-                );
+                show_attachment_error(&weak, request, chatter_i18n::tr("Image can't be opened"));
                 let weak = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
                         if super::media_viewer::is_current(request) {
-                            w.global::<crate::ChatPane>().set_image_viewer_visible(false);
+                            w.global::<crate::ChatPane>()
+                                .set_image_viewer_visible(false);
                         }
                     }
                 });
@@ -1206,7 +1213,8 @@ async fn save_file_from_buffer(
                 .join(super::media_viewer::export_basename(&filename_for_save)),
         );
 
-    let destination = crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::save_file(config).await);
+    let destination =
+        crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::save_file(config).await);
 
     if let Some(destination) = destination {
         match super::media_viewer::save_export(&destination, &data) {

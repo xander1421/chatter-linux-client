@@ -236,7 +236,10 @@ impl UserService {
 
     /// A link is a capability to reach the owner even with discovery off.
     /// Return a displayable handle only when the typed lookup confirms it.
-    pub async fn resolve_username_link(&self, url: &str) -> Result<(Option<String>, UserId), UserError> {
+    pub async fn resolve_username_link(
+        &self,
+        url: &str,
+    ) -> Result<(Option<String>, UserId), UserError> {
         let link =
             crate::domain::UsernameLink::parse(url).map_err(|_| UserError::InvalidUsernameLink)?;
 

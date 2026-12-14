@@ -26,10 +26,18 @@ impl ChannelInbound {
         // Peer controls own reaction truth; server snapshots cannot replace it.
         message.reaction_counts.clear();
         message.current_user_reactions.clear();
-        match messages.message_repo.store_channel_received(message, matches!(hint, PresenceHint::KnownPresent), session) {
+        match messages.message_repo.store_channel_received(
+            message,
+            matches!(hint, PresenceHint::KnownPresent),
+            session,
+        ) {
             Ok((inserted, Some(stored))) => {
                 *message = stored;
-                Some(if inserted { Persisted::New } else { Persisted::Existing })
+                Some(if inserted {
+                    Persisted::New
+                } else {
+                    Persisted::Existing
+                })
             }
             Ok((false, None)) => Some(Persisted::Suppressed),
             Ok((true, None)) => None,

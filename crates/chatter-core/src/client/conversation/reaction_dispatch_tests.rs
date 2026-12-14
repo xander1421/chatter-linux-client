@@ -38,7 +38,8 @@ fn replay(
     // Copies/retries round-trip exactly the same Content plaintext.
     let decoded =
         chatter_proto::content_v1::Content::decode(content.encode_to_vec().as_slice()).unwrap();
-    let Some(chatter_proto::content_v1::content::Content::Reaction(action)) = decoded.content else {
+    let Some(chatter_proto::content_v1::content::Content::Reaction(action)) = decoded.content
+    else {
         panic!("reaction")
     };
     assert_eq!(decoded.timestamp, action.timestamp);

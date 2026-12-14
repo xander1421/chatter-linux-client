@@ -295,7 +295,10 @@ async fn secret_request_and_message_events_reach_generic_notification_sink() {
             .unwrap();
         assert_eq!(
             shown,
-            ("New device linked".into(), "A new device was just linked to your account.".into()),
+            (
+                "New device linked".into(),
+                "A new device was just linked to your account.".into()
+            ),
             "{suppression}"
         );
         assert!(rx.try_recv().is_err());
@@ -450,9 +453,11 @@ fn a_panicking_sink_is_an_error_not_a_panic() {
     }
     let service = NotificationService::new(Arc::new(Panics));
     assert!(service.show_incoming_call("c").is_err());
-    assert!(service
-        .show_message("t", "b", NotificationPriority::Normal)
-        .is_ok());
+    assert!(
+        service
+            .show_message("t", "b", NotificationPriority::Normal)
+            .is_ok()
+    );
 }
 
 #[test]

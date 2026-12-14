@@ -141,5 +141,4 @@ impl ChatterClient {
             .list_friend_requests(crate::services::user::FriendRequestFilter::Received, 100, 0)
             .await
     }
-
 }

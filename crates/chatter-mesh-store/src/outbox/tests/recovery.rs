@@ -10,9 +10,11 @@ fn re_enqueue_preserves_deposited_courier_keys() {
     store.record_courier_deposit(&p, "m1", &[key(1), key(2)]);
 
     // The router re-sends the same ID with a fresh attempt count.
-    assert!(store
-        .enqueue(&p, message("m1", 150).with_send_attempts(1))
-        .is_none());
+    assert!(
+        store
+            .enqueue(&p, message("m1", 150).with_send_attempts(1))
+            .is_none()
+    );
 
     let queued = store.queued(&p, "m1").expect("still queued");
     assert_eq!(
@@ -139,9 +141,11 @@ fn recovery_takes_the_higher_attempt_count_and_unions_courier_keys() {
 fn recovery_lets_a_higher_recovered_attempt_count_win() {
     let (_storage, mut store) = new_store();
     let p = peer("aa");
-    assert!(store
-        .enqueue(&p, message("m1", 100).with_send_attempts(1))
-        .is_none());
+    assert!(
+        store
+            .enqueue(&p, message("m1", 100).with_send_attempts(1))
+            .is_none()
+    );
 
     let mut durable = Snapshot::new();
     durable.insert(p.clone(), vec![message("m1", 100).with_send_attempts(6)]);

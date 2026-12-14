@@ -58,8 +58,8 @@ pub fn epoch_member(channel_id: &str, state_hash: &[u8; 32]) -> ServiceId {
 
 /// The pinned server params this build verifies issuances under.
 pub fn pinned_server_params() -> Result<ServerPublicParams, GroupSendError> {
-    let bytes =
-        hex::decode(crate::config::GROUP_SEND_PUBLIC_PARAMS_HEX).map_err(|_| GroupSendError::Malformed)?;
+    let bytes = hex::decode(crate::config::GROUP_SEND_PUBLIC_PARAMS_HEX)
+        .map_err(|_| GroupSendError::Malformed)?;
     zkgroup::deserialize(&bytes).map_err(|_| GroupSendError::Malformed)
 }
 
@@ -81,7 +81,9 @@ pub fn full_token(
     now: u64,
     server: &ServerPublicParams,
 ) -> Result<Vec<u8>, GroupSendError> {
-    subset_token(response, channel_id, state_hash, members, members, now, server)
+    subset_token(
+        response, channel_id, state_hash, members, members, now, server,
+    )
 }
 
 /// The token for `recipients`, a subset of the `members` the response was
@@ -118,7 +120,11 @@ pub fn subset_token(
     // `received` follows `set`: the members in order, then the epoch.
     let keep = members.iter().map(|m| recipients.contains(m)).chain([true]);
     let combined = GroupSendEndorsement::combine(
-        received.iter().zip(keep).filter(|(_, keep)| *keep).map(|(e, _)| e.decompressed),
+        received
+            .iter()
+            .zip(keep)
+            .filter(|(_, keep)| *keep)
+            .map(|(e, _)| e.decompressed),
     );
     Ok(zkgroup::serialize(
         &combined.to_token(params).into_full_token(expiration),
@@ -146,12 +152,20 @@ mod tests {
     }
 
     /// The server's issuance (tools/username-verify/src/group_send.rs `issue`).
-    fn issue(secret: &ServerSecretParams, hash: &[u8; 32], ms: &[uuid::Uuid], randomness: [u8; 32]) -> Vec<u8> {
+    fn issue(
+        secret: &ServerSecretParams,
+        hash: &[u8; 32],
+        ms: &[uuid::Uuid],
+        randomness: [u8; 32],
+    ) -> Vec<u8> {
         let params = group_params(CH);
         let expiration =
             GroupSendEndorsementsResponse::default_expiration(Timestamp::from_epoch_seconds(NOW));
         let kp = GroupSendDerivedKeyPair::for_expiration(expiration, secret);
-        let mut set: Vec<ServiceId> = ms.iter().map(|u| Aci::from_uuid_bytes(*u.as_bytes()).into()).collect();
+        let mut set: Vec<ServiceId> = ms
+            .iter()
+            .map(|u| Aci::from_uuid_bytes(*u.as_bytes()).into())
+            .collect();
         set.push(epoch_member(CH, hash));
         zkgroup::serialize(&GroupSendEndorsementsResponse::issue(
             set.into_iter().map(|s| params.encrypt_service_id(s)),
@@ -162,14 +176,25 @@ mod tests {
 
     #[test]
     fn derivations_match_the_server() {
-        assert_eq!(hex::encode(epoch_member(CH, &[7u8; 32]).service_id_binary()), EPOCH_VECTOR);
+        assert_eq!(
+            hex::encode(epoch_member(CH, &[7u8; 32]).service_id_binary()),
+            EPOCH_VECTOR
+        );
     }
 
     #[test]
     fn token_matches_the_one_the_go_server_accepts() {
         let secret = ServerSecretParams::generate([3u8; 32]);
         let resp = issue(&secret, &[9u8; 32], &members(3), [4u8; 32]);
-        let token = full_token(&resp, CH, &[9u8; 32], &members(3), NOW, &secret.get_public_params()).unwrap();
+        let token = full_token(
+            &resp,
+            CH,
+            &[9u8; 32],
+            &members(3),
+            NOW,
+            &secret.get_public_params(),
+        )
+        .unwrap();
         assert_eq!(hex::encode(token), GO_TOKEN_VECTOR);
     }
 
@@ -185,10 +210,19 @@ mod tests {
         let all = issue(&secret, &h, &members(3), [4u8; 32]);
         let subset = subset_token(&all, CH, &h, &members(3), &members(2), NOW, &public).unwrap();
         let direct = issue(&secret, &h, &members(2), [5u8; 32]);
-        assert_eq!(subset, full_token(&direct, CH, &h, &members(2), NOW, &public).unwrap());
-        assert_ne!(subset, full_token(&all, CH, &h, &members(3), NOW, &public).unwrap());
+        assert_eq!(
+            subset,
+            full_token(&direct, CH, &h, &members(2), NOW, &public).unwrap()
+        );
+        assert_ne!(
+            subset,
+            full_token(&all, CH, &h, &members(3), NOW, &public).unwrap()
+        );
         // Verification still needs the whole issued set.
-        assert_eq!(full_token(&all, CH, &h, &members(2), NOW, &public).unwrap_err(), GroupSendError::Verification);
+        assert_eq!(
+            full_token(&all, CH, &h, &members(2), NOW, &public).unwrap_err(),
+            GroupSendError::Verification
+        );
         let outsider = [uuid::Uuid::from_bytes([9; 16])];
         assert_eq!(
             subset_token(&all, CH, &h, &members(3), &outsider, NOW, &public).unwrap_err(),
@@ -212,13 +246,43 @@ mod tests {
             full_token(resp, CH, hash, ms, NOW, p).unwrap_err()
         };
         // Server tags us with a different epoch / member set.
-        assert_eq!(err(&issue(&secret, &[1u8; 32], &members(3), [4u8; 32]), &members(3), &h, &public), GroupSendError::Verification);
-        assert_eq!(err(&issue(&secret, &h, &members(4), [4u8; 32]), &members(3), &h, &public), GroupSendError::Verification);
+        assert_eq!(
+            err(
+                &issue(&secret, &[1u8; 32], &members(3), [4u8; 32]),
+                &members(3),
+                &h,
+                &public
+            ),
+            GroupSendError::Verification
+        );
+        assert_eq!(
+            err(
+                &issue(&secret, &h, &members(4), [4u8; 32]),
+                &members(3),
+                &h,
+                &public
+            ),
+            GroupSendError::Verification
+        );
         // Issued under a key other than the pinned one.
         let other = ServerSecretParams::generate([6u8; 32]);
-        assert_eq!(err(&issue(&other, &h, &members(3), [4u8; 32]), &members(3), &h, &public), GroupSendError::Verification);
-        assert_eq!(err(b"junk", &members(3), &h, &public), GroupSendError::Malformed);
-        assert_eq!(full_token(&honest, CH, &h, &[], NOW, &public).unwrap_err(), GroupSendError::NoMembers);
+        assert_eq!(
+            err(
+                &issue(&other, &h, &members(3), [4u8; 32]),
+                &members(3),
+                &h,
+                &public
+            ),
+            GroupSendError::Verification
+        );
+        assert_eq!(
+            err(b"junk", &members(3), &h, &public),
+            GroupSendError::Malformed
+        );
+        assert_eq!(
+            full_token(&honest, CH, &h, &[], NOW, &public).unwrap_err(),
+            GroupSendError::NoMembers
+        );
     }
 
     #[test]

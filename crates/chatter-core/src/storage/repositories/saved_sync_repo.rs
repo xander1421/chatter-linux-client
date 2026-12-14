@@ -273,7 +273,9 @@ impl SavedSyncRepository {
         tx.commit()?;
         drop(conn);
         if acknowledged {
-            if let Err(error) = super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db) {
+            if let Err(error) =
+                super::attachment_repo::AttachmentRepository::retry_pending_cleanup(&self.db)
+            {
                 tracing::warn!(%error, "Saved attachment cleanup will be retried");
             }
         }

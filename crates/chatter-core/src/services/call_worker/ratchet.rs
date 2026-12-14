@@ -36,7 +36,10 @@ pub(super) const MAX_RATCHET_CATCH_UP: u32 = 24 * 60 * 2;
 /// every participant's position stays the wall-clock epoch (or the newest
 /// rotation's, until the clock passes it), however many rotations the call
 /// has had — so a joiner's first key stays within `MAX_JOIN_LEAD`.
-pub(super) fn ratchet_to(key_state: &mut CallKeyState, target: u32) -> Option<(u32, Vec<u8>, Vec<u8>)> {
+pub(super) fn ratchet_to(
+    key_state: &mut CallKeyState,
+    target: u32,
+) -> Option<(u32, Vec<u8>, Vec<u8>)> {
     let behind = target.checked_sub(key_state.epoch()).filter(|n| *n > 0)?;
     if behind > MAX_RATCHET_CATCH_UP {
         tracing::error!(
@@ -317,9 +320,10 @@ pub(super) async fn auto_publish_media(room_manager: &RoomManager, is_video: boo
 }
 
 /// Stop the periodic key ratchet timer.
-pub(super) fn stop_key_ratchet_timer(ratchet_cancel: &Rc<RefCell<Option<tokio::sync::oneshot::Sender<()>>>>) {
+pub(super) fn stop_key_ratchet_timer(
+    ratchet_cancel: &Rc<RefCell<Option<tokio::sync::oneshot::Sender<()>>>>,
+) {
     if let Some(cancel_tx) = ratchet_cancel.borrow_mut().take() {
         let _ = cancel_tx.send(());
     }
 }
-

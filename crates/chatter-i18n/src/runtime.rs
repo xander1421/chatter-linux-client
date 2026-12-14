@@ -15,7 +15,11 @@ use crate::LANGUAGES;
 
 macro_rules! catalog {
     ($code:literal) => {
-        include_str!(concat!("../translations/", $code, "/LC_MESSAGES/chatter-rust.po"))
+        include_str!(concat!(
+            "../translations/",
+            $code,
+            "/LC_MESSAGES/chatter-rust.po"
+        ))
     };
 }
 
@@ -32,14 +36,20 @@ const CATALOGS: &[&str] = &[
     catalog!("uk"),
 ];
 
-const _: () = assert!(CATALOGS.len() == LANGUAGES.len(), "one catalog per LANGUAGES row");
+const _: () = assert!(
+    CATALOGS.len() == LANGUAGES.len(),
+    "one catalog per LANGUAGES row"
+);
 
 /// Index into [`LANGUAGES`] of the language in force.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
 /// Use this shipped language for [`tr`] from now on; an unknown code is English.
 pub fn set_language(code: &str) {
-    let index = LANGUAGES.iter().position(|language| language.code == code).unwrap_or(0);
+    let index = LANGUAGES
+        .iter()
+        .position(|language| language.code == code)
+        .unwrap_or(0);
     CURRENT.store(index, Ordering::Relaxed);
 }
 
@@ -47,18 +57,26 @@ pub fn set_language(code: &str) {
 type Catalog = HashMap<String, Vec<String>>;
 
 fn catalog(index: usize) -> &'static Catalog {
-    static PARSED: [OnceLock<Catalog>; CATALOGS.len()] = [const { OnceLock::new() }; CATALOGS.len()];
+    static PARSED: [OnceLock<Catalog>; CATALOGS.len()] =
+        [const { OnceLock::new() }; CATALOGS.len()];
     PARSED[index].get_or_init(|| parse(CATALOGS[index]))
 }
 
 /// Catalog key of `text` in `context` (gettext's own separator); bare text without one.
 fn key(context: &str, text: &str) -> String {
-    if context.is_empty() { text.to_owned() } else { format!("{context}\u{4}{text}") }
+    if context.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{context}\u{4}{text}")
+    }
 }
 
 /// The text between a line's first and last quote, unescaped.
 fn quoted(line: &str) -> String {
-    let inner = line.find('"').zip(line.rfind('"')).map_or("", |(a, b)| if b > a { &line[a + 1..b] } else { "" });
+    let inner = line
+        .find('"')
+        .zip(line.rfind('"'))
+        .map_or("", |(a, b)| if b > a { &line[a + 1..b] } else { "" });
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -106,7 +124,10 @@ fn parse(po: &str) -> Catalog {
         } else if line.starts_with("msgid_plural ") {
             field = Field::Skip;
         } else if line.starts_with("msgstr") {
-            let index = line[6..].strip_prefix('[').and_then(|rest| rest.split(']').next()?.parse().ok()).unwrap_or(0);
+            let index = line[6..]
+                .strip_prefix('[')
+                .and_then(|rest| rest.split(']').next()?.parse().ok())
+                .unwrap_or(0);
             forms.resize(forms.len().max(index + 1), String::new());
             forms[index] = quoted(line);
             field = Field::Str(index);
@@ -158,7 +179,10 @@ pub fn tr(text: &str) -> String {
     if index == 0 {
         return text.to_owned();
     }
-    catalog(index).get(text).and_then(|forms| forms.first()).map_or_else(|| text.to_owned(), Clone::clone)
+    catalog(index)
+        .get(text)
+        .and_then(|forms| forms.first())
+        .map_or_else(|| text.to_owned(), Clone::clone)
 }
 
 /// [`tr`] for English text that means different things in different places:
@@ -169,7 +193,10 @@ pub fn trc(context: &str, text: &str) -> String {
     if index == 0 {
         return text.to_owned();
     }
-    catalog(index).get(&key(context, text)).and_then(|forms| forms.first()).map_or_else(|| text.to_owned(), Clone::clone)
+    catalog(index)
+        .get(&key(context, text))
+        .and_then(|forms| forms.first())
+        .map_or_else(|| text.to_owned(), Clone::clone)
 }
 
 /// [`trc`], then placeholders filled as in [`trf`].
@@ -229,15 +256,23 @@ mod tests {
         assert_eq!(catalog["Long text"], ["Text lung"]);
         assert_eq!(catalog["{n} file"].len(), 3);
         assert!(!catalog.contains_key("Empty"));
-        let catalog = parse("msgctxt \"month abbreviation\"\nmsgid \"May\"\nmsgstr \"mai\"\n\nmsgid \"May\"\nmsgstr \"Mai\"\n");
+        let catalog = parse(
+            "msgctxt \"month abbreviation\"\nmsgid \"May\"\nmsgstr \"mai\"\n\nmsgid \"May\"\nmsgstr \"Mai\"\n",
+        );
         assert_eq!(catalog[&key("month abbreviation", "May")], ["mai"]);
         assert_eq!(catalog["May"], ["Mai"]);
     }
 
     #[test]
     fn plural_classes_follow_the_catalog_headers() {
-        assert_eq!([1, 2, 5, 11, 21, 22].map(|n| plural_class("ru", n)), [0, 1, 2, 2, 0, 1]);
-        assert_eq!([0, 1, 2, 19, 20, 101].map(|n| plural_class("ro", n)), [1, 0, 1, 1, 2, 1]);
+        assert_eq!(
+            [1, 2, 5, 11, 21, 22].map(|n| plural_class("ru", n)),
+            [0, 1, 2, 2, 0, 1]
+        );
+        assert_eq!(
+            [0, 1, 2, 19, 20, 101].map(|n| plural_class("ro", n)),
+            [1, 0, 1, 1, 2, 1]
+        );
         assert_eq!([0, 1, 2].map(|n| plural_class("fr", n)), [0, 0, 1]);
         assert_eq!([0, 1, 2].map(|n| plural_class("de", n)), [1, 0, 1]);
     }

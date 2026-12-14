@@ -178,10 +178,13 @@ impl OutboundWriteBuffer {
         // which matters: fragments of one transfer share a priority and must not be
         // reordered relative to each other.
         let insert_index = queue
-            .items.iter()
+            .items
+            .iter()
             .position(|existing| priority < existing.priority)
             .unwrap_or(queue.items.len());
-        queue.items.insert(insert_index, PendingWrite { priority, bytes });
+        queue
+            .items
+            .insert(insert_index, PendingWrite { priority, bytes });
         queue.bytes += offered_bytes;
 
         let mut trimmed_bytes = 0usize;
@@ -249,7 +252,8 @@ impl OutboundWriteBuffer {
             .remove(link)
             .map(|queue| {
                 queue
-                    .items.iter()
+                    .items
+                    .iter()
                     .filter_map(|write| write.bytes.get(1).copied())
                     .collect()
             })

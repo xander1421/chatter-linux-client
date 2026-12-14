@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use chatter_attachment_crypto::{AttachmentCrypto, max_attachment_size};
 use crate::domain::attachment::{Attachment, AttachmentStatus, ContentLocation, FileMetadata};
 use crate::domain::ids::AttachmentId;
 use crate::error::CryptoError;
+use chatter_attachment_crypto::{AttachmentCrypto, max_attachment_size};
 
 use super::{
     AttachmentError, AttachmentService, CdnUploadResult, attachment_file_path, attachments_dir,
@@ -1217,10 +1217,10 @@ mod size_cap_tests {
     //! asserts the returned error round-trips Signal's `AttachmentTooLarge`
     //! display string. The cap is then restored via the captured `original`.
     use super::*;
-    use chatter_attachment_crypto::override_max_attachment_size;
     use crate::services::attachment::AttachmentService;
     use crate::storage::database::Database;
     use crate::storage::repositories::AttachmentRepository;
+    use chatter_attachment_crypto::override_max_attachment_size;
     use std::sync::Arc;
 
     /// Build a real but offline `AttachmentService`. The size cap check fires

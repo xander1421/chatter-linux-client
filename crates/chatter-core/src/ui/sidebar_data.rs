@@ -22,7 +22,14 @@ pub enum SidebarSlot {
 
 pub fn sidebar_slots(chat_count: usize, sections: &[(bool, usize)]) -> Vec<SidebarSlot> {
     use SidebarSlot as S;
-    let mut slots = vec![S::Search, S::Saved, S::Friends, S::Calls, S::Requests, S::ChannelActions];
+    let mut slots = vec![
+        S::Search,
+        S::Saved,
+        S::Friends,
+        S::Calls,
+        S::Requests,
+        S::ChannelActions,
+    ];
     if chat_count == 0 && sections.is_empty() {
         slots.push(S::Empty);
     }
@@ -43,15 +50,19 @@ pub fn sidebar_slots(chat_count: usize, sections: &[(bool, usize)]) -> Vec<Sideb
 /// Resolve a roving focus move among the indices of currently visible rows.
 /// `move_by` is -1/1 for a step, -2/2 for Home/End.
 pub fn sidebar_focus_target(visible: &[usize], current: usize, move_by: i32) -> Option<usize> {
-    if visible.is_empty() { return None; }
+    if visible.is_empty() {
+        return None;
+    }
     let position = visible.iter().position(|&index| index == current);
     match move_by {
         -2 => visible.first().copied(),
         2 => visible.last().copied(),
-        -1 => position.and_then(|index| index.checked_sub(1))
+        -1 => position
+            .and_then(|index| index.checked_sub(1))
             .and_then(|index| visible.get(index).copied())
             .or_else(|| visible.first().copied()),
-        1 => position.and_then(|index| visible.get(index + 1).copied())
+        1 => position
+            .and_then(|index| visible.get(index + 1).copied())
             .or_else(|| visible.first().copied()),
         _ => None,
     }
@@ -181,8 +192,11 @@ impl ChatRowSendData {
         display_name: impl Into<String>,
     ) -> Self {
         let display_name = display_name.into();
-        let (can_delete, can_mute, can_mute_timed) =
-            (kind.can_delete_from_list(), kind.can_mute(), kind.can_mute_timed());
+        let (can_delete, can_mute, can_mute_timed) = (
+            kind.can_delete_from_list(),
+            kind.can_mute(),
+            kind.can_mute_timed(),
+        );
         Self {
             kind,
             id: id.into(),
@@ -264,8 +278,7 @@ pub fn matching_friend_rows(rows: &[FriendDataSendData], query: &str) -> Vec<Fri
         .filter(|row| {
             needle.is_empty()
                 || row.display_name.to_lowercase().contains(&needle)
-                || (!row.username.is_empty()
-                    && row.username.to_lowercase().contains(&needle))
+                || (!row.username.is_empty() && row.username.to_lowercase().contains(&needle))
         })
         .cloned()
         .collect()
@@ -320,9 +333,13 @@ mod pinned_count_placement_tests {
     #[test]
     fn cached_count_matches_existing_placement_in_core_sorted_sidebar() {
         for pinned_count in 0..50 {
-            for is_pinned in [false,true] {
-                let pins = std::iter::repeat_n(true,pinned_count).chain(std::iter::repeat_n(false,50));
-                assert_eq!(chat_row_top_slot_from_pinned_count(is_pinned,pinned_count),chat_row_top_slot(is_pinned,pins));
+            for is_pinned in [false, true] {
+                let pins =
+                    std::iter::repeat_n(true, pinned_count).chain(std::iter::repeat_n(false, 50));
+                assert_eq!(
+                    chat_row_top_slot_from_pinned_count(is_pinned, pinned_count),
+                    chat_row_top_slot(is_pinned, pins)
+                );
             }
         }
     }

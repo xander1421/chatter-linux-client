@@ -8,39 +8,67 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: crates/chatter-core/src/client/activity.rs:23
+#: crates/chatter-core/src/client/activity.rs:27
+msgid "Unavailable on iPhone"
+msgstr "Auf dem iPhone nicht verfügbar"
+
+#: crates/chatter-core/src/client/activity.rs:30
+#: crates/chatter-core/src/domain/disappearing.rs:28
 msgid "Off"
 msgstr "Aus"
 
-#: crates/chatter-core/src/client/activity.rs:25
+#: crates/chatter-core/src/client/activity.rs:32
 msgid "Paused in Shield"
 msgstr "In Shield pausiert"
 
-#: crates/chatter-core/src/client/activity.rs:30
+#: crates/chatter-core/src/client/activity.rs:34
+msgid "Registered"
+msgstr "Registriert"
+
+#: crates/chatter-core/src/client/activity.rs:36
 msgid "Configured, not registered"
 msgstr "Eingerichtet, nicht registriert"
 
-#: crates/chatter-core/src/client/auth.rs:20
+#: crates/chatter-core/src/client/auth.rs:1467
+msgid "Current PIN is incorrect. {n} attempt remaining."
+msgid_plural "Current PIN is incorrect. {n} attempts remaining."
+msgstr[0] "Aktuelle PIN ist falsch. Noch {n} Versuch."
+msgstr[1] "Aktuelle PIN ist falsch. Noch {n} Versuche."
+
+#: crates/chatter-core/src/client/auth.rs:1475
+msgid "Current PIN is incorrect"
+msgstr "Aktuelle PIN ist falsch"
+
+#: crates/chatter-core/src/client/auth.rs:1536
+msgid "The server published an unexpected encryption key for your account."
+msgstr ""
+"Der Server hat einen unerwarteten Verschlüsselungsschlüssel für dein Konto "
+"veröffentlicht."
+
+#: crates/chatter-core/src/client/auth.rs:25
 msgid "Wrong password."
 msgstr "Falsches Passwort."
 
-#: crates/chatter-core/src/client/auth.rs:23
-#: crates/chatter-core/src/services/channel/error.rs:89
+#: crates/chatter-core/src/client/auth.rs:28
+#: crates/chatter-core/src/services/channel/error.rs:96
 #: crates/chatter-core/src/services/link_device_service/types.rs:40
 #: crates/chatter-core/src/services/session_service.rs:91
-#: crates/chatter-core/src/services/user/mod.rs:237
+#: crates/chatter-core/src/services/user/mod.rs:250
 msgid "Couldn't reach the server. Try again."
 msgstr "Server nicht erreichbar. Versuch es erneut."
 
-#: crates/chatter-core/src/client/auth.rs:25
-#: crates/chatter-core/src/services/channel/error.rs:84
+#: crates/chatter-core/src/client/auth.rs:30
+#: crates/chatter-core/src/client/auth.rs:574
+#: crates/chatter-core/src/client/auth.rs:1484
+#: crates/chatter-core/src/client/auth.rs:1531
 #: crates/chatter-core/src/services/channel/error.rs:91
+#: crates/chatter-core/src/services/channel/error.rs:98
 #: crates/chatter-core/src/services/session_service.rs:93
-#: crates/chatter-core/src/services/user/mod.rs:239
+#: crates/chatter-core/src/services/user/mod.rs:258
 msgid "Something went wrong. Try again."
 msgstr "Etwas ist schiefgelaufen. Versuch es erneut."
 
-#: crates/chatter-core/src/client/auth.rs:338
+#: crates/chatter-core/src/client/auth.rs:444
 msgid ""
 "refusing to mint a new identity while the original may still be recoverable: "
 "{}"
@@ -48,9 +76,59 @@ msgstr ""
 "Es wird keine neue Identität erzeugt, solange die bisherige noch "
 "wiederherstellbar sein könnte: {}"
 
-#: crates/chatter-core/src/client/auth.rs:827
-msgid "Current PIN is incorrect"
-msgstr "Aktuelle PIN ist falsch"
+#: crates/chatter-core/src/client/auth.rs:508
+#: crates/chatter-core/src/client/auth.rs:725
+#: crates/chatter-core/src/client/auth.rs:1441
+#: crates/chatter-core/src/client/auth.rs:1458
+#: crates/chatter-core/src/client/startup.rs:313
+msgid "Sign in again to finish publishing your encryption keys."
+msgstr ""
+"Melde dich erneut an, um die Veröffentlichung deiner "
+"Verschlüsselungsschlüssel abzuschließen."
+
+#: crates/chatter-core/src/client/channels.rs:67
+msgid "You were banned from this channel: {}"
+msgstr "Du wurdest in diesem Kanal gesperrt: {}"
+
+#: crates/chatter-core/src/client/channels.rs:69
+msgid "You were banned from this channel."
+msgstr "Du wurdest in diesem Kanal gesperrt."
+
+#: crates/chatter-core/src/client/channels.rs:71
+msgid "You were removed from this channel: {}"
+msgstr "Du wurdest aus diesem Kanal entfernt: {}"
+
+#: crates/chatter-core/src/client/channels.rs:73
+msgid "You were removed from this channel."
+msgstr "Du wurdest aus diesem Kanal entfernt."
+
+#: crates/chatter-core/src/client/channels.rs:74
+msgid "You were muted in this channel."
+msgstr "Du wurdest in diesem Kanal stummgeschaltet."
+
+#: crates/chatter-core/src/client/channels.rs:75
+msgid "You were unmuted in this channel."
+msgstr "Deine Stummschaltung in diesem Kanal wurde aufgehoben."
+
+#: crates/chatter-core/src/client/channels.rs:76
+msgid "Your ban was lifted."
+msgstr "Deine Sperre wurde aufgehoben."
+
+#: crates/chatter-core/src/client/channels.rs:77
+msgid "A moderation action was applied to your account."
+msgstr "Für dein Konto wurde eine Moderationsmaßnahme angewendet."
+
+#: crates/chatter-core/src/client/channels.rs:81
+msgid "Channel operation failed ({})."
+msgstr "Kanalvorgang fehlgeschlagen ({})."
+
+#: crates/chatter-core/src/client/channels.rs:83
+msgid "Channel operation failed: {}"
+msgstr "Kanalvorgang fehlgeschlagen: {}"
+
+#: crates/chatter-core/src/client/composer/mod.rs:29
+msgid "The quoted message is unavailable."
+msgstr "Die zitierte Nachricht ist nicht verfügbar."
 
 #: crates/chatter-core/src/client/membership.rs:161
 msgid "Verified revision {}, state code {}."
@@ -74,7 +152,7 @@ msgstr ""
 msgid "Membership could not be verified — sending is paused"
 msgstr "Mitgliedschaft konnte nicht geprüft werden — Senden ist pausiert"
 
-#: crates/chatter-core/src/client/membership.rs:182
+#: crates/chatter-core/src/client/membership.rs:180
 msgid ""
 "A change to this channel's member list was not signed by someone allowed to "
 "make it, or did not match the list this device holds. It was not applied, "
@@ -87,11 +165,11 @@ msgstr ""
 "Nachrichten. Das Senden geht weiter, wenn eine spätere Änderung geprüft ist. "
 "{}"
 
-#: crates/chatter-core/src/client/membership.rs:190
+#: crates/chatter-core/src/client/membership.rs:188
 msgid "The server is showing members different member lists"
 msgstr "Der Server zeigt Mitgliedern unterschiedliche Mitgliederlisten"
 
-#: crates/chatter-core/src/client/membership.rs:191
+#: crates/chatter-core/src/client/membership.rs:189
 msgid ""
 "Another member, or the server's log, has a different member list at a "
 "revision this device already verified. Sending stays paused for this channel "
@@ -107,125 +185,140 @@ msgstr ""
 "Nachrichten nur an die Mitglieder, die dieses Gerät geprüft hat. Bei einer "
 "neuen Abweichung wird das Senden wieder pausiert. {}"
 
-#: crates/chatter-core/src/client/membership.rs:211
+#: crates/chatter-core/src/client/membership.rs:209
 msgid "Public — anyone can join and read"
 msgstr "Öffentlich — jeder kann beitreten und mitlesen"
 
-#: crates/chatter-core/src/client/membership.rs:237
+#: crates/chatter-core/src/client/membership.rs:235
 msgid "Invite only — people join through an invitation or a join link."
 msgstr ""
 "Nur mit Einladung — der Beitritt erfolgt über eine Einladung oder einen "
 "Beitrittslink."
 
-#: crates/chatter-core/src/client/membership.rs:244
+#: crates/chatter-core/src/client/membership.rs:242
 msgid "Only the owner creates and revokes join links."
 msgstr "Nur der Inhaber erstellt und widerruft Beitrittslinks."
 
-#: crates/chatter-core/src/client/membership.rs:247
+#: crates/chatter-core/src/client/membership.rs:245
 msgid "Owners and admins create and revoke join links."
 msgstr "Inhaber und Admins erstellen und widerrufen Beitrittslinks."
 
-#: crates/chatter-core/src/client/membership.rs:250
+#: crates/chatter-core/src/client/membership.rs:248
 msgid "Owners, admins and moderators create and revoke join links."
 msgstr ""
 "Inhaber, Admins und Moderatoren erstellen und widerrufen Beitrittslinks."
 
-#: crates/chatter-core/src/client/membership.rs:252
+#: crates/chatter-core/src/client/membership.rs:250
 msgid "Members create and revoke join links."
 msgstr "Mitglieder erstellen und widerrufen Beitrittslinks."
 
-#: crates/chatter-core/src/client/membership.rs:283
+#: crates/chatter-core/src/client/membership.rs:281
 msgid "Owner"
 msgstr "Inhaber"
 
-#: crates/chatter-core/src/client/membership.rs:284
+#: crates/chatter-core/src/client/membership.rs:282
 msgid "Admin"
 msgstr "Admin"
 
-#: crates/chatter-core/src/client/membership.rs:285
+#: crates/chatter-core/src/client/membership.rs:283
 msgid "Moderator"
 msgstr "Moderator"
 
-#: crates/chatter-core/src/client/membership.rs:286
+#: crates/chatter-core/src/client/membership.rs:284
 msgid "Member"
 msgstr "Mitglied"
 
-#: crates/chatter-core/src/client/membership.rs:300
+#: crates/chatter-core/src/client/membership.rs:298
 msgid "{} link"
 msgstr "{}-Link"
 
-#: crates/chatter-core/src/client/membership.rs:302
+#: crates/chatter-core/src/client/membership.rs:300
 msgid "no expiry"
 msgstr "kein Ablauf"
 
-#: crates/chatter-core/src/client/membership.rs:306
+#: crates/chatter-core/src/client/membership.rs:304
 msgid "{} {}, {} {}"
 msgstr "{} {}, {} {}"
 
-#: crates/chatter-core/src/client/membership.rs:315
+#: crates/chatter-core/src/client/membership.rs:313
 msgid "expires {}"
 msgstr "läuft am {} ab"
 
-#: crates/chatter-core/src/client/membership.rs:318
+#: crates/chatter-core/src/client/membership.rs:316
 msgid "{} used"
 msgstr "{} genutzt"
 
-#: crates/chatter-core/src/client/membership.rs:320
+#: crates/chatter-core/src/client/membership.rs:318
 msgid "{} of {} uses"
 msgstr "{} von {} Nutzungen"
 
-#: crates/chatter-core/src/client/membership.rs:323
+#: crates/chatter-core/src/client/membership.rs:321
 msgid "needs approval"
 msgstr "Genehmigung nötig"
 
-#: crates/chatter-core/src/client/membership.rs:501
+#: crates/chatter-core/src/client/membership.rs:499
 msgid "Server-operated member: can read"
 msgstr "Vom Server betriebenes Mitglied: kann lesen"
 
-#: crates/chatter-core/src/client/messaging/sidebar.rs:339
-#: crates/chatter-core/src/client/messaging/sidebar.rs:684
-msgid "Waiting for response..."
-msgstr "Warten auf Antwort..."
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:613
-msgid "{} started a new secret chat — Accept / Decline"
-msgstr "{} hat einen neuen geheimen Chat gestartet — Annehmen / Ablehnen"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:679
-#: crates/chatter-core/src/client/outgoing.rs:94
-#: crates/chatter-core/src/domain/message/entity.rs:421
-msgid "You: {}"
-msgstr "Du: {}"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:681
-msgid "Message request sent"
-msgstr "Nachrichtenanfrage gesendet"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:761
-msgid "Draft: {}"
-msgstr "Entwurf: {}"
-
-#: crates/chatter-core/src/client/messaging/sidebar.rs:928
+#: crates/chatter-core/src/client/messaging/sidebar.rs:1147
 msgid "{} +{}"
 msgstr "{} +{}"
 
-#: crates/chatter-core/src/client/mod.rs:370
+#: crates/chatter-core/src/client/messaging/sidebar.rs:421
+#: crates/chatter-core/src/client/messaging/sidebar.rs:841
+msgid "Waiting for response..."
+msgstr "Warten auf Antwort..."
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:759
+msgid "{} started a new secret chat — Accept / Decline"
+msgstr "{} hat einen neuen geheimen Chat gestartet — Annehmen / Ablehnen"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:835
+#: crates/chatter-core/src/client/outgoing.rs:98
+#: crates/chatter-core/src/domain/message/entity.rs:424
+msgid "You: {}"
+msgstr "Du: {}"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:837
+msgid "Message request sent"
+msgstr "Nachrichtenanfrage gesendet"
+
+#: crates/chatter-core/src/client/messaging/sidebar.rs:941
+msgid "Draft: {}"
+msgstr "Entwurf: {}"
+
+#: crates/chatter-core/src/client/mod.rs:335
+#: crates/chatter-core/src/network/grpc/client_pool/configuration.rs:262
+#: crates/chatter-core/src/services/call_worker/lifecycle.rs:16
+msgid "Call media connects directly and can reveal your IP address."
+msgstr ""
+"Die Medienverbindung des Anrufs ist direkt und kann deine IP-Adresse "
+"offenlegen."
+
+#: crates/chatter-core/src/client/mod.rs:346
+msgid ""
+"This device was replaced. Local data was cleared. Sign in again to continue."
+msgstr ""
+"Dieses Gerät wurde ersetzt. Die lokalen Daten wurden gelöscht. Melde dich "
+"erneut an, um fortzufahren."
+
+#: crates/chatter-core/src/client/mod.rs:383
 msgid "Chatter could not open its local data."
 msgstr "Chatter konnte seine lokalen Daten nicht öffnen."
 
-#: crates/chatter-core/src/client/mod.rs:372
+#: crates/chatter-core/src/client/mod.rs:385
 msgid "Chatter could not unlock its local data."
 msgstr "Chatter konnte seine lokalen Daten nicht entsperren."
 
-#: crates/chatter-core/src/client/mod.rs:375
+#: crates/chatter-core/src/client/mod.rs:388
 msgid "Chatter could not set up its network connection."
 msgstr "Chatter konnte die Netzwerkverbindung nicht einrichten."
 
-#: crates/chatter-core/src/client/mod.rs:377
+#: crates/chatter-core/src/client/mod.rs:390
 msgid "Chatter could not finish starting."
 msgstr "Chatter konnte den Start nicht abschließen."
 
-#: crates/chatter-core/src/client/mod.rs:383
+#: crates/chatter-core/src/client/mod.rs:396
 msgid ""
 "Local storage initialization failed. Check available space and access to the "
 "app data folder, then retry."
@@ -234,7 +327,7 @@ msgstr ""
 "Speicherplatz und den Zugriff auf den App-Datenordner, dann versuch es "
 "erneut."
 
-#: crates/chatter-core/src/client/mod.rs:386
+#: crates/chatter-core/src/client/mod.rs:399
 msgid ""
 "The system credential store did not provide the database key. Unlock the "
 "credential store, then retry."
@@ -242,14 +335,14 @@ msgstr ""
 "Der Anmeldedatenspeicher des Systems hat den Datenbankschlüssel nicht "
 "geliefert. Entsperre den Anmeldedatenspeicher, dann versuch es erneut."
 
-#: crates/chatter-core/src/client/mod.rs:389
+#: crates/chatter-core/src/client/mod.rs:402
 msgid ""
 "Network setup failed. Check your connection and server settings, then retry."
 msgstr ""
 "Netzwerk-Einrichtung fehlgeschlagen. Prüfe deine Verbindung und die "
 "Servereinstellungen, dann versuch es erneut."
 
-#: crates/chatter-core/src/client/mod.rs:392
+#: crates/chatter-core/src/client/mod.rs:405
 msgid ""
 "An initialization step failed. Retry, or restart the app if the problem "
 "continues."
@@ -257,11 +350,11 @@ msgstr ""
 "Ein Startschritt ist fehlgeschlagen. Versuch es erneut oder starte die App "
 "neu, wenn das Problem weiterhin besteht."
 
-#: crates/chatter-core/src/client/mod.rs:486
+#: crates/chatter-core/src/client/mod.rs:515
 msgid "Your safety number with {} has changed"
 msgstr "Deine Sicherheitsnummer mit {} hat sich geändert"
 
-#: crates/chatter-core/src/client/mod.rs:490
+#: crates/chatter-core/src/client/mod.rs:519
 msgid ""
 "They most likely reinstalled the app or switched devices. It can also mean "
 "someone is intercepting this conversation. Messages are blocked in both "
@@ -274,11 +367,21 @@ msgstr ""
 "Sicherheitsnummer annimmst — vergleiche sie vorher mit der anderen Person "
 "per Anruf oder persönlich."
 
-#: crates/chatter-core/src/client/mod.rs:499
+#: crates/chatter-core/src/client/mod.rs:522
+#: crates/chatter-core/src/client/mod.rs:534
+msgid "Accept new safety number"
+msgstr "Neue Sicherheitsnummer annehmen"
+
+#: crates/chatter-core/src/client/mod.rs:523
+#: crates/chatter-core/src/client/mod.rs:535
+msgid "New safety number accepted — you can message again"
+msgstr "Neue Sicherheitsnummer angenommen — du kannst wieder schreiben"
+
+#: crates/chatter-core/src/client/mod.rs:530
 msgid "A safety number in this conversation has changed"
 msgstr "Eine Sicherheitsnummer in dieser Unterhaltung hat sich geändert"
 
-#: crates/chatter-core/src/client/mod.rs:500
+#: crates/chatter-core/src/client/mod.rs:531
 msgid ""
 "The server says this came from your contact, but nothing proved that, so it "
 "may not be them at all. Messages are blocked in both directions until you "
@@ -291,17 +394,67 @@ msgstr ""
 "Sicherheitsnummer annimmst — gleiche sie vorher mit deinem Kontakt per Anruf "
 "oder persönlich ab."
 
-#: crates/chatter-core/src/client/notification.rs:735
+#: crates/chatter-core/src/client/mod.rs:544
+msgid "The server showed you and this contact different key directories"
+msgstr ""
+"Der Server hat dir und diesem Kontakt unterschiedliche "
+"Schlüsselverzeichnisse gezeigt"
+
+#: crates/chatter-core/src/client/mod.rs:547
+msgid ""
+"Either of you may be talking to someone intercepting this conversation. "
+"Sending is blocked until you trust this conversation — compare safety "
+"numbers with them over a call or in person first."
+msgstr ""
+"Möglicherweise schreibt einer von euch mit jemandem, der diese Unterhaltung "
+"abfängt. Senden ist blockiert, bis du dieser Unterhaltung vertraust — "
+"vergleiche vorher die Sicherheitsnummern mit der anderen Person per Anruf "
+"oder persönlich."
+
+#: crates/chatter-core/src/client/mod.rs:550
+msgid "Trust this conversation"
+msgstr "Dieser Unterhaltung vertrauen"
+
+#: crates/chatter-core/src/client/mod.rs:551
+msgid "Conversation trusted"
+msgstr "Unterhaltung als vertrauenswürdig markiert"
+
+#: crates/chatter-core/src/client/mod.rs:560
+msgid "The key directory for this contact could not be verified"
+msgstr ""
+"Das Schlüsselverzeichnis für diesen Kontakt konnte nicht überprüft werden"
+
+#: crates/chatter-core/src/client/mod.rs:561
+msgid ""
+"The server answered other key checks but not the one that compares your view "
+"with this contact's, which can hide an intercepted conversation. Sending is "
+"blocked — compare safety numbers with them over a call or in person, or send "
+"anyway once."
+msgstr ""
+"Der Server hat andere Schlüsselprüfungen beantwortet, aber nicht die, die "
+"deine Sicht mit der dieses Kontakts vergleicht. Das kann eine abgefangene "
+"Unterhaltung verbergen. Senden ist blockiert — vergleiche die "
+"Sicherheitsnummern mit der anderen Person per Anruf oder persönlich, oder "
+"sende einmalig trotzdem."
+
+#: crates/chatter-core/src/client/mod.rs:564
+msgid "Send anyway once"
+msgstr "Einmalig trotzdem senden"
+
+#: crates/chatter-core/src/client/mod.rs:565
+msgid "You can send one message"
+msgstr "Du kannst eine Nachricht senden"
+
+#: crates/chatter-core/src/client/notification.rs:756
 msgid "Reacted {}"
 msgstr "Hat mit {} reagiert"
 
-#: crates/chatter-core/src/client/notification.rs:781
-#: crates/chatter-core/src/client/notification.rs:789
+#: crates/chatter-core/src/client/notification.rs:799
 msgid "A new device was just linked to your account."
 msgstr "Ein neues Gerät wurde gerade mit deinem Konto verknüpft."
 
-#: crates/chatter-core/src/client/notification.rs:792
-#: crates/chatter-core/src/services/activity_service.rs:348
+#: crates/chatter-core/src/client/notification.rs:801
+#: crates/chatter-core/src/services/activity_service.rs:499
 msgid "New device linked"
 msgstr "Neues Gerät verknüpft"
 
@@ -314,12 +467,12 @@ msgid "Message"
 msgstr "Nachricht"
 
 #: crates/chatter-core/src/client/preview.rs:60
-#: crates/chatter-core/src/domain/attachment.rs:503
+#: crates/chatter-core/src/domain/attachment.rs:507
 msgid "Photo"
 msgstr "Foto"
 
 #: crates/chatter-core/src/client/preview.rs:61
-#: crates/chatter-core/src/domain/attachment.rs:504
+#: crates/chatter-core/src/domain/attachment.rs:508
 msgid "Video"
 msgstr "Video"
 
@@ -328,7 +481,7 @@ msgid "Audio file"
 msgstr "Audiodatei"
 
 #: crates/chatter-core/src/client/preview.rs:64
-#: crates/chatter-core/src/domain/attachment.rs:505
+#: crates/chatter-core/src/domain/attachment.rs:509
 msgid "File"
 msgstr "Datei"
 
@@ -364,7 +517,7 @@ msgstr "📷 {} Fotos"
 msgid "This code isn't valid."
 msgstr "Dieser Code ist ungültig."
 
-#: crates/chatter-core/src/client/profile/mod.rs:49
+#: crates/chatter-core/src/client/profile/mod.rs:50
 msgid "That's a username — ask for a friend code or username link."
 msgstr ""
 "Das ist ein Benutzername — bitte um einen Freundescode oder Benutzernamen-"
@@ -390,7 +543,7 @@ msgstr "Die Notiz ist zu lang. Kürze sie und versuch es erneut."
 msgid "Couldn't start the secret chat. Try again."
 msgstr "Der geheime Chat konnte nicht gestartet werden. Versuch es erneut."
 
-#: crates/chatter-core/src/client/profile_visibility.rs:137
+#: crates/chatter-core/src/client/profile_visibility.rs:146
 msgid ""
 "This account has no key backup to check the PIN against. Set up your PIN "
 "again."
@@ -398,113 +551,158 @@ msgstr ""
 "Für dieses Konto gibt es keine Schlüsselsicherung, anhand derer die PIN "
 "geprüft werden kann. Richte deine PIN erneut ein."
 
-#: crates/chatter-core/src/client/search_visible.rs:205
-#: crates/chatter-core/src/client/server_records.rs:75
+#: crates/chatter-core/src/client/search_visible.rs:211
+#: crates/chatter-core/src/client/server_records.rs:124
 #: crates/chatter-core/src/ui/format.rs:92
-#: crates/chatter-core/src/ui/format.rs:134
+#: crates/chatter-core/src/ui/format.rs:133
 msgid "{} · {}"
 msgstr "{} · {}"
 
-#: crates/chatter-core/src/client/secret_chat.rs:89
+#: crates/chatter-core/src/client/secret_chat.rs:88
 msgid "Secret chat request. Accept it to reply."
 msgstr "Anfrage für einen geheimen Chat. Nimm sie an, um zu antworten."
 
-#: crates/chatter-core/src/client/secret_chat.rs:92
+#: crates/chatter-core/src/client/secret_chat.rs:90
 msgid "Waiting for them to accept your secret chat request."
 msgstr ""
 "Warten, bis die andere Person deine Anfrage für einen geheimen Chat annimmt."
 
-#: crates/chatter-core/src/client/secret_chat.rs:94
+#: crates/chatter-core/src/client/secret_chat.rs:92
 msgid "This secret chat request was declined."
 msgstr "Diese Anfrage für einen geheimen Chat wurde abgelehnt."
 
-#: crates/chatter-core/src/client/secret_chat.rs:96
+#: crates/chatter-core/src/client/secret_chat.rs:94
 msgid "This secret chat ended when a new request arrived."
 msgstr "Dieser geheime Chat endete, als eine neue Anfrage kam."
 
-#: crates/chatter-core/src/client/secret_chat.rs:98
+#: crates/chatter-core/src/client/secret_chat.rs:96
 msgid "You blocked this secret chat."
 msgstr "Du hast diesen geheimen Chat blockiert."
 
-#: crates/chatter-core/src/client/server_records.rs:42
-#: crates/chatter-core/src/client/server_records.rs:139
-#: crates/chatter-core/src/services/server_records.rs:120
-msgid "{} was linked to your account."
-msgstr "{} wurde mit deinem Konto verknüpft."
-
-#: crates/chatter-core/src/client/server_records.rs:89
+#: crates/chatter-core/src/client/server_records.rs:141
 msgid "Sent you a friend request"
 msgstr "Hat dir eine Freundschaftsanfrage gesendet"
 
-#: crates/chatter-core/src/client/server_records.rs:90
+#: crates/chatter-core/src/client/server_records.rs:142
 msgid "You accepted this request"
 msgstr "Du hast diese Anfrage angenommen"
 
-#: crates/chatter-core/src/client/server_records.rs:91
+#: crates/chatter-core/src/client/server_records.rs:143
 msgid "You declined this request"
 msgstr "Du hast diese Anfrage abgelehnt"
 
-#: crates/chatter-core/src/client/server_records.rs:92
+#: crates/chatter-core/src/client/server_records.rs:144
 msgid "This request is blocked"
 msgstr "Diese Anfrage ist blockiert"
 
-#: crates/chatter-core/src/client/server_records.rs:94
+#: crates/chatter-core/src/client/server_records.rs:146
 msgid "This request is no longer active"
 msgstr "Diese Anfrage ist nicht mehr aktiv"
 
-#: crates/chatter-core/src/client/server_records.rs:96
+#: crates/chatter-core/src/client/server_records.rs:148
 msgid "Friend request"
 msgstr "Freundschaftsanfrage"
 
-#: crates/chatter-core/src/client/trust.rs:144
-msgid "no identity change is pending for this peer"
-msgstr "Für diesen Kontakt steht keine Identitätsänderung aus"
+#: crates/chatter-core/src/client/server_records.rs:71
+#: crates/chatter-core/src/client/server_records.rs:195
+#: crates/chatter-core/src/services/server_records.rs:126
+msgid "{} was linked to your account."
+msgstr "{} wurde mit deinem Konto verknüpft."
 
-#: crates/chatter-core/src/client/trust.rs:20
-#: crates/chatter-core/src/services/gateway/shared.rs:231
+#: crates/chatter-core/src/client/sidebar.rs:136
+msgid "Chats"
+msgstr "Chats"
+
+#: crates/chatter-core/src/client/trust.rs:175
+#: crates/chatter-core/src/services/gateway/shared.rs:234
 msgid "Not logged in"
 msgstr "Nicht angemeldet"
 
-#: crates/chatter-core/src/domain/attachment.rs:478
+#: crates/chatter-core/src/client/trust.rs:378
+msgid "no identity change is pending for this peer"
+msgstr "Für diesen Kontakt steht keine Identitätsänderung aus"
+
+#: crates/chatter-core/src/client/trust.rs:43
+msgid "Your account’s key directory looks inconsistent."
+msgstr "Das Schlüsselverzeichnis deines Kontos wirkt widersprüchlich."
+
+#: crates/chatter-core/src/client/trust.rs:44
+msgid "Your other devices may be seeing different keys."
+msgstr "Deine anderen Geräte sehen möglicherweise andere Schlüssel."
+
+#: crates/chatter-core/src/client/trust.rs:45
+#: crates/chatter-core/src/client/trust.rs:75
+msgid "View your safety number"
+msgstr "Deine Sicherheitsnummer ansehen"
+
+#: crates/chatter-core/src/client/trust.rs:53
+msgid "Your account’s identity key changed in the transparency log"
+msgstr ""
+"Der Identitätsschlüssel deines Kontos hat sich im Transparenzprotokoll "
+"geändert"
+
+#: crates/chatter-core/src/client/trust.rs:56
+msgid ""
+"An unexpected key was published for your account. Check your safety number "
+"with your contacts."
+msgstr ""
+"Für dein Konto wurde ein unerwarteter Schlüssel veröffentlicht. Vergleiche "
+"deine Sicherheitsnummer mit deinen Kontakten."
+
+#: crates/chatter-core/src/client/trust.rs:71
+msgid "Key directory checks for some contacts keep failing."
+msgstr ""
+"Schlüsselverzeichnis-Prüfungen für einige Kontakte schlagen weiterhin fehl."
+
+#: crates/chatter-core/src/client/trust.rs:72
+msgid ""
+"Your messages still send. Compare safety numbers with your contacts before "
+"you trust a new key."
+msgstr ""
+"Deine Nachrichten werden weiterhin gesendet. Vergleiche die "
+"Sicherheitsnummern mit deinen Kontakten, bevor du einem neuen Schlüssel "
+"vertraust."
+
+#: crates/chatter-core/src/domain/attachment.rs:482
 msgid "🎬 GIF"
 msgstr "🎬 GIF"
 
-#: crates/chatter-core/src/domain/attachment.rs:479
+#: crates/chatter-core/src/domain/attachment.rs:483
 msgid "{} Audio"
 msgstr "{} Audio"
 
-#: crates/chatter-core/src/domain/attachment.rs:481
+#: crates/chatter-core/src/domain/attachment.rs:485
 msgid "{} Photo"
 msgstr "{} Foto"
 
-#: crates/chatter-core/src/domain/attachment.rs:482
+#: crates/chatter-core/src/domain/attachment.rs:486
 msgid "{} Video"
 msgstr "{} Video"
 
-#: crates/chatter-core/src/domain/attachment.rs:483
+#: crates/chatter-core/src/domain/attachment.rs:487
 msgid "{} File"
 msgstr "{} Datei"
 
-#: crates/chatter-core/src/domain/attachment.rs:502
+#: crates/chatter-core/src/domain/attachment.rs:506
 msgid "Audio"
 msgstr "Audio"
 
-#: crates/chatter-core/src/domain/attachment.rs:598
-#: crates/chatter-core/src/ui/format.rs:166
+#: crates/chatter-core/src/domain/attachment.rs:602
+#: crates/chatter-core/src/ui/format.rs:165
 msgid "{} GB"
 msgstr "{} GB"
 
-#: crates/chatter-core/src/domain/attachment.rs:601
-#: crates/chatter-core/src/ui/format.rs:169
+#: crates/chatter-core/src/domain/attachment.rs:605
+#: crates/chatter-core/src/ui/format.rs:168
 msgid "{} MB"
 msgstr "{} MB"
 
-#: crates/chatter-core/src/domain/attachment.rs:604
-#: crates/chatter-core/src/ui/format.rs:172
+#: crates/chatter-core/src/domain/attachment.rs:608
+#: crates/chatter-core/src/ui/format.rs:171
 msgid "{} KB"
 msgstr "{} KB"
 
-#: crates/chatter-core/src/domain/attachment.rs:606
+#: crates/chatter-core/src/domain/attachment.rs:610
 msgid "{} bytes"
 msgstr "{} Bytes"
 
@@ -539,31 +737,31 @@ msgstr "Du bist kein Mitglied dieses Kanals mehr"
 msgid "This channel was deleted"
 msgstr "Dieser Kanal wurde gelöscht"
 
-#: crates/chatter-core/src/domain/disappearing.rs:45
+#: crates/chatter-core/src/domain/disappearing.rs:44
 msgid "{n} week"
 msgid_plural "{n} weeks"
 msgstr[0] "{n} Woche"
 msgstr[1] "{n} Wochen"
 
-#: crates/chatter-core/src/domain/disappearing.rs:46
+#: crates/chatter-core/src/domain/disappearing.rs:45
 msgid "{n} day"
 msgid_plural "{n} days"
 msgstr[0] "{n} Tag"
 msgstr[1] "{n} Tage"
 
-#: crates/chatter-core/src/domain/disappearing.rs:47
+#: crates/chatter-core/src/domain/disappearing.rs:46
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] "{n} Stunde"
 msgstr[1] "{n} Stunden"
 
-#: crates/chatter-core/src/domain/disappearing.rs:48
+#: crates/chatter-core/src/domain/disappearing.rs:47
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} Minute"
 msgstr[1] "{n} Minuten"
 
-#: crates/chatter-core/src/domain/disappearing.rs:49
+#: crates/chatter-core/src/domain/disappearing.rs:48
 msgid "{n} second"
 msgid_plural "{n} seconds"
 msgstr[0] "{n} Sekunde"
@@ -582,176 +780,178 @@ msgstr "{} Min. {} s"
 msgid "{}h {}m"
 msgstr "{} Std. {} Min."
 
-#: crates/chatter-core/src/domain/message/entity.rs:369
+#: crates/chatter-core/src/domain/message/entity.rs:374
 msgid "Missed video call"
 msgstr "Verpasster Videoanruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:371
+#: crates/chatter-core/src/domain/message/entity.rs:375
+#: crates/chatter-core/src/services/activity_service.rs:494
+msgid "Missed call"
+msgstr "Verpasster Anruf"
+
+#: crates/chatter-core/src/domain/message/entity.rs:376
 msgid "Declined video call"
 msgstr "Abgelehnter Videoanruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:372
+#: crates/chatter-core/src/domain/message/entity.rs:377
 msgid "Declined call"
 msgstr "Abgelehnter Anruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:374
+#: crates/chatter-core/src/domain/message/entity.rs:379
 msgid "Video call started"
 msgstr "Videoanruf gestartet"
 
-#: crates/chatter-core/src/domain/message/entity.rs:376
+#: crates/chatter-core/src/domain/message/entity.rs:381
 msgid "Call started"
 msgstr "Anruf gestartet"
 
-#: crates/chatter-core/src/domain/message/entity.rs:378
+#: crates/chatter-core/src/domain/message/entity.rs:383
 msgid "Video call ended"
 msgstr "Videoanruf beendet"
 
-#: crates/chatter-core/src/domain/message/entity.rs:382
+#: crates/chatter-core/src/domain/message/entity.rs:387
 msgid "Outgoing video call"
 msgstr "Ausgehender Videoanruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:385
+#: crates/chatter-core/src/domain/message/entity.rs:390
 msgid "Outgoing call"
 msgstr "Ausgehender Anruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:387
-#: crates/chatter-core/src/domain/message/entity.rs:388
+#: crates/chatter-core/src/domain/message/entity.rs:392
 msgid "Incoming video call"
 msgstr "Eingehender Videoanruf"
 
-#: crates/chatter-core/src/domain/message/entity.rs:414
+#: crates/chatter-core/src/domain/message/entity.rs:419
 msgid "[Message]"
 msgstr "[Nachricht]"
 
-#: crates/chatter-core/src/domain/message/entity.rs:433
+#: crates/chatter-core/src/domain/message/entity.rs:435
 msgid "{}: {}"
 msgstr "{}: {}"
 
-#: crates/chatter-core/src/domain/message/system.rs:123
+#: crates/chatter-core/src/domain/message/system.rs:127
 msgid "joined the group"
 msgstr "ist der Gruppe beigetreten"
 
-#: crates/chatter-core/src/domain/message/system.rs:124
-#: crates/chatter-core/src/domain/message/system.rs:237
+#: crates/chatter-core/src/domain/message/system.rs:128
+#: crates/chatter-core/src/domain/message/system.rs:244
 msgid "left the group"
 msgstr "hat die Gruppe verlassen"
 
-#: crates/chatter-core/src/domain/message/system.rs:125
+#: crates/chatter-core/src/domain/message/system.rs:129
 msgid "removed you from the group"
 msgstr "hat dich aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:127
+#: crates/chatter-core/src/domain/message/system.rs:131
 msgid "removed {} from the group"
 msgstr "hat {} aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:128
+#: crates/chatter-core/src/domain/message/system.rs:132
 msgid "removed a member from the group"
 msgstr "hat ein Mitglied aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:143
+#: crates/chatter-core/src/domain/message/system.rs:147
 msgid "{} joined the group"
 msgstr "{} ist der Gruppe beigetreten"
 
-#: crates/chatter-core/src/domain/message/system.rs:146
-#: crates/chatter-core/src/domain/message/system.rs:165
+#: crates/chatter-core/src/domain/message/system.rs:150
+#: crates/chatter-core/src/domain/message/system.rs:169
 msgid "{} left the group"
 msgstr "{} hat die Gruppe verlassen"
 
-#: crates/chatter-core/src/domain/message/system.rs:149
+#: crates/chatter-core/src/domain/message/system.rs:153
 msgid "{} removed you from the group"
 msgstr "{} hat dich aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:154
+#: crates/chatter-core/src/domain/message/system.rs:158
 msgid "{} removed {} from the group"
 msgstr "{} hat {} aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:156
+#: crates/chatter-core/src/domain/message/system.rs:160
 msgid "{} removed a member from the group"
 msgstr "{} hat ein Mitglied aus der Gruppe entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:163
+#: crates/chatter-core/src/domain/message/system.rs:167
 msgid "{} joined the channel"
 msgstr "{} ist dem Kanal beigetreten"
 
-#: crates/chatter-core/src/domain/message/system.rs:164
+#: crates/chatter-core/src/domain/message/system.rs:168
 msgid "{} left the channel"
 msgstr "{} hat den Kanal verlassen"
 
-#: crates/chatter-core/src/domain/message/system.rs:166
+#: crates/chatter-core/src/domain/message/system.rs:170
 msgid "{} is no longer a member"
 msgstr "{} ist kein Mitglied mehr"
 
+#: crates/chatter-core/src/domain/message/system.rs:172
 msgid "Not delivered to {}: no registered device"
 msgstr "Nicht an {} zugestellt: kein registriertes Gerät"
 
-msgid "has no registered device"
-msgstr "hat kein registriertes Gerät"
-
-#: crates/chatter-core/src/domain/message/system.rs:167
+#: crates/chatter-core/src/domain/message/system.rs:174
 msgid "{} created the channel"
 msgstr "{} hat den Kanal erstellt"
 
-#: crates/chatter-core/src/domain/message/system.rs:169
+#: crates/chatter-core/src/domain/message/system.rs:176
 msgid "{} changed the channel photo"
 msgstr "{} hat das Kanalfoto geändert"
 
-#: crates/chatter-core/src/domain/message/system.rs:171
+#: crates/chatter-core/src/domain/message/system.rs:178
 msgid "{} renamed the channel from \"{}\" to \"{}\""
 msgstr "{} hat den Kanal von \"{}\" in \"{}\" umbenannt"
 
-#: crates/chatter-core/src/domain/message/system.rs:176
+#: crates/chatter-core/src/domain/message/system.rs:183
 msgid "{} added {}"
 msgstr "{} hat {} hinzugefügt"
 
-#: crates/chatter-core/src/domain/message/system.rs:177
+#: crates/chatter-core/src/domain/message/system.rs:184
 msgid "{} added a member"
 msgstr "{} hat ein Mitglied hinzugefügt"
 
-#: crates/chatter-core/src/domain/message/system.rs:180
+#: crates/chatter-core/src/domain/message/system.rs:187
 msgid "{} removed {}"
 msgstr "{} hat {} entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:181
+#: crates/chatter-core/src/domain/message/system.rs:188
 msgid "{} removed a member"
 msgstr "{} hat ein Mitglied entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:184
+#: crates/chatter-core/src/domain/message/system.rs:191
 msgid "{} banned {}"
 msgstr "{} hat {} gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:185
+#: crates/chatter-core/src/domain/message/system.rs:192
 msgid "{} banned a member"
 msgstr "{} hat ein Mitglied gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:188
+#: crates/chatter-core/src/domain/message/system.rs:195
 msgid "{} made {} the owner"
 msgstr "{} hat {} zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:189
+#: crates/chatter-core/src/domain/message/system.rs:196
 msgid "{} made a member the owner"
 msgstr "{} hat ein Mitglied zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:191
+#: crates/chatter-core/src/domain/message/system.rs:198
 msgid "{} made you the owner"
 msgstr "{} hat dich zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:192
+#: crates/chatter-core/src/domain/message/system.rs:199
 msgid "{} removed you"
 msgstr "{} hat dich entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:193
+#: crates/chatter-core/src/domain/message/system.rs:200
 msgid "{} banned you"
 msgstr "{} hat dich gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:195
+#: crates/chatter-core/src/domain/message/system.rs:202
 msgid "{} are no longer a member of this channel"
 msgstr "{} bist kein Mitglied dieses Kanals mehr"
 
-#: crates/chatter-core/src/domain/message/system.rs:197
+#: crates/chatter-core/src/domain/message/system.rs:204
 msgid "{} deleted the channel"
 msgstr "{} hat den Kanal gelöscht"
 
-#: crates/chatter-core/src/domain/message/system.rs:198
+#: crates/chatter-core/src/domain/message/system.rs:205
 msgid ""
 "{} sent a message that couldn't be delivered. The secure session has been "
 "reset — ask them to send it again."
@@ -759,7 +959,7 @@ msgstr ""
 "{} hat eine Nachricht gesendet, die nicht ankam. Die sichere Sitzung wurde "
 "zurückgesetzt — bitte die Person, sie noch einmal zu senden."
 
-#: crates/chatter-core/src/domain/message/system.rs:203
+#: crates/chatter-core/src/domain/message/system.rs:210
 msgid ""
 "{} changed their safety number, so their message could not be read. Usually "
 "this means they reinstalled the app, but it can also mean someone is "
@@ -771,7 +971,7 @@ msgstr ""
 "heißen, dass jemand diese Unterhaltung abfängt. Nachrichten bleiben "
 "blockiert, bis du die neue Sicherheitsnummer annimmst."
 
-#: crates/chatter-core/src/domain/message/system.rs:210
+#: crates/chatter-core/src/domain/message/system.rs:217
 msgid ""
 "{} may have changed their safety number, so the message could not be read. "
 "The server says it came from them, but nothing proved that. Compare safety "
@@ -782,7 +982,7 @@ msgstr ""
 "aber nichts hat das belegt. Vergleiche die Sicherheitsnummern über einen "
 "anderen Kanal, bevor du die neue Sicherheitsnummer annimmst."
 
-#: crates/chatter-core/src/domain/message/system.rs:216
+#: crates/chatter-core/src/domain/message/system.rs:223
 msgid ""
 "{} did not get your message \"{}\" — it could not be sent after several "
 "tries. Send it again if it mattered."
@@ -790,92 +990,96 @@ msgstr ""
 "{} hat deine Nachricht \"{}\" nicht bekommen — sie ging nach mehreren "
 "Versuchen nicht raus. Sende sie noch einmal, wenn sie wichtig war."
 
-#: crates/chatter-core/src/domain/message/system.rs:222
-#: crates/chatter-core/src/ui/message_row.rs:270
+#: crates/chatter-core/src/domain/message/system.rs:229
+#: crates/chatter-core/src/ui/message_row.rs:274
 msgid "{} turned off disappearing messages"
 msgstr "{} hat verschwindende Nachrichten ausgeschaltet"
 
-#: crates/chatter-core/src/domain/message/system.rs:224
+#: crates/chatter-core/src/domain/message/system.rs:231
 msgid "{} set disappearing messages to {}"
 msgstr "{} hat verschwindende Nachrichten auf {} gestellt"
 
-#: crates/chatter-core/src/domain/message/system.rs:235
+#: crates/chatter-core/src/domain/message/system.rs:242
 msgid "joined the channel"
 msgstr "ist dem Kanal beigetreten"
 
-#: crates/chatter-core/src/domain/message/system.rs:236
+#: crates/chatter-core/src/domain/message/system.rs:243
 msgid "left the channel"
 msgstr "hat den Kanal verlassen"
 
-#: crates/chatter-core/src/domain/message/system.rs:238
+#: crates/chatter-core/src/domain/message/system.rs:245
 msgid "is no longer a member"
 msgstr "ist kein Mitglied mehr"
 
-#: crates/chatter-core/src/domain/message/system.rs:239
+#: crates/chatter-core/src/domain/message/system.rs:246
+msgid "has no registered device"
+msgstr "hat kein registriertes Gerät"
+
+#: crates/chatter-core/src/domain/message/system.rs:247
 msgid "created the channel"
 msgstr "hat den Kanal erstellt"
 
-#: crates/chatter-core/src/domain/message/system.rs:240
+#: crates/chatter-core/src/domain/message/system.rs:248
 msgid "changed the channel photo"
 msgstr "hat das Kanalfoto geändert"
 
-#: crates/chatter-core/src/domain/message/system.rs:241
+#: crates/chatter-core/src/domain/message/system.rs:249
 msgid "renamed the channel from \"{}\" to \"{}\""
 msgstr "hat den Kanal von \"{}\" in \"{}\" umbenannt"
 
-#: crates/chatter-core/src/domain/message/system.rs:246
+#: crates/chatter-core/src/domain/message/system.rs:254
 msgid "added {}"
 msgstr "hat {} hinzugefügt"
 
-#: crates/chatter-core/src/domain/message/system.rs:247
+#: crates/chatter-core/src/domain/message/system.rs:255
 msgid "added a member"
 msgstr "hat ein Mitglied hinzugefügt"
 
-#: crates/chatter-core/src/domain/message/system.rs:250
+#: crates/chatter-core/src/domain/message/system.rs:258
 msgid "removed {}"
 msgstr "hat {} entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:251
+#: crates/chatter-core/src/domain/message/system.rs:259
 msgid "removed a member"
 msgstr "hat ein Mitglied entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:254
+#: crates/chatter-core/src/domain/message/system.rs:262
 msgid "banned {}"
 msgstr "hat {} gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:255
+#: crates/chatter-core/src/domain/message/system.rs:263
 msgid "banned a member"
 msgstr "hat ein Mitglied gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:258
+#: crates/chatter-core/src/domain/message/system.rs:266
 msgid "made {} the owner"
 msgstr "hat {} zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:259
+#: crates/chatter-core/src/domain/message/system.rs:267
 msgid "made a member the owner"
 msgstr "hat ein Mitglied zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:261
+#: crates/chatter-core/src/domain/message/system.rs:269
 msgid "made you the owner"
 msgstr "hat dich zum Inhaber gemacht"
 
-#: crates/chatter-core/src/domain/message/system.rs:262
+#: crates/chatter-core/src/domain/message/system.rs:270
 msgid "removed you"
 msgstr "hat dich entfernt"
 
-#: crates/chatter-core/src/domain/message/system.rs:263
+#: crates/chatter-core/src/domain/message/system.rs:271
 msgid "banned you"
 msgstr "hat dich gesperrt"
 
-#: crates/chatter-core/src/domain/message/system.rs:264
+#: crates/chatter-core/src/domain/message/system.rs:272
 msgid "are no longer a member of this channel"
 msgstr "bist kein Mitglied dieses Kanals mehr"
 
-#: crates/chatter-core/src/domain/message/system.rs:265
+#: crates/chatter-core/src/domain/message/system.rs:273
 msgid "deleted the channel"
 msgstr "hat den Kanal gelöscht"
 
-#: crates/chatter-core/src/domain/message/system.rs:268
+#: crates/chatter-core/src/domain/message/system.rs:276
 msgid ""
 "sent a message that couldn't be delivered. The secure session has been reset "
 "— ask them to send it again."
@@ -883,7 +1087,7 @@ msgstr ""
 "hat eine Nachricht gesendet, die nicht ankam. Die sichere Sitzung wurde "
 "zurückgesetzt — bitte die Person, sie noch einmal zu senden."
 
-#: crates/chatter-core/src/domain/message/system.rs:275
+#: crates/chatter-core/src/domain/message/system.rs:283
 msgid ""
 "changed their safety number, so their message could not be read. Usually "
 "this means they reinstalled the app, but it can also mean someone is "
@@ -895,7 +1099,7 @@ msgstr ""
 "heißen, dass jemand diese Unterhaltung abfängt. Nachrichten bleiben "
 "blockiert, bis du die neue Sicherheitsnummer annimmst."
 
-#: crates/chatter-core/src/domain/message/system.rs:281
+#: crates/chatter-core/src/domain/message/system.rs:289
 msgid ""
 "may have changed their safety number, so the message could not be read. The "
 "server says it came from them, but nothing proved that. Compare safety "
@@ -906,7 +1110,7 @@ msgstr ""
 "aber nichts hat das belegt. Vergleiche die Sicherheitsnummern über einen "
 "anderen Kanal, bevor du die neue Sicherheitsnummer annimmst."
 
-#: crates/chatter-core/src/domain/message/system.rs:287
+#: crates/chatter-core/src/domain/message/system.rs:295
 msgid ""
 "did not get your message \"{}\" — it could not be sent after several tries. "
 "Send it again if it mattered."
@@ -914,107 +1118,115 @@ msgstr ""
 "hat deine Nachricht \"{}\" nicht bekommen — sie ging nach mehreren Versuchen "
 "nicht raus. Sende sie noch einmal, wenn sie wichtig war."
 
-#: crates/chatter-core/src/domain/message/system.rs:294
+#: crates/chatter-core/src/domain/message/system.rs:302
 msgid "turned off disappearing messages"
 msgstr "hat verschwindende Nachrichten ausgeschaltet"
 
-#: crates/chatter-core/src/domain/message/system.rs:296
+#: crates/chatter-core/src/domain/message/system.rs:304
 msgid "set disappearing messages to {}"
 msgstr "hat verschwindende Nachrichten auf {} gestellt"
 
-#: crates/chatter-core/src/services/activity_service.rs:120
+#: crates/chatter-core/src/media/file_picker.rs:174
+msgid ""
+"The desktop file picker is unavailable. Check that a file chooser portal is "
+"installed and running."
+msgstr ""
+"Die Dateiauswahl ist nicht verfügbar. Prüfe, ob ein Dateiauswahlportal "
+"installiert und aktiv ist."
+
+#: crates/chatter-core/src/services/activity_service.rs:144
 msgid "now"
 msgstr "jetzt"
 
-#: crates/chatter-core/src/services/activity_service.rs:122
+#: crates/chatter-core/src/services/activity_service.rs:146
 #: crates/chatter-core/src/services/disappearing.rs:79
 #: crates/chatter-core/src/services/server_records.rs:59
 msgid "{}m"
 msgstr "{} Min."
 
-#: crates/chatter-core/src/services/activity_service.rs:126
+#: crates/chatter-core/src/services/activity_service.rs:150
 #: crates/chatter-core/src/services/server_records.rs:71
 #: crates/chatter-core/src/ui/format.rs:55
-#: crates/chatter-core/src/util/time.rs:93
-#: crates/chatter-core/src/util/time.rs:110
+#: crates/chatter-core/src/util/time.rs:115
+#: crates/chatter-core/src/util/time.rs:132
 msgid "Yesterday"
 msgstr "Gestern"
 
-#: crates/chatter-core/src/services/activity_service.rs:139
+#: crates/chatter-core/src/services/activity_service.rs:177
 #: crates/chatter-core/src/ui/format.rs:53
-#: crates/chatter-core/src/util/time.rs:92
-#: crates/chatter-core/src/util/time.rs:108
+#: crates/chatter-core/src/util/time.rs:114
+#: crates/chatter-core/src/util/time.rs:130
 msgid "Today"
 msgstr "Heute"
 
-#: crates/chatter-core/src/services/activity_service.rs:139
+#: crates/chatter-core/src/services/activity_service.rs:179
 msgid "Earlier"
 msgstr "Früher"
 
-#: crates/chatter-core/src/services/activity_service.rs:318
-#: crates/chatter-core/src/services/notification_service/mod.rs:199
+#: crates/chatter-core/src/services/activity_service.rs:462
+#: crates/chatter-core/src/services/notification_service/mod.rs:292
 msgid "Someone"
 msgstr "Jemand"
 
-#: crates/chatter-core/src/services/activity_service.rs:336
+#: crates/chatter-core/src/services/activity_service.rs:487
 msgid "{} reacted to your message"
 msgstr "{} hat auf deine Nachricht reagiert"
 
-#: crates/chatter-core/src/services/activity_service.rs:337
+#: crates/chatter-core/src/services/activity_service.rs:488
 msgid "{} sent you a contact request"
 msgstr "{} hat dir eine Kontaktanfrage gesendet"
 
-#: crates/chatter-core/src/services/activity_service.rs:338
+#: crates/chatter-core/src/services/activity_service.rs:489
 msgid "{} invited you to {}"
 msgstr "{} hat dich zu {} eingeladen"
 
-#: crates/chatter-core/src/services/activity_service.rs:341
+#: crates/chatter-core/src/services/activity_service.rs:492
 msgid "Missed call from {}"
 msgstr "Verpasster Anruf von {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:350
+#: crates/chatter-core/src/services/activity_service.rs:501
 msgid "New device linked: {}"
 msgstr "Neues Gerät verknüpft: {}"
 
-#: crates/chatter-core/src/services/activity_service.rs:355
+#: crates/chatter-core/src/services/activity_service.rs:506
 msgid "Can't reach the server"
 msgstr "Server nicht erreichbar"
 
-#: crates/chatter-core/src/services/activity_service.rs:372
+#: crates/chatter-core/src/services/activity_service.rs:523
 msgid "{} mentioned you in #{}"
 msgstr "{} hat dich in #{} erwähnt"
 
-#: crates/chatter-core/src/services/activity_service.rs:375
+#: crates/chatter-core/src/services/activity_service.rs:526
 msgid "{} replied to you in #{}"
 msgstr "{} hat dir in #{} geantwortet"
 
-#: crates/chatter-core/src/services/activity_service.rs:378
+#: crates/chatter-core/src/services/activity_service.rs:529
 msgid "{} replied in a thread in #{}"
 msgstr "{} hat in einem Thread in #{} geantwortet"
 
-#: crates/chatter-core/src/services/activity_service.rs:384
+#: crates/chatter-core/src/services/activity_service.rs:535
 msgid "{} mentioned you"
 msgstr "{} hat dich erwähnt"
 
-#: crates/chatter-core/src/services/activity_service.rs:385
+#: crates/chatter-core/src/services/activity_service.rs:536
 msgid "{} replied to you"
 msgstr "{} hat dir geantwortet"
 
-#: crates/chatter-core/src/services/activity_service.rs:386
+#: crates/chatter-core/src/services/activity_service.rs:537
 msgid "{} replied in a thread"
 msgstr "{} hat in einem Thread geantwortet"
 
-#: crates/chatter-core/src/services/activity_service.rs:403
+#: crates/chatter-core/src/services/activity_service.rs:557
 msgid "Back online after {n} s"
 msgid_plural "Back online after {n} s"
 msgstr[0] "Nach {n} s wieder online"
 msgstr[1] "Nach {n} s wieder online"
 
-#: crates/chatter-core/src/services/activity_service.rs:410
+#: crates/chatter-core/src/services/activity_service.rs:564
 msgid "Back online after {} min"
 msgstr "Nach {} Min. wieder online"
 
-#: crates/chatter-core/src/services/activity_service.rs:412
+#: crates/chatter-core/src/services/activity_service.rs:566
 msgid "Back online after {}"
 msgstr "Nach {} wieder online"
 
@@ -1052,22 +1264,26 @@ msgstr ""
 "Passwort vorerst pausiert. Melde dich mit einem Wiederherstellungscode an "
 "oder verknüpfe dieses Gerät über ein bereits angemeldetes Gerät."
 
-#: crates/chatter-core/src/services/channel/error.rs:74
+#: crates/chatter-core/src/services/channel/error.rs:78
 #: crates/chatter-core/src/services/link_device_service/types.rs:32
 #: crates/chatter-core/src/services/session_service.rs:84
-#: crates/chatter-core/src/services/user/mod.rs:214
+#: crates/chatter-core/src/services/user/mod.rs:227
 msgid "You're signed out."
 msgstr "Du bist abgemeldet."
 
-#: crates/chatter-core/src/services/channel/error.rs:76
+#: crates/chatter-core/src/services/channel/error.rs:80
 msgid "You don't have permission to do that."
 msgstr "Dafür hast du keine Berechtigung."
 
-#: crates/chatter-core/src/services/channel/error.rs:78
+#: crates/chatter-core/src/services/channel/error.rs:83
+msgid "Wrong password, or this channel does not accept it"
+msgstr "Falsches Passwort oder dieser Kanal akzeptiert es nicht"
+
+#: crates/chatter-core/src/services/channel/error.rs:85
 msgid "Channel not found."
 msgstr "Kanal nicht gefunden."
 
-#: crates/chatter-core/src/services/channel/error.rs:87
+#: crates/chatter-core/src/services/channel/error.rs:94
 msgid "Too many requests. Try again later."
 msgstr "Zu viele Anfragen. Versuch es später erneut."
 
@@ -1097,17 +1313,17 @@ msgstr "{} Std."
 msgid "Shield is getting ready — will send automatically"
 msgstr "Shield wird vorbereitet — wird automatisch gesendet"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:223
-#: crates/chatter-core/src/services/gateway/shared.rs:226
+#: crates/chatter-core/src/services/gateway/shared.rs:225
+#: crates/chatter-core/src/services/gateway/shared.rs:229
 #: crates/chatter-core/src/ui/message_row.rs:202
 msgid "Message too long"
 msgstr "Nachricht zu lang"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:233
+#: crates/chatter-core/src/services/gateway/shared.rs:236
 msgid "Delivery is unconfirmed."
 msgstr "Zustellung ist nicht bestätigt."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:234
+#: crates/chatter-core/src/services/gateway/shared.rs:237
 msgid ""
 "An earlier message has unconfirmed delivery. This new draft has not been "
 "sent."
@@ -1115,62 +1331,58 @@ msgstr ""
 "Die Zustellung einer früheren Nachricht ist nicht bestätigt. Dieser neue "
 "Entwurf wurde nicht gesendet."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:238
+#: crates/chatter-core/src/services/gateway/shared.rs:241
 msgid "This send attempt was already confirmed. It was not sent again."
 msgstr ""
 "Dieser Sendeversuch war schon bestätigt. Die Nachricht wurde nicht noch "
 "einmal gesendet."
 
-#: crates/chatter-core/src/services/gateway/shared.rs:241
+#: crates/chatter-core/src/services/gateway/shared.rs:244
 msgid "Action not supported for this channel type"
 msgstr "Aktion für diesen Kanaltyp nicht möglich"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:244
+#: crates/chatter-core/src/services/gateway/shared.rs:247
 msgid "Encryption failed — try again"
 msgstr "Verschlüsselung fehlgeschlagen — versuch es erneut"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:252
+#: crates/chatter-core/src/services/gateway/shared.rs:261
 msgid "Their safety number changed — accept it above to send"
 msgstr ""
 "Die Sicherheitsnummer hat sich geändert — nimm sie oben an, um zu senden"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:257
+#: crates/chatter-core/src/services/gateway/shared.rs:266
 msgid "Can't verify this contact's security key — not sent"
 msgstr ""
 "Sicherheitsschlüssel dieses Kontakts kann nicht geprüft werden — nicht "
 "gesendet"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:260
+#: crates/chatter-core/src/services/gateway/shared.rs:269
 msgid "Conversation is blocked"
 msgstr "Unterhaltung ist blockiert"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:265
+#: crates/chatter-core/src/services/gateway/shared.rs:273
 msgid "Slow down — {} messages per minute limit"
 msgstr "Langsamer — Limit von {} Nachrichten pro Minute"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:267
+#: crates/chatter-core/src/services/gateway/shared.rs:275
 msgid "You can't send messages here"
 msgstr "Du kannst hier keine Nachrichten senden"
 
-#: crates/chatter-core/src/services/gateway/shared.rs:268
+#: crates/chatter-core/src/services/gateway/shared.rs:276
 msgid "Failed to send: {}"
 msgstr "Senden fehlgeschlagen: {}"
 
-#: crates/chatter-core/src/services/key_recovery.rs:82
-msgid ""
-"This device has no encryption keys. Enter your PIN to restore them from your "
-"backup."
-msgstr ""
-"Dieses Gerät hat keine Schlüssel. Gib deine PIN ein, um sie aus der "
-"Sicherung wiederherzustellen."
-
-#: crates/chatter-core/src/services/key_recovery.rs:85
+#: crates/chatter-core/src/services/key_recovery.rs:105
 msgid "That PIN did not unlock your key backup. Check the PIN and try again."
 msgstr ""
 "Diese PIN hat die Schlüsselsicherung nicht entsperrt. Prüfe die PIN und "
 "versuch es erneut."
 
-#: crates/chatter-core/src/services/key_recovery.rs:88
+#: crates/chatter-core/src/services/key_recovery.rs:108
+msgid "Your key backup could not be read."
+msgstr "Deine Schlüsselsicherung konnte nicht gelesen werden."
+
+#: crates/chatter-core/src/services/key_recovery.rs:109
 msgid ""
 "No key backup was found for this account. Your previous conversations cannot "
 "be recovered. You can start over with new encryption keys — your contacts "
@@ -1181,7 +1393,7 @@ msgstr ""
 "Schlüsseln neu anfangen — deine Kontakte werden gebeten, dich erneut zu "
 "prüfen."
 
-#: crates/chatter-core/src/services/key_recovery.rs:91
+#: crates/chatter-core/src/services/key_recovery.rs:112
 msgid ""
 "Your key backup was destroyed after too many incorrect PIN attempts. Your "
 "previous conversations cannot be recovered. You can start over with new "
@@ -1192,7 +1404,11 @@ msgstr ""
 "neuen Schlüsseln neu anfangen — deine Kontakte werden gebeten, dich erneut "
 "zu prüfen."
 
-#: crates/chatter-core/src/services/key_recovery.rs:94
+#: crates/chatter-core/src/services/key_recovery.rs:115
+msgid "Your backup is out of date; set up a new PIN"
+msgstr "Deine Sicherung ist veraltet. Richte eine neue PIN ein."
+
+#: crates/chatter-core/src/services/key_recovery.rs:116
 msgid ""
 "Too many recovery attempts. Wait before trying your PIN again — your backup "
 "is still intact."
@@ -1200,13 +1416,41 @@ msgstr ""
 "Zu viele Wiederherstellungsversuche. Warte, bevor du die PIN erneut eingibst "
 "— deine Sicherung ist noch intakt."
 
-#: crates/chatter-core/src/services/key_recovery.rs:97
+#: crates/chatter-core/src/services/key_recovery.rs:120
+msgid "This device could not process your key backup. Try again."
+msgstr ""
+"Auf diesem Gerät konnte deine Schlüsselsicherung nicht verarbeitet werden. "
+"Versuche es erneut."
+
+#: crates/chatter-core/src/services/key_recovery.rs:122
 msgid ""
 "Could not reach the key backup service. Your keys are still safe; try again "
 "when you are online."
 msgstr ""
 "Der Dienst für die Schlüsselsicherung ist nicht erreichbar. Deine Schlüssel "
 "sind noch sicher. Versuch es erneut, wenn du online bist."
+
+#: crates/chatter-core/src/services/key_recovery.rs:92
+msgid ""
+"This device has no encryption keys. Enter your PIN to restore them from your "
+"backup."
+msgstr ""
+"Dieses Gerät hat keine Schlüssel. Gib deine PIN ein, um sie aus der "
+"Sicherung wiederherzustellen."
+
+#: crates/chatter-core/src/services/key_recovery.rs:97
+msgid ""
+"That PIN did not unlock your key backup. {n} attempt remaining. Check your "
+"current PIN before trying again."
+msgid_plural ""
+"That PIN did not unlock your key backup. {n} attempts remaining. Check your "
+"current PIN before trying again."
+msgstr[0] ""
+"Diese PIN hat deine Schlüsselsicherung nicht entsperrt. Noch {n} Versuch. "
+"Prüfe deine aktuelle PIN, bevor du es erneut versuchst."
+msgstr[1] ""
+"Diese PIN hat deine Schlüsselsicherung nicht entsperrt. Noch {n} Versuche. "
+"Prüfe deine aktuelle PIN, bevor du es erneut versuchst."
 
 #: crates/chatter-core/src/services/link_device_service/types.rs:33
 msgid "Wrong password or PIN."
@@ -1278,46 +1522,46 @@ msgstr "Neue Benachrichtigung"
 msgid "GIF Animation"
 msgstr "GIF-Animation"
 
-#: crates/chatter-core/src/services/server_records.rs:167
-#: crates/chatter-core/src/services/server_records.rs:171
+#: crates/chatter-core/src/services/server_records.rs:192
+#: crates/chatter-core/src/services/server_records.rs:198
 msgid "Your friend request was accepted"
 msgstr "Deine Freundschaftsanfrage wurde angenommen"
 
-#: crates/chatter-core/src/services/server_records.rs:216
+#: crates/chatter-core/src/services/server_records.rs:262
 msgid "Installed in this channel"
 msgstr "In diesem Kanal installiert"
 
-#: crates/chatter-core/src/services/server_records.rs:218
+#: crates/chatter-core/src/services/server_records.rs:264
 msgid "Installed · managed by another owner"
 msgstr "Installiert · von einem anderen Inhaber verwaltet"
 
-#: crates/chatter-core/src/services/server_records.rs:233
+#: crates/chatter-core/src/services/server_records.rs:278
 msgid "Available from your integrations"
 msgstr "Verfügbar aus deinen Integrationen"
 
-#: crates/chatter-core/src/services/server_records.rs:263
+#: crates/chatter-core/src/services/server_records.rs:308
 msgid "Active"
 msgstr "Aktiv"
 
-#: crates/chatter-core/src/services/server_records.rs:265
-#: crates/chatter-core/src/services/server_records.rs:327
+#: crates/chatter-core/src/services/server_records.rs:311
+#: crates/chatter-core/src/services/server_records.rs:376
 msgid "Ended"
 msgstr "Beendet"
 
-#: crates/chatter-core/src/services/server_records.rs:266
-#: crates/chatter-core/src/services/server_records.rs:328
+#: crates/chatter-core/src/services/server_records.rs:313
+#: crates/chatter-core/src/services/server_records.rs:377
 msgid "Unknown status"
 msgstr "Unbekannter Status"
 
-#: crates/chatter-core/src/services/server_records.rs:314
+#: crates/chatter-core/src/services/server_records.rs:363
 msgid "Notification"
 msgstr "Benachrichtigung"
 
-#: crates/chatter-core/src/services/server_records.rs:344
+#: crates/chatter-core/src/services/server_records.rs:393
 msgid "{} · {} participants"
 msgstr "{} · {} Teilnehmer"
 
-#: crates/chatter-core/src/services/server_records.rs:346
+#: crates/chatter-core/src/services/server_records.rs:395
 msgid ""
 "{} · {} participants\n"
 "{}"
@@ -1325,7 +1569,7 @@ msgstr ""
 "{} · {} Teilnehmer\n"
 "{}"
 
-#: crates/chatter-core/src/services/server_records.rs:350
+#: crates/chatter-core/src/services/server_records.rs:402
 msgid "Call"
 msgstr "Anruf"
 
@@ -1414,72 +1658,86 @@ msgstr ""
 "Die Geräteliste hat sich geändert. Öffne sie erneut und versuch es noch "
 "einmal."
 
-#: crates/chatter-core/src/services/user/mod.rs:215
-#: crates/chatter-core/src/services/user/mod.rs:233
+#: crates/chatter-core/src/services/user/mod.rs:225
+msgid "This username link is invalid or expired."
+msgstr "Dieser Benutzernamen-Link ist ungültig oder abgelaufen."
+
+#: crates/chatter-core/src/services/user/mod.rs:228
+#: crates/chatter-core/src/services/user/mod.rs:246
 msgid "No account found."
 msgstr "Kein Konto gefunden."
 
-#: crates/chatter-core/src/services/user/mod.rs:217
+#: crates/chatter-core/src/services/user/mod.rs:230
 msgid "You can't contact this user."
 msgstr "Du kannst diesen Nutzer nicht kontaktieren."
 
-#: crates/chatter-core/src/services/user/mod.rs:219
+#: crates/chatter-core/src/services/user/mod.rs:232
 msgid "Turn on anonymous mode first."
 msgstr "Schalte zuerst den anonymen Modus ein."
 
-#: crates/chatter-core/src/services/user/mod.rs:220
+#: crates/chatter-core/src/services/user/mod.rs:233
 msgid "Not available in anonymous mode."
 msgstr "Im anonymen Modus nicht verfügbar."
 
-#: crates/chatter-core/src/services/user/mod.rs:222
+#: crates/chatter-core/src/services/user/mod.rs:235
 msgid "Looking up people by handle isn't available in Shield mode."
 msgstr ""
 "Die Suche nach Personen über den Benutzernamen ist bei aktivem Shield nicht "
 "verfügbar."
 
-#: crates/chatter-core/src/services/user/mod.rs:225
+#: crates/chatter-core/src/services/user/mod.rs:238
 msgid "This user has no registered devices"
 msgstr "Dieser Nutzer hat keine registrierten Geräte"
 
-#: crates/chatter-core/src/services/user/mod.rs:235
+#: crates/chatter-core/src/services/user/mod.rs:248
 msgid "Too many attempts. Try again in a minute."
 msgstr "Zu viele Versuche. Versuch es in einer Minute erneut."
+
+#: crates/chatter-core/src/services/user/mod.rs:252
+msgid "Checking their security key. Try again in a moment."
+msgstr ""
+"Der Sicherheitsschlüssel des Kontakts wird geprüft. Versuche es gleich noch "
+"einmal."
+
+#: crates/chatter-core/src/services/user/mod.rs:255
+msgid "This contact’s security key could not be trusted."
+msgstr "Der Sicherheitsschlüssel dieses Kontakts ist nicht vertrauenswürdig."
 
 #: crates/chatter-core/src/services/user/mod.rs:82
 msgid "{} (profile unavailable)"
 msgstr "{} (Profil nicht verfügbar)"
 
-#: crates/chatter-core/src/system/tray.rs:200
+#: crates/chatter-core/src/system/tray.rs:183
 #: crates/chatter-core/src/system/tray_windows.rs:91
 msgid "Open {}"
 msgstr "{} öffnen"
 
-#: crates/chatter-core/src/system/tray.rs:209
+#: crates/chatter-core/src/system/tray.rs:192
 #: crates/chatter-core/src/system/tray_windows.rs:92
 msgid "Quit"
 msgstr "Beenden"
 
-#: crates/chatter-core/src/ui/format.rs:124
+#: crates/chatter-core/src/ui/format.rs:123
 msgid "Missed"
 msgstr "Verpasst"
 
-#: crates/chatter-core/src/ui/format.rs:126
+#: crates/chatter-core/src/ui/format.rs:125
 msgid "Declined"
 msgstr "Abgelehnt"
 
-#: crates/chatter-core/src/ui/format.rs:127
+#: crates/chatter-core/src/ui/format.rs:126
 msgid "Failed"
 msgstr "Fehlgeschlagen"
 
-#: crates/chatter-core/src/ui/format.rs:128
+#: crates/chatter-core/src/ui/format.rs:127
 msgid "Incoming"
 msgstr "Eingehend"
 
-#: crates/chatter-core/src/ui/format.rs:129
+#: crates/chatter-core/src/ui/format.rs:128
 msgid "Outgoing"
 msgstr "Ausgehend"
 
-#: crates/chatter-core/src/ui/format.rs:174
+#: crates/chatter-core/src/ui/format.rs:173
 msgid "{} B"
 msgstr "{} B"
 
@@ -1579,57 +1837,59 @@ msgstr ""
 msgid "Waiting for connection"
 msgstr "Warten auf Verbindung"
 
-#: crates/chatter-core/src/ui/message_row.rs:272
+#: crates/chatter-core/src/ui/message_row.rs:215
+msgid "Waiting for contact's new key"
+msgstr "Warte auf den neuen Schlüssel des Kontakts"
+
+#: crates/chatter-core/src/ui/message_row.rs:217
+msgid "Not delivered: contact's key changed"
+msgstr "Nicht zugestellt: Schlüssel des Kontakts geändert"
+
+#: crates/chatter-core/src/ui/message_row.rs:276
 msgid "{} set disappearing messages to {} after read"
 msgstr "{} hat verschwindende Nachrichten auf {} nach dem Lesen eingestellt"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:73
+#: crates/chatter-core/src/ui/shared_content_data.rs:75
 msgid "{n} photo"
 msgid_plural "{n} photos"
 msgstr[0] "{n} Foto"
 msgstr[1] "{n} Fotos"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:74
+#: crates/chatter-core/src/ui/shared_content_data.rs:76
 msgid "{n} video"
 msgid_plural "{n} videos"
 msgstr[0] "{n} Video"
 msgstr[1] "{n} Videos"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:75
+#: crates/chatter-core/src/ui/shared_content_data.rs:77
 msgid "{n} audio file"
 msgid_plural "{n} audio files"
 msgstr[0] "{n} Audiodatei"
 msgstr[1] "{n} Audiodateien"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:76
+#: crates/chatter-core/src/ui/shared_content_data.rs:78
 msgid "{n} shared link"
 msgid_plural "{n} shared links"
 msgstr[0] "{n} geteilter Link"
 msgstr[1] "{n} geteilte Links"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:77
+#: crates/chatter-core/src/ui/shared_content_data.rs:79
 msgid "{n} voice message"
 msgid_plural "{n} voice messages"
 msgstr[0] "{n} Sprachnachricht"
 msgstr[1] "{n} Sprachnachrichten"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:78
+#: crates/chatter-core/src/ui/shared_content_data.rs:80
 msgid "{n} GIF"
 msgid_plural "{n} GIFs"
 msgstr[0] "{n} GIF"
 msgstr[1] "{n} GIFs"
 
-#: crates/chatter-core/src/ui/shared_content_data.rs:79
-msgid "{n} file"
-msgid_plural "{n} files"
-msgstr[0] "{n} Datei"
-msgstr[1] "{n} Dateien"
-
-#: crates/chatter-core/src/util/time.rs:112
+#: crates/chatter-core/src/util/time.rs:134
 msgid "{} {} {}"
 msgstr "{} {} {}"
 
-#: crates/chatter-core/src/util/time.rs:118
+#: crates/chatter-core/src/util/time.rs:144
 msgid "{}, {}"
 msgstr "{}, {}"
 
@@ -1699,65 +1959,73 @@ msgctxt "month day, year"
 msgid "{0} {1}, {2}"
 msgstr "{1}. {0} {2}"
 
-#: crates/chatter-ui/src/bin_ui/features/activity/mod.rs:19
+#: crates/chatter-ui/src/bin_ui/features/activity/mod.rs:22
 msgid "Never"
 msgstr "Nie"
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:101
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:112
 msgid "Duress PIN set."
 msgstr "Nötigungs-PIN festgelegt."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:114
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:125
 msgid "Duress PIN removed."
 msgstr "Nötigungs-PIN entfernt."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:197
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:217
 msgid "Wrong PIN"
 msgstr "Falsche PIN"
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:200
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:220
 msgid "Wrong PIN. Try again in {} minutes."
 msgstr "Falsche PIN. Versuch es in {} Minuten erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:202
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:222
 msgid "Wrong PIN. Try again in {} seconds."
 msgstr "Falsche PIN. Versuch es in {} Sek. erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:209
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:229
 msgid "Try again in {} minutes."
 msgstr "Versuch es in {} Minuten erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:211
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:231
 msgid "Try again in {} seconds."
 msgstr "Versuch es in {} Sek. erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:73
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:84
 msgid "App lock is on."
 msgstr "App-Sperre ist an."
 
-#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:86
+#: crates/chatter-ui/src/bin_ui/features/app_lock.rs:97
 msgid "App lock is off."
 msgstr "App-Sperre ist aus."
 
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/anon.rs:159
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:332
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:841
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:349
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:840
 #: crates/chatter-ui/src/bin_ui/features/composer/attachments.rs:212
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:166
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:168
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:56
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:79
 msgid "Type a message..."
 msgstr "Nachricht schreiben..."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/helpers.rs:200
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/helpers.rs:205
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/unified_actions.rs:170
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/utils.rs:53
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:369
-#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:209
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:366
+#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:218
 msgid "[Pinned message]"
 msgstr "[Angeheftete Nachricht]"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:612
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/messaging.rs:625
 msgid "Failed to send message. Please try again."
 msgstr "Nachricht konnte nicht gesendet werden. Versuch es bitte erneut."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/mod.rs:747
+#: crates/chatter-core/src/client/auth.rs:703
+msgid "Could not verify the Key Transparency log history."
+msgstr ""
+"Der Verlauf des Schlüsseltransparenzprotokolls konnte nicht überprüft werden."
 
 #: crates/chatter-ui/src/bin_ui/features/auth/inbox/utils.rs:25
 msgid "🎵 {}"
@@ -1831,38 +2099,44 @@ msgstr "📎 {} Anhänge"
 msgid "📎 Attachment"
 msgstr "📎 Anhang"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:146
+#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:167
 #: crates/chatter-core/src/ui/format.rs:65
 msgid "online"
 msgstr "online"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:321
-#: crates/chatter-core/src/client/messaging/sidebar.rs:346
-#: crates/chatter-core/src/client/messaging/sidebar.rs:620
+#: crates/chatter-ui/src/bin_ui/features/auth/initial_data.rs:339
+#: crates/chatter-core/src/client/messaging/sidebar.rs:429
+#: crates/chatter-core/src/client/messaging/sidebar.rs:766
 msgid "Message request"
 msgstr "Nachrichtenanfrage"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:148
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:111
+msgid "This QR code expired or was cancelled. Generate a new one."
+msgstr ""
+"Dieser QR-Code ist abgelaufen oder die Verknüpfung wurde abgebrochen. "
+"Erzeuge einen neuen."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:171
 msgid "Device link"
 msgstr "Geräte-Link"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:180
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:219
 msgid "Link copied to clipboard."
 msgstr "Link in die Zwischenablage kopiert."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:182
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:221
 msgid "Unable to copy link. Please try again."
 msgstr "Link konnte nicht kopiert werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:228
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:272
 msgid "post-link bring-up failed: {}"
 msgstr "Einrichtung nach der Verknüpfung fehlgeschlagen: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:39
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:42
 msgid "Generating QR code…"
 msgstr "QR-Code wird erzeugt…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:77
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:87
 msgid ""
 "Verification code: {}\n"
 "Check your other device shows the same code, then approve there."
@@ -1870,26 +2144,30 @@ msgstr ""
 "Prüfcode: {}\n"
 "Prüfe, ob dein anderes Gerät denselben Code zeigt, und bestätige dort."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:85
+#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:97
 msgid "Approved! Setting up this device…"
 msgstr "Bestätigt! Dieses Gerät wird eingerichtet…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/link_device.rs:98
-msgid "This QR code expired or was cancelled. Generate a new one."
-msgstr ""
-"Dieser QR-Code ist abgelaufen oder die Verknüpfung wurde abgebrochen. "
-"Erzeuge einen neuen."
-
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:152
-#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:220
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:177
+#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:231
 msgid "Invalid Server URL: {}"
 msgstr "Ungültige Server-URL: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:185
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:213
 msgid "Connected over Tor. Signing in…"
 msgstr "Über Tor verbunden. Anmeldung läuft…"
 
-#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:55
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:234
+msgid "This device was replaced. Clearing local data…"
+msgstr "Dieses Gerät wurde ersetzt. Lokale Daten werden gelöscht…"
+
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:53
+msgid "New encryption keys published. Sign in again with your new PIN."
+msgstr ""
+"Die neuen Verschlüsselungsschlüssel wurden veröffentlicht. Melde dich erneut "
+"mit deiner neuen PIN an."
+
+#: crates/chatter-ui/src/bin_ui/features/auth/login.rs:56
 msgid "New encryption keys published. Sign in again to continue."
 msgstr ""
 "Neue Schlüssel wurden veröffentlicht. Melde dich erneut an, um "
@@ -1914,7 +2192,7 @@ msgstr ""
 "Konto wiederhergestellt! Noch {} Wiederherstellungscodes. Melde dich mit "
 "deinen neuen Zugangsdaten an."
 
-#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:271
+#: crates/chatter-ui/src/bin_ui/features/auth/register.rs:291
 msgid ""
 "Connected over Tor. Creating your account (includes a short anti-spam "
 "puzzle)…"
@@ -1976,12 +2254,12 @@ msgid "Camera is available once the call connects."
 msgstr "Die Kamera ist verfügbar, sobald der Anruf verbunden ist."
 
 #: crates/chatter-ui/src/bin_ui/features/calls/active.rs:146
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:204
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:281
 msgid "Camera permission is needed for video calls"
 msgstr "Für Videoanrufe wird die Kameraberechtigung gebraucht"
 
 #: crates/chatter-ui/src/bin_ui/features/calls/active.rs:159
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:911
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:916
 msgid "Camera unavailable"
 msgstr "Kamera nicht verfügbar"
 
@@ -1997,163 +2275,157 @@ msgstr "Bildschirmfreigabe erst verfügbar, wenn der Anruf verbunden ist."
 msgid "Screen share unavailable"
 msgstr "Bildschirmfreigabe nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:126
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:151
 msgid "Screen sharing is available once the call connects."
 msgstr "Bildschirmfreigabe ist verfügbar, sobald der Anruf verbunden ist."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:169
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:294
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:354
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:205
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:338
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:398
 msgid "Could not list screens. Try again."
 msgstr "Bildschirme konnten nicht aufgelistet werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:208
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:248
 msgid "Could not switch microphones. Try again."
 msgstr "Mikrofon konnte nicht gewechselt werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:243
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:287
 msgid "Could not switch speakers. Try again."
 msgstr "Lautsprecher konnte nicht gewechselt werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:276
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:342
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:320
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:386
 msgid "That screen is no longer available."
 msgstr "Dieser Bildschirm ist nicht mehr verfügbar."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:308
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:352
 msgid "Could not share that screen. Try again."
 msgstr "Dieser Bildschirm konnte nicht geteilt werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:78
+#: crates/chatter-ui/src/bin_ui/features/calls/device_picker.rs:94
 msgid "Could not list audio devices. Try again."
 msgstr "Audiogeräte konnten nicht aufgelistet werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:310
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:311
 msgid "A call in progress was kept."
 msgstr "Der Eintrag eines laufenden Anrufs wurde beibehalten."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:320
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:321
 msgid "Could not delete those calls. Try again."
 msgstr "Diese Anrufe konnten nicht gelöscht werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:378
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:379
 msgid "Could not clear call history. Try again."
 msgstr "Anrufverlauf konnte nicht gelöscht werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:407
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:408
 msgid "That conversation is no longer available."
 msgstr "Diese Unterhaltung ist nicht mehr verfügbar."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:622
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:621
 msgid "Load failed; showing previous calls."
 msgstr "Laden fehlgeschlagen; vorherige Anrufe werden angezeigt."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:677
-#: crates/chatter-core/src/client/activity.rs:35
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:676
+#: crates/chatter-core/src/client/activity.rs:41
 msgid "Unknown"
 msgstr "Unbekannt"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:695
-#: crates/chatter-core/src/services/server_records.rs:326
+#: crates/chatter-ui/src/bin_ui/features/calls/history.rs:694
+#: crates/chatter-core/src/services/server_records.rs:375
 msgid "In progress"
 msgstr "Läuft"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:185
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:615
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:936
-#: crates/chatter-core/src/client/auth.rs:17
-#: crates/chatter-core/src/domain/message/entity.rs:380
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:262
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:689
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:941
+#: crates/chatter-core/src/client/auth.rs:20
+#: crates/chatter-core/src/domain/message/entity.rs:385
 msgid "Call ended"
 msgstr "Anruf beendet"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:199
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:276
 msgid "Microphone permission is needed for calls"
 msgstr "Für Anrufe wird die Mikrofonberechtigung gebraucht"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:262
-#: crates/chatter-core/src/client/conversation_listing.rs:345
-#: crates/chatter-core/src/client/search_visible.rs:329
-#: crates/chatter-core/src/client/search_visible.rs:339
-#: crates/chatter-core/src/ui/display.rs:140
-#: crates/chatter-core/src/ui/display.rs:188
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:339
+#: crates/chatter-core/src/client/conversation_listing.rs:349
+#: crates/chatter-core/src/client/search_visible.rs:340
+#: crates/chatter-core/src/client/search_visible.rs:350
+#: crates/chatter-core/src/ui/display.rs:157
+#: crates/chatter-core/src/ui/display.rs:205
+#: crates/chatter-core/src/ui/message_row.rs:157
 msgid "You"
 msgstr "Du"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:617
-#: crates/chatter-core/src/domain/message/entity.rs:370
-#: crates/chatter-core/src/services/activity_service.rs:343
-msgid "Missed call"
-msgstr "Verpasster Anruf"
-
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:937
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:942
 msgid "Call declined"
 msgstr "Anruf abgelehnt"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:938
-#: crates/chatter-core/src/ui/format.rs:125
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:943
+#: crates/chatter-core/src/ui/format.rs:124
 msgid "No answer"
 msgstr "Keine Antwort"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:944
+#: crates/chatter-ui/src/bin_ui/features/calls/incoming.rs:949
 msgid "Connection lost"
 msgstr "Verbindung verloren"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:150
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:147
 msgid "Call failed — couldn't connect"
 msgstr "Anruf fehlgeschlagen — keine Verbindung"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:206
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:220
 msgid "Calls need microphone access — allow it to call."
 msgstr "Anrufe brauchen Mikrofonzugriff — erlaube ihn, um anzurufen."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:228
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:244
 msgid "Your session changed. Start the call again."
 msgstr "Deine Sitzung hat sich geändert. Starte den Anruf erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:265
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:281
 msgid "You are not signed in, so the call was not placed."
 msgstr "Du bist nicht angemeldet, deshalb wurde der Anruf nicht gestartet."
 
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:97
-#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:272
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:943
-#: crates/chatter-core/src/ui/display.rs:143
+#: crates/chatter-ui/src/bin_ui/features/calls/outgoing.rs:288
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1119
+#: crates/chatter-core/src/ui/display.rs:160
 msgid "Anonymous"
 msgstr "Anonym"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:116
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:117
 msgid "Reconnected"
 msgstr "Wieder verbunden"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:119
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:120
 msgid "Reconnecting…"
 msgstr "Verbindung wird wiederhergestellt…"
 
-#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:192
+#: crates/chatter-ui/src/bin_ui/features/calls/room_events.rs:193
 msgid "{} (screen)"
 msgstr "{} (Bildschirm)"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:334
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:402
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:359
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:403
 msgid "Copied"
 msgstr "Kopiert"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:427
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:456
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:429
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:452
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:481
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:488
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
 #: crates/chatter-ui/src/platform/android/media_export.rs:139
 msgid "Session changed"
 msgstr "Sitzung geändert"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:431
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:460
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:456
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:485
 msgid "Unable to download attachment"
 msgstr "Anhang konnte nicht geladen werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:438
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:440
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
+#: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:445
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:489
 msgid "Saved to Chatter downloads"
 msgstr "In Chatter-Downloads gespeichert"
 
@@ -2173,94 +2445,94 @@ msgstr "Nachrichtenaktionen sind gerade nicht verfügbar."
 msgid "Could not delete the message: {}"
 msgstr "Die Nachricht konnte nicht gelöscht werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/delete.rs:192
+#: crates/chatter-ui/src/bin_ui/features/chat/delete.rs:195
 msgid "Could not delete the message for everyone: {}"
 msgstr "Die Nachricht konnte nicht für alle gelöscht werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:281
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:307
 msgid "Enter a whole number of minutes from 1 to 525600."
 msgstr "Gib eine ganze Minutenzahl von 1 bis 525600 ein."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:297
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:323
 msgid "Timer changed here. Your friend receives it with your next message."
 msgstr ""
 "Der Timer wurde hier geändert. Dein Freund erhält die Änderung mit deiner "
 "nächsten Nachricht."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:55
+#: crates/chatter-ui/src/bin_ui/features/chat/disappearing.rs:58
 msgid "Could not announce timer change"
 msgstr "Die Timer-Änderung konnte nicht mitgeteilt werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/edit.rs:414
+#: crates/chatter-ui/src/bin_ui/features/chat/edit.rs:427
 msgid "Edit not saved: {}"
 msgstr "Bearbeitung nicht gespeichert: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/header_actions.rs:85
+#: crates/chatter-ui/src/bin_ui/features/chat/header_actions.rs:88
 msgid "Private group not found"
 msgstr "Private Gruppe nicht gefunden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:105
-msgid "New safety number accepted — you can message again"
-msgstr "Neue Sicherheitsnummer angenommen — du kannst wieder schreiben"
-
-#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:116
+#: crates/chatter-ui/src/bin_ui/features/chat/identity_change.rs:151
 msgid ""
 "Could not accept the new safety number — the conversation is still blocked."
 msgstr ""
 "Die neue Sicherheitsnummer konnte nicht angenommen werden — die Unterhaltung "
 "ist noch blockiert."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:186
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:185
 msgid "Link created. Copy it now: it cannot be shown again."
 msgstr ""
 "Link erstellt. Kopiere ihn jetzt: Er kann nicht erneut angezeigt werden."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:205
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:204
 msgid "Link copied"
 msgstr "Link kopiert"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:219
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:218
 msgid "Link revoked"
 msgstr "Link widerrufen"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:243
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:242
 msgid "Request approved"
 msgstr "Anfrage genehmigt"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:283
+#: crates/chatter-ui/src/bin_ui/features/chat/membership.rs:282
 msgid "Request rejected"
 msgstr "Anfrage abgelehnt"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/channel.rs:250
+#: crates/chatter-ui/src/bin_ui/features/chat/open/channel.rs:244
+#: crates/chatter-core/src/client/messaging/friends.rs:121
+#: crates/chatter-core/src/client/messaging/search.rs:122
+#: crates/chatter-core/src/client/sidebar.rs:99
+#: crates/chatter-core/src/client/sidebar.rs:596
 msgid "Saved messages"
 msgstr "Gespeicherte Nachrichten"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:228
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:227
 msgid "Could not start secret chat: {}"
 msgstr "Geheimer Chat konnte nicht gestartet werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:57
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:56
 msgid "Could not delete the chat. Check your connection and try again."
 msgstr ""
 "Der Chat konnte nicht gelöscht werden. Prüfe deine Verbindung und versuch es "
 "erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:81
+#: crates/chatter-ui/src/bin_ui/features/chat/open/dm.rs:80
 msgid "Private chat"
 msgstr "Privater Chat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:102
+#: crates/chatter-ui/src/bin_ui/features/chat/open/private_group.rs:109
 msgid "You were removed from the group"
 msgstr "Du wurdest aus der Gruppe entfernt"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/open/saved_messages.rs:91
+#: crates/chatter-ui/src/bin_ui/features/chat/open/saved_messages.rs:87
 msgid "Couldn't open Saved messages. Check your connection and try again."
 msgstr ""
 "Gespeicherte Nachrichten konnten nicht geöffnet werden. Prüfe deine "
 "Verbindung und versuch es erneut."
 
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:29
-#: crates/chatter-core/src/domain/attachment.rs:475
+#: crates/chatter-core/src/domain/attachment.rs:479
 #: crates/chatter-core/src/services/pin_service.rs:166
 msgid "🎤 Voice message"
 msgstr "🎤 Sprachnachricht"
@@ -2272,7 +2544,7 @@ msgstr "🎵 Musik"
 
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:37
 #: crates/chatter-ui/src/bin_ui/features/chat/pin.rs:48
-#: crates/chatter-core/src/domain/message/entity.rs:407
+#: crates/chatter-core/src/domain/message/entity.rs:412
 #: crates/chatter-core/src/services/pin_service.rs:175
 #: crates/chatter-core/src/services/pin_service.rs:189
 msgid "📎 {n} attachment"
@@ -2289,7 +2561,7 @@ msgstr "Die Reaktion konnte nicht aktualisiert werden: {}"
 msgid "The selected messages are no longer available."
 msgstr "Die ausgewählten Nachrichten sind nicht mehr verfügbar."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:167
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:169
 msgid "The selected messages are no longer available for deletion."
 msgstr "Die ausgewählten Nachrichten können nicht mehr gelöscht werden."
 
@@ -2297,209 +2569,211 @@ msgstr "Die ausgewählten Nachrichten können nicht mehr gelöscht werden."
 msgid "These messages can no longer be deleted for everyone."
 msgstr "Diese Nachrichten können nicht mehr für alle gelöscht werden."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:255
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:256
 msgid "Could not finish deleting selected messages: {}"
 msgstr ""
 "Das Löschen der ausgewählten Nachrichten konnte nicht abgeschlossen werden: "
 "{}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:268
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:266
 msgid "Could not start deleting selected messages."
 msgstr ""
 "Das Löschen der ausgewählten Nachrichten konnte nicht gestartet werden."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:455
+#: crates/chatter-ui/src/bin_ui/features/chat/selection.rs:463
 msgid "{n} message"
 msgid_plural "{n} messages"
 msgstr[0] "{n} Nachricht"
 msgstr[1] "{n} Nachrichten"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1150
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1149
 msgid "Earlier delivery is unconfirmed. Your new draft is kept."
 msgstr ""
 "Eine frühere Zustellung ist nicht bestätigt. Dein neuer Entwurf bleibt "
 "erhalten."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1484
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1482
 msgid "Error: {}"
 msgstr "Fehler: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:469
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:468
 msgid "You blocked this person."
 msgstr "Du hast diese Person blockiert."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:772
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:771
 msgid "Attachment not sent. Try again."
 msgstr "Anhang nicht gesendet. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:865
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:864
 msgid "Finish editing first."
 msgstr "Beende zuerst die Bearbeitung."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:920
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:919
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:57
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/appearance.rs:81
 msgid "Type your reply..."
 msgstr "Antwort schreiben..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:969
-#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1065
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:209
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:968
+#: crates/chatter-ui/src/bin_ui/features/chat/send_message.rs:1064
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:215
 msgid "Me"
 msgstr "Ich"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:116
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:163
-msgid "Attachment is no longer available"
-msgstr "Anhang ist nicht mehr verfügbar"
-
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1195
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1209
 msgid "Save attachment as"
 msgstr "Anhang speichern unter"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1388
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:1392
 msgid "Download failed. Tap the attachment to retry."
 msgstr ""
 "Download fehlgeschlagen. Tippe auf den Anhang, um es erneut zu versuchen."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:152
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:143
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:187
+msgid "Attachment is no longer available"
+msgstr "Anhang ist nicht mehr verfügbar"
+
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:178
 msgid "Download is taking longer than expected. Try again."
 msgstr "Der Download dauert länger als erwartet. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:213
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:236
 msgid "Attachment is unavailable. Try again later."
 msgstr "Anhang ist nicht verfügbar. Versuch es später erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:469
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:474
 msgid "Unable to open attachment"
 msgstr "Anhang kann nicht geöffnet werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:486
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:490
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:491
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:495
 msgid "Too large to preview. {}"
 msgstr "Zu groß für die Vorschau. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:618
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:623
 msgid "{} (loading...)"
 msgstr "{} (wird geladen...)"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:625
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:630
 msgid "Loading..."
 msgstr "Laden..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:627
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:632
 msgid "Decrypting..."
 msgstr "Entschlüsseln..."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:687
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:693
 msgid "Unable to save attachment. Reopen it and try again."
 msgstr ""
 "Anhang kann nicht gespeichert werden. Öffne ihn erneut und versuch es noch "
 "einmal."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:944
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:957
 msgid "Image can't be opened"
 msgstr "Bild kann nicht geöffnet werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:101
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:104
 msgid "Reopen the attachment to view it externally."
 msgstr "Öffne den Anhang erneut, um ihn extern anzusehen."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:114
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:118
 msgid "Save code file"
 msgstr "Code-Datei speichern"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:40
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:41
 msgid "Copied {} lines"
 msgstr "{} Zeilen kopiert"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:43
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:46
 msgid "Unable to copy code"
 msgstr "Code kann nicht kopiert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:89
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/code_preview.rs:92
 msgid "Unable to open this file. Install a text viewer and try again."
 msgstr ""
 "Diese Datei kann nicht geöffnet werden. Installiere einen Textbetrachter und "
 "versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:175
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:225
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:202
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:252
 msgid "{} / {}"
 msgstr "{} / {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:366
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:396
 msgid "Unable to export this media"
 msgstr "Dieses Medium kann nicht exportiert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:406
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
 #: crates/chatter-ui/src/platform/android/media_export.rs:167
 msgid "Incomplete authenticated read"
 msgstr "Geprüfter Lesevorgang unvollständig"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:410
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:440
 #: crates/chatter-ui/src/platform/android/media_export.rs:171
 msgid "Download write failed"
 msgstr "Schreiben des Downloads fehlgeschlagen"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:415
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:445
 #: crates/chatter-ui/src/platform/android/media_export.rs:176
 msgid "Unable to finish download"
 msgstr "Download kann nicht abgeschlossen werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:434
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:464
 #: crates/chatter-ui/src/platform/android/media_export.rs:145
 msgid "Attachment unavailable"
 msgstr "Anhang nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:438
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:468
 #: crates/chatter-ui/src/platform/android/media_export.rs:149
 msgid "Authenticated source unavailable"
 msgstr "Geprüfte Quelle nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:452
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:482
 #: crates/chatter-ui/src/platform/android/media_export.rs:159
 msgid "Export descriptor unavailable"
 msgstr "Export-Deskriptor nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:457
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:494
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:487
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:525
 msgid "Image copied"
 msgstr "Bild kopiert"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:467
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:497
 msgid "Image too large for clipboard"
 msgstr "Bild zu groß für die Zwischenablage"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:472
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:502
 msgid "Image decoding failed"
 msgstr "Bild konnte nicht dekodiert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:478
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:482
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:487
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:509
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:513
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:518
 msgid "Clipboard unavailable"
 msgstr "Zwischenablage nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:493
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:524
 msgid "Image copy failed"
 msgstr "Bild konnte nicht kopiert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:497
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:528
 msgid "Downloads folder unavailable"
 msgstr "Ordner Downloads nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:500
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:531
 msgid "Unable to create download folder"
 msgstr "Download-Ordner kann nicht erstellt werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:505
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:535
 msgid "Download cannot be created"
 msgstr "Download kann nicht erstellt werden"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:511
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:541
 msgid "Saved to Downloads/Chatter"
 msgstr "Gespeichert in Downloads/Chatter"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:516
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:546
 #: crates/chatter-ui/src/platform/android/media_export.rs:45
 msgid "Media export unavailable"
 msgstr "Medienexport nicht verfügbar"
@@ -2510,26 +2784,26 @@ msgstr ""
 "Die Zustellung dauert länger. Der bereits gestartete Wiederholungsversuch "
 "läuft noch."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:253
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:259
 msgid "Unable to preview PDF. Try Open externally."
 msgstr "PDF-Vorschau nicht möglich. Versuch „Extern öffnen“."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:305
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:434
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:311
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:471
 msgid "Unable to show this PDF page. Try Open externally."
 msgstr "Diese PDF-Seite kann nicht angezeigt werden. Versuch „Extern öffnen“."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:45
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:50
 msgid "Unable to open PDF. Install a PDF viewer and try Open externally again."
 msgstr ""
 "PDF kann nicht geöffnet werden. Installiere einen PDF-Betrachter und versuch "
 "„Extern öffnen“ erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:55
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:60
 msgid "PDF content is no longer available. Reopen the attachment."
 msgstr "Der PDF-Inhalt ist nicht mehr verfügbar. Öffne den Anhang erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:68
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:74
 msgid "Save PDF file"
 msgstr "PDF-Datei speichern"
 
@@ -2540,7 +2814,7 @@ msgstr[0] "{n} Datei angehängt - Nachricht schreiben..."
 msgstr[1] "{n} Dateien angehängt - Nachricht schreiben..."
 
 #: crates/chatter-ui/src/bin_ui/features/composer/attachments.rs:290
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:178
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:283
 msgid "Select attachment"
 msgstr "Anhang auswählen"
 
@@ -2548,28 +2822,28 @@ msgstr "Anhang auswählen"
 msgid "Can't attach {}"
 msgstr "Kann {} nicht anhängen"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:122
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:139
 msgid "Open a chat to attach a file."
 msgstr "Öffne einen Chat, um eine Datei anzuhängen."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:133
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:150
 msgid "Open a conversation before dropping a file."
 msgstr "Öffne eine Unterhaltung, bevor du eine Datei ablegst."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:151
+#: crates/chatter-ui/src/bin_ui/features/composer/drag_drop.rs:168
 msgid ""
 "Couldn't attach that file. Check that it is still available and try again."
 msgstr ""
 "Die Datei konnte nicht angehängt werden. Prüfe, ob sie noch da ist, und "
 "versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:213
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:219
 #: crates/chatter-core/src/client/preview.rs:62
-#: crates/chatter-core/src/domain/attachment.rs:496
+#: crates/chatter-core/src/domain/attachment.rs:500
 msgid "GIF"
 msgstr "GIF"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:302
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:309
 msgid ""
 "The GIF was not sent. Your message is back in the composer; the GIF is under "
 "Recent."
@@ -2577,7 +2851,7 @@ msgstr ""
 "Das GIF wurde nicht gesendet. Deine Nachricht ist wieder im Eingabefeld; das "
 "GIF liegt unter „Zuletzt verwendet“."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:309
+#: crates/chatter-ui/src/bin_ui/features/composer/gif.rs:316
 msgid ""
 "The GIF was not sent. Your message is kept: open its chat again with an "
 "empty composer to get it back."
@@ -2585,7 +2859,7 @@ msgstr ""
 "Das GIF wurde nicht gesendet. Deine Nachricht bleibt erhalten: Öffne den "
 "Chat erneut mit leerem Eingabefeld, um sie zurückzubekommen."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/mod.rs:97
+#: crates/chatter-ui/src/bin_ui/features/composer/mod.rs:105
 msgid ""
 "Couldn't save drafts on this device. New changes are kept only while the app "
 "is open."
@@ -2593,51 +2867,55 @@ msgstr ""
 "Entwürfe konnten auf diesem Gerät nicht gespeichert werden. Neue Änderungen "
 "bleiben nur, solange die App offen ist."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:105
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:103
 msgid "Allow microphone access to record a voice message"
 msgstr "Erlaube den Mikrofonzugriff, um eine Sprachnachricht aufzunehmen"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:152
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:121
+msgid "Return to the chat to start recording"
+msgstr "Zum Chat zurückkehren, um die Aufnahme zu starten"
+
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:170
 msgid "No microphone found. Connect one to record a voice message."
 msgstr ""
 "Kein Mikrofon gefunden. Schließe eines an, um eine Sprachnachricht "
 "aufzunehmen."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:156
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:174
 msgid "Couldn't record a voice message. Please try again."
 msgstr ""
 "Sprachnachricht konnte nicht aufgenommen werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:195
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:213
 msgid "Recording ready (5 minute limit)"
 msgstr "Aufnahme bereit (Limit 5 Minuten)"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:305
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:331
 msgid "Upload failed. Tap Send to retry."
 msgstr "Hochladen fehlgeschlagen. Tippe auf Senden, um es erneut zu versuchen."
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:47
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:60
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:45
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:58
 msgid "Preparing voice message…"
 msgstr "Sprachnachricht wird vorbereitet…"
 
-#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:86
+#: crates/chatter-ui/src/bin_ui/features/composer/voice.rs:84
 msgid "Opening microphone…"
 msgstr "Mikrofon wird geöffnet…"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:127
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:129
 msgid "{}%"
 msgstr "{}%"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:131
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:133
 msgid "since {}"
 msgstr "seit {}"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:133
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:135
 msgid "{} → {}"
 msgstr "{} → {}"
 
-#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:150
+#: crates/chatter-ui/src/bin_ui/features/jarvis/memory_view.rs:152
 msgid "{n} mention"
 msgid_plural "{n} mentions"
 msgstr[0] "{n} Erwähnung"
@@ -2688,92 +2966,92 @@ msgstr ""
 msgid "Not sent: {}"
 msgstr "Nicht gesendet: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:201
-msgid "Message #{} — public to this area"
-msgstr "Nachricht an #{} — öffentlich in diesem Bereich"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:202
-msgid "Message everyone in radio range"
-msgstr "An alle in Funkreichweite"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:204
-msgid "Message invited devices in {}"
-msgstr "An eingeladene Geräte in {}"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:206
-msgid "Message {} over the mesh"
-msgstr "An {} über Mesh"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:98
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:101
 msgid "Could not load this mesh conversation. Open it again to retry."
 msgstr ""
 "Diese Mesh-Unterhaltung konnte nicht geladen werden. Öffne sie erneut, um es "
 "noch einmal zu versuchen."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/core_api.rs:302
-#: crates/chatter-core/src/client/search_visible.rs:332
-#: crates/chatter-core/src/client/search_visible.rs:335
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:205
+msgid "Message #{} — public to this area"
+msgstr "Nachricht an #{} — öffentlich in diesem Bereich"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:206
+msgid "Message everyone in radio range"
+msgstr "An alle in Funkreichweite"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:207
+msgid "Message invited devices in {}"
+msgstr "An eingeladene Geräte in {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/conversation.rs:208
+msgid "Message {} over the mesh"
+msgstr "An {} über Mesh"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/core_api.rs:300
+#: crates/chatter-core/src/client/search_visible.rs:343
+#: crates/chatter-core/src/client/search_visible.rs:346
 msgid "Unknown peer"
 msgstr "Unbekannter Peer"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:107
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:109
 msgid "Invite not answered"
 msgstr "Einladung nicht beantwortet"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:108
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:110
 msgid "Waiting for the new key"
 msgstr "Warten auf den neuen Schlüssel"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:109
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:111
 msgid "Has the current key"
 msgstr "Hat den aktuellen Schlüssel"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1131
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1224
 msgid "Mesh peer"
 msgstr "Mesh-Peer"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1135
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1228
 msgid "Self-asserted · peer no longer nearby"
 msgstr "Selbst angegeben · Peer nicht mehr in der Nähe"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1339
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1432
 msgid "The creator removed this device from the group."
 msgstr "Der Ersteller hat dieses Gerät aus der Gruppe entfernt."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1385
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1478
 msgid ""
 "Identity key change refused for {}. A new identity appears as a new peer."
 msgstr ""
 "Wechsel des Identitätsschlüssels für {} abgelehnt. Eine neue Identität "
 "erscheint als neuer Peer."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1399
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:1492
 msgid "Mesh: {}"
 msgstr "Mesh: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:231
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:250
 msgid "Could not open mesh DM: {}"
 msgstr "Mesh-Direktchat konnte nicht geöffnet werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:245
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:263
 msgid "Could not update mesh mute: {}"
 msgstr "Mesh-Stummschaltung konnte nicht geändert werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:283
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:303
 msgid "Public channel joined."
 msgstr "Du bist dem öffentlichen Kanal beigetreten."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:289
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:309
 msgid "Could not join channel: {}"
 msgstr "Beitritt zum Kanal fehlgeschlagen: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:315
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:337
 msgid "Group created, but it could not be opened. Find it in the Mesh list."
 msgstr ""
 "Gruppe erstellt, aber sie konnte nicht geöffnet werden. Du findest sie in "
 "der Mesh-Liste."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:356
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:381
 msgid ""
 "Admission requested over Noise. Waiting for the creator to send the channel "
 "key."
@@ -2781,44 +3059,52 @@ msgstr ""
 "Zugang über Noise angefragt. Warten, bis der Ersteller den Kanalschlüssel "
 "sendet."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:408
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:434
 msgid "Invitation queued — will deliver when connected."
 msgstr ""
 "Einladung vorgemerkt — wird zugestellt, sobald eine Verbindung besteht."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:444
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:470
 msgid "Private group joined."
 msgstr "Du bist der privaten Gruppe beigetreten."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:446
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:472
 msgid "Invitation declined."
 msgstr "Einladung abgelehnt."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:469
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:495
 msgid "Member removed; the group key was rotated."
 msgstr "Mitglied entfernt; der Gruppenschlüssel wurde gewechselt."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:496
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:522
 msgid "Camera access is required to scan the invite QR."
 msgstr "Kamerazugriff wird gebraucht, um den Einladungs-QR-Code zu scannen."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:518
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:544
 msgid "Could not leave channel: {}"
 msgstr "Kanal konnte nicht verlassen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:539
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:565
 msgid "Could not leave private channel: {}"
 msgstr "Privater Kanal konnte nicht verlassen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:554
-msgid "Mesh name updated. Everyone nearby can see it."
-msgstr "Mesh-Name aktualisiert. Alle in der Nähe können ihn sehen."
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:582
+msgid "Mesh nickname updated."
+msgstr "Mesh-Spitzname aktualisiert."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:560
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:586
 msgid "Could not set mesh name: {}"
 msgstr "Mesh-Name konnte nicht gesetzt werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:574
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:599
+msgid "Could not change bridge mode: {}"
+msgstr "Bridge-Modus konnte nicht geändert werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:624
+msgid "Could not change nearby public chat: {}"
+msgstr "Öffentlicher Chat in der Nähe konnte nicht geändert werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:639
 msgid ""
 "Account proof sent over this peer's encrypted Noise link. They still need to "
 "verify it."
@@ -2826,11 +3112,11 @@ msgstr ""
 "Konto-Nachweis über die verschlüsselte Noise-Verbindung dieses Peers "
 "gesendet. Die Gegenstelle muss ihn noch prüfen."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:606
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:673
 msgid "Could not show QR: {}"
 msgstr "QR-Code konnte nicht angezeigt werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:674
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:741
 msgid ""
 "Signal mesh enabled. Both people must enable it and exchange live keys "
 "before sending."
@@ -2838,108 +3124,108 @@ msgstr ""
 "Signal-Mesh aktiviert. Beide müssen es einschalten und aktuelle Schlüssel "
 "austauschen, bevor sie senden."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:679
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:746
 msgid "Noise (bitchat) selected for this mesh conversation."
 msgstr "Noise (bitchat) für diese Mesh-Unterhaltung ausgewählt."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:710
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:775
 msgid "Camera access is required to scan this peer's QR."
 msgstr "Kamerazugriff wird gebraucht, um den QR-Code dieses Peers zu scannen."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:756
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:823
 msgid "Could not join {}: {}"
 msgstr "Beitritt zu {} fehlgeschlagen: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:778
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:845
 msgid "Could not leave {}: {}"
 msgstr "{} konnte nicht verlassen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:812
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:884
 msgid "Mesh wipe incomplete: {}"
 msgstr "Mesh-Löschung unvollständig: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:816
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:888
 msgid "Mesh data wiped from this device."
 msgstr "Mesh-Daten von diesem Gerät gelöscht."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:845
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:89
+msgid "Verified Chatter contact"
+msgstr "Verifizierter Chatter-Kontakt"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:90
+msgid "Mesh peer · self-asserted name"
+msgstr "Mesh-Peer · selbst angegebener Name"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:91
+msgid "Binding pending"
+msgstr "Bindung ausstehend"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:917
 msgid "Bluetooth permissions are required for mesh."
 msgstr "Für Mesh werden Bluetooth-Berechtigungen gebraucht."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:857
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:92
+msgid "Identity changed · verify again"
+msgstr "Identität geändert · erneut verifizieren"
+
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:929
 msgid ""
 "Turn on Location in Android settings to discover nearby Bluetooth peers."
 msgstr ""
 "Schalte Standort in den Android-Einstellungen ein, um Bluetooth-Peers in der "
 "Nähe zu finden."
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:87
-msgid "Verified Chatter contact"
-msgstr "Verifizierter Chatter-Kontakt"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:88
-msgid "Mesh peer · self-asserted name"
-msgstr "Mesh-Peer · selbst angegebener Name"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:888
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:973
 msgid "Could not turn mesh on: {}"
 msgstr "Mesh konnte nicht eingeschaltet werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:89
-msgid "Binding pending"
-msgstr "Bindung ausstehend"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:890
+#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:975
 msgid "Could not turn mesh off: {}"
 msgstr "Mesh konnte nicht ausgeschaltet werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:90
-msgid "Identity changed · verify again"
-msgstr "Identität geändert · erneut verifizieren"
-
-#: crates/chatter-ui/src/bin_ui/features/message_list/history.rs:186
+#: crates/chatter-ui/src/bin_ui/features/message_list/history.rs:184
 msgid "History is still loading. Try again in a moment."
 msgstr "Der Verlauf lädt noch. Versuch es gleich erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/message_list/jump.rs:134
+#: crates/chatter-ui/src/bin_ui/features/message_list/jump.rs:135
 msgid "That message isn't available on this device."
 msgstr "Diese Nachricht ist auf diesem Gerät nicht verfügbar."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:155
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:160
 #: crates/chatter-core/src/ui/format.rs:16
 msgid "Just now"
 msgstr "Gerade eben"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:261
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_dm_request.rs:266
 msgid "Private contact request"
 msgstr "Private Kontaktanfrage"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:160
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:163
 msgid "Could not join the group. Try again."
 msgstr "Der Gruppe konnte nicht beigetreten werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:211
+#: crates/chatter-ui/src/bin_ui/features/modals/anon_group_invite.rs:213
 msgid "Could not decline the invitation. Try again."
 msgstr "Die Einladung konnte nicht abgelehnt werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:173
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:169
 msgid "Couldn't accept the invite. {}"
 msgstr "Einladung konnte nicht angenommen werden. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:175
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_invites.rs:171
 msgid "Couldn't decline the invite. {}"
 msgstr "Einladung konnte nicht abgelehnt werden. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:168
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:174
 msgid "Couldn't delete channel: {}"
 msgstr "Kanal konnte nicht gelöscht werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:217
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:223
 msgid "Couldn't leave the conversation. Please try again."
 msgstr ""
 "Die Unterhaltung konnte nicht verlassen werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:53
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/actions.rs:59
 msgid "Couldn't change archive status: {}"
 msgstr "Archivstatus konnte nicht geändert werden: {}"
 
@@ -2947,23 +3233,23 @@ msgstr "Archivstatus konnte nicht geändert werden: {}"
 msgid "Your role in this channel can't invite members"
 msgstr "Mit deiner Rolle in diesem Kanal kannst du keine Mitglieder einladen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:321
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:337
 msgid "The invite was not sent. {}"
 msgstr "Die Einladung wurde nicht gesendet. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:323
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:339
 msgid "None of the {} invites were sent. {}"
 msgstr "Keine der {} Einladungen wurde gesendet. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:339
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:355
 msgid "{} of {} invites sent — {} failed. {}"
 msgstr "{} von {} Einladungen gesendet — {} fehlgeschlagen. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:351
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:367
 msgid "Invite sent."
 msgstr "Einladung gesendet."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:353
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/invites.rs:369
 msgid "{} invites sent."
 msgstr "{} Einladungen gesendet."
 
@@ -2971,73 +3257,72 @@ msgstr "{} Einladungen gesendet."
 msgid "Only the group owner can invite members"
 msgstr "Nur der Inhaber der Gruppe kann Mitglieder einladen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1032
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:119
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1037
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:122
 msgid "Select channel icon"
 msgstr "Kanalsymbol auswählen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1088
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1100
 msgid "Couldn't save notification preference"
 msgstr "Benachrichtigungseinstellung konnte nicht gespeichert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1126
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1144
 msgid "Couldn't save AI setting"
 msgstr "AI-Einstellung konnte nicht gespeichert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1173
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1197
 msgid "Couldn't save mute setting"
 msgstr "Stummschaltung konnte nicht gespeichert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:122
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:140
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:952
-msgid "Couldn't open that image. Try another one."
-msgstr "Dieses Bild konnte nicht geöffnet werden. Versuch ein anderes."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1250
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1279
 msgid "Couldn't change this member's role. Please try again."
 msgstr ""
 "Die Rolle dieses Mitglieds konnte nicht geändert werden. Versuch es bitte "
 "erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1304
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:132
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:152
+msgid "Couldn't open that image. Try another one."
+msgstr "Dieses Bild konnte nicht geöffnet werden. Versuch ein anderes."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:1333
 msgid "Couldn't remove this member. Please try again."
 msgstr "Dieses Mitglied konnte nicht entfernt werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:131
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:140
 msgid "No icon selected. Your draft is kept."
 msgstr "Kein Symbol ausgewählt. Dein Entwurf bleibt erhalten."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:451
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:474
 msgid "Channel not found"
 msgstr "Kanal nicht gefunden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:546
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:654
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:565
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:673
 msgid "Couldn't load members: {}"
 msgstr "Mitglieder konnten nicht geladen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:549
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:657
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:568
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:676
 msgid "Couldn't load all members ({} shown): {}"
 msgstr "Nicht alle Mitglieder konnten geladen werden ({} angezeigt): {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:555
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:663
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:574
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:682
 msgid "Only the first 10000 members are shown."
 msgstr "Nur die ersten 10000 Mitglieder werden angezeigt."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:558
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:666
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:577
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/mod.rs:685
 msgid "Couldn't load banned members: {}"
 msgstr "Gesperrte Mitglieder konnten nicht geladen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:187
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:193
 msgid "Couldn't transfer ownership. Please try again."
 msgstr ""
 "Die Inhaberschaft konnte nicht übertragen werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:255
+#: crates/chatter-ui/src/bin_ui/features/modals/channel_settings/moderation.rs:264
 msgid "Couldn't change the block. Please try again."
 msgstr "Die Blockierung konnte nicht geändert werden. Versuch es bitte erneut."
 
@@ -3063,69 +3348,69 @@ msgstr ""
 "Die Schreibsperre für dieses Mitglied konnte nicht aufgehoben werden. "
 "Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:286
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:291
 msgid "Channel created, but the AI assistant was not added: {}"
 msgstr "Kanal erstellt, aber der AI-Assistent wurde nicht hinzugefügt: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:312
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:317
 msgid "Channel \"{}\" created."
 msgstr "Kanal \"{}\" erstellt."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:381
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:386
 msgid "Failed to load models: {}"
 msgstr "Modelle konnten nicht geladen werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:477
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:484
 msgid "Private group \"{}\" created."
 msgstr "Private Gruppe \"{}\" erstellt."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:501
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:508
 msgid "Couldn't create the group. Please try again."
 msgstr "Die Gruppe konnte nicht erstellt werden. Versuch es bitte erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:651
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:657
 msgid "Invitations sent"
 msgstr "Einladungen gesendet"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:666
+#: crates/chatter-ui/src/bin_ui/features/modals/create_channel.rs:672
 msgid "Unable to send all invitations. Check the member list before retrying."
 msgstr ""
 "Nicht alle Einladungen konnten gesendet werden. Prüfe die Mitgliederliste, "
 "bevor du es erneut versuchst."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:133
-msgid "Message forwarded"
-msgstr "Nachricht weitergeleitet"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:135
-msgid "{} messages forwarded"
-msgstr "{} Nachrichten weitergeleitet"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:146
-msgid "Could not forward that message"
-msgstr "Diese Nachricht konnte nicht weitergeleitet werden"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:148
-msgid "Could not forward {} of {} messages"
-msgstr "{} von {} Nachrichten nicht weitergeleitet"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:88
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:103
 msgid "Contact shared"
 msgstr "Kontakt geteilt"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:94
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:109
 msgid "Could not share contact"
 msgstr "Kontakt konnte nicht geteilt werden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:100
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:152
+msgid "Message forwarded"
+msgstr "Nachricht weitergeleitet"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:154
+msgid "{} messages forwarded"
+msgstr "{} Nachrichten weitergeleitet"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:165
+msgid "Could not forward that message"
+msgstr "Diese Nachricht konnte nicht weitergeleitet werden"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/forward.rs:167
+msgid "Could not forward {} of {} messages"
+msgstr "{} von {} Nachrichten nicht weitergeleitet"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:132
 msgid "Chatter uses the camera only to read your friend's QR code."
 msgstr "Chatter nutzt die Kamera nur, um den QR-Code deines Freundes zu lesen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:115
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:147
 msgid "Code scanned — tap connect"
 msgstr "Code gescannt — tippe auf Verbinden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:120
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:152
 msgid ""
 "Camera access is off. Paste the code instead, or allow the camera for "
 "Chatter in system settings."
@@ -3133,82 +3418,82 @@ msgstr ""
 "Kamerazugriff ist aus. Füge den Code ein oder erlaube die Kamera für Chatter "
 "in den Systemeinstellungen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:194
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:226
 msgid "Clipboard unavailable. Enter the code manually."
 msgstr "Zwischenablage nicht verfügbar. Gib den Code von Hand ein."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:201
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:233
 msgid "Clipboard is empty."
 msgstr "Zwischenablage ist leer."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:211
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:244
 msgid "Pasted from clipboard"
 msgstr "Aus der Zwischenablage eingefügt"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:275
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:312
 msgid "Couldn't display QR code. Try Copy instead."
 msgstr "QR-Code konnte nicht angezeigt werden. Versuch stattdessen Kopieren."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:284
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:324
 msgid "Couldn't create QR code. Try Copy instead."
 msgstr "QR-Code konnte nicht erzeugt werden. Versuch stattdessen Kopieren."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:333
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:358
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:401
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:424
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:392
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:413
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:456
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:479
 msgid "Friend code"
 msgstr "Freundescode"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:340
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:409
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:432
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:397
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:464
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:486
 msgid "Copied to clipboard!"
 msgstr "In die Zwischenablage kopiert!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:345
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:400
 msgid "Couldn't share — use Copy"
 msgstr "Teilen fehlgeschlagen — Kopieren nutzen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:365
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:420
 msgid "Copied — paste anywhere to share"
 msgstr "Kopiert — zum Teilen irgendwo einfügen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:372
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:416
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:438
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:427
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:471
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:492
 msgid "Couldn't copy — use Show QR"
 msgstr "Kopieren fehlgeschlagen — QR-Code zeigen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:464
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:517
 msgid "Enter a friend code first."
 msgstr "Gib zuerst einen Freundescode ein."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:499
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:552
 msgid "Secret chat is getting ready…"
 msgstr "Geheimer Chat wird vorbereitet…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:501
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:554
 msgid "Connecting…"
 msgstr "Verbinden…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:529
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:581
 msgid "Friend request sent!"
 msgstr "Freundschaftsanfrage gesendet!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:548
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:599
 msgid "Secret chat started!"
 msgstr "Geheimer Chat gestartet!"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:567
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/friend_code.rs:618
 #: crates/chatter-core/src/client/profile/mod.rs:62
 msgid "You already have a secret chat with them."
 msgstr "Du hast schon einen geheimen Chat mit dieser Person."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/friends_list.rs:132
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:312
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:343
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:399
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:314
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:345
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:401
 msgid "That did not go through. Check your connection and try again."
 msgstr "Das hat nicht geklappt. Prüfe deine Verbindung und versuch es erneut."
 
@@ -3237,42 +3522,42 @@ msgid "This request is no longer available."
 msgstr "Diese Anfrage ist nicht mehr verfügbar."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:108
-msgid "The request was not declined — it is still pending."
-msgstr "Die Anfrage wurde nicht abgelehnt — sie ist noch offen."
+msgid "Could not confirm the decline. Check Requests."
+msgstr "Ablehnung konnte nicht bestätigt werden. Prüfe Anfragen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:149
+#: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:147
 msgid "The request was not cancelled — it is still pending."
 msgstr "Die Anfrage wurde nicht zurückgezogen — sie ist noch offen."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/friends/requests.rs:67
-msgid "The request was not accepted — it is still pending."
-msgstr "Die Anfrage wurde nicht angenommen — sie ist noch offen."
+msgid "Could not confirm acceptance. Check Friends and Requests."
+msgstr "Annahme konnte nicht bestätigt werden. Prüfe Freunde und Anfragen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:167
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:180
 msgid "Search failed: {}"
 msgstr "Suche fehlgeschlagen: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:246
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:267
 msgid "Joined \"{}\"."
 msgstr "Du bist \"{}\" beigetreten."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:284
+#: crates/chatter-ui/src/bin_ui/features/modals/join_channel.rs:306
 msgid "Channel not found or is private"
 msgstr "Kanal nicht gefunden oder privat"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:191
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:190
 msgid "Paste a link URL first."
 msgstr "Füge zuerst eine Link-URL ein."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:203
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:202
 msgid "Authorizing…"
 msgstr "Autorisierung…"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:224
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:223
 msgid "Linked {}."
 msgstr "{} verknüpft."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:225
+#: crates/chatter-ui/src/bin_ui/features/modals/link_approve.rs:224
 msgid "Linked the new device."
 msgstr "Das neue Gerät wurde verknüpft."
 
@@ -3289,7 +3574,7 @@ msgstr ""
 "Kamerazugriff ist aus. Füge den Link ein oder erlaube die Kamera für Chatter "
 "in den Systemeinstellungen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:147
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:148
 msgid "Wait for the avatar picker to finish."
 msgstr "Warte, bis die Avatar-Auswahl fertig ist."
 
@@ -3328,72 +3613,81 @@ msgstr ""
 "Der gespeicherte Avatar kann nicht angezeigt werden. Versuch ein anderes "
 "Bild."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:391
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:393
 msgid "Select profile picture"
 msgstr "Profilbild auswählen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:405
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/avatar_edit.rs:413
 msgid "Unable to process selected avatar."
 msgstr "Der ausgewählte Avatar kann nicht verarbeitet werden."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:18
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:27
 msgid "No shareable contact link or handle is available"
 msgstr "Kein teilbarer Kontaktlink oder Benutzername verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:37
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/contact.rs:46
 msgid "Could not save contact name"
 msgstr "Kontaktname konnte nicht gespeichert werden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/open.rs:65
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/open.rs:72
 msgid "Anonymous member"
 msgstr "Anonymes Mitglied"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:177
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:179
 msgid "Removed from friends"
 msgstr "Aus der Freundesliste entfernt"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:192
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:210
-msgid "Not removed — you are still friends. Try again."
-msgstr "Nicht entfernt — ihr seid noch Freunde. Versuch es erneut."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:75
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:18
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:77
 msgid "Friend request sent"
 msgstr "Freundschaftsanfrage gesendet"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:80
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:87
-msgid "The friend request was not sent. Try again."
-msgstr "Die Freundschaftsanfrage wurde nicht gesendet. Versuch es erneut."
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:194
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:212
+msgid "Not removed — you are still friends. Try again."
+msgstr "Nicht entfernt — ihr seid noch Freunde. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:206
-msgid "Could not change verification. Try again."
-msgstr "Die Verifizierung konnte nicht geändert werden. Versuch es erneut."
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/relationship.rs:86
+msgid "Could not confirm the request. Check Sent before retrying."
+msgstr ""
+"Anfrage konnte nicht bestätigt werden. Prüfe Gesendet, bevor du es erneut "
+"versuchst."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:84
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:101
 msgid "Could not load the safety number. Try again."
 msgstr "Die Sicherheitsnummer konnte nicht geladen werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:100
-msgid "Link reset — previously shared links no longer work"
-msgstr "Link zurückgesetzt — bisher geteilte Links funktionieren nicht mehr"
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:200
+msgid "Safety number changed. Compare the new number before verifying."
+msgstr ""
+"Sicherheitsnummer geändert. Vergleiche die neue Nummer, bevor du sie "
+"bestätigst."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/safety.rs:202
+msgid "Could not change verification. Try again."
+msgstr "Die Verifizierung konnte nicht geändert werden. Versuch es erneut."
 
 #: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:58
 msgid "Username link"
 msgstr "Benutzernamen-Link"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:71
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:70
 msgid "Link copied to clipboard"
 msgstr "Link in die Zwischenablage kopiert"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:106
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:265
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/share_link.rs:98
+msgid "Link reset — previously shared links no longer work"
+msgstr "Link zurückgesetzt — bisher geteilte Links funktionieren nicht mehr"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:112
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:269
 msgid "Could not load shared content. Try again."
 msgstr "Geteilte Inhalte konnten nicht geladen werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:351
+#: crates/chatter-ui/src/bin_ui/features/modals/profile/shared.rs:359
+#: crates/chatter-core/src/client/audio_queue.rs:149
 #: crates/chatter-core/src/client/preview.rs:59
-#: crates/chatter-core/src/domain/attachment.rs:500
+#: crates/chatter-core/src/domain/attachment.rs:504
 msgid "Voice message"
 msgstr "Sprachnachricht"
 
@@ -3421,16 +3715,17 @@ msgstr "Offene Links konnten nicht geladen werden: {}"
 msgid "Loading pending links timed out."
 msgstr "Laden der offenen Links hat zu lange gedauert."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:159
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:162
 msgid "Incorrect password. Try again."
 msgstr "Falsches Passwort. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:161
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:164
 msgid "Your session ended. Sign in again before deleting your account."
 msgstr ""
 "Deine Sitzung ist abgelaufen. Melde dich erneut an, bevor du dein Konto "
 "löschst."
 
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:167
 msgid ""
 "Could not leave {} private channel(s), so your account was not deleted. "
 "Check your connection and try again."
@@ -3438,7 +3733,7 @@ msgstr ""
 "{} private(r) Kanal/Kanäle konnte(n) nicht verlassen werden, daher wurde "
 "dein Konto nicht gelöscht. Prüfe deine Verbindung und versuche es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:164
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:171
 msgid "Could not delete your account. Check your connection and try again."
 msgstr ""
 "Dein Konto konnte nicht gelöscht werden. Prüfe deine Verbindung und versuch "
@@ -3472,48 +3767,57 @@ msgstr "Modell gespeichert."
 msgid "Could not save model: {}"
 msgstr "Modell konnte nicht gespeichert werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:105
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:101
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:142
+msgid "Backup exported ({} rows)"
+msgstr "Sicherung exportiert ({} Einträge)"
+
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:103
+msgid "Could not save the backup file."
+msgstr "Die Sicherungsdatei konnte nicht gespeichert werden."
+
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:110
 msgid "Could not open the backup destination."
 msgstr "Das Sicherungsziel konnte nicht geöffnet werden."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:114
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:121
 msgid "Export message backup"
 msgstr "Nachrichtensicherung exportieren"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:116
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:189
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:123
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:199
 msgid "Chatter backup"
 msgstr "Chatter-Sicherung"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:178
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:186
 msgid "Could not open the backup file."
 msgstr "Die Sicherungsdatei konnte nicht geöffnet werden."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:187
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:197
 msgid "Restore message backup"
 msgstr "Nachrichtensicherung wiederherstellen"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:221
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:231
 msgid "Server backup updated ({} rows)"
 msgstr "Serversicherung aktualisiert ({} Einträge)"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:223
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:233
 msgid "Could not back up messages. Check your connection and PIN, then retry."
 msgstr ""
 "Nachrichten konnten nicht gesichert werden. Prüfe Verbindung und PIN, dann "
 "versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:254
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:263
 msgid "Restored {} rows ({} already present or kept locally)"
 msgstr "{} Einträge wiederhergestellt ({} schon vorhanden oder lokal behalten)"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:259
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:269
 msgid "This backup was made by an older version and can't be restored"
 msgstr ""
 "Diese Sicherung wurde mit einer älteren Version erstellt und kann nicht "
 "wiederhergestellt werden."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:262
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:271
 msgid ""
 "This backup was made by a newer version of Chatter. Update the app to "
 "restore it."
@@ -3521,76 +3825,68 @@ msgstr ""
 "Diese Sicherung stammt von einer neueren Version von Chatter. Aktualisiere "
 "die App, um sie wiederherzustellen."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:265
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:274
 msgid "Could not restore backup. Check your passphrase or PIN, then retry."
 msgstr ""
 "Sicherung konnte nicht wiederhergestellt werden. Prüfe Passphrase oder PIN, "
 "dann versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:71
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:77
 msgid "Could not prepare the backup file."
 msgstr "Die Sicherungsdatei konnte nicht vorbereitet werden."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:84
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:138
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:90
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:143
 msgid "Could not export backup. Check available storage and retry."
 msgstr ""
 "Sicherung konnte nicht exportiert werden. Prüfe den freien Speicher und "
 "versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:94
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:136
-msgid "Backup exported ({} rows)"
-msgstr "Sicherung exportiert ({} Einträge)"
-
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/message_backup.rs:98
-msgid "Could not save the backup file."
-msgstr "Die Sicherungsdatei konnte nicht gespeichert werden."
-
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:87
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:92
 msgid ""
 "Could not save notification preferences. Check your connection and retry."
 msgstr ""
 "Benachrichtigungseinstellungen konnten nicht gespeichert werden. Prüfe deine "
 "Verbindung und versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:91
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/notifications.rs:96
 msgid ""
 "Could not load notification preferences. Check your connection and retry."
 msgstr ""
 "Benachrichtigungseinstellungen konnten nicht geladen werden. Prüfe deine "
 "Verbindung und versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:133
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:168
 msgid "Safety number"
 msgstr "Sicherheitsnummer"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:334
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:369
 msgid "Couldn't save read receipts. Try again."
 msgstr "Lesebestätigungen konnten nicht gespeichert werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:335
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:370
 msgid "Couldn't save typing indicators. Try again."
 msgstr "Schreibanzeige konnte nicht gespeichert werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:336
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/privacy.rs:371
 msgid "Couldn't save {}. Try again."
 msgstr ""
 "Die Einstellung „{}“ konnte nicht gespeichert werden. Versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:150
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:154
 msgid "Couldn't make new codes. {}"
 msgstr "Neue Codes konnten nicht erstellt werden. {}"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:19
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:21
+#: crates/chatter-core/src/client/auth.rs:471
 msgid "New PIN must be different from current PIN"
 msgstr "Die neue PIN muss sich von der aktuellen PIN unterscheiden"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:224
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:228
 msgid "Recovery codes"
 msgstr "Wiederherstellungscodes"
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:41
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/recovery.rs:43
 msgid "PIN changed successfully"
 msgstr "PIN geändert"
 
@@ -3604,147 +3900,152 @@ msgstr ""
 msgid "Tap \"Generate QR\" to start."
 msgstr "Tippe auf „QR-Code erzeugen“, um zu starten."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:219
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:215
 msgid "Couldn't make that change. Check your connection and try again."
 msgstr ""
 "Die Änderung konnte nicht übernommen werden. Prüfe deine Verbindung und "
 "versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:223
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:219
 msgid "Couldn't load records. Check your connection and try again."
 msgstr ""
 "Einträge konnten nicht geladen werden. Prüfe deine Verbindung und versuch es "
 "erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:50
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:48
 msgid "Loading details…"
 msgstr "Details werden geladen…"
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:80
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:78
 msgid "Details unavailable"
 msgstr "Details nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/server_records.rs:82
+#: crates/chatter-ui/src/bin_ui/features/server_records.rs:80
 msgid "Check your connection and try again."
 msgstr "Prüfe deine Verbindung und versuch es erneut."
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:366
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:400
-msgid "Couldn't update mute setting"
-msgstr "Stummschaltung konnte nicht aktualisiert werden"
+#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs:100
+msgid "End the active call before enabling Shield."
+msgstr "Beende den laufenden Anruf, bevor du Shield aktivierst."
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:873
+#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs:102
+msgid "Shield unavailable"
+msgstr "Shield nicht verfügbar"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:1198
 msgid "Couldn't change archive: {}"
 msgstr "Archivstatus konnte nicht geändert werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:253
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:650
+#: crates/chatter-ui/src/bin_ui/features/sidebar/mod.rs:688
+msgid "Couldn't update mute setting"
+msgstr "Stummschaltung konnte nicht aktualisiert werden"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:257
 #: crates/chatter-ui/src/bin_ui/features/sidebar/navigation.rs:307
 msgid "Private"
 msgstr "Privat"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1029
-msgid "Couldn't expand folder: invalid folder ID"
-msgstr "Ordner konnte nicht ausgeklappt werden: ungültige Ordner-ID"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1040
-msgid "Couldn't expand folder: {}"
-msgstr "Ordner konnte nicht ausgeklappt werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1046
-msgid "Couldn't expand folder: folder not found"
-msgstr "Ordner konnte nicht ausgeklappt werden: Ordner nicht gefunden"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1052
-msgid "Couldn't expand folder: folder list unavailable"
-msgstr "Ordner konnte nicht ausgeklappt werden: Ordnerliste nicht verfügbar"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1081
-msgid "Couldn't move folder: invalid folder ID"
-msgstr "Ordner konnte nicht verschoben werden: ungültige Ordner-ID"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1091
-msgid "Couldn't move folder: {}"
-msgstr "Ordner konnte nicht verschoben werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1115
-msgid "Couldn't sort folder: invalid folder ID"
-msgstr "Ordner konnte nicht sortiert werden: ungültige Ordner-ID"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1125
-msgid "Couldn't sort folder: {}"
-msgstr "Ordner konnte nicht sortiert werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1148
-msgid "Couldn't pin chat: storage unavailable"
-msgstr "Chat konnte nicht angeheftet werden: Speicher nicht verfügbar"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1177
-msgid "Couldn't move chat to folder: invalid folder ID"
-msgstr "Chat konnte nicht in den Ordner verschoben werden: ungültige Ordner-ID"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1193
-msgid "Couldn't move chat to folder: {}"
-msgstr "Chat konnte nicht in den Ordner verschoben werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1226
-msgid "Couldn't remove chat from folder: {}"
-msgstr "Chat konnte nicht aus dem Ordner entfernt werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:894
-msgid "Couldn't create folder: {}"
-msgstr "Ordner konnte nicht erstellt werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:917
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1023
 msgid "Couldn't delete folder: invalid folder ID"
 msgstr "Ordner konnte nicht gelöscht werden: ungültige Ordner-ID"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:933
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1039
 msgid "Couldn't delete folder: {}"
 msgstr "Ordner konnte nicht gelöscht werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:978
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1084
 msgid "Couldn't rename folder: invalid folder ID"
 msgstr "Ordner konnte nicht umbenannt werden: ungültige Ordner-ID"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:987
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1093
 msgid "Couldn't rename folder: {}"
 msgstr "Ordner konnte nicht umbenannt werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:996
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1102
 msgid "Couldn't change folder icon: {}"
 msgstr "Ordnersymbol konnte nicht geändert werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:423
-msgid "The quoted message is unavailable."
-msgstr "Die zitierte Nachricht ist nicht verfügbar."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1135
+msgid "Couldn't expand folder: invalid folder ID"
+msgstr "Ordner konnte nicht ausgeklappt werden: ungültige Ordner-ID"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:519
-msgid "Couldn't send your reply. Try again."
-msgstr "Deine Antwort konnte nicht gesendet werden. Versuch es erneut."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1146
+msgid "Couldn't expand folder: {}"
+msgstr "Ordner konnte nicht ausgeklappt werden: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:525
-msgid "Couldn't send your reply. It's kept with this thread."
-msgstr ""
-"Deine Antwort konnte nicht gesendet werden. Sie bleibt für diesen Thread "
-"erhalten."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1152
+msgid "Couldn't expand folder: folder not found"
+msgstr "Ordner konnte nicht ausgeklappt werden: Ordner nicht gefunden"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:529
-msgid "Couldn't send your reply. It's saved as this thread's draft."
-msgstr ""
-"Deine Antwort konnte nicht gesendet werden. Sie ist als Entwurf dieses "
-"Threads gespeichert."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1158
+msgid "Couldn't expand folder: folder list unavailable"
+msgstr "Ordner konnte nicht ausgeklappt werden: Ordnerliste nicht verfügbar"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:605
-msgid "Your earlier reply that didn't send is back in the box."
-msgstr "Deine frühere, nicht gesendete Antwort ist wieder im Eingabefeld."
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1185
+msgid "Couldn't move folder: invalid folder ID"
+msgstr "Ordner konnte nicht verschoben werden: ungültige Ordner-ID"
 
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:826
-#: crates/chatter-ui/src/bin_ui/features/thread.rs:856
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1195
+msgid "Couldn't move folder: {}"
+msgstr "Ordner konnte nicht verschoben werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1219
+msgid "Couldn't sort folder: invalid folder ID"
+msgstr "Ordner konnte nicht sortiert werden: ungültige Ordner-ID"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1229
+msgid "Couldn't sort folder: {}"
+msgstr "Ordner konnte nicht sortiert werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1252
+msgid "Couldn't pin chat: storage unavailable"
+msgstr "Chat konnte nicht angeheftet werden: Speicher nicht verfügbar"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1281
+msgid "Couldn't move chat to folder: invalid folder ID"
+msgstr "Chat konnte nicht in den Ordner verschoben werden: ungültige Ordner-ID"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1330
+msgid "Couldn't remove chat from folder: {}"
+msgstr "Chat konnte nicht aus dem Ordner entfernt werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:936
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:1297
+msgid "Couldn't move chat to folder: {}"
+msgstr "Chat konnte nicht in den Ordner verschoben werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/sidebar/sections.rs:999
+msgid "Couldn't create folder: {}"
+msgstr "Ordner konnte nicht erstellt werden: {}"
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1009
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:1040
 #: crates/chatter-core/src/ui/message_row.rs:187
 msgid "{n} reply"
 msgid_plural "{n} replies"
 msgstr[0] "{n} Antwort"
 msgstr[1] "{n} Antworten"
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:690
+msgid "Couldn't send your reply. Try again."
+msgstr "Deine Antwort konnte nicht gesendet werden. Versuch es erneut."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:701
+msgid "Couldn't send your reply. It's kept with this thread."
+msgstr ""
+"Deine Antwort konnte nicht gesendet werden. Sie bleibt für diesen Thread "
+"erhalten."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:705
+msgid "Couldn't send your reply. It's saved as this thread's draft."
+msgstr ""
+"Deine Antwort konnte nicht gesendet werden. Sie ist als Entwurf dieses "
+"Threads gespeichert."
+
+#: crates/chatter-ui/src/bin_ui/features/thread.rs:782
+msgid "Your earlier reply that didn't send is back in the box."
+msgstr "Deine frühere, nicht gesendete Antwort ist wieder im Eingabefeld."
 
 #: crates/chatter-ui/src/bin_ui/features/unified_search.rs:149
 msgid "January"
@@ -3860,57 +4161,63 @@ msgid "{0} {1}"
 msgstr "{0} {1}"
 
 #: crates/chatter-ui/src/bin_ui/features/unified_search.rs:220
-#: crates/chatter-core/src/services/activity_service.rs:128
+#: crates/chatter-core/src/services/activity_service.rs:152
 msgctxt "day month"
 msgid "{0} {1}"
 msgstr "{0}. {1}"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:104
+#: crates/chatter-ui/src/bin_ui/features/update.rs:120
+msgid "You're up to date"
+msgstr "Du bist auf dem neuesten Stand"
+
+#: crates/chatter-ui/src/bin_ui/features/update.rs:162
 msgid "Update not installed: Update install failed"
 msgstr "Update nicht installiert: Installation fehlgeschlagen"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:106
+#: crates/chatter-ui/src/bin_ui/features/update.rs:164
 msgid "Update not installed: {}"
 msgstr "Update nicht installiert: {}"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:184
+#: crates/chatter-ui/src/bin_ui/features/update.rs:260
 msgid "Starting verified update…"
 msgstr "Geprüftes Update wird gestartet…"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:198
+#: crates/chatter-ui/src/bin_ui/features/update.rs:274
 msgid "Could not restart into the verified update"
 msgstr "Neustart mit dem geprüften Update nicht möglich"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:221
+#: crates/chatter-ui/src/bin_ui/features/update.rs:297
 msgid "Large download on cellular. Tap Download now to continue."
 msgstr ""
 "Großer Download über Mobilfunk. Tippe auf „Jetzt laden“, um fortzufahren."
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:240
+#: crates/chatter-ui/src/bin_ui/features/update.rs:317
 msgid "Downloading and verifying…"
 msgstr "Wird geladen und geprüft…"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:249
+#: crates/chatter-ui/src/bin_ui/features/update.rs:331
+msgid "Update information changed. Tap Update to continue."
+msgstr ""
+"Update-Informationen haben sich geändert. Tippe auf Aktualisieren, um "
+"fortzufahren."
+
+#: crates/chatter-ui/src/bin_ui/features/update.rs:350
 msgid "Downloading {}%"
 msgstr "Wird geladen: {} %"
 
-#: crates/chatter-ui/src/bin_ui/features/update.rs:307
+#: crates/chatter-ui/src/bin_ui/features/update.rs:408
 msgid "Could not stage Linux update"
 msgstr "Linux-Update konnte nicht vorbereitet werden"
-
-#: crates/chatter-ui/src/bin_ui/features/update.rs:70
-msgid "You're up to date"
-msgstr "Du bist auf dem neuesten Stand"
 
 #: crates/chatter-ui/src/platform/android/activity.rs:29
 msgid "Android runtime has no JavaVM"
 msgstr "Die Android-Laufzeit hat keine JavaVM"
 
-#: crates/chatter-ui/src/platform/android/activity.rs:43
+#: crates/chatter-ui/src/platform/android/activity.rs:45
 msgid "MainActivity not registered yet"
 msgstr "MainActivity ist noch nicht registriert"
 
-#: crates/chatter-ui/src/platform/android/activity.rs:67
+#: crates/chatter-ui/src/platform/android/activity.rs:71
 msgid "Allow Chatter to install updates, then tap Update again"
 msgstr ""
 "Erlaube Chatter, Updates zu installieren, und tippe erneut auf Aktualisieren"
@@ -3942,186 +4249,54 @@ msgstr "Ungültiger Export-Deskriptor"
 msgid "Invalid file descriptor"
 msgstr "Ungültiger Datei-Deskriptor"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:103
+#: crates/chatter-ui/src/platform/android/notifications.rs:115
 msgid "Messages"
 msgstr "Nachrichten"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:152
+#: crates/chatter-ui/src/platform/android/notifications.rs:163
 msgid "Calls"
 msgstr "Anrufe"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:313
-#: crates/chatter-core/src/domain/message/entity.rs:388
-#: crates/chatter-core/src/services/notification_service/mod.rs:412
-#: crates/chatter-core/src/services/notification_service/mod.rs:326
+#: crates/chatter-ui/src/platform/android/notifications.rs:324
+#: crates/chatter-core/src/domain/message/entity.rs:393
+#: crates/chatter-core/src/services/notification_service/mod.rs:410
 msgid "Incoming call"
 msgstr "Eingehender Anruf"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:399
+#: crates/chatter-ui/src/platform/android/notifications.rs:410
 msgid "Accept"
 msgstr "Annehmen"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:404
+#: crates/chatter-ui/src/platform/android/notifications.rs:415
 msgid "Decline"
 msgstr "Ablehnen"
 
-#: crates/chatter-ui/src/platform/android/notifications.rs:583
-#: crates/chatter-core/src/services/notification_service/mod.rs:198
+#: crates/chatter-ui/src/platform/android/notifications.rs:595
+#: crates/chatter-core/src/services/notification_service/mod.rs:291
 msgid "New message"
 msgstr "Neue Nachricht"
 
-msgid "Unavailable on iPhone"
-msgstr "Auf dem iPhone nicht verfügbar"
+#: crates/chatter-ui/src/platform/android/share_in.rs:36
+#: crates/chatter-core/src/ui/shared_content_data.rs:81
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] "{n} Datei"
+msgstr[1] "{n} Dateien"
 
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were banned from this channel: {}"
-msgstr "Du wurdest in diesem Kanal gesperrt: {}"
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were banned from this channel."
-msgstr "Du wurdest in diesem Kanal gesperrt."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were removed from this channel: {}"
-msgstr "Du wurdest aus diesem Kanal entfernt: {}"
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were removed from this channel."
-msgstr "Du wurdest aus diesem Kanal entfernt."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were muted in this channel."
-msgstr "Du wurdest in diesem Kanal stummgeschaltet."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "You were unmuted in this channel."
-msgstr "Deine Stummschaltung in diesem Kanal wurde aufgehoben."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Your ban was lifted."
-msgstr "Deine Sperre wurde aufgehoben."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "A moderation action was applied to your account."
-msgstr "Für dein Konto wurde eine Moderationsmaßnahme angewendet."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Channel operation failed ({})."
-msgstr "Kanalvorgang fehlgeschlagen ({})."
-
-#: crates/chatter-core/src/client/channels.rs
-msgid "Channel operation failed: {}"
-msgstr "Kanalvorgang fehlgeschlagen: {}"
-
-#: crates/chatter-core/src/client/activity.rs
-msgid "Registered"
-msgstr "Registriert"
-
-msgid "This username link is invalid or expired."
-msgstr "Dieser Benutzernamen-Link ist ungültig oder abgelaufen."
-
-msgid "Verifying key"
-msgstr "Schlüssel wird überprüft"
-
-#: crates/chatter-ui/src/bin_ui/features/auth/inbox/domain_handler/mod.rs
-msgid "Could not verify the Key Transparency log history."
-msgstr ""
-"Der Verlauf des Schlüsseltransparenzprotokolls konnte nicht überprüft werden."
-
-#: crates/chatter-core/src/client/calls/mod.rs
-msgid "Call media connects directly and can reveal your IP address."
-msgstr ""
-"Die Medienverbindung des Anrufs ist direkt und kann deine IP-Adresse "
-"offenlegen."
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs
-msgid "Shield unavailable"
-msgstr "Shield nicht verfügbar"
-
-#: crates/chatter-ui/src/bin_ui/features/sidebar/anon_mode.rs
-msgid "End the active call before enabling Shield."
-msgstr "Beende den laufenden Anruf, bevor du Shield aktivierst."
-
-msgid "Allow"
-msgstr "Erlauben"
-
+#: crates/chatter-ui/src/platform/android/system_settings.rs:150
 msgid "Allow incoming calls to show on the lock screen."
 msgstr ""
 "Erlaube, dass eingehende Anrufe auf dem Sperrbildschirm angezeigt werden."
 
+#: crates/chatter-ui/src/platform/android/system_settings.rs:155
+msgid "Allow"
+msgstr "Erlauben"
+
+#: crates/chatter-ui/src/platform/android/system_settings.rs:158
 msgid "Not now"
 msgstr "Jetzt nicht"
 
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:570
-msgid "Mesh nickname updated."
-msgstr "Mesh-Spitzname aktualisiert."
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:589
-msgid "Could not change bridge mode: {}"
-msgstr "Bridge-Modus konnte nicht geändert werden: {}"
-
-#: crates/chatter-ui/src/bin_ui/features/mesh/mod.rs:614
-msgid "Could not change nearby public chat: {}"
-msgstr "Öffentlicher Chat in der Nähe konnte nicht geändert werden: {}"
-
-#: crates/chatter-core/src/client/auth.rs
-msgid "Current PIN is incorrect. {n} attempt remaining."
-msgid_plural "Current PIN is incorrect. {n} attempts remaining."
-msgstr[0] "Aktuelle PIN ist falsch. Noch {n} Versuch."
-msgstr[1] "Aktuelle PIN ist falsch. Noch {n} Versuche."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid "Your key backup could not be read."
-msgstr "Deine Schlüsselsicherung konnte nicht gelesen werden."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid "This device could not process your key backup. Try again."
-msgstr ""
-"Auf diesem Gerät konnte deine Schlüsselsicherung nicht verarbeitet werden. "
-"Versuche es erneut."
-
-#: crates/chatter-core/src/services/key_recovery.rs
-msgid ""
-"That PIN did not unlock your key backup. {n} attempt remaining. Check your "
-"current PIN before trying again."
-msgid_plural ""
-"That PIN did not unlock your key backup. {n} attempts remaining. Check your "
-"current PIN before trying again."
-msgstr[0] ""
-"Diese PIN hat deine Schlüsselsicherung nicht entsperrt. Noch {n} Versuch. "
-"Prüfe deine aktuelle PIN, bevor du es erneut versuchst."
-msgstr[1] ""
-"Diese PIN hat deine Schlüsselsicherung nicht entsperrt. Noch {n} Versuche. "
-"Prüfe deine aktuelle PIN, bevor du es erneut versuchst."
-
-#: crates/chatter-core/src/client/startup.rs
-msgid "Sign in again to finish publishing your encryption keys."
-msgstr ""
-"Melde dich erneut an, um die Veröffentlichung deiner "
-"Verschlüsselungsschlüssel abzuschließen."
-
-msgid "The server published an unexpected encryption key for your account."
-msgstr ""
-"Der Server hat einen unerwarteten Verschlüsselungsschlüssel für dein Konto "
-"veröffentlicht."
-
-msgid ""
-"This device was replaced. Local data was cleared. Sign in again to continue."
-msgstr ""
-"Dieses Gerät wurde ersetzt. Die lokalen Daten wurden gelöscht. Melde dich "
-"erneut an, um fortzufahren."
-
-msgid "Your backup is out of date; set up a new PIN"
-msgstr "Deine Sicherung ist veraltet. Richte eine neue PIN ein."
-
-msgid "This device was replaced. Clearing local data…"
-msgstr "Dieses Gerät wurde ersetzt. Lokale Daten werden gelöscht…"
-
-msgid "New encryption keys published. Sign in again with your new PIN."
-msgstr ""
-"Die neuen Verschlüsselungsschlüssel wurden veröffentlicht. Melde dich erneut "
-"mit deiner neuen PIN an."
-
+#: crates/chatter-ui/src/platform/android/system_settings.rs:188
 msgid ""
 "Deliver notifications through one of these apps? It will see when messages "
 "arrive, not what they say."
@@ -4129,128 +4304,13 @@ msgstr ""
 "Benachrichtigungen über eine dieser Apps zustellen? Sie sieht, wann "
 "Nachrichten eintreffen, aber nicht, was darin steht."
 
+#: crates/chatter-ui/src/platform/android/system_settings.rs:192
 msgid "Keep Chatter's own connection"
 msgstr "Chatters eigene Verbindung behalten"
 
-msgid "Waiting for contact's new key"
-msgstr "Warte auf den neuen Schlüssel des Kontakts"
-
-msgid "Not delivered: contact's key changed"
-msgstr "Nicht zugestellt: Schlüssel des Kontakts geändert"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "The server showed you and this contact different key directories"
+#: crates/chatter-ui/src/platform/android/voice_recording.rs:28
+#: crates/chatter-ui/src/platform/android/voice_recording.rs:64
+msgid "Couldn't start voice recording. Return to the chat and try again."
 msgstr ""
-"Der Server hat dir und diesem Kontakt unterschiedliche "
-"Schlüsselverzeichnisse gezeigt"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"Either of you may be talking to someone intercepting this conversation. "
-"Sending is blocked until you trust this conversation — compare safety "
-"numbers with them over a call or in person first."
-msgstr ""
-"Möglicherweise schreibt einer von euch mit jemandem, der diese Unterhaltung "
-"abfängt. Senden ist blockiert, bis du dieser Unterhaltung vertraust — "
-"vergleiche vorher die Sicherheitsnummern mit der anderen Person per Anruf "
-"oder persönlich."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Trust this conversation"
-msgstr "Dieser Unterhaltung vertrauen"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Accept new safety number"
-msgstr "Neue Sicherheitsnummer annehmen"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "The key directory for this contact could not be verified"
-msgstr ""
-"Das Schlüsselverzeichnis für diesen Kontakt konnte nicht überprüft werden"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"The server answered other key checks but not the one that compares your view "
-"with this contact's, which can hide an intercepted conversation. Sending is "
-"blocked — compare safety numbers with them over a call or in person, or send "
-"anyway once."
-msgstr ""
-"Der Server hat andere Schlüsselprüfungen beantwortet, aber nicht die, die "
-"deine Sicht mit der dieses Kontakts vergleicht. Das kann eine abgefangene "
-"Unterhaltung verbergen. Senden ist blockiert — vergleiche die "
-"Sicherheitsnummern mit der anderen Person per Anruf oder persönlich, oder "
-"sende einmalig trotzdem."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Send anyway once"
-msgstr "Einmalig trotzdem senden"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Conversation trusted"
-msgstr "Unterhaltung als vertrauenswürdig markiert"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "You can send one message"
-msgstr "Du kannst eine Nachricht senden"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your account’s key directory looks inconsistent."
-msgstr "Das Schlüsselverzeichnis deines Kontos wirkt widersprüchlich."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your other devices may be seeing different keys."
-msgstr "Deine anderen Geräte sehen möglicherweise andere Schlüssel."
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "View your safety number"
-msgstr "Deine Sicherheitsnummer ansehen"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid "Your account’s identity key changed in the transparency log"
-msgstr ""
-"Der Identitätsschlüssel deines Kontos hat sich im Transparenzprotokoll "
-"geändert"
-
-#: crates/chatter-core/src/client/mod.rs
-msgid ""
-"An unexpected key was published for your account. Check your safety number "
-"with your contacts."
-msgstr ""
-"Für dein Konto wurde ein unerwarteter Schlüssel veröffentlicht. Vergleiche "
-"deine Sicherheitsnummer mit deinen Kontakten."
-
-#: crates/chatter-core/src/client/trust.rs
-msgid "Key directory checks for some contacts keep failing."
-msgstr ""
-"Schlüsselverzeichnis-Prüfungen für einige Kontakte schlagen weiterhin fehl."
-
-#: crates/chatter-core/src/client/trust.rs
-msgid ""
-"Your messages still send. Compare safety numbers with your contacts before "
-"you trust a new key."
-msgstr ""
-"Deine Nachrichten werden weiterhin gesendet. Vergleiche die "
-"Sicherheitsnummern mit deinen Kontakten, bevor du einem neuen Schlüssel "
-"vertraust."
-
-msgid "Checking their security key. Try again in a moment."
-msgstr ""
-"Der Sicherheitsschlüssel des Kontakts wird geprüft. Versuche es gleich noch "
-"einmal."
-
-msgid "This contact’s security key could not be trusted."
-msgstr "Der Sicherheitsschlüssel dieses Kontakts ist nicht vertrauenswürdig."
-
-msgid ""
-"The desktop file picker is unavailable. Check that a file chooser portal is "
-"installed and running."
-msgstr ""
-"Die Dateiauswahl ist nicht verfügbar. Prüfe, ob ein Dateiauswahlportal "
-"installiert und aktiv ist."
-
-#: crates/chatter-core/src/client/sidebar.rs:120
-msgid "Chats"
-msgstr "Chats"
-
-msgid "Wrong password, or this channel does not accept it"
-msgstr "Falsches Passwort oder dieser Kanal akzeptiert es nicht"
+"Sprachaufnahme konnte nicht gestartet werden. Kehre zum Chat zurück und "
+"versuche es erneut."

@@ -120,9 +120,11 @@ impl ChatterClient {
         peer: &crate::domain::ids::UserId,
         shared_avatar: Option<Vec<u8>>,
     ) -> Option<Vec<u8>> {
-        shared_avatar
-            .filter(|bytes| !bytes.is_empty())
-            .or_else(|| self.is_friend(peer).then(|| self.user_avatar(peer)).flatten())
+        shared_avatar.filter(|bytes| !bytes.is_empty()).or_else(|| {
+            self.is_friend(peer)
+                .then(|| self.user_avatar(peer))
+                .flatten()
+        })
     }
 
     /// Decrypted avatar bytes for an anonymous DM peer (the user directory has
@@ -212,5 +214,4 @@ impl ChatterClient {
             .ok()
             .flatten()
     }
-
 }

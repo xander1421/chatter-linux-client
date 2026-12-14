@@ -170,7 +170,8 @@ impl UserService {
         // What the server profile may carry: under "nobody" every field goes
         // up empty and the avatar is cleared, since accepted friends hold
         // this key (it is their UAK for us). The plaintext stays local.
-        let visibility = crate::services::profile_visibility::ProfileVisibility::load(&self.settings_repo);
+        let visibility =
+            crate::services::profile_visibility::ProfileVisibility::load(&self.settings_repo);
         let hidden = visibility == crate::services::profile_visibility::ProfileVisibility::Nobody;
         let (wire_name, wire_status, wire_avatar) =
             crate::services::profile_visibility::server_profile_plaintext(

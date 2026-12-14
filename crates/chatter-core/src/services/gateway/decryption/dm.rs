@@ -73,10 +73,9 @@ impl MessageGateway {
         device_id: u32,
     ) -> Result<DmContent, ServiceError> {
         // Try to parse as Content proto first (preferred)
-        if let Ok(content_proto) = chatter_proto::protovalidate::decode_inbound_content(
-            plaintext,
-            "mailbox_dm",
-        ) {
+        if let Ok(content_proto) =
+            chatter_proto::protovalidate::decode_inbound_content(plaintext, "mailbox_dm")
+        {
             // Log content type before parsing
             let ct_name = content_type_name(&content_proto.content);
             tracing::info!(
@@ -454,10 +453,7 @@ mod thread_id_tests {
         );
         assert!(
             matches!(
-                chatter_proto::protovalidate::decode_inbound_content(
-                    &zero.encode_to_vec(),
-                    "test"
-                ),
+                chatter_proto::protovalidate::decode_inbound_content(&zero.encode_to_vec(), "test"),
                 Err(
                     chatter_proto::protovalidate::ContentValidationError::Violation {
                         rule: "uint32.gte",

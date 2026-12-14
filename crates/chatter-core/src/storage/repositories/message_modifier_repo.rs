@@ -146,7 +146,17 @@ impl MessageModifierRepository {
         edit_ts: u64,
         server_ts: u64,
     ) -> Result<Option<Message>, StorageError> {
-        self.apply_received_edit_admitted(messages, author, conversation, target_sent_at, new_body, edit_ts, server_ts, None, None)
+        self.apply_received_edit_admitted(
+            messages,
+            author,
+            conversation,
+            target_sent_at,
+            new_body,
+            edit_ts,
+            server_ts,
+            None,
+            None,
+        )
     }
 
     pub(crate) fn apply_received_edit_admitted(
@@ -163,40 +173,80 @@ impl MessageModifierRepository {
     ) -> Result<Option<Message>, StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
-        if let Some(session) = session { session.check_owner(&tx)?; }
+        if let Some(session) = session {
+            session.check_owner(&tx)?;
+        }
         let existing = if let Some(id) = target_id {
             messages.get_with_connection(&tx, id)?
         } else {
             // Retain the generic API's sender/time resolution for other callers.
-            let id: Option<String> = tx.query_row("SELECT id FROM messages WHERE sender_id=?1 AND sent_at=?2",
-                params![author.to_string(), target_sent_at as i64], |r| r.get(0)).optional()?;
-            id.map(|id| id.parse().map_err(|_| StorageError::InvalidData("Invalid message ID".into())))
-                .transpose()?.map(|id| messages.get_with_connection(&tx, &id)).transpose()?.flatten()
+            let id: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE sender_id=?1 AND sent_at=?2",
+                    params![author.to_string(), target_sent_at as i64],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            id.map(|id| {
+                id.parse()
+                    .map_err(|_| StorageError::InvalidData("Invalid message ID".into()))
+            })
+            .transpose()?
+            .map(|id| messages.get_with_connection(&tx, &id))
+            .transpose()?
+            .flatten()
         };
-        let target_sent_at = existing.as_ref().map(|row| row.sent_at).unwrap_or(target_sent_at);
+        let target_sent_at = existing
+            .as_ref()
+            .map(|row| row.sent_at)
+            .unwrap_or(target_sent_at);
         let received = if server_ts > 0 { server_ts } else { edit_ts };
-        if received.abs_diff(target_sent_at) > EDIT_MAX_AGE_NS { return Ok(None); }
+        if received.abs_diff(target_sent_at) > EDIT_MAX_AGE_NS {
+            return Ok(None);
+        }
         let Some(mut message) = existing else {
-            Self::upsert_with_connection(&tx, author, target_sent_at, "edit", None, "", conversation,
-                Some(new_body), edit_ts, false, crate::util::time::TimestampNanos::now().as_u64())?;
-            if let Some(session) = session { session.check()?; }
+            Self::upsert_with_connection(
+                &tx,
+                author,
+                target_sent_at,
+                "edit",
+                None,
+                "",
+                conversation,
+                Some(new_body),
+                edit_ts,
+                false,
+                crate::util::time::TimestampNanos::now().as_u64(),
+            )?;
+            if let Some(session) = session {
+                session.check()?;
+            }
             tx.commit()?;
             return Ok(None);
         };
         let edited_at = edit_time(edit_ts);
         if message.sender_id != Some(*author)
-            || (session.is_some() && !matches!(message.conversation_type, ConversationType::Channel | ConversationType::AnonGroup))
+            || (session.is_some()
+                && !matches!(
+                    message.conversation_type,
+                    ConversationType::Channel | ConversationType::AnonGroup
+                ))
             || conversation.is_some_and(|c| c != message.conversation_id)
             || message.is_deleted
             || message.edited_at.is_some_and(|shown| shown >= edited_at)
-        { return Ok(None); }
+        {
+            return Ok(None);
+        }
         set_edited(&mut message, new_body, edited_at);
         message.updated_at = chrono::Utc::now();
-        let content = serde_json::to_string(&message.content).map_err(|e| StorageError::InvalidData(e.to_string()))?;
+        let content = serde_json::to_string(&message.content)
+            .map_err(|e| StorageError::InvalidData(e.to_string()))?;
         tx.execute("UPDATE messages SET content_json=?1, is_edited=1, edited_at=?2, updated_at=?3, content_type=?5 WHERE id=?4",
             params![content, edited_at.to_rfc3339(), message.updated_at.to_rfc3339(), message.id.to_string(), if matches!(message.content, MessageContent::Mixed(_)) { 6 } else { 0 }])?;
         super::unified_message_repo::refresh_reply_quotes_with(&tx, &message)?;
-        if let Some(session) = session { session.check()?; }
+        if let Some(session) = session {
+            session.check()?;
+        }
         tx.commit()?;
         Ok(Some(message))
     }
@@ -233,9 +283,18 @@ impl MessageModifierRepository {
         group: ChannelId,
         now: u64,
     ) -> Result<(), StorageError> {
-        self.upsert(author, target_sent_at, "delete", None,
-            &format!("anon-group-delete:{}", group), Some(group),
-            Some(ConversationType::AnonGroup.as_str()), 0, false, now)
+        self.upsert(
+            author,
+            target_sent_at,
+            "delete",
+            None,
+            &format!("anon-group-delete:{}", group),
+            Some(group),
+            Some(ConversationType::AnonGroup.as_str()),
+            0,
+            false,
+            now,
+        )
     }
 
     /// Typed DM tombstone: author is one of the authenticated DM participants.
@@ -369,7 +428,19 @@ impl MessageModifierRepository {
     ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
-        Self::upsert_with_connection(&tx, author, target_sent_at, kind, actor, emoji, conversation, body, action_ts, remove, now)?;
+        Self::upsert_with_connection(
+            &tx,
+            author,
+            target_sent_at,
+            kind,
+            actor,
+            emoji,
+            conversation,
+            body,
+            action_ts,
+            remove,
+            now,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -793,9 +864,11 @@ mod tests {
             .queue_edit(&peer, 100, scope, "first", 200, now)
             .unwrap();
 
-        assert!(messages
-            .insert_or_ignore(&dm(peer, "original", 100))
-            .unwrap());
+        assert!(
+            messages
+                .insert_or_ignore(&dm(peer, "original", 100))
+                .unwrap()
+        );
         let stored = messages
             .get_by_sender_timestamp(&peer, 100)
             .unwrap()
@@ -822,7 +895,15 @@ mod tests {
         assert!(messages.insert_or_ignore(&reply).unwrap());
 
         let edited = modifiers
-            .apply_received_edit(&messages, &peer, Some(ChannelId::from(peer)), 100, "hello EDITED", 200, 0)
+            .apply_received_edit(
+                &messages,
+                &peer,
+                Some(ChannelId::from(peer)),
+                100,
+                "hello EDITED",
+                200,
+                0,
+            )
             .unwrap();
         assert!(edited.is_some(), "edit applied");
         let quoted = messages.get(&reply.id).unwrap().expect("reply stored");
@@ -846,10 +927,12 @@ mod tests {
             !messages.insert_or_ignore(&message).unwrap(),
             "deleted before it arrived"
         );
-        assert!(messages
-            .get_by_sender_timestamp(&peer, 100)
-            .unwrap()
-            .is_none());
+        assert!(
+            messages
+                .get_by_sender_timestamp(&peer, 100)
+                .unwrap()
+                .is_none()
+        );
         assert!(
             messages.is_tombstoned(&message.id).unwrap(),
             "a re-fetch stays deleted"
@@ -896,9 +979,11 @@ mod tests {
         modifiers
             .queue_dm_delete(&peer, 2, None, now + MAX_AGE_NS)
             .unwrap();
-        assert!(messages
-            .insert_or_ignore(&dm(peer, "arrived late", 1))
-            .unwrap());
+        assert!(
+            messages
+                .insert_or_ignore(&dm(peer, "arrived late", 1))
+                .unwrap()
+        );
 
         for i in 0..=MAX_PENDING as u64 {
             modifiers
@@ -911,9 +996,11 @@ mod tests {
                 .unwrap(),
             "oldest evicted"
         );
-        assert!(!messages
-            .insert_or_ignore(&dm(peer, "deleted", 1_001))
-            .unwrap());
+        assert!(
+            !messages
+                .insert_or_ignore(&dm(peer, "deleted", 1_001))
+                .unwrap()
+        );
     }
 
     /// What a receive path announces is the row as stored: an early edit
@@ -935,10 +1022,12 @@ mod tests {
             .expect("stored");
         assert_eq!(stored.content, MessageContent::Text("edited".into()));
         assert!(stored.is_edited);
-        assert!(messages
-            .insert_received(&dm(peer, "regret", 200))
-            .unwrap()
-            .is_none());
+        assert!(
+            messages
+                .insert_received(&dm(peer, "regret", 200))
+                .unwrap()
+                .is_none()
+        );
 
         let fresh = messages
             .insert_or_ignore_received(&dm(peer, "plain", 300))

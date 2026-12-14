@@ -30,7 +30,13 @@ pub(crate) const INLINE_FRAME_PX: u32 = 640;
 pub(crate) const VIEWER_FRAME_PX: u32 = 1280;
 
 /// Resize a composited RGBA frame before it enters any UI animation state.
-pub(crate) fn fit_frame(data: Vec<u8>, width: u32, height: u32, max_width: u32, max_height: u32) -> (Vec<u8>, u32, u32) {
+pub(crate) fn fit_frame(
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (Vec<u8>, u32, u32) {
     if width <= max_width && height <= max_height {
         return (data, width, height);
     }
@@ -43,7 +49,6 @@ pub(crate) fn fit_frame(data: Vec<u8>, width: u32, height: u32, max_width: u32, 
     let (width, height) = resized.dimensions();
     (resized.into_raw(), width, height)
 }
-
 
 #[cfg(test)]
 mod tests {

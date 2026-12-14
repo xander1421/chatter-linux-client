@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
 
-use crate::bin_ui::features::sidebar::SavedPreview;
 use crate::MainWindow;
 use crate::MessageItemData;
+use crate::bin_ui::features::sidebar::SavedPreview;
 use chatter_core::client::ChatterClient;
 use chatter_core::domain::ids::{ChannelId, UserId};
 use chatter_core::domain::message::Message;
@@ -209,8 +209,8 @@ pub(super) async fn handle_message_received(
                 chatter_core::domain::message::InsertPosition::At(insert_pos) => {
                     if let Some(vec_model) = current_model
                         .as_any()
-                        .downcast_ref::<crate::bin_ui::message_model::MessageModel>()
-                    {
+                        .downcast_ref::<crate::bin_ui::message_model::MessageModel>(
+                    ) {
                         if vec_model.has_newer.get() && insert_pos == vec_model.row_count() {
                             vec_model.note_deferred();
                             if !new_msg.is_own {
@@ -218,20 +218,20 @@ pub(super) async fn handle_message_received(
                                 pane.set_unread_count(pane.get_unread_count().saturating_add(1));
                             }
                         } else {
-                        vec_model.insert(insert_pos, new_msg);
-                        if groups_continuations {
-                            // Continuation depends only on the previous row, so a
-                            // single insert can change only the inserted row and the
-                            // one after it — O(1) instead of re-scanning the whole
-                            // model on every received channel message.
-                            crate::bin_ui::features::chat::recompute_continuation_at(
-                                vec_model, insert_pos,
-                            );
-                            crate::bin_ui::features::chat::recompute_continuation_at(
-                                vec_model,
-                                insert_pos + 1,
-                            );
-                        }
+                            vec_model.insert(insert_pos, new_msg);
+                            if groups_continuations {
+                                // Continuation depends only on the previous row, so a
+                                // single insert can change only the inserted row and the
+                                // one after it — O(1) instead of re-scanning the whole
+                                // model on every received channel message.
+                                crate::bin_ui::features::chat::recompute_continuation_at(
+                                    vec_model, insert_pos,
+                                );
+                                crate::bin_ui::features::chat::recompute_continuation_at(
+                                    vec_model,
+                                    insert_pos + 1,
+                                );
+                            }
                         }
                         tracing::info!(insert_pos, "[UI_RECV] inserted via VecModel.insert");
                     } else {
@@ -250,7 +250,8 @@ pub(super) async fn handle_message_received(
 
             // Inserts and same-count snapshot replacements have now published.
             crate::bin_ui::gif_state::auto_register_gifs_from_messages(
-                w.as_weak(), ui_ctx_ui.clone(),
+                w.as_weak(),
+                ui_ctx_ui.clone(),
             );
 
             if was_at_bottom && !w.global::<crate::ChatPane>().get_history_has_newer() {
@@ -284,9 +285,11 @@ pub(super) fn handle_message_sent(
     preview: String,
     at: chrono::DateTime<chrono::Utc>,
 ) {
-    let saved = matches!(conversation, chatter_core::state::ActiveConversation::Channel(_))
-        && ui_ctx.conversation(conversation).storage_kind().ok()
-            == Some(chatter_core::domain::ConversationType::SavedMessages);
+    let saved = matches!(
+        conversation,
+        chatter_core::state::ActiveConversation::Channel(_)
+    ) && ui_ctx.conversation(conversation).storage_kind().ok()
+        == Some(chatter_core::domain::ConversationType::SavedMessages);
     let saved = saved.then(|| SavedPreview::read(ui_ctx));
     let timestamp = chatter_core::ui::format::sidebar_time(at);
     let weak = window.clone();
@@ -374,11 +377,9 @@ pub(crate) fn set_own_status_at(w: &MainWindow, timestamps: &[u64], status: &str
                     .parse::<u64>()
                     .is_ok_and(|ts| targets.contains(&ts))
             {
-                msg.delivery_status = chatter_core::ui::advance_delivery_status(
-                    msg.delivery_status.as_str(),
-                    status,
-                )
-                .into();
+                msg.delivery_status =
+                    chatter_core::ui::advance_delivery_status(msg.delivery_status.as_str(), status)
+                        .into();
                 model.set_row_data(i, msg);
                 remaining -= 1;
             }
@@ -417,12 +418,11 @@ pub(super) fn handle_delivery_status_update(
                 if let Some(msg) = messages.row_data(i) {
                     if msg.is_own && targets.contains(msg.timestamp_ns.as_str()) {
                         let mut updated = msg.clone();
-                        updated.delivery_status =
-                            chatter_core::ui::advance_delivery_status(
-                                msg.delivery_status.as_str(),
-                                new_status,
-                            )
-                            .into();
+                        updated.delivery_status = chatter_core::ui::advance_delivery_status(
+                            msg.delivery_status.as_str(),
+                            new_status,
+                        )
+                        .into();
                         messages.set_row_data(i, updated);
                         remaining -= 1;
                     }
@@ -622,9 +622,7 @@ pub(super) fn handle_message_send_failed(
         // Only our own bubbles at these timestamps, so another open chat is
         // untouched.
         set_own_status_at(&w, &message_timestamps, "failed");
-        w.set_toast_message(
-            chatter_i18n::tr("Failed to send message. Please try again.").into(),
-        );
+        w.set_toast_message(chatter_i18n::tr("Failed to send message. Please try again.").into());
         w.set_toast_variant("error".into());
         w.set_toast_visible(true);
     });
@@ -693,7 +691,9 @@ pub(super) fn handle_persisted_delivery_status(
             .to_owned()
         })
         .unwrap_or(status);
-    let can_retry = stored.as_ref().is_some_and(|message| message.can_retry_send());
+    let can_retry = stored
+        .as_ref()
+        .is_some_and(|message| message.can_retry_send());
     let failure_reason = stored
         .and_then(|message| message.failure_reason)
         .unwrap_or_default();
@@ -717,12 +717,11 @@ pub(super) fn handle_persisted_delivery_status(
                     continue;
                 };
                 if message.message_id.as_str() == message_id {
-                    message.delivery_status =
-                        chatter_core::ui::advance_delivery_status(
-                            message.delivery_status.as_str(),
-                            &status,
-                        )
-                        .into();
+                    message.delivery_status = chatter_core::ui::advance_delivery_status(
+                        message.delivery_status.as_str(),
+                        &status,
+                    )
+                    .into();
                     message.failure_reason = failure_reason.clone().into();
                     message.can_retry = can_retry;
                     model.set_row_data(i, message);

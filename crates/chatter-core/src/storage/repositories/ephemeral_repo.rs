@@ -137,7 +137,10 @@ impl EphemeralRepository {
     ///
     /// Returns message IDs that should be deleted.
     /// Which of `ids` are disappearing messages (armed or awaiting their read).
-    pub fn disappearing_among(&self, ids: &[String]) -> Result<std::collections::HashSet<String>, StorageError> {
+    pub fn disappearing_among(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashSet<String>, StorageError> {
         let mut found = std::collections::HashSet::new();
         if ids.is_empty() {
             return Ok(found);
@@ -149,7 +152,9 @@ impl EphemeralRepository {
             let mut stmt = conn.prepare(&format!(
                 "SELECT message_id FROM ephemeral_messages WHERE message_id IN ({marks})"
             ))?;
-            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| row.get::<_, String>(0))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                row.get::<_, String>(0)
+            })?;
             for id in rows {
                 found.insert(id?);
             }

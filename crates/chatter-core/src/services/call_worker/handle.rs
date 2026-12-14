@@ -269,20 +269,42 @@ impl CallWorkerHandle {
         channel_context: Option<String>,
         conversation_id: String,
     ) {
-        self.orch_present_incoming_offer(call, kind, peer_id, peer_name, is_video,
-            is_identity_verified, identity_warning, ephemeral_public_key, channel_context,
-            conversation_id, 0);
+        self.orch_present_incoming_offer(
+            call,
+            kind,
+            peer_id,
+            peer_name,
+            is_video,
+            is_identity_verified,
+            identity_warning,
+            ephemeral_public_key,
+            channel_context,
+            conversation_id,
+            0,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn orch_present_incoming_offer(
-        &self, call: CallHandle, kind: OrchestratedCallKind, peer_id: UserId,
-        peer_name: String, is_video: bool, is_identity_verified: bool,
-        identity_warning: String, ephemeral_public_key: Option<[u8; 32]>,
-        channel_context: Option<String>, conversation_id: String, timestamp: u64,
+        &self,
+        call: CallHandle,
+        kind: OrchestratedCallKind,
+        peer_id: UserId,
+        peer_name: String,
+        is_video: bool,
+        is_identity_verified: bool,
+        identity_warning: String,
+        ephemeral_public_key: Option<[u8; 32]>,
+        channel_context: Option<String>,
+        conversation_id: String,
+        timestamp: u64,
     ) {
         let incoming = PendingIncoming {
-            deadline: tokio::time::Instant::now() + incoming_ring_budget(timestamp, crate::util::time::TimestampNanos::now().as_u64()),
+            deadline: tokio::time::Instant::now()
+                + incoming_ring_budget(
+                    timestamp,
+                    crate::util::time::TimestampNanos::now().as_u64(),
+                ),
             session_revision: self.presentation_session,
             call,
             kind,
@@ -295,7 +317,9 @@ impl CallWorkerHandle {
             channel_context,
             conversation_id,
         };
-        let _ = self.cmd_tx.try_send(CallCommand::OrchPresentIncoming { incoming });
+        let _ = self
+            .cmd_tx
+            .try_send(CallCommand::OrchPresentIncoming { incoming });
     }
 
     /// Record an incoming call whose offer is too old to ring. Touches no
@@ -870,11 +894,19 @@ impl CallWorkerHandle {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub async fn audio_device_snapshot(&self, output: bool) -> Result<(Vec<crate::calls::AudioDevice>, String), String> {
+    pub async fn audio_device_snapshot(
+        &self,
+        output: bool,
+    ) -> Result<(Vec<crate::calls::AudioDevice>, String), String> {
         let (tx, rx) = oneshot::channel();
-        self.cmd_tx.try_send(CallCommand::AudioDeviceSnapshot { output, response: tx })
+        self.cmd_tx
+            .try_send(CallCommand::AudioDeviceSnapshot {
+                output,
+                response: tx,
+            })
             .map_err(|_| "call worker is not running".to_owned())?;
-        rx.await.map_err(|_| "call worker dropped request".to_owned())?
+        rx.await
+            .map_err(|_| "call worker dropped request".to_owned())?
     }
 
     /// Route remote audio to the named output device.
@@ -927,7 +959,8 @@ impl CallWorkerHandle {
     #[cfg(target_os = "android")]
     pub async fn publish_screen_share(&self) -> Result<(), CallError> {
         let (tx, rx) = oneshot::channel();
-        self.cmd_tx.try_send(CallCommand::PublishAndroidScreenShare { response: tx })
+        self.cmd_tx
+            .try_send(CallCommand::PublishAndroidScreenShare { response: tx })
             .map_err(|_| CallError::WorkerShutdown)?;
         rx.await.map_err(|_| CallError::WorkerShutdown)?
     }
@@ -1079,4 +1112,3 @@ impl CallWorkerHandle {
         let _ = self.cmd_tx.try_send(CallCommand::Shutdown);
     }
 }
-

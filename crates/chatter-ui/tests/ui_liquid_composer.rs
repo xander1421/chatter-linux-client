@@ -40,24 +40,35 @@ fn attachment_rows_fill_available_width_and_center_previews() {
         mock_time: true,
         threading: false,
         renderer_name: Some("software".into()),
-    }))).unwrap();
+    })))
+    .unwrap();
     let window = LiquidHarness::new().unwrap();
     window.show().unwrap();
     let input = native_input(&window);
     let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(32, 32);
-    pixels.make_mut_slice().fill(slint::Rgba8Pixel::new(241, 17, 139, 255));
+    pixels
+        .make_mut_slice()
+        .fill(slint::Rgba8Pixel::new(241, 17, 139, 255));
     let thumbnail = slint::Image::from_rgba8(pixels);
     for width in [320.0, 768.0] {
-        window.window().set_size(slint::LogicalSize::new(width, 270.0));
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width, 270.0));
         for theme in ["light", "dark"] {
             window.invoke_theme(theme.into());
             for count in [1, 8] {
                 window.set_attachments(slint::ModelRc::new(slint::VecModel::from(
-                    (0..count).map(|i| PendingAttachmentData {
-                        id: format!("fixture-{i}").into(), filename: format!("photo-{i}.jpg").into(),
-                        size_display: "4 MB".into(), category: "image".into(),
-                        is_ready: true, has_thumbnail: true, thumbnail: thumbnail.clone(),
-                    }).collect::<Vec<_>>()
+                    (0..count)
+                        .map(|i| PendingAttachmentData {
+                            id: format!("fixture-{i}").into(),
+                            filename: format!("photo-{i}.jpg").into(),
+                            size_display: "4 MB".into(),
+                            category: "image".into(),
+                            is_ready: true,
+                            has_thumbnail: true,
+                            thumbnail: thumbnail.clone(),
+                        })
+                        .collect::<Vec<_>>(),
                 )));
                 advance(600);
                 let frame = window.window().take_snapshot().unwrap();
@@ -88,16 +99,27 @@ fn attachment_rows_fill_available_width_and_center_previews() {
                     (py + ph / 2.0 - y - h / 2.0).abs() < 0.5,
                     "preview must center in tray"
                 );
-                let ys: Vec<_> = frame.as_bytes().chunks_exact(4).enumerate()
+                let ys: Vec<_> = frame
+                    .as_bytes()
+                    .chunks_exact(4)
+                    .enumerate()
                     .filter(|(_, p)| p[..3] == [241, 17, 139])
-                    .map(|(i, _)| (i / frame.width() as usize) as f32).collect();
+                    .map(|(i, _)| (i / frame.width() as usize) as f32)
+                    .collect();
                 assert!(!ys.is_empty(), "fixture preview rendered");
                 let center = (ys.iter().copied().fold(f32::INFINITY, f32::min)
-                    + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max) + 1.0) / 2.0;
+                    + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+                    + 1.0)
+                    / 2.0;
                 let card_center = y + h / 2.0;
-                assert!((center - card_center).abs() <= 1.0,
-                    "preview is not centered: {center} vs {card_center} at {width}px/{count}");
-                assert!(native_input(&window) == input, "attachment changes retain the native input");
+                assert!(
+                    (center - card_center).abs() <= 1.0,
+                    "preview is not centered: {center} vs {card_center} at {width}px/{count}"
+                );
+                assert!(
+                    native_input(&window) == input,
+                    "attachment changes retain the native input"
+                );
             }
         }
     }
@@ -211,7 +233,10 @@ fn droplets_rise_retarget_and_fall_around_the_same_input() {
         // free droplets. Raised means clear above the field.
         let (_, emoji_y, _, emoji_h) = visible(&window, "Emoji & GIF picker");
         let (_, field_y, _, _) = rect(&window, "MessageComposer::input-scroll");
-        assert!(emoji_y + emoji_h <= field_y + 0.5, "{theme}: emoji did not rise above the field");
+        assert!(
+            emoji_y + emoji_h <= field_y + 0.5,
+            "{theme}: emoji did not rise above the field"
+        );
         window.set_replying(true);
         advance(600);
         frame(&window, &format!("{theme}-06-reply-chip.png"));
@@ -239,12 +264,12 @@ fn droplets_rise_retarget_and_fall_around_the_same_input() {
 
     window.set_draft("A".into());
     advance(64);
-    let rise_gap = rect(&window, "MessageComposer::input-scroll").1
-        - visible(&window, "Emoji & GIF picker").1;
+    let rise_gap =
+        rect(&window, "MessageComposer::input-scroll").1 - visible(&window, "Emoji & GIF picker").1;
     window.set_draft("".into());
     advance(128);
-    let reverse_gap = rect(&window, "MessageComposer::input-scroll").1
-        - visible(&window, "Emoji & GIF picker").1;
+    let reverse_gap =
+        rect(&window, "MessageComposer::input-scroll").1 - visible(&window, "Emoji & GIF picker").1;
     assert!(rise_gap > reverse_gap);
     assert!(native_input(&window) == original_input);
 

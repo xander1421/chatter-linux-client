@@ -3,8 +3,12 @@ use super::Migration;
 pub struct V141UserBlockIntervals;
 
 impl Migration for V141UserBlockIntervals {
-    fn version(&self) -> u32 { 141 }
-    fn description(&self) -> &'static str { "Record local user block intervals" }
+    fn version(&self) -> u32 {
+        141
+    }
+    fn description(&self) -> &'static str {
+        "Record local user block intervals"
+    }
     fn up(&self) -> &'static str {
         "CREATE TABLE user_block_intervals (
             owner_id TEXT NOT NULL,

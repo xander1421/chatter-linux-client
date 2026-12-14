@@ -9,12 +9,8 @@ impl ChatterClient {
         query: &str,
         limit: u32,
     ) -> Vec<crate::domain::message::Message> {
-        let request = crate::services::search::SearchQuery::from_controls(
-            query,
-            "all",
-            "relevance",
-            "all",
-        );
+        let request =
+            crate::services::search::SearchQuery::from_controls(query, "all", "relevance", "all");
         self.search_messages_visible_page(&request, limit, 0).0
     }
 
@@ -34,8 +30,14 @@ impl ChatterClient {
             &request.text,
             request.from.as_deref(),
             request.in_chat.as_deref(),
-            request.since.as_ref().and_then(|date| date.timestamp_nanos_opt()),
-            request.until.as_ref().and_then(|date| date.timestamp_nanos_opt()),
+            request
+                .since
+                .as_ref()
+                .and_then(|date| date.timestamp_nanos_opt()),
+            request
+                .until
+                .as_ref()
+                .and_then(|date| date.timestamp_nanos_opt()),
             limit,
             offset,
         ) {
@@ -58,7 +60,8 @@ impl ChatterClient {
             .into_iter()
             .map(|msg| (msg.id, msg))
             .collect::<std::collections::HashMap<_, _>>();
-        let visible = hits.into_iter()
+        let visible = hits
+            .into_iter()
             .filter_map(|hit| by_id.remove(&hit.message_id))
             .filter(|msg| {
                 !msg.conversation_type.is_secret_chat()
@@ -264,7 +267,11 @@ impl ChatterClient {
         // circuit once we have enough matches. UI cap is 8 total. You never
         // mention yourself, so you are not offered.
         let me = self.session_current_user_id();
-        for member in members.into_iter().filter(|m| Some(&m.user_id) != me.as_ref()).take(20) {
+        for member in members
+            .into_iter()
+            .filter(|m| Some(&m.user_id) != me.as_ref())
+            .take(20)
+        {
             if out.len() >= 8 {
                 break;
             }
@@ -290,7 +297,9 @@ impl ChatterClient {
             // Telegram match: "@h" offers Hotel, not every name holding an h.
             let name_lower = display_name.to_lowercase();
             if name_lower.starts_with(&query_lower)
-                || name_lower.split_whitespace().any(|word| word.starts_with(&query_lower))
+                || name_lower
+                    .split_whitespace()
+                    .any(|word| word.starts_with(&query_lower))
             {
                 out.push(MentionSuggestionInfo {
                     id: member.user_id.to_string(),

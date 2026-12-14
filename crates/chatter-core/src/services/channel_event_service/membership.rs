@@ -28,8 +28,19 @@ impl ChannelEventService {
         // Someone else signed this member in: "{by} added {name}", else a join.
         let (content, sender) = match added_by.filter(|by| by != user_id) {
             Some(by) => {
-                let added_name = if is_me { Some("you".to_string()) } else { self.known_name(user_id) };
-                (SystemMessage::UserAdded { by, added: *user_id, added_name }, by)
+                let added_name = if is_me {
+                    Some("you".to_string())
+                } else {
+                    self.known_name(user_id)
+                };
+                (
+                    SystemMessage::UserAdded {
+                        by,
+                        added: *user_id,
+                        added_name,
+                    },
+                    by,
+                )
             }
             None => (SystemMessage::UserJoined(*user_id), *user_id),
         };
@@ -115,7 +126,11 @@ impl ChannelEventService {
         // deterministic (a re-sync still files it once) and ordered after the
         // join. 0 stays 0: it means "no identity, use a fresh id".
         let joined = membership_ts(membership);
-        let event_ts = if joined == 0 { 0 } else { joined.saturating_add(1) };
+        let event_ts = if joined == 0 {
+            0
+        } else {
+            joined.saturating_add(1)
+        };
         self.publish_member_removed(
             &membership.channel_id,
             &membership.user_id,
@@ -526,13 +541,16 @@ impl ChannelEventService {
     /// broadcast, and the first roster sync backfills without announcing.
     /// Keyed on the server's `joined_at`, as a roster-found join is.
     pub fn record_own_join(&self, channel_id: &ChannelId) {
-        let membership = self
-            .settings_repo
-            .current_user_id()
-            .ok()
-            .and_then(|me| self.channel_repo.get_membership(channel_id, &me).ok().flatten());
+        let membership = self.settings_repo.current_user_id().ok().and_then(|me| {
+            self.channel_repo
+                .get_membership(channel_id, &me)
+                .ok()
+                .flatten()
+        });
         match membership {
-            Some(membership) => self.publish_member_joined(&membership, None, membership_ts(&membership)),
+            Some(membership) => {
+                self.publish_member_joined(&membership, None, membership_ts(&membership))
+            }
             None => tracing::warn!("No local membership for channel join notice"),
         }
     }
@@ -558,7 +576,9 @@ impl ChannelEventService {
             return false;
         };
         let newest_own = recent.iter().find_map(|m| match &m.content {
-            MessageContent::System(SystemMessage::UserJoined(u)) if u == me => Some(Some(m.created_at)),
+            MessageContent::System(SystemMessage::UserJoined(u)) if u == me => {
+                Some(Some(m.created_at))
+            }
             MessageContent::System(SystemMessage::UserAdded { added, .. }) if added == me => {
                 Some(Some(m.created_at))
             }
@@ -647,10 +667,11 @@ impl ChannelEventService {
             conversation_id: *channel_id,
             // The channel's own bucket, as its messages are filed: anything
             // else is missing from its history and sidebar preview.
-            conversation_type: crate::storage::repositories::channel_repo::conversation_type_for_channel(
-                &self.channel_repo,
-                channel_id,
-            ),
+            conversation_type:
+                crate::storage::repositories::channel_repo::conversation_type_for_channel(
+                    &self.channel_repo,
+                    channel_id,
+                ),
             sender_id: subject,
             device_id: None,
             content: MessageContent::System(content),

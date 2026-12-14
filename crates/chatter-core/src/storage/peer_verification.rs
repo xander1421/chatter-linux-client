@@ -46,10 +46,11 @@ pub(crate) fn receive_key_due_at(
     group_id: Option<&[u8]>,
     is_public: impl FnOnce(&crate::domain::ChannelId) -> bool,
 ) -> i64 {
-    if group_id.is_some_and(|id| crate::domain::ChannelId::try_from_slice(id)
-        .is_none_or(|channel| !is_public(&channel)))
-    {
-        chrono::Utc::now().timestamp() + crate::app::core_services::jittered_delay().as_secs() as i64
+    if group_id.is_some_and(|id| {
+        crate::domain::ChannelId::try_from_slice(id).is_none_or(|channel| !is_public(&channel))
+    }) {
+        chrono::Utc::now().timestamp()
+            + crate::app::core_services::jittered_delay().as_secs() as i64
     } else {
         0
     }
@@ -109,7 +110,12 @@ impl KeyStore {
     }
 
     #[cfg(test)]
-    pub(crate) fn enqueue_kt(&self, peer: &str, key: &[u8], route: KtRoute) -> Result<(), StorageError> {
+    pub(crate) fn enqueue_kt(
+        &self,
+        peer: &str,
+        key: &[u8],
+        route: KtRoute,
+    ) -> Result<(), StorageError> {
         self.enqueue_kt_at(peer, key, route, 0)
     }
 
@@ -200,7 +206,11 @@ impl KeyStore {
         Ok(())
     }
 
-    pub(crate) fn has_blocking_kt_job(&self, peer: &str, route: KtRoute) -> Result<bool, StorageError> {
+    pub(crate) fn has_blocking_kt_job(
+        &self,
+        peer: &str,
+        route: KtRoute,
+    ) -> Result<bool, StorageError> {
         const BLOCKING: &str = "SELECT j.account,j.identity_key,j.due_at FROM peer_kt_jobs j
             LEFT JOIN peer_key_transparency k ON k.account=j.account AND k.identity_key=j.identity_key
             WHERE j.account=?1 AND j.archived=0 AND (k.state IS NULL OR k.state='unverified-inbound')";
@@ -214,8 +224,10 @@ impl KeyStore {
             // up the exact key already queued on another route without popping
             // another bundle. Secret-chat sends only select AnonymousTor.
             let added = self.db.connection()?.execute(
-                &format!("INSERT OR IGNORE INTO peer_kt_jobs (account,identity_key,route,due_at)
-                          SELECT account,identity_key,?2,due_at FROM ({BLOCKING})"),
+                &format!(
+                    "INSERT OR IGNORE INTO peer_kt_jobs (account,identity_key,route,due_at)
+                          SELECT account,identity_key,?2,due_at FROM ({BLOCKING})"
+                ),
                 params![peer, route as i64],
             )?;
             if added > 0 {
@@ -403,7 +415,10 @@ mod receive_schedule_tests {
         let now = chrono::Utc::now().timestamp();
         let due = receive_key_due_at(Some(channel.as_bytes()), |_| false);
         assert!((now + 300..=now + 901).contains(&due));
-        assert_eq!(receive_key_due_at(Some(channel.as_bytes()), |id| *id == channel), 0);
+        assert_eq!(
+            receive_key_due_at(Some(channel.as_bytes()), |id| *id == channel),
+            0
+        );
         assert_eq!(receive_key_due_at(None, |_| false), 0);
     }
 }

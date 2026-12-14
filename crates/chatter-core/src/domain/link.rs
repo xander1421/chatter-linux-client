@@ -7,8 +7,8 @@ pub fn link_needs_confirmation(display_text: &str, target_url: &str) -> Option<S
     let idn = target
         .host_str()
         .is_some_and(|host| host.split('.').any(|label| label.starts_with("xn--")));
-    let matches_target = url::Url::parse(display_text)
-        .is_ok_and(|display| display.to_string() == shown);
+    let matches_target =
+        url::Url::parse(display_text).is_ok_and(|display| display.to_string() == shown);
     (!matches_target || idn).then_some(shown)
 }
 
@@ -22,7 +22,10 @@ mod tests {
             link_needs_confirmation("https://mybank.example/login", "https://evil.example"),
             Some("https://evil.example/".into())
         );
-        assert_eq!(link_needs_confirmation("https://example.org", "https://example.org"), None);
+        assert_eq!(
+            link_needs_confirmation("https://example.org", "https://example.org"),
+            None
+        );
         assert_eq!(
             link_needs_confirmation("https://аpple.com", "https://аpple.com"),
             Some("https://xn--pple-43d.com/".into())

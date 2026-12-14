@@ -18,9 +18,9 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use libsignal_protocol::{
-    Direction, GenericSignedPreKey, IdentityChange, IdentityKey, IdentityKeyPair,
-    IdentityKeyStore, InMemSignalProtocolStore, KyberPreKeyStore, ProtocolAddress, SessionRecord,
-    SessionStore, SignalProtocolError, SignedPreKeyStore, initiate_session,
+    Direction, GenericSignedPreKey, IdentityChange, IdentityKey, IdentityKeyPair, IdentityKeyStore,
+    InMemSignalProtocolStore, KyberPreKeyStore, ProtocolAddress, SessionRecord, SessionStore,
+    SignalProtocolError, SignedPreKeyStore, initiate_session,
     sealed_sender_multi_recipient_encrypt,
 };
 
@@ -48,13 +48,22 @@ impl IdentityKeyStore for WithSelf<'_> {
     async fn get_local_registration_id(&self) -> SignalResult<u32> {
         self.inner.get_local_registration_id().await
     }
-    async fn save_identity(&mut self, _: &ProtocolAddress, _: &IdentityKey) -> SignalResult<IdentityChange> {
+    async fn save_identity(
+        &mut self,
+        _: &ProtocolAddress,
+        _: &IdentityKey,
+    ) -> SignalResult<IdentityChange> {
         Err(SignalProtocolError::InvalidState(
             "multi_recipient",
             "read-only identity view".into(),
         ))
     }
-    async fn is_trusted_identity(&self, a: &ProtocolAddress, k: &IdentityKey, d: Direction) -> SignalResult<bool> {
+    async fn is_trusted_identity(
+        &self,
+        a: &ProtocolAddress,
+        k: &IdentityKey,
+        d: Direction,
+    ) -> SignalResult<bool> {
         if a == self.local {
             return Ok(*k == self.ours);
         }
@@ -84,8 +93,14 @@ async fn self_session(
     let keys = store.key_store();
     let signed_id = keys.max_signed_prekey_id().map_err(CryptoError::Storage)?;
     let kyber_id = keys.max_kyber_prekey_id().map_err(CryptoError::Storage)?;
-    let signed = store.get_signed_pre_key(signed_id.into()).await.map_err(protocol)?;
-    let kyber = store.get_kyber_pre_key(kyber_id.into()).await.map_err(protocol)?;
+    let signed = store
+        .get_signed_pre_key(signed_id.into())
+        .await
+        .map_err(protocol)?;
+    let kyber = store
+        .get_kyber_pre_key(kyber_id.into())
+        .await
+        .map_err(protocol)?;
     let bundle = libsignal_protocol::PreKeyBundle::new(
         echo_registration.unwrap_or(registration_id),
         local.device_id(),
@@ -139,11 +154,17 @@ impl SealedSenderManager {
             return Err(CryptoError::InvalidKeyFormat);
         }
         let local_registration = store.get_local_registration_id().await.map_err(protocol)?;
-        let mut scratch = InMemSignalProtocolStore::new(ours, local_registration).map_err(protocol)?;
+        let mut scratch =
+            InMemSignalProtocolStore::new(ours, local_registration).map_err(protocol)?;
         crate::crypto::SessionManager::establish_session(
-            local, local, &mut scratch.session_store, &mut scratch.identity_store,
-            &bundle, &mut OsRng.unwrap_err(),
-        ).await?;
+            local,
+            local,
+            &mut scratch.session_store,
+            &mut scratch.identity_store,
+            &bundle,
+            &mut OsRng.unwrap_err(),
+        )
+        .await?;
         Ok(registration)
     }
 
@@ -158,7 +179,9 @@ impl SealedSenderManager {
         echo_registration: Option<u32>,
     ) -> Result<Vec<u8>, CryptoError> {
         let mut sorted: Vec<&ProtocolAddress> = destinations.iter().collect();
-        sorted.sort_by(|a, b| (a.name(), u32::from(a.device_id())).cmp(&(b.name(), u32::from(b.device_id()))));
+        sorted.sort_by(|a, b| {
+            (a.name(), u32::from(a.device_id())).cmp(&(b.name(), u32::from(b.device_id())))
+        });
         sorted.dedup();
         let mut sessions = Vec::with_capacity(sorted.len());
         for d in &sorted {
@@ -173,8 +196,16 @@ impl SealedSenderManager {
             };
             sessions.push(record);
         }
-        let ours = *store.get_identity_key_pair().await.map_err(protocol)?.identity_key();
-        let view = WithSelf { inner: store, local, ours };
+        let ours = *store
+            .get_identity_key_pair()
+            .await
+            .map_err(protocol)?
+            .identity_key();
+        let view = WithSelf {
+            inner: store,
+            local,
+            ours,
+        };
         let session_refs: Vec<&SessionRecord> = sessions.iter().collect();
         let mut rng = OsRng.unwrap_err();
         sealed_sender_multi_recipient_encrypt(
@@ -215,22 +246,39 @@ mod tests {
 
     fn party(name: &str, registration_id: u32, rng: &mut rand::rngs::StdRng) -> Party {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open(&dir.path().join(format!("{name}.db")), "multi-recipient-test").unwrap());
+        let db = Arc::new(
+            Database::open(
+                &dir.path().join(format!("{name}.db")),
+                "multi-recipient-test",
+            )
+            .unwrap(),
+        );
         db.run_migrations().unwrap();
         let ks = Arc::new(KeyStore::new(db));
         let identity = IdentityKeyPair::generate(rng);
-        ks.set_local_identity(registration_id, &identity.serialize()).unwrap();
+        ks.set_local_identity(registration_id, &identity.serialize())
+            .unwrap();
         let pm = PreKeyManager::new(ks.clone());
         let signed = pm.generate_signed_prekey(rng, 2, &identity).unwrap();
         let kyber = pm.generate_kyber_prekey(3, &identity).unwrap();
         let bundle = pm
-            .create_prekey_bundle(registration_id, 1, None, &signed, &kyber, *identity.identity_key())
+            .create_prekey_bundle(
+                registration_id,
+                1,
+                None,
+                &signed,
+                &kyber,
+                *identity.identity_key(),
+            )
             .unwrap();
         Party {
             _dir: dir,
             store: SignalStore::new(ks),
             identity,
-            address: ProtocolAddress::new(uuid::Uuid::new_v4().to_string(), DeviceId::try_from(1u32).unwrap()),
+            address: ProtocolAddress::new(
+                uuid::Uuid::new_v4().to_string(),
+                DeviceId::try_from(1u32).unwrap(),
+            ),
             bundle,
             registration_id,
         }
@@ -263,10 +311,21 @@ mod tests {
         let mut alice = party("alice", 1111, &mut rng);
         let bob = party("bob", 2222, &mut rng);
         let mut ids = alice.store.clone();
-        alice.store.key_store().mark_peer_verified(bob.address.name(), &bob.identity.identity_key().serialize()).unwrap();
-        SessionManager::establish_session(&bob.address, &alice.address, &mut alice.store, &mut ids, &bob.bundle, &mut rng)
-            .await
+        alice
+            .store
+            .key_store()
+            .mark_peer_verified(bob.address.name(), &bob.identity.identity_key().serialize())
             .unwrap();
+        SessionManager::establish_session(
+            &bob.address,
+            &alice.address,
+            &mut alice.store,
+            &mut ids,
+            &bob.bundle,
+            &mut rng,
+        )
+        .await
+        .unwrap();
 
         let channel = b"channel-id-bytes".to_vec();
         let usmc = SealedSenderManager::create_content(
@@ -290,16 +349,30 @@ mod tests {
         let parsed = SealedSenderV2SentMessage::parse(&sent).unwrap();
         assert_eq!(parsed.recipients.len(), 2, "Bob and Alice herself");
         for (party, store) in [(&bob, &bob.store), (&alice, &alice.store)] {
-            let sid = libsignal_protocol::ServiceId::parse_from_service_id_string(party.address.name()).unwrap();
+            let sid =
+                libsignal_protocol::ServiceId::parse_from_service_id_string(party.address.name())
+                    .unwrap();
             let r = &parsed.recipients[&sid];
             assert_eq!(r.devices.len(), 1);
-            assert_eq!(u32::from(r.devices[0].1), party.registration_id, "registration id from the session");
-            let received = parsed.received_message_parts_for_recipient(r).as_ref().concat();
-            let opened = sealed_sender_decrypt_to_usmc(&received, store).await.unwrap();
+            assert_eq!(
+                u32::from(r.devices[0].1),
+                party.registration_id,
+                "registration id from the session"
+            );
+            let received = parsed
+                .received_message_parts_for_recipient(r)
+                .as_ref()
+                .concat();
+            let opened = sealed_sender_decrypt_to_usmc(&received, store)
+                .await
+                .unwrap();
             assert_eq!(opened.msg_type().unwrap(), CiphertextMessageType::SenderKey);
             assert_eq!(opened.contents().unwrap(), b"group-encrypted");
             assert_eq!(opened.group_id().unwrap(), Some(channel.as_slice()));
-            assert_eq!(opened.sender().unwrap().sender_uuid().unwrap(), alice.address.name());
+            assert_eq!(
+                opened.sender().unwrap().sender_uuid().unwrap(),
+                alice.address.name()
+            );
         }
     }
 
@@ -308,14 +381,23 @@ mod tests {
         let mut rng = rand::rngs::StdRng::seed_from_u64(916);
         let alice = party("alice", 1111, &mut rng);
         assert_eq!(
-            SealedSenderManager::validate_private_echo_bundle(&alice.store, &alice.address, alice.bundle.clone())
-                .await
-                .unwrap(),
+            SealedSenderManager::validate_private_echo_bundle(
+                &alice.store,
+                &alice.address,
+                alice.bundle.clone()
+            )
+            .await
+            .unwrap(),
             1111
         );
-        let zero = alice.bundle.clone().modify(|c| c.registration_id = Some(0)).unwrap();
+        let zero = alice
+            .bundle
+            .clone()
+            .modify(|c| c.registration_id = Some(0))
+            .unwrap();
         assert!(matches!(
-            SealedSenderManager::validate_private_echo_bundle(&alice.store, &alice.address, zero).await,
+            SealedSenderManager::validate_private_echo_bundle(&alice.store, &alice.address, zero)
+                .await,
             Err(CryptoError::InvalidKeyFormat)
         ));
     }
@@ -334,9 +416,15 @@ mod tests {
         )
         .unwrap();
         assert!(
-            SealedSenderManager::encrypt_multi_recipient(&usmc, &[carol.address.clone()], &alice.address, &alice.store, None)
-                .await
-                .is_err()
+            SealedSenderManager::encrypt_multi_recipient(
+                &usmc,
+                &[carol.address.clone()],
+                &alice.address,
+                &alice.store,
+                None
+            )
+            .await
+            .is_err()
         );
     }
 }

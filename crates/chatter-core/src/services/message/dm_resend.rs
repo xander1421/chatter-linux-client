@@ -20,9 +20,9 @@ use prost::Message as _;
 
 use super::{MessageError, MessageService};
 use crate::domain::ids::UserId;
-use chatter_proto::content_v1::{Content, DataMessage, content};
 use crate::storage::repositories::send_log_repo::SendLogRepository;
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{Content, DataMessage, content};
 
 /// How long a sent `Content` is resent on request: Signal-Desktop's
 /// `retryRespondMaxAge` default (`handleRetry.preload.ts:172`, 14 days). Our
@@ -93,7 +93,8 @@ fn loggable(content: &Content) -> Option<Option<u64>> {
 /// When a logged `content` stops being resendable: the resend window, or
 /// sooner for a disappearing message — its plaintext must not outlive it here.
 fn expires_at(content: &Content, now: u64) -> u64 {
-    if matches!(&content.content, Some(content::Content::DeleteForMeSync(delete)) if delete.saved_messages_scope) {
+    if matches!(&content.content, Some(content::Content::DeleteForMeSync(delete)) if delete.saved_messages_scope)
+    {
         return now.saturating_add(SAVED_DELETE_RESEND_MAX_AGE_NS);
     }
     let dm = match content.content.as_ref() {
@@ -169,13 +170,17 @@ impl MessageService {
         timestamp_ms: u64,
     ) {
         match self.resend_dm(peer_id, peer_device_id, timestamp_ms).await {
-            Ok(Some(Resend::Original(..))) => tracing::info!(%peer_id, peer_device_id, timestamp_ms,
-                "Resent a DM after the peer's DecryptionErrorMessage"),
+            Ok(Some(Resend::Original(..))) => {
+                tracing::info!(%peer_id, peer_device_id, timestamp_ms,
+                "Resent a DM after the peer's DecryptionErrorMessage")
+            }
             Ok(Some(Resend::NullMessage(_))) => {
                 tracing::info!(%peer_id, peer_device_id, timestamp_ms,
                 "DM retry request matched nothing we may resend; sent a NullMessage")
             }
-            Ok(Some(Resend::SavedDeleteQueued)) => tracing::info!(%peer_id, peer_device_id, "Saved deletion requeued after decryption error"),
+            Ok(Some(Resend::SavedDeleteQueued)) => {
+                tracing::info!(%peer_id, peer_device_id, "Saved deletion requeued after decryption error")
+            }
             Ok(None) => tracing::info!(%peer_id, peer_device_id, timestamp_ms,
                 "DM retry request not answered in Shield mode"),
             Err(e) => tracing::warn!(%peer_id, peer_device_id, timestamp_ms, error = %e,
@@ -275,7 +280,8 @@ impl MessageService {
         {
             // The session was already healed by the report handler. Journal
             // the exact delete before attempting to deliver it again.
-            self.message_repo.prepare_own_saved_delete(requester, &id, sent_at)?;
+            self.message_repo
+                .prepare_own_saved_delete(requester, &id, sent_at)?;
             return Ok(Resend::SavedDeleteQueued);
         }
         Ok(Resend::Original(payload.content, payload.group_id))
@@ -286,8 +292,8 @@ impl MessageService {
 mod tests {
     use super::*;
     use crate::domain::message::{ConversationType, Message, MessageContent};
-    use chatter_proto::content_v1::Reaction;
     use crate::storage::repositories::settings_repo::keys;
+    use chatter_proto::content_v1::Reaction;
 
     fn client() -> (
         tempfile::TempDir,

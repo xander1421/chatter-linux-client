@@ -279,7 +279,11 @@ pub struct FragmentReception<T> {
 
 impl<T> Default for FragmentAssembler<T> {
     fn default() -> Self {
-        Self { streams: HashMap::new(), completed: HashMap::new(), held_bytes: 0 }
+        Self {
+            streams: HashMap::new(),
+            completed: HashMap::new(),
+            held_bytes: 0,
+        }
     }
 }
 
@@ -320,7 +324,11 @@ impl<T: Clone> FragmentAssembler<T> {
         authenticated_sender: bool,
         now_unix_secs: u64,
     ) -> Result<FragmentReception<T>, MeshError> {
-        let mut reception = FragmentReception { reassembled: None, forwards: Vec::new(), ttl: packet.ttl };
+        let mut reception = FragmentReception {
+            reassembled: None,
+            forwards: Vec::new(),
+            ttl: packet.ttl,
+        };
         let (header, chunk) = FragmentHeader::parse(packet)?;
         let key = StreamKey::new(packet, header);
         // Fragments bypass packet deduplication. Once a stream completes, a
@@ -371,7 +379,10 @@ impl<T: Clone> FragmentAssembler<T> {
         let projected = assembly.framed_bytes - previous_chunk_size + chunk.len();
         if projected > limit {
             self.remove_stream(&key);
-            return Err(MeshError::LengthExceeded { declared: projected, max: limit });
+            return Err(MeshError::LengthExceeded {
+                declared: projected,
+                max: limit,
+            });
         }
 
         let bytes = Self::fragment_bytes(packet, ingress_heap_bytes);
@@ -395,12 +406,15 @@ impl<T: Clone> FragmentAssembler<T> {
         let Some(assembly) = self.streams.get_mut(&key) else {
             return Ok(reception);
         };
-        assembly.chunks.insert(header.index, HeldFragment {
-            ingress,
-            packet: packet.clone(),
-            bytes,
-            authenticated_sender,
-        });
+        assembly.chunks.insert(
+            header.index,
+            HeldFragment {
+                ingress,
+                packet: packet.clone(),
+                bytes,
+                authenticated_sender,
+            },
+        );
         self.held_bytes = self.held_bytes - previous_size + bytes;
         assembly.held_bytes = assembly.held_bytes - previous_size + bytes;
         assembly.framed_bytes = projected;
@@ -408,15 +422,23 @@ impl<T: Clone> FragmentAssembler<T> {
             assembly.last_fragment_at = now_unix_secs;
         }
 
-        if !same_payload && assembly.chunks.get(&0)
-            .is_some_and(|first| FragmentHeader::may_forward(&first.packet))
+        if !same_payload
+            && assembly
+                .chunks
+                .get(&0)
+                .is_some_and(|first| FragmentHeader::may_forward(&first.packet))
         {
             if header.index == 0 && previous_size == 0 {
-                reception.forwards.extend(assembly.chunks.values().map(|fragment| {
-                    (fragment.ingress.clone(), fragment.packet.clone())
-                }));
+                reception.forwards.extend(
+                    assembly
+                        .chunks
+                        .values()
+                        .map(|fragment| (fragment.ingress.clone(), fragment.packet.clone())),
+                );
             } else if let Some(fragment) = assembly.chunks.get(&header.index) {
-                reception.forwards.push((fragment.ingress.clone(), fragment.packet.clone()));
+                reception
+                    .forwards
+                    .push((fragment.ingress.clone(), fragment.packet.clone()));
             }
         }
         if assembly.chunks.len() != header.total as usize {
@@ -493,7 +515,11 @@ impl<T: Clone> FragmentAssembler<T> {
             });
             false
         });
-        self.held_bytes = self.streams.values().map(|assembly| assembly.held_bytes).sum();
+        self.held_bytes = self
+            .streams
+            .values()
+            .map(|assembly| assembly.held_bytes)
+            .sum();
         expired
     }
 
@@ -509,8 +535,11 @@ impl<T: Clone> FragmentAssembler<T> {
         // tree's partially filled nodes, which contain the inline records.
         (3 * std::mem::size_of::<(u16, HeldFragment<T>)>()
             + packet.payload.len()
-            + packet.route.as_ref().map_or(0, |route| route.len() * SENDER_ID_LEN))
-            .saturating_add(ingress_heap_bytes)
+            + packet
+                .route
+                .as_ref()
+                .map_or(0, |route| route.len() * SENDER_ID_LEN))
+        .saturating_add(ingress_heap_bytes)
     }
 
     /// Evicts the oldest reassembly when the in-flight cap is already reached.
@@ -530,8 +559,13 @@ impl<T: Clone> FragmentAssembler<T> {
 }
 
 impl FragmentAssembler<()> {
-    pub fn accept(&mut self, packet: &BitchatPacket, now_unix_secs: u64) -> Result<Option<Vec<u8>>, MeshError> {
-        self.receive(packet, (), 0, false, now_unix_secs).map(|reception| reception.reassembled)
+    pub fn accept(
+        &mut self,
+        packet: &BitchatPacket,
+        now_unix_secs: u64,
+    ) -> Result<Option<Vec<u8>>, MeshError> {
+        self.receive(packet, (), 0, false, now_unix_secs)
+            .map(|reception| reception.reassembled)
     }
 }
 
@@ -858,8 +892,14 @@ mod tests {
             if kind == MessageType::RequestSync {
                 assert!(result.forwards.is_empty());
             } else {
-                assert_eq!(result.forwards.iter().map(|(ingress, _)| *ingress).collect::<Vec<_>>(),
-                    (0..planned.len()).collect::<Vec<_>>());
+                assert_eq!(
+                    result
+                        .forwards
+                        .iter()
+                        .map(|(ingress, _)| *ingress)
+                        .collect::<Vec<_>>(),
+                    (0..planned.len()).collect::<Vec<_>>()
+                );
             }
         }
     }

@@ -4,7 +4,8 @@ impl UnifiedMessageRepository {
     /// Sidebar activity for all mesh conversations in one message-table read.
     pub fn mesh_sidebar_stats(
         &self,
-    ) -> Result<HashMap<(String, ConversationType), (Option<DateTime<Utc>>, u32)>, StorageError> {
+    ) -> Result<HashMap<(String, ConversationType), (Option<DateTime<Utc>>, u32)>, StorageError>
+    {
         let conn = self.db.read_connection()?;
         let mut stmt = conn.prepare(
             "WITH ranked AS (SELECT conversation_id, conversation_type, created_at,
@@ -91,7 +92,10 @@ impl UnifiedMessageRepository {
                     continue;
                 };
                 resolved.insert(candidate_key);
-                let key = (message.conversation_id.to_string(), message.conversation_type.clone());
+                let key = (
+                    message.conversation_id.to_string(),
+                    message.conversation_type.clone(),
+                );
                 latest.insert(key, message);
             }
         }
@@ -323,7 +327,10 @@ impl UnifiedMessageRepository {
              ORDER BY sent_at DESC, sender_id DESC LIMIT 1",
             message_columns("messages"),
         ))?;
-        let mut rows = stmt.query(params![conversation_id.to_string(), conversation_type.as_str()])?;
+        let mut rows = stmt.query(params![
+            conversation_id.to_string(),
+            conversation_type.as_str()
+        ])?;
         Ok(collect_messages(&mut rows)?.pop())
     }
 
@@ -466,5 +473,4 @@ impl UnifiedMessageRepository {
         )?;
         Ok(rows > 0)
     }
-
 }

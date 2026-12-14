@@ -3,8 +3,8 @@
 //! Local embedding generation using the configured backend (default: nomic-embed-text via Ollama).
 //! Embeddings are used for semantic search over messages and memory retrieval.
 
-use crate::ai_protocol::{BackendError, LocalAIBackend};
 use super::settings::LocalAISettings;
+use crate::ai_protocol::{BackendError, LocalAIBackend};
 
 /// Embedding generator using a local AI backend.
 pub struct EmbeddingGenerator<B: LocalAIBackend> {

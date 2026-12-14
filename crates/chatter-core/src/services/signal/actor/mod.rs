@@ -128,7 +128,6 @@ pub struct SignalActorHandle {
     force_anonymous: bool,
 }
 
-
 use crate::services::signal::kt_anchor::gossip;
 
 /// Queue the transparency head an account sent, after its ratchet decrypt
@@ -170,9 +169,12 @@ fn user_authored(plaintext: &[u8]) -> bool {
         return false;
     };
     match content.content.as_ref() {
-        Some(Body::AnonDmMessage(message)) => {
-            authored(message.inner_content.as_ref().and_then(|inner| inner.content.as_ref()))
-        }
+        Some(Body::AnonDmMessage(message)) => authored(
+            message
+                .inner_content
+                .as_ref()
+                .and_then(|inner| inner.content.as_ref()),
+        ),
         body => authored(body),
     }
 }
@@ -185,13 +187,28 @@ fn receive_kt_route(route: KtRoute, plaintext: &[u8]) -> KtRoute {
     if route == KtRoute::AnonymousTor {
         return route;
     }
-    match Content::decode(plaintext).ok().and_then(|body| body.content) {
-        Some(KeyExchange(_) | AnonDmRequest(_) | AnonDmAccept(_) | AnonDmMessage(_) | AnonDmEnd(_)
-            | AnonDmPresence(_) | AnonDmProfileUpdate(_)
-            | AnonGroupInvite(_) | AnonGroupJoinAck(_) | AnonGroupMessage(_)
-            | AnonGroupMemberList(_) | AnonGroupDecline(_) | AnonGroupLeave(_)
-            | AnonGroupKick(_) | AnonGroupProfileShare(_) | AnonGroupUpdate(_)) =>
-            KtRoute::AnonymousTor,
+    match Content::decode(plaintext)
+        .ok()
+        .and_then(|body| body.content)
+    {
+        Some(
+            KeyExchange(_)
+            | AnonDmRequest(_)
+            | AnonDmAccept(_)
+            | AnonDmMessage(_)
+            | AnonDmEnd(_)
+            | AnonDmPresence(_)
+            | AnonDmProfileUpdate(_)
+            | AnonGroupInvite(_)
+            | AnonGroupJoinAck(_)
+            | AnonGroupMessage(_)
+            | AnonGroupMemberList(_)
+            | AnonGroupDecline(_)
+            | AnonGroupLeave(_)
+            | AnonGroupKick(_)
+            | AnonGroupProfileShare(_)
+            | AnonGroupUpdate(_),
+        ) => KtRoute::AnonymousTor,
         Some(_) => route,
         None => KtRoute::AnonymousTor,
     }

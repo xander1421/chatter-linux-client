@@ -295,7 +295,10 @@ pub(crate) fn wire_attachment_clicked(
                         .with_filter(FileFilter::documents())
                         .with_multiple(true);
 
-                    let selected_files = crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::pick_files(config).await);
+                    let selected_files = crate::bin_ui::ui_helpers::picker_or_cancel(
+                        &weak,
+                        FilePicker::pick_files(config).await,
+                    );
                     finish_picker(&weak, &chat_state, conversation, revision);
 
                     if selected_files.is_empty() {
@@ -334,7 +337,13 @@ pub(crate) fn wire_attachment_clicked(
                 // Open the themed source sheet for this platform.
                 // The chosen tile fires `composer-attach-source`, which launches
                 // that source and runs the staging pipeline (wire_attach_source).
-                let _ = (&chat_state, &ui_ctx_attach, &revision, &picker_session, &weak);
+                let _ = (
+                    &chat_state,
+                    &ui_ctx_attach,
+                    &revision,
+                    &picker_session,
+                    &weak,
+                );
                 w.global::<crate::ChatPane>()
                     .set_composer_attach_sheet_visible(true);
             }
@@ -390,8 +399,10 @@ pub(crate) fn wire_attach_source(
                     let selected_files =
                         crate::platform::android::file_picker::pick_source(source).await;
                     #[cfg(target_os = "ios")]
-                    let selected_files: Vec<_> =
-                        crate::platform::ios::pick_image().await.into_iter().collect();
+                    let selected_files: Vec<_> = crate::platform::ios::pick_image()
+                        .await
+                        .into_iter()
+                        .collect();
                     finish_picker(&weak, &chat_state, conversation, revision);
                     if selected_files.is_empty() {
                         tracing::debug!("Attachment source cancelled or produced nothing");
@@ -437,15 +448,14 @@ pub(crate) async fn stage_owned_files(
             }
             continue;
         }
-        let staged =
-            match chat_state.stage_owned_file_async(origin.clone()).await {
-                Ok(path) => path,
-                Err(error) => {
-                    let _ = tokio::fs::remove_file(&origin).await;
-                    tracing::error!(%error, "Attachment staging failed");
-                    continue;
-                }
-            };
+        let staged = match chat_state.stage_owned_file_async(origin.clone()).await {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&origin).await;
+                tracing::error!(%error, "Attachment staging failed");
+                continue;
+            }
+        };
         if staged == origin {
             let _ = tokio::fs::remove_file(&origin).await;
             tracing::warn!("Could not encrypt selected attachment");

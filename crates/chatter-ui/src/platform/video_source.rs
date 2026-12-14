@@ -1,6 +1,6 @@
 //! Private, seekable video plaintext. No temporary files or external grants.
 #[cfg(any(target_os = "android", test))]
-use chatter_core::{prelude::SecureBuffer, media::CbcRangeDecryptor};
+use chatter_core::{media::CbcRangeDecryptor, prelude::SecureBuffer};
 #[cfg(any(target_os = "android", test))]
 use std::sync::Arc;
 

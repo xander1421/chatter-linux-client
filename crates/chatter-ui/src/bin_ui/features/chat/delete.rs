@@ -127,7 +127,10 @@ pub fn wire_delete_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         unregister_message_gifs,
                     );
                     if ui_ctx_spawn.prune_deleted_pins() {
-                        crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx_spawn);
+                        crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(
+                            &w,
+                            &ui_ctx_spawn,
+                        );
                     }
                 });
             });

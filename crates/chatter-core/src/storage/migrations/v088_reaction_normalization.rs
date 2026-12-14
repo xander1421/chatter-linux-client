@@ -1,8 +1,6 @@
 //! Repair already-installed v087; changing v087 alone never upgrades a device.
 use super::Migration;
-use crate::{
-    error::StorageError, storage::migrations::reaction_normalization,
-};
+use crate::{error::StorageError, storage::migrations::reaction_normalization};
 use rusqlite::Connection;
 
 pub struct V088ReactionNormalization;

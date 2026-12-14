@@ -11,12 +11,12 @@ use std::sync::Arc;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::bin_ui::converters::avatar_bytes_to_image;
-use chatter_core::ui::message_row::initials_from_name;
 use crate::{ActiveCallData, CallParticipantData, MainWindow};
 use chatter_core::client::ChatterClient;
 use chatter_core::client::calls::OutgoingCallStart;
 use chatter_core::domain::call::CallType;
 use chatter_core::state::ActiveConversation;
+use chatter_core::ui::message_row::initials_from_name;
 
 use super::timers::{start_call_timer, start_video_frame_timer};
 
@@ -137,7 +137,8 @@ fn show_dialling(weak: &slint::Weak<MainWindow>, call_type: CallType) {
     if w.get_compact_layout() {
         // Give the phone's stage the screen from the first dialling frame.
         w.global::<crate::CallView>().invoke_save_call_route();
-        w.global::<crate::CallView>().set_active_call_fullscreen(true);
+        w.global::<crate::CallView>()
+            .set_active_call_fullscreen(true);
     }
     w.global::<crate::CallView>().set_active_call_visible(true);
 }
@@ -225,7 +226,9 @@ fn spawn_confirmed_start(
             return;
         }
         #[cfg(target_os = "ios")]
-        if let Err(error) = chatter_core::media::AudioRecorder::request_microphone_permission().await {
+        if let Err(error) =
+            chatter_core::media::AudioRecorder::request_microphone_permission().await
+        {
             if current_start(generation) {
                 fail_call(&weak, &error);
             }

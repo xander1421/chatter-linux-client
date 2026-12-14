@@ -13,12 +13,12 @@ pub mod channel;
 pub mod disappearing;
 pub mod ephemeral;
 pub mod ids;
-pub mod link;
-#[cfg(feature = "mesh")]
-pub mod mesh;
 #[cfg(feature = "jarvis")]
 pub mod jarvis;
+pub mod link;
 pub mod mention;
+#[cfg(feature = "mesh")]
+pub mod mesh;
 pub mod message;
 pub mod moderation;
 pub mod notification;

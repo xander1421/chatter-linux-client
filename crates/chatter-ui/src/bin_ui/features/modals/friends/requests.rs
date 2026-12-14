@@ -105,9 +105,7 @@ pub(crate) fn wire_decline_request(window: &MainWindow, ui_ctx: &Arc<ChatterClie
                         tracing::error!("Failed to decline friend request");
                         report_failure(
                             &weak,
-                            &chatter_i18n::tr(
-                                "Could not confirm the decline. Check Requests.",
-                            ),
+                            &chatter_i18n::tr("Could not confirm the decline. Check Requests."),
                         );
                     }
                 }

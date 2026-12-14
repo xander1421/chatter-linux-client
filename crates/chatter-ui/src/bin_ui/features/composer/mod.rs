@@ -3,11 +3,11 @@
 //! Handles message composer actions (attach, emoji, gif, mentions, drag/drop).
 
 mod attachments;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) use attachments::read_clipboard_image;
 pub(crate) use attachments::render_attachments;
 #[cfg(target_os = "android")]
 pub(crate) use attachments::stage_owned_files;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) use attachments::read_clipboard_image;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod drag_drop;
 mod emoji;
@@ -54,18 +54,24 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 /// private-use key codes (arrows, F-keys, …) are refused.
 fn wire_type_to_compose(window: &MainWindow) {
     let weak = slint::ComponentHandle::as_weak(window);
-    window.global::<crate::ChatPane>().on_type_to_compose(move |text| {
-        let mut chars = text.chars();
-        let (Some(c), None) = (chars.next(), chars.next()) else { return false };
-        if c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c) {
-            return false;
-        }
-        let Some(w) = weak.upgrade() else { return false };
-        let pane = w.global::<crate::ChatPane>();
-        pane.set_composer_text(format!("{}{c}", pane.get_composer_text()).into());
-        pane.set_composer_caret_end_seq(pane.get_composer_caret_end_seq() + 1);
-        true
-    });
+    window
+        .global::<crate::ChatPane>()
+        .on_type_to_compose(move |text| {
+            let mut chars = text.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else {
+                return false;
+            };
+            if c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c) {
+                return false;
+            }
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            let pane = w.global::<crate::ChatPane>();
+            pane.set_composer_text(format!("{}{c}", pane.get_composer_text()).into());
+            pane.set_composer_caret_end_seq(pane.get_composer_caret_end_seq() + 1);
+            true
+        });
 }
 
 /// Retry failed writes without needing another edit. Keep the timer alive in
@@ -135,7 +141,9 @@ pub fn autosave_composer_draft(w: &MainWindow, ctx: &ChatterClient) {
 /// closes), so a late tick cannot wipe the draft the close just parked.
 pub fn autosave_thread_draft(w: &MainWindow, ctx: &ChatterClient) {
     // An edit borrows the field; its text is not the thread's draft.
-    if w.global::<crate::ChatPane>().get_thread_composer_is_editing() {
+    if w.global::<crate::ChatPane>()
+        .get_thread_composer_is_editing()
+    {
         return;
     }
     let Ok(root) = w
@@ -384,7 +392,12 @@ fn mesh_draft_key(w: &MainWindow) -> String {
 }
 
 /// Park the composer under `leaving` and load `entering`'s draft.
-pub fn switch_composer_draft(w: &MainWindow, ctx: &Arc<ChatterClient>, leaving: &str, entering: &str) {
+pub fn switch_composer_draft(
+    w: &MainWindow,
+    ctx: &Arc<ChatterClient>,
+    leaving: &str,
+    entering: &str,
+) {
     w.global::<crate::ChatPane>()
         .set_composer_emoji_picker_visible(false);
     w.global::<crate::ChatPane>()

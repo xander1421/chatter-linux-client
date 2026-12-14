@@ -548,11 +548,11 @@ mod video_thumbnail_tests {
     }
     #[test]
     fn video_thumbnail_authenticates_owned_ciphertext_before_decoder() {
-        use chatter_attachment_crypto::AttachmentCrypto;
         use crate::domain::attachment::{
             Attachment, AttachmentStatus, ContentLocation, FileMetadata,
         };
         use crate::storage::repositories::AttachmentRepository;
+        use chatter_attachment_crypto::AttachmentCrypto;
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(
             crate::storage::Database::open(&dir.path().join("video-auth.db"), "owned-video-test")
@@ -665,9 +665,9 @@ mod video_thumbnail_tests {
 #[cfg(test)]
 mod image_preview_tests {
     use super::*;
-    use chatter_attachment_crypto::AttachmentCrypto;
     use crate::domain::attachment::{Attachment, AttachmentStatus, ContentLocation, FileMetadata};
     use crate::storage::repositories::AttachmentRepository;
+    use chatter_attachment_crypto::AttachmentCrypto;
 
     struct Fixture {
         _dir: tempfile::TempDir,

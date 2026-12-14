@@ -80,9 +80,11 @@ impl ChatterClient {
         }
         let device_info = LinkDeviceService::current_device_info().to_string();
         let device_name = LinkDeviceService::current_device_name();
-        Ok(self
-            .link_device()
-            .run_new_device_flow(device_info, device_name, self.auth_lifecycle_lock.clone()))
+        Ok(self.link_device().run_new_device_flow(
+            device_info,
+            device_name,
+            self.auth_lifecycle_lock.clone(),
+        ))
     }
 
     /// Cancel the in-flight new-device flow if any. UI calls this from the

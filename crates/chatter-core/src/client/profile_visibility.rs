@@ -217,7 +217,10 @@ impl ChatterClient {
     fn push_rotated_key_to_friends(&self) {
         let messages = std::sync::Arc::clone(self.messages());
         let friends = policy::key_rotation_recipients(&messages.settings_repo, &messages.user_repo);
-        tracing::info!(friends = friends.len(), "sending the rotated profile key to friends");
+        tracing::info!(
+            friends = friends.len(),
+            "sending the rotated profile key to friends"
+        );
         for friend in friends {
             let messages = std::sync::Arc::clone(&messages);
             self.services.runtime_handle.spawn(async move {

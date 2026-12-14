@@ -1,6 +1,10 @@
 //! Anonymous deposits cannot be retried by re-encrypting a parked plaintext.
 //! Retain the first ciphertext in SQLCipher before attempting deposit.
-use crate::{error::StorageError, state::send_session::{SEND_SESSION, SendSession, check_send_session}, storage::database::Database};
+use crate::{
+    error::StorageError,
+    state::send_session::{SEND_SESSION, SendSession, check_send_session},
+    storage::database::Database,
+};
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 
@@ -9,7 +13,10 @@ use sha2::{Digest, Sha256};
 /// The lock prevents a concurrent refresh from overwriting a newer write.
 fn schedule_changed(db: &Database, owner: &str) {
     let mut due = db.retained_retry_due.lock();
-    due.insert(owner.to_owned(), read_next_due(db, owner).unwrap_or(Some(0)));
+    due.insert(
+        owner.to_owned(),
+        read_next_due(db, owner).unwrap_or(Some(0)),
+    );
 }
 
 fn read_next_due(db: &Database, owner: &str) -> Result<Option<i64>, StorageError> {
@@ -144,7 +151,11 @@ pub(crate) fn ciphertext(db: &Database, key: &str, bytes: &[u8]) -> Result<(), S
     let value = serde_json::to_string(bytes)
         .map_err(|_| StorageError::InvalidData("Cannot retain anonymous ciphertext".into()))?;
     let conn = db.connection()?;
-    let owner: String = conn.query_row("SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1", [key], |r| r.get(0))?;
+    let owner: String = conn.query_row(
+        "SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1",
+        [key],
+        |r| r.get(0),
+    )?;
     conn.execute("UPDATE settings SET value=json_set(value,'$.ciphertext',json(?2)) WHERE key=?1 AND json_extract(value,'$.ciphertext') IS NULL AND json_extract(value,'$.confirmed')=0",params![key,value])?;
     drop(conn);
     schedule_changed(db, &owner);
@@ -309,7 +320,11 @@ pub(crate) async fn retry_pending(
 /// immutable, but a tap may now take the lease immediately.
 pub(crate) fn retry_later(db: &Database, key: &str) -> Result<(), StorageError> {
     let conn = db.connection()?;
-    let owner: String = conn.query_row("SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1", [key], |r| r.get(0))?;
+    let owner: String = conn.query_row(
+        "SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1",
+        [key],
+        |r| r.get(0),
+    )?;
     conn.execute("UPDATE settings SET value=json_set(value,'$.lease_until',0,'$.next_attempt',?2) WHERE key=?1 AND json_extract(value,'$.confirmed')=0",params![key,chrono::Utc::now().timestamp()+20])?;
     drop(conn);
     schedule_changed(db, &owner);
@@ -321,7 +336,11 @@ pub(crate) fn retained_row(db: &Database, owner: &str, row: &str) -> bool {
 }
 pub(crate) fn confirm(db: &Database, key: &str) -> Result<(), StorageError> {
     let conn = db.connection()?;
-    let owner: Option<String> = conn.query_row("SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1", [key], |r| r.get(0))?;
+    let owner: Option<String> = conn.query_row(
+        "SELECT json_extract(value,'$.owner') FROM settings WHERE key=?1",
+        [key],
+        |r| r.get(0),
+    )?;
     conn.execute(
         "UPDATE settings SET value=json_object('confirmed',json('true')) WHERE key=?1",
         params![key],

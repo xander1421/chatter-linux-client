@@ -602,7 +602,9 @@ fn spawn_previews(
             let ctx_first = ui_ctx_fetch.clone();
             let publish_first = move |pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
                 let _ = slint::invoke_from_event_loop(move || {
-                    let Some(w) = weak_first.upgrade() else { return };
+                    let Some(w) = weak_first.upgrade() else {
+                        return;
+                    };
                     if !request_is_current(&w, &ctx_first, generation, session, conversation) {
                         return;
                     }

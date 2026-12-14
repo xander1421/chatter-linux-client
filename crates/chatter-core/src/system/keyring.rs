@@ -214,8 +214,7 @@ impl Keyring {
     /// launch however it happens. Both only in a build that carries the
     /// opt-out ([`OPT_OUT_COMPILED_IN`]).
     fn use_local_file(&self) -> bool {
-        dev_env_key("CHATTER_DB_PASSPHRASE_FILE").is_some()
-            || keyring_disabled(&self.db_path)
+        dev_env_key("CHATTER_DB_PASSPHRASE_FILE").is_some() || keyring_disabled(&self.db_path)
     }
 
     /// Read the on-disk default passphrase.
@@ -569,7 +568,10 @@ mod tests {
         let old = "/private/var/mobile/Containers/Data/Application/OLD/Library/Application Support/com.chatter.chatter/chatter.db";
         let new = "/private/var/mobile/Containers/Data/Application/NEW/Library/Application Support/com.chatter.chatter/chatter.db";
         assert_eq!(ios_database_identity(old), ios_database_identity(new));
-        assert_ne!(ios_database_identity(old), ios_database_identity(&new.replace("chatter.db", "other.db")));
+        assert_ne!(
+            ios_database_identity(old),
+            ios_database_identity(&new.replace("chatter.db", "other.db"))
+        );
         assert_eq!(ios_database_identity("/tmp/test.db"), "/tmp/test.db");
     }
 

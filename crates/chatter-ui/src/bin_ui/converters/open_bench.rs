@@ -23,7 +23,9 @@ use chatter_core::domain::attachment::{
 use chatter_core::domain::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use chatter_core::domain::message::{ConversationType, Message};
 use chatter_core::domain::user::Profile;
-use chatter_core::testing::storage::{AttachmentRepository, Database, MessageRepository, UserRepository};
+use chatter_core::testing::storage::{
+    AttachmentRepository, Database, MessageRepository, UserRepository,
+};
 
 use chatter_core::ui::message_row::messages_to_rows;
 
@@ -263,7 +265,8 @@ fn conversation_open_stays_fast() {
             // A DM row draws no avatar, so none is resolved or decoded.
             assert!(
                 rows.iter()
-                    .all(|r| r.row.sender_avatar_bytes.is_none() && r.sender_avatar_decoded.is_none())
+                    .all(|r| r.row.sender_avatar_bytes.is_none()
+                        && r.sender_avatar_decoded.is_none())
             );
         } else {
             // One decoded avatar per sender, at row size, shared by its rows.

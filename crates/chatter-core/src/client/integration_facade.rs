@@ -29,5 +29,4 @@ impl ChatterClient {
             .await
             .map_err(|e| ClientError::Inbox(e.to_string()))
     }
-
 }

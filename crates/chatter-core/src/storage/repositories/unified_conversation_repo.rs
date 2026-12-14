@@ -389,7 +389,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = Arc::new(Database::open(&dir.path().join("stats.db"), "fixture").unwrap());
         // Minimal message table exercises the actual production aggregate SQL.
-        db.connection().unwrap().execute_batch("CREATE TABLE messages (
+        db.connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE messages (
             conversation_id TEXT, conversation_type TEXT, created_at TEXT,
             thread_id TEXT, is_read INTEGER, is_deleted INTEGER);
             INSERT INTO messages VALUES
@@ -398,16 +401,27 @@ mod tests {
             ('peer', 'server_dm', '2026-01-03T00:00:00Z', NULL, 0, 1),
             ('peer', 'server_dm', '2026-01-09T00:00:00Z', 'thread', 0, 0),
             ('peer', 'channel', '2026-01-20T00:00:00Z', NULL, 0, 0),
-            ('other', 'server_dm', '2026-01-30T00:00:00Z', NULL, 0, 0);").unwrap();
+            ('other', 'server_dm', '2026-01-30T00:00:00Z', NULL, 0, 0);",
+            )
+            .unwrap();
         let repo = UnifiedConversationRepository::new(db);
         let all = repo.conversation_stats().unwrap();
-        let row = repo.conversation_stats_for("peer", &ConversationType::ServerDm).unwrap();
-        let expected = all.get(&("peer".into(), ConversationType::ServerDm)).unwrap();
+        let row = repo
+            .conversation_stats_for("peer", &ConversationType::ServerDm)
+            .unwrap();
+        let expected = all
+            .get(&("peer".into(), ConversationType::ServerDm))
+            .unwrap();
         assert_eq!(row.unread_count, 1);
         assert_eq!(row.unread_count, expected.unread_count);
         assert_eq!(row.last_message_at, expected.last_message_at);
-        assert_eq!(row.last_message_at.unwrap().to_rfc3339(), "2026-01-03T00:00:00+00:00");
-        let missing = repo.conversation_stats_for("missing", &ConversationType::ServerDm).unwrap();
+        assert_eq!(
+            row.last_message_at.unwrap().to_rfc3339(),
+            "2026-01-03T00:00:00+00:00"
+        );
+        let missing = repo
+            .conversation_stats_for("missing", &ConversationType::ServerDm)
+            .unwrap();
         assert_eq!(missing.unread_count, 0);
         assert!(missing.last_message_at.is_none());
     }

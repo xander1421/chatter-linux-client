@@ -120,10 +120,11 @@ fn channel_marker_target(
     peer_id: Option<UserId>,
     envelope_ts_ns: u64,
 ) -> crate::inbox::ack_policy::MarkerTarget {
-    let conversation_type = crate::storage::repositories::channel_repo::conversation_type_for_channel(
-        channel_repo,
-        &channel_id,
-    );
+    let conversation_type =
+        crate::storage::repositories::channel_repo::conversation_type_for_channel(
+            channel_repo,
+            &channel_id,
+        );
     crate::inbox::ack_policy::MarkerTarget {
         conversation_id: channel_id,
         conversation_type,
@@ -469,7 +470,10 @@ mod tests {
             channel, sender, ts, &messages, &channels, None, "env-nm", &budget,
         );
         assert_eq!(d, AckDecision::Retain, "membership may be lagging a join");
-        assert!(system_rows().is_empty(), "nothing lost yet, nothing to mark");
+        assert!(
+            system_rows().is_empty(),
+            "nothing lost yet, nothing to mark"
+        );
         assert_eq!(budget.tracked(), 1, "the retain counts against the budget");
 
         let d = sender_key_malformed_decision(

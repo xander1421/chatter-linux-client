@@ -36,7 +36,10 @@ static REQUEST_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn take_waiter(request_id: jlong) -> Option<PermissionWaiter> {
     let mut waiter = WAITER.lock().unwrap_or_else(|e| e.into_inner());
-    if waiter.as_ref().is_some_and(|waiter| waiter.request_id == request_id) {
+    if waiter
+        .as_ref()
+        .is_some_and(|waiter| waiter.request_id == request_id)
+    {
         waiter.take()
     } else {
         None
@@ -192,7 +195,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnPermissionsR
             if !d.is_empty() {
                 tracing::warn!("Android permissions denied: {:?}", d);
             }
-            if request_id != NO_WAITER && let Some(waiter) = take_waiter(request_id) {
+            if request_id != NO_WAITER
+                && let Some(waiter) = take_waiter(request_id)
+            {
                 let _ = waiter.answered.send(!g.is_empty() || !d.is_empty());
             }
         })())

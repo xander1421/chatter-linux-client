@@ -399,8 +399,8 @@ mod named_dm_completion_tests {
     use super::*;
     use crate::{
         client::ChatterClient,
-        services::call_signaling::CallStartAttempt,
         domain::call::{Call, CallType},
+        services::call_signaling::CallStartAttempt,
         services::call_worker::CallOrchestratorEvent,
     };
     use tokio::sync::oneshot;

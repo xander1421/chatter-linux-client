@@ -14,9 +14,12 @@ impl AnonGroupService {
         invite_epoch: u64,
     ) -> Result<bool, AnonGroupError> {
         let owner = self.current_user_id()?;
-        let applied = self
-            .anon_group_repo
-            .apply_invite_decline(&group_id, &sender_id, &owner, invite_epoch)?;
+        let applied = self.anon_group_repo.apply_invite_decline(
+            &group_id,
+            &sender_id,
+            &owner,
+            invite_epoch,
+        )?;
         if applied {
             self.broadcast_member_list(&group_id).await?;
         }

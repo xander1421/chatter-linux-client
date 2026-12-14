@@ -37,7 +37,10 @@ pub fn wire_code_preview_callbacks(window: &MainWindow) {
             {
                 let result = crate::platform::android::clipboard::set_text("Code", &content);
                 let (message, variant) = match result {
-                    Ok(()) => (chatter_i18n::trf("Copied {} lines", &[&line_count]), "success"),
+                    Ok(()) => (
+                        chatter_i18n::trf("Copied {} lines", &[&line_count]),
+                        "success",
+                    ),
                     Err(error) => {
                         tracing::error!(%error, "Code copy failed");
                         (chatter_i18n::tr("Unable to copy code"), "error")

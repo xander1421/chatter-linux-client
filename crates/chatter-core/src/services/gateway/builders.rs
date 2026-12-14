@@ -8,12 +8,12 @@
 
 use rand::RngCore;
 
+use crate::util::time::TimestampNanos;
 use chatter_proto::content_v1::{
     AttachmentPointer, Content, DataMessage, Delete, DeleteForMeSync, EditMessage, PinMessage,
     Quote, QuotedAttachment, Reaction, ReceiptMessage, SavedMessageSync, TypingMessage, content,
     quote, receipt_message, typing_message,
 };
-use crate::util::time::TimestampNanos;
 
 use super::CallHangupReason;
 

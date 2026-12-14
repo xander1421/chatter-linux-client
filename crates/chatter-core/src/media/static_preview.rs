@@ -237,7 +237,12 @@ async fn acquire(
 #[cfg(test)]
 fn decode(bytes: &[u8], edge: u32) -> Option<Preview> {
     crate::services::attachment::validate_media(bytes).ok()?;
-    let image = fit_pixels(super::ImageProcessor::load_from_memory(bytes).ok()?.into_rgba8(), edge);
+    let image = fit_pixels(
+        super::ImageProcessor::load_from_memory(bytes)
+            .ok()?
+            .into_rgba8(),
+        edge,
+    );
     Some(Preview {
         width: image.width(),
         height: image.height(),
@@ -354,15 +359,21 @@ mod tests {
     #[test]
     fn tiny_previews_have_a_count_bound_and_keep_recent_entries() {
         let mut cache = Cache::new();
-        let ids: Vec<_> = (0..MAX_CACHE_ENTRIES).map(|_| AttachmentId::new()).collect();
-        let preview = Preview { rgba: vec![0;4].into(), width: 1, height: 1 };
+        let ids: Vec<_> = (0..MAX_CACHE_ENTRIES)
+            .map(|_| AttachmentId::new())
+            .collect();
+        let preview = Preview {
+            rgba: vec![0; 4].into(),
+            width: 1,
+            height: 1,
+        };
         for (tick, id) in ids.iter().enumerate() {
-            remember(&mut cache, (*id,640), preview.clone(), tick as u64, 4096);
+            remember(&mut cache, (*id, 640), preview.clone(), tick as u64, 4096);
         }
-        remember(&mut cache, (ids[0],640), preview.clone(), 1000, 4096);
-        remember(&mut cache, (AttachmentId::new(),640), preview, 1001, 4096);
+        remember(&mut cache, (ids[0], 640), preview.clone(), 1000, 4096);
+        remember(&mut cache, (AttachmentId::new(), 640), preview, 1001, 4096);
         assert_eq!(cache.len(), MAX_CACHE_ENTRIES);
-        assert!(cache.contains_key(&(ids[0],640)));
-        assert!(!cache.contains_key(&(ids[1],640)));
+        assert!(cache.contains_key(&(ids[0], 640)));
+        assert!(!cache.contains_key(&(ids[1], 640)));
     }
 }

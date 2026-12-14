@@ -2,12 +2,12 @@
 
 use crate::domain::anon_group::{AnonGroupId, AnonGroupMessageId};
 use crate::domain::ids::ChannelId;
-use chatter_proto::content_v1::{self, Content};
 use crate::services::gateway::builders::{
     build_data_message_content, build_data_message_content_with_quote, build_text_content,
 };
 use crate::services::gateway::shared;
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{self, Content};
 
 use super::{AnonGroupError, AnonGroupService};
 
@@ -438,7 +438,11 @@ impl AnonGroupService {
                             AnonGroupError::InvalidData("Invalid held group message ID".into())
                         })?;
                         self.message_service
-                            .finish_retry_row(&id, "sending", Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS))
+                            .finish_retry_row(
+                                &id,
+                                "sending",
+                                Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS),
+                            )
                             .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
                     }
                 }
@@ -455,16 +459,25 @@ impl AnonGroupService {
         // admissions in the owner's clock domain, while the inner post keeps
         // its original timestamp for identity and display ordering.
         let owner_admission_cutoff = if releasing_held {
-            Some(self.anon_group_repo
-                .local_join_owner_admission(group_id)?
-                .ok_or_else(|| AnonGroupError::InvalidData(
-                    "Held group post has no owner admission cutoff".into(),
-                ))?)
+            Some(
+                self.anon_group_repo
+                    .local_join_owner_admission(group_id)?
+                    .ok_or_else(|| {
+                        AnonGroupError::InvalidData(
+                            "Held group post has no owner admission cutoff".into(),
+                        )
+                    })?,
+            )
         } else {
             None
         };
         let sent_at = original_sent_at;
-        if releasing_held && self.anon_group_repo.get_member(group_id, &current_user)?.is_none() {
+        if releasing_held
+            && self
+                .anon_group_repo
+                .get_member(group_id, &current_user)?
+                .is_none()
+        {
             return Err(AnonGroupError::MemberNotFound(current_user));
         }
         if is_post
@@ -484,10 +497,11 @@ impl AnonGroupService {
         if is_post {
             let mut eligible = std::collections::HashSet::new();
             for member in members.iter().chain(pending_members.iter()) {
-                if self
-                    .anon_group_repo
-                    .member_at(group_id, &member.user_id, owner_admission_cutoff.unwrap_or(sent_at))?
-                {
+                if self.anon_group_repo.member_at(
+                    group_id,
+                    &member.user_id,
+                    owner_admission_cutoff.unwrap_or(sent_at),
+                )? {
                     eligible.insert(member.user_id);
                 }
             }
@@ -504,9 +518,12 @@ impl AnonGroupService {
             .map(|id| id.to_string())
             .collect();
         if releasing_held {
-            tracing::info!(original_sent_at,
+            tracing::info!(
+                original_sent_at,
                 admission_cutoff = owner_admission_cutoff.unwrap_or(sent_at),
-                recipient_count = recipients.len(), "held group post recipient snapshot selected");
+                recipient_count = recipients.len(),
+                "held group post recipient snapshot selected"
+            );
             if recipients.is_empty() {
                 return Err(AnonGroupError::DeliveryUnconfirmed);
             }
@@ -619,7 +636,9 @@ impl AnonGroupService {
                 )?;
                 queued_count += 1;
                 tracing::info!(
-                    sent_at, "Queued group content for invited member on poster device");
+                    sent_at,
+                    "Queued group content for invited member on poster device"
+                );
             }
         }
 
@@ -630,11 +649,15 @@ impl AnonGroupService {
             queued_count
         );
         if verifying_key && sent_count == 0 && !unconfirmed {
-            self.message_service.database.connection()?.execute(
-                "UPDATE messages SET failure_reason=?2 WHERE delivery_status='sending'
+            self.message_service
+                .database
+                .connection()?
+                .execute(
+                    "UPDATE messages SET failure_reason=?2 WHERE delivery_status='sending'
                  AND id=(SELECT json_extract(value,'$.message_id') FROM settings WHERE key=?1)",
-                rusqlite::params![ledger_key, crate::services::message::core::VERIFYING_KEY],
-            ).map_err(crate::error::StorageError::Database)?;
+                    rusqlite::params![ledger_key, crate::services::message::core::VERIFYING_KEY],
+                )
+                .map_err(crate::error::StorageError::Database)?;
         }
         if unconfirmed || parked_count > 0 {
             return Err(AnonGroupError::DeliveryUnconfirmed);
@@ -685,8 +708,11 @@ impl AnonGroupService {
                     );
                     // Undecodable row is poison — remove it to avoid re-trying forever.
                     let _ = self.anon_group_repo.delete_pending_message(row_id);
-                    tracing::info!(row_id,
-                        outcome = "invalid payload dropped", "Pending anon group delivery resolved");
+                    tracing::info!(
+                        row_id,
+                        outcome = "invalid payload dropped",
+                        "Pending anon group delivery resolved"
+                    );
                     continue;
                 }
             };
@@ -709,21 +735,29 @@ impl AnonGroupService {
                     // queue row. A deletion failure cannot trigger re-encryption.
                     self.record_group_delivery(group_id, &content, recipient_user_id, "confirmed")?;
                     self.anon_group_repo.delete_pending_message(row_id)?;
-                    tracing::info!(row_id,
-                        outcome = "confirmed", "Pending anon group delivery resolved");
+                    tracing::info!(
+                        row_id,
+                        outcome = "confirmed",
+                        "Pending anon group delivery resolved"
+                    );
                 }
                 Err(AnonGroupError::DeliveryUnconfirmed) => {
                     // Keep the row and exact encrypted submission. Do not
                     // increment a failure ceiling or claim it was undelivered.
-                    tracing::info!(row_id,
-                        outcome = "unconfirmed", "Pending anon group delivery retained");
+                    tracing::info!(
+                        row_id,
+                        outcome = "unconfirmed",
+                        "Pending anon group delivery retained"
+                    );
                     break;
                 }
                 Err(error) if error.identity_rejected() => {
                     self.record_group_delivery(group_id, &content, recipient_user_id, "failed")?;
                     self.anon_group_repo.delete_pending_message(row_id)?;
                 }
-                Err(error) if error.verifying_key() || error.awaiting_identity_acceptance() => break,
+                Err(error) if error.verifying_key() || error.awaiting_identity_acceptance() => {
+                    break;
+                }
                 Err(e) => {
                     // Stop draining on first failure so messages stay in order.
                     if self.token_manager.available_token_count().unwrap_or(0) == 0 {
@@ -742,8 +776,11 @@ impl AnonGroupService {
                         // a newer roster replaces it.
                         tracing::warn!(row_id, error = %e,
                             "Owner roster remains queued for retry");
-                        tracing::info!(row_id,
-                            outcome = "roster retry", "Pending anon group delivery retained");
+                        tracing::info!(
+                            row_id,
+                            outcome = "roster retry",
+                            "Pending anon group delivery retained"
+                        );
                         break;
                     }
                     if attempts + 1 < MAX_PARKED_ATTEMPTS {
@@ -803,8 +840,7 @@ impl AnonGroupService {
                 .get_pending_messages_for_member(group_id, &member.user_id)?
                 .is_empty()
             {
-                tracing::info!(
-                    "Owner roster supplied mailbox for queued group posts");
+                tracing::info!("Owner roster supplied mailbox for queued group posts");
                 self.drain_pending_messages(group_id, &member.user_id, &key)
                     .await?;
             }
@@ -887,7 +923,10 @@ impl AnonGroupService {
         let posts =
             super::send_ledger::held_posts(&self.message_service.database, &group_id.to_string())?;
         if posts.is_empty() {
-            tracing::info!(reason = "no uninitialized held ledger rows", "held group post scan complete");
+            tracing::info!(
+                reason = "no uninitialized held ledger rows",
+                "held group post scan complete"
+            );
             return Ok(());
         }
         let current = self.current_user_id()?;
@@ -912,9 +951,9 @@ impl AnonGroupService {
             let row = AnonGroupMessageId::from_string(id.clone());
             let sent_at = content.timestamp;
             self.apply_group_timer(group_id, &mut content, &row, sent_at)?;
-            let message_id: crate::domain::ids::MessageId = id.parse().map_err(|_| {
-                AnonGroupError::InvalidData("Invalid held group message ID".into())
-            })?;
+            let message_id: crate::domain::ids::MessageId = id
+                .parse()
+                .map_err(|_| AnonGroupError::InvalidData("Invalid held group message ID".into()))?;
             self.message_service
                 .finish_retry_row(&message_id, "sending", None)
                 .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
@@ -982,7 +1021,8 @@ impl AnonGroupService {
             return Ok(());
         };
         let inner = crate::services::gateway::build_delivery_receipt_content_with_channel(
-            vec![sent_at], Some(&ChannelId::from(*group_id).to_string()),
+            vec![sent_at],
+            Some(&ChannelId::from(*group_id).to_string()),
         );
         let content = Content {
             content: Some(content_v1::content::Content::AnonGroupMessage(Box::new(
@@ -995,7 +1035,8 @@ impl AnonGroupService {
             padding: Self::generate_padding(160),
             ..Default::default()
         };
-        self.send_to_anon_mailbox(author, member.device_id, &mailbox_pk, content).await
+        self.send_to_anon_mailbox(author, member.device_id, &mailbox_pk, content)
+            .await
     }
 
     /// Send an ephemeral message (reaction, typing, receipt) to all group members.
@@ -1193,7 +1234,11 @@ where
             .unwrap_or_else(|| AnonGroupError::MessageError("Reaction delivery failed".into())));
     }
     if failed > 0 {
-        tracing::warn!(delivered, failed, "Reaction partially delivered; retaining original action without automatic retry");
+        tracing::warn!(
+            delivered,
+            failed,
+            "Reaction partially delivered; retaining original action without automatic retry"
+        );
     }
     Ok(())
 }
@@ -1205,9 +1250,9 @@ mod reaction_test_fixture;
 #[cfg(test)]
 mod reaction_outcome_tests {
     use super::*;
+    use crate::client::conversation::ConversationError;
     use crate::domain::UserId;
     use crate::domain::message::ConversationType;
-    use crate::client::conversation::ConversationError;
     use prost::Message as _;
     use reaction_test_fixture::{Fixture, assert_encoded_action};
     use std::cell::RefCell;

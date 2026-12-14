@@ -48,7 +48,9 @@ impl Handle {
         let error = match timeout(RPC_TIMEOUT, client.monitor(KtMonitorRequest::default())).await {
             Ok(Ok(response)) => {
                 let response = response.into_inner();
-                if response.tree_head.and_then(|head| head.tree_head)
+                if response
+                    .tree_head
+                    .and_then(|head| head.tree_head)
                     .is_some_and(|head| head.tree_size > 0)
                     && matches!(response.inclusion.as_slice(), [root] if root.len() == 32)
                 {

@@ -3,9 +3,9 @@
 //! Manages animated GIF playback for the GIF picker panel.
 
 use slint::ComponentHandle;
+use slint::{Image, Model};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use slint::{Image, Model};
 
 use super::inline::InlineGifState;
 

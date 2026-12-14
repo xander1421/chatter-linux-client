@@ -9,7 +9,9 @@ use prost::Message as _;
 use std::collections::HashMap;
 
 fn channel_receipt_sync(channel: ChannelId, sent_at: u64) -> chatter_proto::content_v1::Content {
-    use chatter_proto::content_v1::{Content, DataMessage, SyncSent, content, sync_sent::Destination};
+    use chatter_proto::content_v1::{
+        Content, DataMessage, SyncSent, content, sync_sent::Destination,
+    };
     Content {
         content: Some(content::Content::SyncSent(SyncSent {
             destination: Some(Destination::DestinationChannelId(channel.to_string())),
@@ -40,7 +42,10 @@ pub fn advance_delivery_status<'a>(current: &'a str, incoming: &'a str) -> &'a s
 /// "sending" forever and not "failed": nothing offers a retry for it.
 pub fn display_delivery_status<'a>(status: &'a str, failure_reason: Option<&str>) -> &'a str {
     if matches!(status, "failed" | "sending")
-        && matches!(failure_reason, Some(super::core::VERIFYING_KEY | super::core::SHIELD_VERIFYING_KEY))
+        && matches!(
+            failure_reason,
+            Some(super::core::VERIFYING_KEY | super::core::SHIELD_VERIFYING_KEY)
+        )
     {
         "verifying-key"
     } else if matches!(status, "failed" | "sending") && failure_reason == Some("Key not verified") {
@@ -48,10 +53,18 @@ pub fn display_delivery_status<'a>(status: &'a str, failure_reason: Option<&str>
     } else if status == "sending" && failure_reason == Some("Identity changed") {
         "identity-changed"
     } else if matches!(status, "sending" | "failed")
-        && failure_reason == Some(super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS)
+        && matches!(
+            failure_reason,
+            Some(
+                super::core::WAITING_FOR_ANONYMOUS_CREDENTIALS
+                    | super::core::WAITING_FOR_ENDORSEMENTS
+            )
+        )
     {
+        // Both kinds of anonymous credential use the same translated footer.
         "waiting-anonymous-credentials"
-    } else if status == "sending" && failure_reason == Some(super::core::WAITING_FOR_GROUP_SETTINGS) {
+    } else if status == "sending" && failure_reason == Some(super::core::WAITING_FOR_GROUP_SETTINGS)
+    {
         "waiting-group-settings"
     } else if status == "failed" && failure_reason == Some(super::core::SHIELD_WAITING_FOR_TOKENS) {
         "parked"
@@ -99,7 +112,8 @@ impl MessageService {
                 author_count = by_author.len(), "Channel delivery receipt authors resolved");
         }
         for (author, stamps) in by_author {
-            self.send_channel_receipt_to_author(channel, author, stamps, read).await?;
+            self.send_channel_receipt_to_author(channel, author, stamps, read)
+                .await?;
         }
         Ok(())
     }
@@ -154,15 +168,15 @@ impl MessageService {
             // to the author the receipt is dropped, never retried identified.
             if matches!(
                 outcome.error,
-                Some(MessageError::Network(crate::error::NetworkError::SealedAccessUnavailable))
+                Some(MessageError::Network(
+                    crate::error::NetworkError::SealedAccessUnavailable
+                ))
             ) {
                 tracing::info!(channel_id = %channel, "Channel receipt dropped: no sealed access to the author");
                 return Ok(());
             }
             return Err(outcome.error.unwrap_or_else(|| {
-                MessageError::EncryptionFailed(
-                    "channel receipt reached no author device".into(),
-                )
+                MessageError::EncryptionFailed("channel receipt reached no author device".into())
             }));
         }
         self.record_pairwise_send(
@@ -220,7 +234,9 @@ impl MessageService {
         let mut peers = Vec::new();
         let mut own = Vec::new();
         for address in destinations {
-            let peer: UserId = address.name().parse()
+            let peer: UserId = address
+                .name()
+                .parse()
                 .map_err(|_| MessageError::InvalidContent("invalid sealed recipient".into()))?;
             let device = DeviceId(u32::from(address.device_id()));
             if peer != author {
@@ -383,7 +399,8 @@ impl MessageService {
         auth: &mut crate::network::grpc::auth_client::AuthClient,
     ) {
         if self.is_public_channel(&channel) {
-            self.sync_to_own_devices(auth, channel_receipt_sync(channel, sent_at)).await;
+            self.sync_to_own_devices(auth, channel_receipt_sync(channel, sent_at))
+                .await;
         }
     }
 
@@ -408,7 +425,9 @@ impl MessageService {
         if message.conversation_type == ConversationType::Channel
             && !self.is_public_channel(&message.conversation_id)
         {
-            return Err(MessageError::InvalidContent("channel has no message receipts".into()));
+            return Err(MessageError::InvalidContent(
+                "channel has no message receipts".into(),
+            ));
         }
         let rows = MessageReceiptRepository::new(self.database.clone()).for_message(id)?;
         let show_read = self
@@ -427,7 +446,9 @@ impl MessageService {
             let name = names
                 .get(&row.recipient_id)
                 .and_then(|(local, profile, username)| {
-                    local.as_deref().filter(|name| !name.is_empty())
+                    local
+                        .as_deref()
+                        .filter(|name| !name.is_empty())
                         .or_else(|| profile.as_deref().filter(|name| !name.is_empty()))
                         .or_else(|| username.as_deref().filter(|name| !name.is_empty()))
                 })
@@ -537,13 +558,14 @@ mod tests {
     #[test]
     fn delivery_receipt_setting_is_mutual() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(
-            crate::storage::Database::open(&dir.path().join("r.db"), "testpass").unwrap(),
-        );
+        let db =
+            Arc::new(crate::storage::Database::open(&dir.path().join("r.db"), "testpass").unwrap());
         db.run_migrations().unwrap();
         let settings = SettingsRepository::new(db);
         assert_eq!(receipt_stage(&settings, 1).unwrap(), Some(false));
-        settings.set_bool(keys::SEND_DELIVERY_RECEIPTS, false).unwrap();
+        settings
+            .set_bool(keys::SEND_DELIVERY_RECEIPTS, false)
+            .unwrap();
         assert_eq!(receipt_stage(&settings, 1).unwrap(), None);
         assert_eq!(receipt_stage(&settings, 2).unwrap(), Some(true));
     }
@@ -556,7 +578,16 @@ mod tests {
         let shown = |status, reason| display_delivery_status(status, reason);
         assert_eq!(shown("sending", Some(DELIVERY_UNCONFIRMED)), "unconfirmed");
         assert_eq!(shown("sending", Some("Waiting for connection")), "sending");
-        assert_eq!(shown("sending", Some("Identity changed")), "identity-changed");
+        let endorsements = Some(crate::services::message::core::WAITING_FOR_ENDORSEMENTS);
+        assert_eq!(
+            shown("sending", endorsements),
+            "waiting-anonymous-credentials"
+        );
+        assert_eq!(shown("delivered", endorsements), "delivered");
+        assert_eq!(
+            shown("sending", Some("Identity changed")),
+            "identity-changed"
+        );
         assert_eq!(shown("sending", None), "sending");
         assert_eq!(shown("failed", Some(DELIVERY_UNCONFIRMED)), "failed");
         assert_eq!(
@@ -568,8 +599,8 @@ mod tests {
     #[tokio::test]
     async fn sync_sent_ingestion_preserves_phone_targets_and_applies_tablet_receipts() {
         use crate::domain::message::Message;
-        use chatter_proto::content_v1::content;
         use crate::services::gateway::MessageGateway;
+        use chatter_proto::content_v1::content;
 
         keyring::set_default_store(crate::system::keyring::test_credential_store());
         let phone_dir = tempfile::tempdir().unwrap();
@@ -603,7 +634,8 @@ mod tests {
             target.solicited_resends.clone(),
         );
         for (timestamp, early) in [(123, false), (124, true)] {
-            let original = crate::services::gateway::builders::build_text_content("phone message", timestamp);
+            let original =
+                crate::services::gateway::builders::build_text_content("phone message", timestamp);
             phone
                 .messages()
                 .snapshot_dm_content_targets(peer, &original, &[1, 2])

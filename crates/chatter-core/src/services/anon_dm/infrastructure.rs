@@ -218,7 +218,8 @@ impl AnonDmService {
                 .map_err(|e| discard(e.into()))?;
         }
         let permit = crate::services::gateway::submission::SubmissionPermit::capture();
-        let ciphertext = match self.pairwise_service
+        let ciphertext = match self
+            .pairwise_service
             .encrypt_existing_session_with_permit(peer_id, device, &plaintext, Some(permit))
             .await
         {

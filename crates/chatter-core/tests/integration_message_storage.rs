@@ -1216,7 +1216,11 @@ fn test_pin_message_via_signal_style_lookup() {
         .unwrap();
     assert!(!found.is_pinned);
     let scope = chatter_core::domain::reaction::ReactionScope::of(&found);
-    assert!(message_repo.set_pinned_scoped(&scope, &sender, sent_at, true).unwrap());
+    assert!(
+        message_repo
+            .set_pinned_scoped(&scope, &sender, sent_at, true)
+            .unwrap()
+    );
 
     // Verify pin persisted
     let reloaded = message_repo
@@ -1226,7 +1230,11 @@ fn test_pin_message_via_signal_style_lookup() {
     assert!(reloaded.is_pinned);
 
     // Unpin
-    assert!(message_repo.set_pinned_scoped(&scope, &sender, sent_at, false).unwrap());
+    assert!(
+        message_repo
+            .set_pinned_scoped(&scope, &sender, sent_at, false)
+            .unwrap()
+    );
 
     let reloaded = message_repo
         .get_by_sender_timestamp(&sender, sent_at)
@@ -2103,10 +2111,16 @@ fn test_thread_replies_excluded_from_channel_list() {
     );
     assert_eq!(message_repo.count_for_thread(&root.id).unwrap(), 3);
     // Who has replied: the thread's followers for Activity.
-    assert!(message_repo.has_thread_reply_from(&root.id, &sender).unwrap());
-    assert!(!message_repo
-        .has_thread_reply_from(&root.id, &UserId::new())
-        .unwrap());
+    assert!(
+        message_repo
+            .has_thread_reply_from(&root.id, &sender)
+            .unwrap()
+    );
+    assert!(
+        !message_repo
+            .has_thread_reply_from(&root.id, &UserId::new())
+            .unwrap()
+    );
 
     // ...and counted for the root bubble's indicator.
     let counts = message_repo
@@ -2559,9 +2573,11 @@ fn pending_reactions_same_target_are_consumed_only_by_exact_scope() {
     let me = UserId::new();
     let author = UserId::new();
     let ts = next_timestamp_ns();
-    chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(db.clone())
-        .set("auth.current_user_id", &me.to_string())
-        .unwrap();
+    chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(
+        db.clone(),
+    )
+    .set("auth.current_user_id", &me.to_string())
+    .unwrap();
     let scope_a = ReactionScope::new(ChannelId::new(), ConversationType::ServerDm);
     let scope_b = ReactionScope::new(scope_a.id, ConversationType::AnonGroup);
     let scope_c = ReactionScope::new(ChannelId::new(), ConversationType::AnonDm);

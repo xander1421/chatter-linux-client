@@ -66,7 +66,12 @@ impl PendingAttachment {
 
 impl ChatState {
     pub fn thread_pending_attachments(&self, root: &MessageId) -> Vec<PendingAttachment> {
-        self.store.with(|s| s.thread_attachment_trays.get(root).cloned().unwrap_or_default())
+        self.store.with(|s| {
+            s.thread_attachment_trays
+                .get(root)
+                .cloned()
+                .unwrap_or_default()
+        })
     }
 
     /// Return ownership to the caller if the attachment revision has changed.
@@ -97,9 +102,17 @@ impl ChatState {
         let mut taken = None;
         self.store.update(|state| {
             if state.attachment_revision == revision
-                && state.open_threads.iter().any(|thread| thread.root_message_id == root)
+                && state
+                    .open_threads
+                    .iter()
+                    .any(|thread| thread.root_message_id == root)
             {
-                taken = Some(state.thread_attachment_trays.remove(&root).unwrap_or_default());
+                taken = Some(
+                    state
+                        .thread_attachment_trays
+                        .remove(&root)
+                        .unwrap_or_default(),
+                );
             }
         });
         taken
@@ -109,7 +122,9 @@ impl ChatState {
         self.store.update(|state| {
             if let Some(tray) = state.thread_attachment_trays.get_mut(&root) {
                 tray.retain(|attachment| attachment.id != id);
-                if tray.is_empty() { state.thread_attachment_trays.remove(&root); }
+                if tray.is_empty() {
+                    state.thread_attachment_trays.remove(&root);
+                }
             }
         });
     }

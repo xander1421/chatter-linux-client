@@ -427,7 +427,10 @@ pub fn start_gl_video_range(dec: Arc<CbcRangeDecryptor>) -> Option<f64> {
 ///
 /// Must NOT be called on the Slint UI thread. Checks `still_current` across
 /// blocking waits and tears down the pipeline immediately if superseded.
-pub fn prepare_gl_video(data: Vec<u8>, still_current: impl Fn() -> bool) -> Option<PreparedGlVideo> {
+pub fn prepare_gl_video(
+    data: Vec<u8>,
+    still_current: impl Fn() -> bool,
+) -> Option<PreparedGlVideo> {
     prepare_gl_video_source(VideoSource::Memory(Arc::new(data)), still_current)
 }
 
@@ -488,10 +491,7 @@ fn teardown_pipeline(pipeline: gst::Pipeline, audio_elements: Arc<Mutex<Vec<gst:
     }
 }
 
-fn spawn_pipeline_teardown(
-    pipeline: gst::Pipeline,
-    audio_elements: Arc<Mutex<Vec<gst::Element>>>,
-) {
+fn spawn_pipeline_teardown(pipeline: gst::Pipeline, audio_elements: Arc<Mutex<Vec<gst::Element>>>) {
     // Silence audio immediately on the calling thread while async teardown completes.
     if let Some(volume_element) = pipeline.by_name("audio-volume") {
         volume_element.set_property("volume", 0.0f64);
@@ -534,10 +534,8 @@ pub fn commit_prepared_gl_video(mut prepared: PreparedGlVideo) -> Option<f64> {
 
         // Stop any existing pipeline off the UI thread.
         if let Some(old_pipeline) = state.pipeline.take() {
-            let old_audio = std::mem::replace(
-                &mut state.audio_elements,
-                Arc::new(Mutex::new(Vec::new())),
-            );
+            let old_audio =
+                std::mem::replace(&mut state.audio_elements, Arc::new(Mutex::new(Vec::new())));
             spawn_pipeline_teardown(old_pipeline, old_audio);
         }
 
@@ -550,7 +548,10 @@ pub fn commit_prepared_gl_video(mut prepared: PreparedGlVideo) -> Option<f64> {
 
         // Async transition to Playing returns immediately (no UI-thread wait).
         if let Err(err) = inner.pipeline.set_state(gst::State::Playing) {
-            tracing::error!("GL video: failed to transition prepared pipeline to Playing: {:?}", err);
+            tracing::error!(
+                "GL video: failed to transition prepared pipeline to Playing: {:?}",
+                err
+            );
             spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
             state.appsink = None;
             state.is_playing = false;
@@ -1062,10 +1063,8 @@ pub fn stop_gl_video() {
         if let Some(ref mut state) = *cell.borrow_mut() {
             if let Some(pipeline) = state.pipeline.take() {
                 tracing::debug!("GL video: stopping pipeline asynchronously...");
-                let audio_elements = std::mem::replace(
-                    &mut state.audio_elements,
-                    Arc::new(Mutex::new(Vec::new())),
-                );
+                let audio_elements =
+                    std::mem::replace(&mut state.audio_elements, Arc::new(Mutex::new(Vec::new())));
                 spawn_pipeline_teardown(pipeline, audio_elements);
             }
             state.appsink = None;
@@ -1219,7 +1218,10 @@ pub fn get_gl_video_duration() -> Option<f64> {
         if state.duration_ms > 0 {
             return Some(state.duration_ms as f64 / 1000.0);
         }
-        let dur = state.pipeline.as_ref()?.query_duration::<gst::ClockTime>()?;
+        let dur = state
+            .pipeline
+            .as_ref()?
+            .query_duration::<gst::ClockTime>()?;
         let ms = dur.mseconds();
         if ms > 0 {
             state.duration_ms = ms;

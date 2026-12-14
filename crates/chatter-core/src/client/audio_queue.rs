@@ -96,7 +96,9 @@ impl ChatterClient {
     /// returned for the player to load; `None` (and nothing loaded) at the
     /// end of the queue.
     pub fn advance_audio_queue(&self) -> Option<AudioTrack> {
-        let next = self.now_playing().and_then(|track| self.audio_track_after(&track));
+        let next = self
+            .now_playing()
+            .and_then(|track| self.audio_track_after(&track));
         *self.now_playing.lock() = next.clone();
         next
     }
@@ -192,7 +194,8 @@ mod tests {
         ];
         let is_audio = |id: &AttachmentId| id != photo;
         let next = |after: &AttachmentId| {
-            next_audio(&messages, after, is_audio).map(|(message, id)| (message.sent_at, id.clone()))
+            next_audio(&messages, after, is_audio)
+                .map(|(message, id)| (message.sent_at, id.clone()))
         };
 
         assert_eq!(next(first), Some((100, second.clone())));

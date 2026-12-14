@@ -10,7 +10,9 @@ pub(super) fn wire_credentials(window: &MainWindow, ui_ctx: &Arc<ChatterClient>)
     window
         .global::<crate::SettingsPane>()
         .on_settings_change_password(move |current: SharedString, new: SharedString| {
-            let Some(window) = weak_window.upgrade() else { return };
+            let Some(window) = weak_window.upgrade() else {
+                return;
+            };
             let settings = window.global::<crate::SettingsPane>();
             if settings.get_settings_password_changing() {
                 return;
@@ -138,6 +140,7 @@ pub(super) fn wire_profile_and_deletion(window: &MainWindow, ui_ctx: &Arc<Chatte
                                 w.global::<crate::SettingsPane>()
                                     .set_settings_delete_loading(false);
                                 crate::bin_ui::features::composer::reset_session(&w, &ui_ctx);
+                                crate::bin_ui::features::chat_actions::close_media_overlays(&w);
                                 w.global::<crate::SettingsPane>()
                                     .set_settings_delete_password("".into());
                                 w.global::<crate::SettingsPane>()

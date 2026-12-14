@@ -15,10 +15,13 @@ async fn blocked_channel_message_stays_absent_after_unblock_and_catch_up() {
     let me = UserId::new();
     let sender = UserId::new();
     let messages = client.messages().clone();
-    messages.settings_repo.set_string(
-        crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
-        &me.to_string(),
-    ).unwrap();
+    messages
+        .settings_repo
+        .set_string(
+            crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+            &me.to_string(),
+        )
+        .unwrap();
     let users = &messages.user_repo;
     users.ensure_user_exists(&me).unwrap();
     users.ensure_user_exists(&sender).unwrap();
@@ -57,15 +60,24 @@ async fn blocked_channel_message_stays_absent_after_unblock_and_catch_up() {
     friendship.status = crate::domain::user::FriendshipStatus::Accepted;
     users.update_friendship(&friendship).unwrap();
     users.end_block_interval(&me, &sender).unwrap();
-    assert_eq!(inbound.ingest(&row, channel, false).await, Ingested::Dropped);
+    assert_eq!(
+        inbound.ingest(&row, channel, false).await,
+        Ingested::Dropped
+    );
     inbound.ingest_resynced(&row, channel).await.unwrap();
     assert!(client.messages().get_message_local(&id).unwrap().is_none());
-    assert!(matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
 
     row.id = crate::domain::ids::MessageId::new().to_string();
     row.timestamp = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64 + 1_000_000_000;
     assert_eq!(inbound.ingest(&row, channel, true).await, Ingested::Stored);
-    assert!(matches!(events.try_recv(), Ok(DomainEvent::MessageReceived { .. })));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(DomainEvent::MessageReceived { .. })
+    ));
 }
 
 /// The catch-up sync re-fetches every message newer than its last run,
@@ -333,7 +345,11 @@ async fn own_message_is_stored_read_on_any_path() {
         "positive control: someone else's message is unread"
     );
     store(me);
-    assert_eq!(unread(), 0, "our own send advances the read horizon over prior incoming rows");
+    assert_eq!(
+        unread(),
+        0,
+        "our own send advances the read horizon over prior incoming rows"
+    );
 }
 
 /// Delete-for-me (and a peer's delete-for-everyone) removes the local row,

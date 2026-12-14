@@ -85,9 +85,7 @@ impl SecretChatGate {
     /// The line that replaces the composer.
     pub fn notice(&self) -> String {
         match self {
-            Self::AwaitingOurAnswer => {
-                chatter_i18n::tr("Secret chat request. Accept it to reply.")
-            }
+            Self::AwaitingOurAnswer => chatter_i18n::tr("Secret chat request. Accept it to reply."),
             Self::AwaitingPeer => {
                 chatter_i18n::tr("Waiting for them to accept your secret chat request.")
             }
@@ -109,7 +107,10 @@ impl ChatterClient {
     /// What keeps the composer of secret chat `id` closed, or `None` when it
     /// is open (or `id` is no secret chat). Sending is refused for the same
     /// states (`AnonDmService::send_message` requires `is_ready`).
-    pub fn secret_chat_gate(&self, id: &crate::domain::anon_dm::AnonDmId) -> Option<SecretChatGate> {
+    pub fn secret_chat_gate(
+        &self,
+        id: &crate::domain::anon_dm::AnonDmId,
+    ) -> Option<SecretChatGate> {
         let dm = self.get_anon_dm_conversation(id)?;
         match dm.status {
             AnonDmStatus::Active if dm.is_ready() => None,
@@ -365,10 +366,7 @@ mod tests {
         assert_eq!(client.secret_chat_gate(&active.id), None);
         assert_eq!(client.channel_send_notice(&active.id.into()), "");
 
-        client
-            .anon_dms()
-            .block_conversation(&active.id)
-            .unwrap();
+        client.anon_dms().block_conversation(&active.id).unwrap();
         assert_eq!(
             client.secret_chat_gate(&active.id),
             Some(SecretChatGate::Blocked)
@@ -488,11 +486,17 @@ mod tests {
         );
         assert!(client.get_anon_dm_conversation(&dm.id).is_some());
 
-        assert_eq!(svc.handle_peer_end(&dm.id, &peer).await.unwrap(), PeerEnd::Ended);
+        assert_eq!(
+            svc.handle_peer_end(&dm.id, &peer).await.unwrap(),
+            PeerEnd::Ended
+        );
         assert!(client.get_anon_dm_conversation(&dm.id).is_none());
         assert!(svc.anon_dm_repo().get_mailbox(&dm.id).unwrap().is_none());
         // Already gone: nothing to do.
-        assert_eq!(svc.handle_peer_end(&dm.id, &peer).await.unwrap(), PeerEnd::NotPeer);
+        assert_eq!(
+            svc.handle_peer_end(&dm.id, &peer).await.unwrap(),
+            PeerEnd::NotPeer
+        );
     }
 
     /// An end signal on our own unanswered request is the peer declining it:
@@ -507,10 +511,16 @@ mod tests {
         insert_mailbox(&client, &dm);
         let svc = client.anon_dms();
 
-        assert_eq!(svc.handle_peer_end(&dm.id, &peer).await.unwrap(), PeerEnd::Declined);
+        assert_eq!(
+            svc.handle_peer_end(&dm.id, &peer).await.unwrap(),
+            PeerEnd::Declined
+        );
         let after = client.get_anon_dm_conversation(&dm.id).unwrap();
         assert_eq!(after.status, AnonDmStatus::Declined);
-        assert_eq!(client.secret_chat_gate(&dm.id), Some(SecretChatGate::Declined));
+        assert_eq!(
+            client.secret_chat_gate(&dm.id),
+            Some(SecretChatGate::Declined)
+        );
         assert!(svc.anon_dm_repo().get_mailbox(&dm.id).unwrap().is_none());
         // A Declined chat is no longer "the chat with this peer".
         assert!(client.find_anon_dm_by_peer(&peer).is_none());

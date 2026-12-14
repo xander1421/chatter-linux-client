@@ -137,7 +137,8 @@ pub(super) const NO_REASON_GIVEN: &str = "no reason given";
 /// checked and nothing is indexed. A frame we cannot make sense of is an error the
 /// caller drops, never a panic and never a partially-applied state change.
 pub fn parse_relay_message(raw: &str) -> Result<RelayMessage, NostrError> {
-    let mut value: Value = serde_json::from_str(raw).map_err(|e| NostrError::Json(e.to_string()))?;
+    let mut value: Value =
+        serde_json::from_str(raw).map_err(|e| NostrError::Json(e.to_string()))?;
     let array = value
         .as_array()
         .ok_or_else(|| NostrError::Relay("relay frame is not a JSON array".to_string()))?;

@@ -83,7 +83,12 @@ impl ChannelEventService {
                             .await;
                     }
                     if let Some((channel_id, actor, icon)) = photo {
-                        self.record_channel_photo_changed(&channel_id, actor, &icon, event.timestamp);
+                        self.record_channel_photo_changed(
+                            &channel_id,
+                            actor,
+                            &icon,
+                            event.timestamp,
+                        );
                     }
                     if let Some((channel_id, actor, old_name, new_name)) = rename {
                         self.record_channel_renamed(
@@ -164,7 +169,12 @@ impl ChannelEventService {
         };
         let channel_id = ChannelId::from(event.channel_id.parse::<uuid::Uuid>().ok()?);
         let actor = UserId::from(event.actor_id.parse::<uuid::Uuid>().ok()?);
-        let old_icon = self.channel_repo.get(&channel_id).ok()??.icon.unwrap_or_default();
+        let old_icon = self
+            .channel_repo
+            .get(&channel_id)
+            .ok()??
+            .icon
+            .unwrap_or_default();
         (!updated.icon.is_empty() && updated.icon != old_icon)
             .then(|| (channel_id, actor, updated.icon.clone()))
     }

@@ -9,8 +9,8 @@
 
 use crate::domain::ids::{ChannelId, MessageId, UserId};
 use crate::domain::message::Message;
-use chatter_proto::content_v1::{AttachmentPointer, GroupMailboxAddress, Quote, content};
 use crate::storage::repositories::UnifiedMessageRepository;
+use chatter_proto::content_v1::{AttachmentPointer, GroupMailboxAddress, Quote, content};
 
 use super::CallHangupReason;
 
@@ -255,7 +255,9 @@ pub enum DmContent {
     /// nothing, and the caller acks.
     NullMessage,
     /// An authenticated envelope denied before any DM content is dispatched.
-    DroppedMailboxContent { reason: &'static str },
+    DroppedMailboxContent {
+        reason: &'static str,
+    },
 }
 
 // =============================================================================
@@ -333,7 +335,9 @@ pub enum SealedSenderResult {
     /// carry the sender's profile key. The gateway already persisted the
     /// key (`store_data_message`) — no message row was created. Caller
     /// should trigger a profile refresh (fetch + decrypt) for `sender_id`.
-    ProfileKeyReceived { sender_id: UserId },
+    ProfileKeyReceived {
+        sender_id: UserId,
+    },
     /// Key exchange message received — needs bootstrap handling.
     KeyExchange {
         sender_id: UserId,
@@ -465,9 +469,10 @@ pub enum SealedSenderResult {
     /// [`crate::inbox::ack_policy::drop_and_ack`]. Leaving it queued means
     /// re-fetching and re-decrypting it on every poll for as long as the block
     /// stands.
-    DroppedBlockedSender { sender_id: UserId },
+    DroppedBlockedSender {
+        sender_id: UserId,
+    },
 }
-
 
 /// Authenticated channel content retained across device inbox redeliveries.
 /// A pairwise ratchet has already advanced before we can read the channel ID.

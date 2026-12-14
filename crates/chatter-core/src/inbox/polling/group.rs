@@ -85,12 +85,12 @@ pub(crate) fn group_failure_decision(
         ack_policy::now_ns(),
     )
 }
-use crate::mailbox::group::{GroupCoordinator, GroupFanout};
 use crate::mailbox::group::fanout::GroupPollOutcome;
-use chatter_proto::chat_v1::SealedSenderMessage;
+use crate::mailbox::group::{GroupCoordinator, GroupFanout};
 use crate::services::attachment::AttachmentService;
 use crate::services::gateway::{MessageGateway, SealedSenderResult};
 use crate::storage::{AttachmentRepository, ChannelRepository};
+use chatter_proto::chat_v1::SealedSenderMessage;
 
 /// Poll all group mailboxes for new messages.
 ///
@@ -172,7 +172,9 @@ pub async fn poll_group_mailboxes(
 
                 for msg in poll_result.messages {
                     total_messages += 1;
-                    if !retry_budget.should_attempt(&msg.message_id, ack_policy::now_ns()) { continue; }
+                    if !retry_budget.should_attempt(&msg.message_id, ack_policy::now_ns()) {
+                        continue;
+                    }
 
                     // Per NDSS '21: Group mailbox messages are sealed sender encrypted.
                     // The sender identity is revealed during SSDecVer (decryption).
@@ -265,8 +267,13 @@ pub async fn poll_group_mailboxes(
                 }
             }
 
-            tracing::debug!(mailbox_count, completed = total_groups, timed_out, failed,
-                "[GROUP_POLL] Group mailbox polling cycle completed");
+            tracing::debug!(
+                mailbox_count,
+                completed = total_groups,
+                timed_out,
+                failed,
+                "[GROUP_POLL] Group mailbox polling cycle completed"
+            );
             if total_messages > 0 || total_groups > 0 {
                 let _ = event_tx.send(InboxEvent::GroupMailboxPollCompleted {
                     total_groups,
@@ -396,7 +403,13 @@ async fn process_sealed_sender_group_message(
                 sender_id = %sender_id,
                 "Session desync on group mailbox path; repair report suppressed"
             );
-            return group_desync_decision(group_id, sender_id, envelope_ts_ns, message_repo, domain_tx);
+            return group_desync_decision(
+                group_id,
+                sender_id,
+                envelope_ts_ns,
+                message_repo,
+                domain_tx,
+            );
         }
         // A retry request that arrives through a group mailbox is not
         // answered: the answer (the resent post, or a NullMessage) is a
@@ -404,7 +417,11 @@ async fn process_sealed_sender_group_message(
         // which links this device to the anonymous post. Honest clients send
         // no such request here (`group_desync_decision`). The session the
         // request names is still healed.
-        SealedSenderResult::ResendRequested { peer_id, peer_device_id, .. } => {
+        SealedSenderResult::ResendRequested {
+            peer_id,
+            peer_device_id,
+            ..
+        } => {
             tracing::info!(group_id = %group_id, %peer_id, peer_device_id,
                 "Retry request via group mailbox not answered");
         }
@@ -546,9 +563,7 @@ async fn process_sealed_sender_group_message(
                 tracing::warn!("Rejected group content claiming a different mailbox destination");
                 return AckDecision::Ack;
             }
-            tracing::info!(
-                "Received anonymous group message, emitting UI event"
-            );
+            tracing::info!("Received anonymous group message, emitting UI event");
 
             let event = InboxEvent::AnonGroupMessage {
                 peer_id: sender_id,

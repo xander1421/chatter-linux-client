@@ -23,10 +23,10 @@ use rsa::traits::PublicKeyParts;
 use std::future::Future;
 
 use crate::error::{MailboxError, NetworkError};
-use chatter_proto::chat_v1::{KtConsistency, KtSearchResponse};
 use crate::network::grpc::AnonymousKtClient;
 use crate::services::signal::kt_anchor;
 use crate::storage::repositories::SettingsRepository;
+use chatter_proto::chat_v1::{KtConsistency, KtSearchResponse};
 
 /// Server's RSA public key for blind signatures.
 ///
@@ -58,10 +58,12 @@ impl ServerPublicKey {
     /// Returns `MailboxError::InvalidServerKey` if parsing fails.
     fn from_der(der_bytes: &[u8], key_id: String, valid_until: u64) -> Result<Self, MailboxError> {
         // Parse as RSA public key
-        let rsa_key = rsa::RsaPublicKey::from_public_key_der(der_bytes)
+        let rsa_key = rsa::PublicKey::from_public_key_der(der_bytes)
             .map_err(|e| MailboxError::InvalidServerKey(format!("failed to parse DER: {}", e)))?;
 
-        if rsa_key.n().bits() != 2048 || rsa_key.e() != &rsa::BigUint::from(65537u32) {
+        if rsa_key.n().as_ref().bit_width() != 2048
+            || rsa_key.e() != &rsa::BoxedUint::from(65537u32)
+        {
             return Err(MailboxError::InvalidServerKey(
                 "expected RSA-2048 with exponent 65537".into(),
             ));
@@ -99,8 +101,12 @@ impl ServerPublicKey {
             })?;
         manifest_proof(manifest)
             .and_then(|(proof, digest)| {
-                kt_anchor::verify_cached(manifest_label(&manifest.key_id).as_bytes(), proof, &digest)
-                    .map_err(manifest_kt_error)
+                kt_anchor::verify_cached(
+                    manifest_label(&manifest.key_id).as_bytes(),
+                    proof,
+                    &digest,
+                )
+                .map_err(manifest_kt_error)
             })
             .inspect_err(|_| {
                 tracing::warn!(target: "token_manifest::kt_proof", "manifest verification failed");
@@ -211,7 +217,9 @@ fn manifest_label(key_id: &str) -> String {
     format!("chatter/mailbox-manifest/v1/{key_id}")
 }
 
-fn manifest_proof(m: &GetBlindSignaturePublicKeyResponse) -> Result<(KtSearchResponse, [u8; 32]), MailboxError> {
+fn manifest_proof(
+    m: &GetBlindSignaturePublicKeyResponse,
+) -> Result<(KtSearchResponse, [u8; 32]), MailboxError> {
     use sha2::{Digest, Sha256};
     let proof = m.kt_proof.clone().ok_or_else(|| {
         MailboxError::InvalidServerKey("manifest has no key-transparency proof".into())
@@ -223,7 +231,9 @@ fn manifest_kt_error(error: kt_anchor::KtError) -> MailboxError {
     match error {
         kt_anchor::KtError::Network(error) => MailboxError::Network(error.to_string()),
         kt_anchor::KtError::Storage(error) => MailboxError::Storage(error.to_string()),
-        error => MailboxError::InvalidServerKey(format!("manifest key-transparency proof: {error}")),
+        error => {
+            MailboxError::InvalidServerKey(format!("manifest key-transparency proof: {error}"))
+        }
     }
 }
 
@@ -570,18 +580,50 @@ pub(crate) mod tests {
         assert!(ServerPublicKey::from_manifest(&missing).is_err());
 
         let mut wrong_value = m.clone();
-        wrong_value.kt_proof.as_mut().unwrap().condensed.as_mut().unwrap()
-            .value.as_mut().unwrap().value[0] ^= 1;
+        wrong_value
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .condensed
+            .as_mut()
+            .unwrap()
+            .value
+            .as_mut()
+            .unwrap()
+            .value[0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&wrong_value).is_err());
 
         let mut bad_path = m.clone();
-        bad_path.kt_proof.as_mut().unwrap().condensed.as_mut().unwrap()
-            .search.as_mut().unwrap().steps[0].prefix.as_mut().unwrap().proof[0][0] ^= 1;
+        bad_path
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .condensed
+            .as_mut()
+            .unwrap()
+            .search
+            .as_mut()
+            .unwrap()
+            .steps[0]
+            .prefix
+            .as_mut()
+            .unwrap()
+            .proof[0][0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&bad_path).is_err());
 
         let mut bad_head = m.clone();
-        bad_head.kt_proof.as_mut().unwrap().tree_head.as_mut().unwrap()
-            .tree_head.as_mut().unwrap().signatures[0].signature[0] ^= 1;
+        bad_head
+            .kt_proof
+            .as_mut()
+            .unwrap()
+            .tree_head
+            .as_mut()
+            .unwrap()
+            .tree_head
+            .as_mut()
+            .unwrap()
+            .signatures[0]
+            .signature[0] ^= 1;
         assert!(ServerPublicKey::from_manifest(&bad_head).is_err());
 
         let (proof, digest) = manifest_proof(&m).unwrap();
@@ -659,6 +701,89 @@ pub(crate) mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(matches!(err, MailboxError::InvalidServerKey(_)));
+    }
+
+    #[test]
+    fn server_key_requires_rsa_2048_with_exponent_65537() {
+        use rsa::pkcs8::EncodePublicKey;
+
+        let der = blind_rsa_signatures::KeyPairSha384PSSZeroDeterministic::generate(
+            &mut DefaultRng,
+            2048,
+        )
+        .unwrap()
+        .pk
+        .to_der()
+        .unwrap();
+        assert!(ServerPublicKey::from_der(&der, "ok".into(), u64::MAX).is_ok());
+
+        let modulus = rsa::PublicKey::from_public_key_der(&der)
+            .unwrap()
+            .n()
+            .as_ref()
+            .clone();
+        let mut wide = vec![0u8; 384];
+        wide[0] = 0x80;
+        wide[383] = 1;
+        for (n, e) in [
+            (modulus, rsa::BoxedUint::from(3u32)),
+            (
+                rsa::BoxedUint::from_be_slice(&wide, 3072).unwrap(),
+                rsa::BoxedUint::from(65537u32),
+            ),
+        ] {
+            let der = rsa::PublicKey::new(n, e)
+                .unwrap()
+                .to_public_key_der()
+                .unwrap();
+            let err =
+                ServerPublicKey::from_der(der.as_bytes(), "bad".into(), u64::MAX).unwrap_err();
+            assert!(matches!(err, MailboxError::InvalidServerKey(m) if m.contains("RSA-2048")));
+        }
+    }
+
+    /// Public vector from the Go server's own signer and blind client
+    /// (internal/utils/crypto/blind_signature.go, SHA384PSSZeroDeterministic),
+    /// made with a fresh in-memory key whose private half was discarded.
+    /// The signed message is the synthetic bytes 0xA0..=0xBF.
+    #[test]
+    fn go_signed_vector_verifies_and_rejects_altered_message() {
+        let der = hex::decode(concat!(
+            "30820122300d06092a864886f70d01010105000382010f003082010a02820101",
+            "00a57d719dd36f1fdb7c12800b41465bb1ebd29d34cd7eabce06386d0407b8fb",
+            "b9494a20300196ed074b3eba9b72fa21ac2dbd4b9c34261740dd771195cc2065",
+            "4a1bc74abdeb63cf4dba79267db7825b96e5f7c0eb92deee79c0c966dee06c94",
+            "fa6b4daf68d2278af064b3e3357e5d6f9c1b831df7e97a6f2d4be32890960cd2",
+            "8fcefab59833456e8144ef14cc7ae949015b43cf6a4c7d50f29611881be6a874",
+            "6de22c25a070f6155efa83bc2d21492c8e20ef3c90fea816d24deb29e5c73bcc",
+            "6beef762b530e6dae8be8c4e8e2011aa48be5c41c62d73d45669b77255706dbc",
+            "6f1a60497dbdf6045e699837f16f829a179e89ae83f76d2ebd9ef53fdd8a4a8c",
+            "010203010001",
+        ))
+        .unwrap();
+        let message =
+            hex::decode("a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf")
+                .unwrap();
+        let signature = hex::decode(concat!(
+            "8b3737b36283f04a446f83c151b9981855a377fca023b6bc260349a1670db1ec",
+            "77603557249e566d76444152a938cdfb60aa06fdcbb9bdd96c3dbddb090023f6",
+            "df2f81d0cc6a4ef026f18e300242df2560a4f8b1fd338eb15f010941a664128d",
+            "d84203e52dcf1cd4df4bc523e7f2011c02be0fb7bc47266f5dad7b65a0df7d05",
+            "eaac056d4c5ef111fc11d46d249077ccf4775b932fe21d24c2fbef905f920f98",
+            "cc98687392d321763cc477def73943b629b2bcebbe60a227fde2b98dbf12559a",
+            "3c7eb1452ce40dc4b7c2917b5f6144ea3db3c3de5fd9c511f1f7fe52be6fec45",
+            "1dfe873e13abbeef441063e8be6fe6c576f36ee30139147e5b6be5182942c5c1",
+        ))
+        .unwrap();
+        let pk = ServerPublicKey::from_der(&der, "go-interop".into(), u64::MAX).unwrap();
+        assert!(verify(&pk, &message, &signature));
+
+        let mut altered = message.clone();
+        altered[0] ^= 1;
+        assert!(!verify(&pk, &altered, &signature));
+        let mut bad_sig = signature.clone();
+        bad_sig[0] ^= 1;
+        assert!(!verify(&pk, &message, &bad_sig));
     }
 
     /// Simulates a malicious server attempting to correlate blinded messages

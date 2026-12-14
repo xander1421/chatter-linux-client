@@ -12,6 +12,42 @@ use chatter_core::client::{ChatterClient, FriendCodeConnection, FriendCodeConnec
 // every send/respond/remove and the dispatcher refreshes the sidebar.
 use crate::MainWindow;
 
+pub(super) fn generation_current(ctx: &ChatterClient, revision: u64, private_mode: bool) -> bool {
+    ctx.session_is_current(revision) && ctx.anon_mode_enabled() == private_mode
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn friend_code_results_belong_to_one_session_and_shield_mode() {
+    use chatter_core::domain::ids::UserId;
+    use chatter_core::system::{Directories, keyring::NO_KEYRING_MARKER};
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = Directories::with_base_dir(dir.path().to_owned()).unwrap();
+    std::fs::write(
+        dirs.database_path()
+            .parent()
+            .unwrap()
+            .join(NO_KEYRING_MARKER),
+        b"",
+    )
+    .unwrap();
+    let client = ChatterClient::builder()
+        .data_dir(dir.path().to_string_lossy())
+        .build()
+        .unwrap();
+    client.testing_set_logged_in(UserId::new(), 1, "First".into());
+    let revision = client.session_revision();
+    client.testing_set_anon_mode_for_visibility(false);
+    assert!(generation_current(&client, revision, false));
+    client.testing_set_anon_mode_for_visibility(true);
+    assert!(!generation_current(&client, revision, false));
+    assert!(generation_current(&client, revision, true));
+    client.testing_set_logged_out();
+    assert!(!generation_current(&client, revision, true));
+    client.testing_set_logged_in(UserId::new(), 1, "Second".into());
+    assert!(!generation_current(&client, revision, true));
+}
+
 /// Wire callback to generate and display the current user's friend code.
 ///
 /// When private_mode is false: generates `chatter://connect/{user_id}` format.
@@ -25,7 +61,7 @@ pub(crate) fn wire_generate_friend_code(window: &MainWindow, ui_ctx: &Arc<Chatte
         .on_friends_generate_code(move |private_mode: bool| {
             let weak = weak_window.clone();
             let ui_ctx = ui_ctx_gen.clone();
-            let revision = ui_ctx.auth_snapshot().session_revision;
+            let revision = ui_ctx.session_revision();
             std::thread::spawn(move || {
                 let result = if private_mode {
                     ui_ctx.generate_private_friend_code()
@@ -37,9 +73,7 @@ pub(crate) fn wire_generate_friend_code(window: &MainWindow, ui_ctx: &Arc<Chatte
                         let mode_str = if private_mode { "private" } else { "regular" };
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak.upgrade() {
-                                if !ui_ctx.session_is_current(revision)
-                                    || ui_ctx.anon_mode_enabled() != private_mode
-                                {
+                                if !generation_current(&ui_ctx, revision, private_mode) {
                                     return;
                                 }
                                 w.global::<crate::ModalHostState>()
@@ -57,12 +91,7 @@ pub(crate) fn wire_generate_friend_code(window: &MainWindow, ui_ctx: &Arc<Chatte
                     Err(e) => {
                         let error_msg = e.user_message();
                         tracing::error!("Failed to generate friend code: {}", e);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = weak.upgrade() {
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(error_msg.into());
-                            }
-                        });
+                        show_generation_error(weak, ui_ctx, revision, private_mode, error_msg);
                     }
                 }
             });
@@ -208,11 +237,12 @@ fn wire_paste_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                     if let Some(w) = weak.upgrade() {
                         let state = w.global::<crate::ModalHostState>();
                         state.set_friends_code_input(trimmed.into());
-                        state.set_friends_code_caret_end_seq(state.get_friends_code_caret_end_seq() + 1);
-                        w.global::<crate::ModalHostState>()
-                            .set_friends_code_status(
-                                chatter_i18n::tr("Pasted from clipboard").into(),
-                            );
+                        state.set_friends_code_caret_end_seq(
+                            state.get_friends_code_caret_end_seq() + 1,
+                        );
+                        w.global::<crate::ModalHostState>().set_friends_code_status(
+                            chatter_i18n::tr("Pasted from clipboard").into(),
+                        );
                     }
                 });
             });
@@ -229,7 +259,7 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         .on_friends_generate_qr(move |private_mode: bool| {
             let weak = weak_window.clone();
             let ui_ctx = ui_ctx_qr.clone();
-            let revision = ui_ctx.auth_snapshot().session_revision;
+            let revision = ui_ctx.session_revision();
             // QR encoding and PNG decoding can be expensive for a private code.
             std::thread::spawn(move || {
                 let result = if private_mode {
@@ -251,9 +281,7 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             Ok((pixels, width, height)) => {
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(w) = weak.upgrade() {
-                                        if !ui_ctx.session_is_current(revision)
-                                            || ui_ctx.anon_mode_enabled() != private_mode
-                                        {
+                                        if !generation_current(&ui_ctx, revision, private_mode) {
                                             return;
                                         }
                                         // UI thread only: create Slint buffer from pre-decoded pixels
@@ -276,8 +304,11 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             }
                             Err(e) => {
                                 tracing::error!("Failed to decode QR code PNG: {}", e);
-                                show_code_status(
+                                show_generation_error(
                                     weak,
+                                    ui_ctx,
+                                    revision,
+                                    private_mode,
                                     chatter_i18n::tr("Couldn't display QR code. Try Copy instead."),
                                 );
                             }
@@ -285,8 +316,11 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     }
                     Err(e) => {
                         tracing::error!("Failed to generate QR code: {}", e);
-                        show_code_status(
+                        show_generation_error(
                             weak,
+                            ui_ctx,
+                            revision,
+                            private_mode,
                             chatter_i18n::tr("Couldn't create QR code. Try Copy instead."),
                         );
                     }
@@ -297,6 +331,25 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
 fn show_code_status(weak: slint::Weak<MainWindow>, message: String) {
     let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = weak.upgrade() {
+            w.global::<crate::ModalHostState>()
+                .set_friends_code_status(message.into());
+        }
+    });
+}
+
+/// A late failure belongs to the same sign-in and Shield mode as a successful code.
+fn show_generation_error(
+    weak: slint::Weak<MainWindow>,
+    ui_ctx: Arc<ChatterClient>,
+    revision: u64,
+    private_mode: bool,
+    message: String,
+) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if !generation_current(&ui_ctx, revision, private_mode) {
+            return;
+        }
         if let Some(w) = weak.upgrade() {
             w.global::<crate::ModalHostState>()
                 .set_friends_code_status(message.into());
@@ -340,16 +393,12 @@ fn wire_share_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                             &code,
                             false,
                         ) {
-                            Ok(()) => w
-                                .global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Copied to clipboard!").into(),
-                                ),
-                            Err(_) => w
-                                .global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Couldn't share — use Copy").into(),
-                                ),
+                            Ok(()) => w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Copied to clipboard!").into(),
+                            ),
+                            Err(_) => w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Couldn't share — use Copy").into(),
+                            ),
                         }
                     }
                 }
@@ -433,10 +482,9 @@ fn wire_copy_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                     ) {
                         Ok(()) => {
                             tracing::info!("Copied friend code to clipboard");
-                            w.global::<crate::ModalHostState>()
-                                .set_friends_code_status(
-                                    chatter_i18n::tr("Copied to clipboard!").into(),
-                                );
+                            w.global::<crate::ModalHostState>().set_friends_code_status(
+                                chatter_i18n::tr("Copied to clipboard!").into(),
+                            );
                         }
                         Err(e) => {
                             tracing::error!("Failed to copy friend code to clipboard: {}", e);
@@ -465,10 +513,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
             let code_str = code.to_string();
             if code_str.trim().is_empty() {
                 if let Some(w) = weak.upgrade() {
-                    w.global::<crate::ModalHostState>()
-                        .set_friends_code_status(
-                            chatter_i18n::tr("Enter a friend code first.").into(),
-                        );
+                    w.global::<crate::ModalHostState>().set_friends_code_status(
+                        chatter_i18n::tr("Enter a friend code first.").into(),
+                    );
                 }
                 return;
             }
@@ -530,10 +577,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                                     .set_friends_code_input("".into());
                                 w.global::<crate::ModalHostState>()
                                     .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(
-                                        chatter_i18n::tr("Friend request sent!").into(),
-                                    );
+                                w.global::<crate::ModalHostState>().set_friends_code_status(
+                                    chatter_i18n::tr("Friend request sent!").into(),
+                                );
                             }
                         });
                     }
@@ -549,10 +595,9 @@ pub(crate) fn wire_connect_via_friend_code(window: &MainWindow, ui_ctx: &Arc<Cha
                                     .set_friends_code_input("".into());
                                 w.global::<crate::ModalHostState>()
                                     .set_friends_request_note("".into());
-                                w.global::<crate::ModalHostState>()
-                                    .set_friends_code_status(
-                                        chatter_i18n::tr("Secret chat started!").into(),
-                                    );
+                                w.global::<crate::ModalHostState>().set_friends_code_status(
+                                    chatter_i18n::tr("Secret chat started!").into(),
+                                );
                                 crate::bin_ui::features::back::reset_to_chats(&w);
                                 w.global::<crate::SidebarPane>()
                                     .invoke_dm_selected(dm_id.to_string().into());

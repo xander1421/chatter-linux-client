@@ -197,7 +197,14 @@ impl<'a> Pin<'a> {
         client: &mut impl KtTransport,
         settings: &'a SettingsRepository,
     ) -> Result<Self, KtError> {
-        Self::load_at(client, settings, PinScope::Account, verifier()?, SystemTime::now()).await
+        Self::load_at(
+            client,
+            settings,
+            PinScope::Account,
+            verifier()?,
+            SystemTime::now(),
+        )
+        .await
     }
 
     async fn load_at(
@@ -241,7 +248,11 @@ impl<'a> Pin<'a> {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(StorageError::from)?;
-            check_setting(&tx, scope.distinguished(), encoded_head(checkpoint.as_ref()))?;
+            check_setting(
+                &tx,
+                scope.distinguished(),
+                encoded_head(checkpoint.as_ref()),
+            )?;
             SettingsRepository::set_with_connection(&tx, scope.distinguished(), &encoded)?;
             tx.commit().map_err(StorageError::from)?;
             decode_head(encoded)?
@@ -271,7 +282,11 @@ impl<'a> Pin<'a> {
         let conn = self.settings.database().read_connection()?;
         let tx = conn.unchecked_transaction().map_err(StorageError::from)?;
         check_setting(&tx, self.scope.head(), encoded_head(self.last.as_ref()))?;
-        check_setting(&tx, self.scope.distinguished(), Some(&self.distinguished.encoded))?;
+        check_setting(
+            &tx,
+            self.scope.distinguished(),
+            Some(&self.distinguished.encoded),
+        )?;
         let encoded: Option<String> = SettingsRepository::get_with_connection(&tx, &key)?;
         let data = encoded
             .as_deref()
@@ -417,7 +432,8 @@ impl<'a> Pin<'a> {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StorageError::from)?;
-        let current: Option<String> = SettingsRepository::get_with_connection(&tx, self.scope.head())?;
+        let current: Option<String> =
+            SettingsRepository::get_with_connection(&tx, self.scope.head())?;
         let head_advanced = current.as_deref() != encoded_head(self.last.as_ref());
         // A concurrent request may already have pinned this exact verified
         // head. Its proof and ours authenticated the same root. Merge only
@@ -430,7 +446,11 @@ impl<'a> Pin<'a> {
         {
             return Err(KtError::PinChanged);
         }
-        check_setting(&tx, self.scope.distinguished(), Some(&self.distinguished.encoded))?;
+        check_setting(
+            &tx,
+            self.scope.distinguished(),
+            Some(&self.distinguished.encoded),
+        )?;
         check_setting(&tx, &observations.key, observations.encoded.as_deref())?;
 
         if !head_advanced
@@ -438,7 +458,11 @@ impl<'a> Pin<'a> {
                 .last_head()
                 .is_none_or(|last| last.0.tree_size != head.0.tree_size)
         {
-            SettingsRepository::set_with_connection(&tx, self.scope.head(), &encode_head(head, self.now))?;
+            SettingsRepository::set_with_connection(
+                &tx,
+                self.scope.head(),
+                &encode_head(head, self.now),
+            )?;
         }
         if let Some(data) = data.filter(|data| Some(data) != observations.data.as_ref()) {
             let stored = StoredMonitoringData {
@@ -468,7 +492,10 @@ impl<'a> Pin<'a> {
 }
 
 /// When a proof on `scope`'s pin last verified, in Unix seconds.
-pub(crate) fn verified_at(settings: &SettingsRepository, scope: PinScope) -> Result<Option<i64>, KtError> {
+pub(crate) fn verified_at(
+    settings: &SettingsRepository,
+    scope: PinScope,
+) -> Result<Option<i64>, KtError> {
     Ok(settings.get::<i64>(scope.verified_at())?)
 }
 
@@ -822,9 +849,10 @@ async fn search_own_at_sign_in(
             Republish(published_identity)
         }
         OwnIdentityCheck::Local(expected)
-            if state.baseline.as_ref().is_some_and(|old| {
-                old.key == hex::encode(expected) && version > old.version
-            }) =>
+            if state
+                .baseline
+                .as_ref()
+                .is_some_and(|old| old.key == hex::encode(expected) && version > old.version) =>
         {
             // The append-only log proves a replacement of the identity this
             // installation held. A failed proof never reaches this decision.

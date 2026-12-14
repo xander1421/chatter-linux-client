@@ -36,8 +36,8 @@ pub use attach::intercept_attachment;
 pub use conversation::open;
 pub use send::intercept_send;
 
-use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -64,7 +64,9 @@ static SUCCESS_NOTICE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn show_success_notice(window: &MainWindow, notice: String) {
     let generation = SUCCESS_NOTICE_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-    window.global::<MeshGlobal>().set_notice(notice.clone().into());
+    window
+        .global::<MeshGlobal>()
+        .set_notice(notice.clone().into());
     let weak = window.as_weak();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -243,9 +245,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     refresh_rows(&w, &ui_ctx);
                     conversation::open(&w, &ui_ctx, &id);
                 }
-                Err(error) => w.global::<MeshGlobal>().set_notice(
-                    chatter_i18n::trf("Could not open mesh DM: {}", &[&error]).into(),
-                ),
+                Err(error) => w
+                    .global::<MeshGlobal>()
+                    .set_notice(chatter_i18n::trf("Could not open mesh DM: {}", &[&error]).into()),
             }
         });
     }
@@ -293,7 +295,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let weak = window.as_weak();
         let ui_ctx = ui_ctx.clone();
         global.on_join_channel(move |name| {
-            let Some(w) = weak.upgrade() else { return false };
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
             match ui_ctx.mesh_join_channel(name.as_str()) {
                 Ok(_) => {
                     show_success_notice(&w, chatter_i18n::tr("Public channel joined."));
@@ -313,7 +317,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let weak = window.as_weak();
         let ui_ctx = ui_ctx.clone();
         global.on_create_private_channel(move |name| {
-            let Some(w) = weak.upgrade() else { return false };
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
             match ui_ctx.mesh_create_private_channel(name.as_str()) {
                 Ok(scope) => {
                     refresh_rows(&w, &ui_ctx);
@@ -338,7 +344,8 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     true
                 }
                 Err(error) => {
-                    w.global::<MeshGlobal>().set_notice(error.to_string().into());
+                    w.global::<MeshGlobal>()
+                        .set_notice(error.to_string().into());
                     false
                 }
             }
@@ -365,7 +372,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let weak = window.as_weak();
         let ui_ctx = ui_ctx.clone();
         global.on_join_private_channel(move |qr| {
-            let Some(w) = weak.upgrade() else { return false };
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
             match ui_ctx.mesh_join_private_channel(qr.as_str()) {
                 Ok(()) => {
                     w.global::<MeshGlobal>().set_notice(
@@ -378,7 +387,8 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     true
                 }
                 Err(error) => {
-                    w.global::<MeshGlobal>().set_notice(error.to_string().into());
+                    w.global::<MeshGlobal>()
+                        .set_notice(error.to_string().into());
                     false
                 }
             }
@@ -566,14 +576,14 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 Ok(()) => {
                     let global = w.global::<MeshGlobal>();
                     global.set_nickname(ui_ctx.mesh_nickname().into());
-                    global.set_custom_nickname(ui_ctx.mesh_custom_nickname().unwrap_or_default().into());
+                    global.set_custom_nickname(
+                        ui_ctx.mesh_custom_nickname().unwrap_or_default().into(),
+                    );
                     global.set_notice(chatter_i18n::tr("Mesh nickname updated.").into());
                 }
                 Err(error) => w
                     .global::<MeshGlobal>()
-                    .set_notice(
-                        chatter_i18n::trf("Could not set mesh name: {}", &[&error]).into(),
-                    ),
+                    .set_notice(chatter_i18n::trf("Could not set mesh name: {}", &[&error]).into()),
             }
         });
     }
@@ -634,7 +644,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     );
                     refresh_rows(&w, &ui_ctx);
                 }
-                Err(error) => w.global::<MeshGlobal>().set_notice(error.to_string().into()),
+                Err(error) => w
+                    .global::<MeshGlobal>()
+                    .set_notice(error.to_string().into()),
             }
         });
     }
@@ -731,9 +743,7 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                  and exchange live keys before sending.",
                             )
                         } else {
-                            chatter_i18n::tr(
-                                "Noise (bitchat) selected for this mesh conversation.",
-                            )
+                            chatter_i18n::tr("Noise (bitchat) selected for this mesh conversation.")
                         }
                         .into(),
                     );
@@ -798,7 +808,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             if cell.is_empty() {
                 return false;
             }
-            let Some(w) = weak.upgrade() else { return false };
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
             match core_api::join(&ui_ctx, &cell) {
                 Ok(()) => {
                     w.global::<MeshGlobal>().set_notice("".into());
@@ -861,7 +873,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     refresh_rows(&w, &ui_ctx);
                     let global = w.global::<MeshGlobal>();
                     global.set_nickname(ui_ctx.mesh_nickname().into());
-                    global.set_custom_nickname(ui_ctx.mesh_custom_nickname().unwrap_or_default().into());
+                    global.set_custom_nickname(
+                        ui_ctx.mesh_custom_nickname().unwrap_or_default().into(),
+                    );
                     global.set_bridge_mode(ui_ctx.mesh_bridge_mode_enabled());
                     global.set_public_chat(ui_ctx.mesh_public_chat_enabled());
                     if let Err(error) = &wiped {
@@ -1160,10 +1174,17 @@ fn set_rows(global: &MeshGlobal, rows: Vec<MeshConversationData>) {
     let previous = global.get_conversations();
     if previous.row_count() == rows.len()
         && previous.iter().zip(&rows).all(|(a, b)| {
-            a.id == b.id && a.kind == b.kind && a.binding_label == b.binding_label
-                && a.title == b.title && a.scope == b.scope && a.timestamp == b.timestamp
-                && a.unread_count == b.unread_count && a.reachable == b.reachable
-                && a.verified == b.verified && a.muted == b.muted && a.blocked == b.blocked
+            a.id == b.id
+                && a.kind == b.kind
+                && a.binding_label == b.binding_label
+                && a.title == b.title
+                && a.scope == b.scope
+                && a.timestamp == b.timestamp
+                && a.unread_count == b.unread_count
+                && a.reachable == b.reachable
+                && a.verified == b.verified
+                && a.muted == b.muted
+                && a.blocked == b.blocked
                 && a.is_selected == b.is_selected
         })
     {
@@ -1370,8 +1391,7 @@ fn handle_event(event: MeshEvent, weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<C
             message_id, state, ..
         } => {
             let label = core_api::delivery_label(state);
-            let domain_id =
-                chatter_core::ui::wire_message_id(&message_id).to_string();
+            let domain_id = chatter_core::ui::wire_message_id(&message_id).to_string();
             run_ui!(weak, |w| conversation::apply_delivery(
                 &w, &domain_id, label
             ));

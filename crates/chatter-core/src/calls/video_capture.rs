@@ -365,16 +365,23 @@ impl VideoCapture {
 
         #[cfg(target_os = "ios")]
         let resolution = if config.width <= 640 {
-            VideoResolution { width: 480, height: 640 }
+            VideoResolution {
+                width: 480,
+                height: 640,
+            }
         } else {
-            VideoResolution { width: 720, height: 1280 }
+            VideoResolution {
+                width: 720,
+                height: 1280,
+            }
         };
         #[cfg(not(target_os = "ios"))]
         let resolution = VideoResolution {
-                width: config.width,
-                height: config.height,
+            width: config.width,
+            height: config.height,
         };
-        let video_source = existing_source.unwrap_or_else(|| NativeVideoSource::new(resolution, false));
+        let video_source =
+            existing_source.unwrap_or_else(|| NativeVideoSource::new(resolution, false));
 
         let source_clone = video_source.clone();
         let running = self.running.clone();
@@ -464,14 +471,32 @@ impl VideoCapture {
 
         #[cfg(target_os = "ios")]
         {
-            super::ios_camera::run_capture(device_path, video_source, running, width, fps, local_preview, ready_tx);
+            super::ios_camera::run_capture(
+                device_path,
+                video_source,
+                running,
+                width,
+                fps,
+                local_preview,
+                ready_tx,
+            );
         }
 
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios"
+        )))]
         #[cfg(not(target_os = "android"))]
         let _ = local_preview;
 
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios"
+        )))]
         {
             // Unused on platforms without a camera backend;
             // only the android branch below consumes it.
@@ -659,7 +684,9 @@ impl VideoCapture {
 
                     let t1 = Instant::now();
                     video_source.capture_frame(&frame);
-                    if let Some(tx) = ready_tx.take() { let _ = tx.send(()); }
+                    if let Some(tx) = ready_tx.take() {
+                        let _ = tx.send(());
+                    }
                     let t_push = t1.elapsed();
 
                     // Tee to the self-preview tile. Every other frame (~12fps)
@@ -792,8 +819,7 @@ impl VideoCapture {
 
         // A dropped `ready_tx` is how the caller learns the camera is
         // unavailable, so these return instead of panicking the capture thread.
-        if let Err(e) =
-            pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        if let Err(e) = pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
         {
             tracing::error!("Failed to add video capture elements: {}", e);
             return;
@@ -852,7 +878,9 @@ impl VideoCapture {
 
                                     video_source.capture_frame(&frame);
                                     last_frame = Instant::now();
-                                    if let Some(tx) = ready_tx.take() { let _ = tx.send(()); }
+                                    if let Some(tx) = ready_tx.take() {
+                                        let _ = tx.send(());
+                                    }
                                     // Tee every other frame to the self-preview tile.
                                     if let Some(ref preview) = local_preview {
                                         if frame_count % 2 == 0 {
@@ -868,11 +896,12 @@ impl VideoCapture {
                 None => {
                     // No frame available, check pipeline state
                     if pipeline.current_state() == gst::State::Null
-                        || last_frame.elapsed() > if frame_count == 0 {
-                            Duration::from_secs(60)
-                        } else {
-                            Duration::from_secs(5)
-                        }
+                        || last_frame.elapsed()
+                            > if frame_count == 0 {
+                                Duration::from_secs(60)
+                            } else {
+                                Duration::from_secs(5)
+                            }
                     {
                         tracing::error!("Video capture pipeline stopped delivering frames");
                         break;
@@ -976,8 +1005,7 @@ impl VideoCapture {
 
         // A dropped `ready_tx` is how the caller learns the camera is
         // unavailable, so these return instead of panicking the capture thread.
-        if let Err(e) =
-            pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
+        if let Err(e) = pipeline.add_many([&src, &capsfilter, &videoconvert, appsink.upcast_ref()])
         {
             tracing::error!("Failed to add video capture elements: {}", e);
             return;
@@ -1036,7 +1064,9 @@ impl VideoCapture {
 
                                     video_source.capture_frame(&frame);
                                     last_frame = Instant::now();
-                                    if let Some(tx) = ready_tx.take() { let _ = tx.send(()); }
+                                    if let Some(tx) = ready_tx.take() {
+                                        let _ = tx.send(());
+                                    }
                                     if let Some(ref preview) = local_preview {
                                         if frame_count % 2 == 0 {
                                             preview.tee_i420(&frame.buffer, actual_w, actual_h);
@@ -1050,11 +1080,12 @@ impl VideoCapture {
                 }
                 None => {
                     if pipeline.current_state() == gst::State::Null
-                        || last_frame.elapsed() > if frame_count == 0 {
-                            Duration::from_secs(60)
-                        } else {
-                            Duration::from_secs(5)
-                        }
+                        || last_frame.elapsed()
+                            > if frame_count == 0 {
+                                Duration::from_secs(60)
+                            } else {
+                                Duration::from_secs(5)
+                            }
                     {
                         tracing::error!("Video capture pipeline stopped delivering frames");
                         break;
@@ -1184,7 +1215,9 @@ impl VideoCapture {
 
     /// Reuse the live capture when replacing only the room transport.
     pub(crate) fn active_source(&self) -> Option<NativeVideoSource> {
-        self.is_running().then(|| self.video_source.clone()).flatten()
+        self.is_running()
+            .then(|| self.video_source.clone())
+            .flatten()
     }
 
     /// Get current device path.

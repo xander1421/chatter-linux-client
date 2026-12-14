@@ -13,20 +13,20 @@
 
 mod history;
 pub use history::retained_history_range;
-mod read_state;
-mod modifiers;
-mod storage;
-mod reactions;
 mod conversation;
 mod dm;
+mod modifiers;
+mod reactions;
+mod read_state;
+mod storage;
 pub(crate) use dm::null_message_content;
 mod dm_bootstrap;
 mod dm_resend;
 mod group;
 mod group_send;
-pub(crate) use group_send::spawn_private_channel_maintenance;
 pub use group::ChannelStateSync;
 pub(crate) use group::GroupStateGate;
+pub(crate) use group_send::spawn_private_channel_maintenance;
 mod call_event;
 pub mod channel_inbound;
 mod channel_send;
@@ -269,8 +269,9 @@ impl MessageError {
             crate::error::ServiceError::Network(error) => Self::Network(error),
             crate::error::ServiceError::NotLoggedIn => Self::NotLoggedIn,
             crate::error::ServiceError::Validation(reason) => Self::InvalidContent(reason),
-            crate::error::ServiceError::Crypto(crate::error::CryptoError::KeyVerificationPending { peer_id }) =>
-                Self::RecipientKeyVerifying { peer_id },
+            crate::error::ServiceError::Crypto(
+                crate::error::CryptoError::KeyVerificationPending { peer_id },
+            ) => Self::RecipientKeyVerifying { peer_id },
             crate::error::ServiceError::Crypto(crate::error::CryptoError::UntrustedIdentity {
                 peer_id,
                 new_identity_key: None,
@@ -523,7 +524,8 @@ impl SolicitedResends {
         use crate::storage::repositories::settings_repo::keys;
 
         let mut set = self.set.lock();
-        let stored: Vec<SolicitedResend> = self.settings
+        let stored: Vec<SolicitedResend> = self
+            .settings
             .get(keys::SOLICITED_RESENDS)
             .inspect_err(|error| tracing::warn!(%error, "Could not load solicited resends"))
             .ok()
@@ -579,7 +581,6 @@ impl SolicitedResends {
         }
     }
 }
-
 
 // Re-export helper functions used by other parts of the codebase
 
@@ -650,7 +651,6 @@ mod solicited_resends_tests {
         );
     }
 }
-
 
 /// What an inbound reaction or pin names ([`MessageService::lookup_inbound_target`]).
 enum InboundTarget {

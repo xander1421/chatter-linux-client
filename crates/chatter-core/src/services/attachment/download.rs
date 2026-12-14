@@ -49,9 +49,7 @@ impl AttachmentService {
             AttachmentError::InvalidAttachment("Attachment has no CDN key".to_string())
         })?;
 
-        tracing::debug!(
-            "Downloading encrypted content to filesystem"
-        );
+        tracing::debug!("Downloading encrypted content to filesystem");
 
         // Get presigned download URL
         let mut file_client = self.file_client()?;
@@ -177,12 +175,13 @@ mod tests {
         let service = AttachmentService::new_local(Arc::new(
             crate::storage::repositories::AttachmentRepository::new(db),
         ));
-        let ids = service.create_from_pointers(&[chatter_proto::content_v1::AttachmentPointer {
-            cdn_key: "missing-waveform".into(),
-            content_type: "audio/wav".into(),
-            ..Default::default()
-        }])
-        .unwrap();
+        let ids = service
+            .create_from_pointers(&[chatter_proto::content_v1::AttachmentPointer {
+                cdn_key: "missing-waveform".into(),
+                content_type: "audio/wav".into(),
+                ..Default::default()
+            }])
+            .unwrap();
         let mut audio = std::io::Cursor::new(Vec::new());
         {
             let mut writer = hound::WavWriter::new(

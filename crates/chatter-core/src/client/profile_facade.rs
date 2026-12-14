@@ -68,7 +68,9 @@ impl ChatterClient {
         // removeAllData; runs after shutdown so no session task writes back.
         crate::services::auth_service::wipe_unlinked_install(&self.services.database)
             .map_err(crate::services::account_service::AccountError::Storage)?;
-        self.services.auth_state.set_logged_out_if_current(teardown_revision);
+        self.services
+            .auth_state
+            .set_logged_out_if_current(teardown_revision);
         #[cfg(feature = "mesh")]
         if let Some(result) = mesh_result {
             result.map_err(crate::services::account_service::AccountError::Storage)?;
@@ -83,7 +85,10 @@ impl ChatterClient {
         &self,
     ) -> Result<(), crate::services::account_service::AccountError> {
         use crate::services::account_service::AccountError;
-        let me = self.session_current_user_id().ok_or(AccountError::NotLoggedIn)?.to_string();
+        let me = self
+            .session_current_user_id()
+            .ok_or(AccountError::NotLoggedIn)?
+            .to_string();
         let channels = self
             .channels()
             .get_channels_for_user()
@@ -94,14 +99,17 @@ impl ChatterClient {
             .iter()
             .filter(|c| c.channel_type == crate::domain::ChannelType::Private)
             .map(|c| {
-                let own = log.load(&c.id).ok().flatten().and_then(|v| {
-                    v.state.members.get(&me).map(|m| (m.role, m.status))
-                });
+                let own = log
+                    .load(&c.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.state.members.get(&me).map(|m| (m.role, m.status)));
                 (c.id, own)
             })
             .collect();
         let mut failed = 0;
-        for channel_id in crate::services::account_service::channels_to_leave_before_deletion(&mine) {
+        for channel_id in crate::services::account_service::channels_to_leave_before_deletion(&mine)
+        {
             if let Err(error) = self.leave_channel(&channel_id).await {
                 tracing::warn!(%channel_id, %error, "Could not leave a private channel before account deletion");
                 failed += 1;
@@ -157,7 +165,8 @@ impl ChatterClient {
     pub async fn resolve_username_link(
         &self,
         url: &str,
-    ) -> Result<(Option<String>, crate::domain::ids::UserId), crate::services::user::UserError> {
+    ) -> Result<(Option<String>, crate::domain::ids::UserId), crate::services::user::UserError>
+    {
         // An identified server request, like `lookup_by_username`.
         if self.anon_mode_enabled() {
             return Err(crate::services::user::UserError::HandleLookupForbiddenInAnonMode);
@@ -320,10 +329,11 @@ impl ChatterClient {
             ActiveConversation::Channel(id) => {
                 // Resolve from the channel row (`Channel`, `ServerDm` or
                 // `SavedMessages`); the send path stores under the same value.
-                let conv_type = crate::storage::repositories::channel_repo::conversation_type_for_channel(
-                    &self.services.channel_repo,
-                    id,
-                );
+                let conv_type =
+                    crate::storage::repositories::channel_repo::conversation_type_for_channel(
+                        &self.services.channel_repo,
+                        id,
+                    );
                 self.messages()
                     .get_messages_local(id, &conv_type, None, limit)
             }

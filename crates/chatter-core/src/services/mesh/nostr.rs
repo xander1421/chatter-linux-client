@@ -14,7 +14,7 @@
 //! user's movements into a track. Nothing here may ever publish into one cell
 //! under another cell's key.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::crypto::os_rng;
@@ -78,8 +78,6 @@ pub struct NostrRuntime {
     /// transports at once rather than half of one.
     mesh_state: Arc<MeshState>,
     identities: NostrIdentities,
-    // Desired membership survives a bridge pause. Active subscriptions do not.
-    desired_cells: BTreeSet<String>,
     config: Arc<MeshConfig>,
     events: MeshEvents,
     router: Arc<RouterHandle>,
@@ -109,7 +107,6 @@ impl NostrRuntime {
             state,
             mesh_state,
             identities,
-            desired_cells: config.geohashes.iter().cloned().collect(),
             config,
             events,
             router,
@@ -137,7 +134,7 @@ impl NostrRuntime {
             .any(|(_, own)| own == pubkey)
     }
 
-    /// Connect, join the configured cells, then multiplex until told to stop.
+    /// Connect, rejoin the cells the sidebar kept, then multiplex until told to stop.
     ///
     /// The two receivers are parameters rather than fields so that a `select!`
     /// branch borrowing one of them does not also borrow the whole runtime,
@@ -170,12 +167,16 @@ impl NostrRuntime {
         }
 
         self.pool.shutdown().await;
-        self.state.with(|state| state.connected_relays.clear());
+        // The subscriptions died with the pool. The next runtime rejoins.
+        self.state.with(|state| {
+            state.connected_relays.clear();
+            state.joined.clear();
+        });
     }
 
     async fn start_bridge(&mut self) {
         self.pool.ensure_relays(&self.relays).await;
-        for cell in self.desired_cells.clone() {
+        for cell in self.events.geohash_cells() {
             self.join(&cell).await;
         }
     }
@@ -183,7 +184,7 @@ impl NostrRuntime {
     async fn stop_bridge(&mut self) {
         self.pool.disconnect_relays().await;
         for cell in self.state.joined_cells() {
-            self.leave(&cell).await;
+            self.unsubscribe_cell(&cell).await;
         }
         self.pool.unsubscribe(DROP_SUBSCRIPTION).await;
         self.watching.clear();
@@ -206,13 +207,16 @@ impl NostrRuntime {
             return;
         }
         if matches!(command, NostrCommand::WipeBridge) {
-            self.desired_cells.clear();
             self.stop_bridge().await;
+            for cell in self.events.geohash_cells() {
+                self.events.send(MeshEvent::GeohashLeft(cell));
+            }
             return;
         }
         if let NostrCommand::Leave(cell) = &command {
-            self.desired_cells.remove(cell);
-            self.leave(cell).await;
+            self.unsubscribe_cell(cell).await;
+            // A paused bridge has no subscriptions, but Leave is still durable.
+            self.events.send(MeshEvent::GeohashLeft(cell.clone()));
             return;
         }
         if matches!(command, NostrCommand::BridgeModeChanged) {
@@ -286,7 +290,6 @@ impl NostrRuntime {
             self.degraded(format!("not a geohash: {cell}"));
             return;
         }
-        self.desired_cells.insert(cell.to_owned());
         if self
             .state
             .with(|state| !state.joined.insert(cell.to_string()))
@@ -362,7 +365,8 @@ impl NostrRuntime {
         }
     }
 
-    async fn leave(&mut self, cell: &str) {
+    // A bridge pause drops live keys and subscriptions, not saved memberships.
+    async fn unsubscribe_cell(&mut self, cell: &str) {
         if self.state.with(|state| !state.joined.remove(cell)) {
             return;
         }
@@ -374,7 +378,6 @@ impl NostrRuntime {
         self.state.with(|state| {
             state.dm_origin.retain(|_, origin| origin.as_str() != cell);
         });
-        self.events.send(MeshEvent::GeohashLeft(cell.to_string()));
     }
 
     async fn publish_geohash(
@@ -384,6 +387,11 @@ impl NostrRuntime {
         content: &str,
         nickname: &str,
     ) {
+        // Leave may have been ahead of this message in the command queue.
+        if !self.state.is_joined(cell) {
+            self.degraded("left the geohash channel before sending".into());
+            return;
+        }
         let nickname = (!nickname.trim().is_empty()).then(|| nickname.trim());
         let identity = match self.cell_identity(cell) {
             Ok(identity) => identity,
@@ -630,12 +638,15 @@ impl NostrRuntime {
     }
 
     async fn on_event(&mut self, subscription_id: &str, event: NostrEvent) {
+        // A queued frame after Leave must not recreate the sidebar row or its keys.
         if let Some(cell) = subscription_id.strip_prefix("geo:") {
-            let cell = cell.to_string();
-            self.on_geohash_event(&cell, &event);
+            if self.state.is_joined(cell) {
+                self.on_geohash_event(cell, &event);
+            }
         } else if let Some(cell) = subscription_id.strip_prefix("dm:") {
-            let cell = cell.to_string();
-            self.on_gift_wrap(&cell, &event).await;
+            if self.state.is_joined(cell) {
+                self.on_gift_wrap(cell, &event).await;
+            }
         } else if subscription_id == DROP_SUBSCRIPTION {
             self.on_courier_drop(&event);
         }
@@ -907,18 +918,30 @@ mod tests {
             .on_command(NostrCommand::BridgeModeChanged, &mut events)
             .await;
         assert!(runtime.state.joined_cells().is_empty());
+        assert_eq!(service.timeline.geohash_cells().len(), 2);
         runtime
             .on_command(NostrCommand::Leave("u4pruz".into()), &mut events)
             .await;
+        assert_eq!(service.timeline.geohash_cells(), ["u4pruy"]);
         service.config.set_bridge_mode(true);
         runtime
             .on_command(NostrCommand::BridgeModeChanged, &mut events)
             .await;
         assert_eq!(runtime.state.joined_cells(), vec!["u4pruy"]);
+        let peer = NostrIdentity::from_secret([7; 32]).unwrap();
+        let late =
+            builders::geohash_message("u4pruz", "late", None, false, &peer, now_secs() as i64)
+                .unwrap();
+        runtime.on_event("geo:u4pruz", late).await;
+        runtime
+            .publish_geohash("u4pruz", "queued", "late", "")
+            .await;
+        assert_eq!(service.timeline.geohash_cells(), ["u4pruy"]);
         runtime
             .on_command(NostrCommand::WipeBridge, &mut events)
             .await;
         assert!(runtime.pool.relay_urls().await.is_empty());
+        assert!(service.timeline.geohash_cells().is_empty());
         runtime.start_bridge().await;
         assert!(runtime.state.joined_cells().is_empty());
         runtime.pool.shutdown().await;

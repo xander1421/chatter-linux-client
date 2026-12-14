@@ -15,5 +15,4 @@ impl ChatterClient {
             Err(e) => tracing::warn!("Failed to sync channels: {}", e),
         }
     }
-
 }

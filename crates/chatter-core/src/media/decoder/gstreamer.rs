@@ -10,11 +10,11 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, Once};
 
+use gst_video::prelude::*;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
-use gst_video::prelude::*;
 
 use super::{DecodedAudio, DecodedFrame, VideoDecoder, VideoInfo};
 use crate::error::MediaError;
@@ -63,7 +63,7 @@ pub struct GStreamerDecoder {
     position_ms: Arc<Mutex<u64>>,
     /// AppSrc for memory-based playback (kept alive for the pipeline lifetime)
     _appsrc: Option<gst_app::AppSrc>,
-    output_dimensions: Option<(u32,u32)>,
+    output_dimensions: Option<(u32, u32)>,
 }
 
 impl GStreamerDecoder {
@@ -113,9 +113,7 @@ impl GStreamerDecoder {
         playbin.set_property("video-sink", &video_bin);
         // Note: We don't set audio-sink, so playbin3 uses autoaudiosink
         if crate::system::null_audio() {
-            let fakesink = gst::ElementFactory::make("fakesink")
-                .build()
-                .map_err(|e| {
+            let fakesink = gst::ElementFactory::make("fakesink").build().map_err(|e| {
                 MediaError::PlaybackError(format!("Failed to create fakesink: {e}"))
             })?;
             playbin.set_property("audio-sink", &fakesink);
@@ -899,12 +897,17 @@ impl VideoDecoder for GStreamerDecoder {
 
     fn decode_video_frame(&mut self) -> Result<Option<DecodedFrame>, MediaError> {
         if let (Some(info), Some(sink)) = (&self.info, &self.video_sink) {
-            let (w,h) = crate::media::display_frame::video_display_bounds();
-            let dimensions = crate::media::display_frame::fit_dimensions(info.width,info.height,w,h,true);
+            let (w, h) = crate::media::display_frame::video_display_bounds();
+            let dimensions =
+                crate::media::display_frame::fit_dimensions(info.width, info.height, w, h, true);
             if self.output_dimensions != Some(dimensions) && dimensions.0 > 0 && dimensions.1 > 0 {
-                sink.set_caps(Some(&gst::Caps::builder("video/x-raw")
-                    .field("format", "RGB").field("width", dimensions.0 as i32)
-                    .field("height", dimensions.1 as i32).build()));
+                sink.set_caps(Some(
+                    &gst::Caps::builder("video/x-raw")
+                        .field("format", "RGB")
+                        .field("width", dimensions.0 as i32)
+                        .field("height", dimensions.1 as i32)
+                        .build(),
+                ));
                 self.output_dimensions = Some(dimensions);
             }
         }
@@ -974,7 +977,9 @@ impl VideoDecoder for GStreamerDecoder {
         let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &video_info)
             .map_err(|e| MediaError::PlaybackError(format!("Failed to map frame: {}", e)))?;
 
-        let plane = frame.plane_data(0).map_err(|e| MediaError::PlaybackError(e.to_string()))?;
+        let plane = frame
+            .plane_data(0)
+            .map_err(|e| MediaError::PlaybackError(e.to_string()))?;
         let stride = frame.plane_stride()[0] as usize;
         let row_bytes = width as usize * 3;
         let mut data = Vec::with_capacity(row_bytes * height as usize);

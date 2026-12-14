@@ -82,7 +82,10 @@ impl ChatterClient {
     /// Enable UnifiedPush: persist the distributor endpoint, register it with the
     /// server (which then POSTs content-free wakes there), and let the push
     /// supervisor drop this device's own ntfy SSE socket on its next 2 s scan.
-    pub async fn set_unified_push_endpoint(&self, endpoint: String) -> Result<(), crate::error::NetworkError> {
+    pub async fn set_unified_push_endpoint(
+        &self,
+        endpoint: String,
+    ) -> Result<(), crate::error::NetworkError> {
         use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
         let settings = SettingsRepository::new(self.services.database.clone());
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, &endpoint);
@@ -118,7 +121,11 @@ impl ChatterClient {
     pub async fn on_unified_push_message(self: &std::sync::Arc<Self>) {
         let revision = self.auth_state().get().session_revision;
         let _ = self
-            .route_push_wakeup(revision, "unifiedpush", crate::inbox::handlers::PushKind::ContentFree)
+            .route_push_wakeup(
+                revision,
+                "unifiedpush",
+                crate::inbox::handlers::PushKind::ContentFree,
+            )
             .await;
     }
 }
@@ -151,9 +158,7 @@ mod tests {
         // Push lifecycle fixtures exercise no OS credential-store behavior.
         static TEST_KEYRING: std::sync::Once = std::sync::Once::new();
         TEST_KEYRING.call_once(|| {
-            keyring::set_default_store(
-                crate::system::keyring::test_credential_store(),
-            );
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
         });
         let dir = tempfile::tempdir().unwrap();
         let client = ChatterClient::builder()
@@ -340,7 +345,8 @@ impl ChatterClient {
                         if device_topic.is_empty() && std::time::Instant::now() >= refresh_at {
                             // Linked devices receive no AuthResponse. Fetch their own
                             // capabilities through authenticated identity, with session fencing.
-                            refresh_at = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                            refresh_at =
+                                std::time::Instant::now() + std::time::Duration::from_secs(60);
                             let phase = super::lifecycle_diagnostics::Phase::PushIdentityRefresh;
                             phase.requested();
                             let _guard = owner.auth_lifecycle_lock.lock().await;
@@ -355,8 +361,10 @@ impl ChatterClient {
                             )
                             .await
                             {
-                                let _ = settings
-                                    .set_string(keys::DEVICE_WAKE_TOPIC, &identity.device_wake_topic);
+                                let _ = settings.set_string(
+                                    keys::DEVICE_WAKE_TOPIC,
+                                    &identity.device_wake_topic,
+                                );
                                 let _ = settings.set_string(keys::PUSH_TOPIC, &identity.push_topic);
                                 device_topic = identity.device_wake_topic;
                                 push_topic = identity.push_topic;
@@ -375,14 +383,17 @@ impl ChatterClient {
                     // its account/device topic. Read each 2 s scan, so toggling
                     // UnifiedPush drops or restores these listeners within one
                     // cycle; mailbox/secret Tor subscriptions are unaffected.
-                    let unified_push = crate::storage::repositories::settings_repo::SettingsRepository::new(
-                        owner.services.database.clone(),
-                    )
-                    .get_string(crate::storage::repositories::settings_repo::keys::UNIFIED_PUSH_ENABLED)
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                        == Some("true");
+                    let unified_push =
+                        crate::storage::repositories::settings_repo::SettingsRepository::new(
+                            owner.services.database.clone(),
+                        )
+                        .get_string(
+                            crate::storage::repositories::settings_repo::keys::UNIFIED_PUSH_ENABLED,
+                        )
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                            == Some("true");
                     let mut shared: Vec<&str> = Vec::new();
                     if !unified_push {
                         if !device_topic.is_empty() {

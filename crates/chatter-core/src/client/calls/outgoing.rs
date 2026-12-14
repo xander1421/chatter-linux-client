@@ -1,8 +1,8 @@
 use super::*;
 #[cfg(feature = "media")]
-use crate::services::call_signaling::start_cancelled;
-#[cfg(feature = "media")]
 use crate::services::call_signaling::START_ATTEMPT;
+#[cfg(feature = "media")]
+use crate::services::call_signaling::start_cancelled;
 
 /// Shared production ownership boundary, also exercised with delayed resources
 /// in tests. Cancellation never drops `setup`; it drains and rolls back it.
@@ -120,7 +120,9 @@ impl ChatterClient {
             },
             |start| async move {
                 if let Some(worker) = self.call_service().get() {
-                    self.call_signaling().rollback_start(&start.call_id, start.is_video, worker).await;
+                    self.call_signaling()
+                        .rollback_start(&start.call_id, start.is_video, worker)
+                        .await;
                 }
             },
         )
@@ -153,7 +155,9 @@ impl ChatterClient {
     pub async fn rollback_call_start(&self, start: &OutgoingCallStart) {
         let _ownership = self.call_signaling().start_gate.lock().await;
         if let Some(worker) = self.call_service().get() {
-            self.call_signaling().rollback_start(&start.call_id, start.is_video, worker).await;
+            self.call_signaling()
+                .rollback_start(&start.call_id, start.is_video, worker)
+                .await;
         }
     }
 

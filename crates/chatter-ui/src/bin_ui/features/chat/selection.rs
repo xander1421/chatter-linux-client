@@ -149,7 +149,9 @@ fn delete_selection(
     // Keep the UI-owned selection on the event loop; network/storage work runs
     // on Tokio. Register completion before starting any destructive work.
     if let Err(error) = slint::spawn_local(async move {
-        let snapshot = ui_ctx.selection_snapshot(conversation, ordered_ids.clone()).await;
+        let snapshot = ui_ctx
+            .selection_snapshot(conversation, ordered_ids.clone())
+            .await;
         let current_auth = ui_ctx.auth_snapshot();
         if current_auth.current_user_id != Some(account)
             || current_auth.session_revision != session_revision
@@ -164,10 +166,8 @@ fn delete_selection(
             pending_completion.set(false);
             if let Some(w) = weak.upgrade() {
                 w.set_toast_message(
-                    chatter_i18n::tr(
-                        "The selected messages are no longer available for deletion.",
-                    )
-                    .into(),
+                    chatter_i18n::tr("The selected messages are no longer available for deletion.")
+                        .into(),
                 );
                 w.set_toast_visible(true);
                 refresh_delete_everyone(&w, &ui_ctx, &selected_ids, &generation);
@@ -252,10 +252,9 @@ fn delete_selection(
                 SelectedDeleteFailureReason::NotEligible => {
                     chatter_i18n::tr("These messages can no longer be deleted for everyone.")
                 }
-                _ => chatter_i18n::trf(
-                    "Could not finish deleting selected messages: {}",
-                    &[&error],
-                ),
+                _ => {
+                    chatter_i18n::trf("Could not finish deleting selected messages: {}", &[&error])
+                }
             };
             w.set_toast_message(message.into());
             w.set_toast_visible(true);
@@ -264,9 +263,7 @@ fn delete_selection(
     }) {
         pending.set(false);
         tracing::error!(%error, "Could not schedule selected-message deletion");
-        w.set_toast_message(
-            chatter_i18n::tr("Could not start deleting selected messages.").into(),
-        );
+        w.set_toast_message(chatter_i18n::tr("Could not start deleting selected messages.").into());
         w.set_toast_visible(true);
     }
 }
@@ -383,7 +380,9 @@ pub fn wire_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 let generation = generation.clone();
                 let ui_ctx = ui_ctx.clone();
                 if let Err(error) = slint::spawn_local(async move {
-                    let snapshot = ui_ctx.selection_snapshot(conversation, ordered_ids.clone()).await;
+                    let snapshot = ui_ctx
+                        .selection_snapshot(conversation, ordered_ids.clone())
+                        .await;
                     let Some(w) = weak.upgrade() else { return };
                     let current_auth = ui_ctx.auth_snapshot();
                     if generation.get() != revision
@@ -391,7 +390,9 @@ pub fn wire_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         || current_auth.current_user_id != auth.current_user_id
                         || current_auth.session_revision != auth.session_revision
                         || selected_ids.borrow().len() != ordered_ids.len()
-                        || !ordered_ids.iter().all(|id| selected_ids.borrow().contains(id))
+                        || !ordered_ids
+                            .iter()
+                            .all(|id| selected_ids.borrow().contains(id))
                     {
                         return;
                     }
@@ -433,7 +434,9 @@ pub fn wire_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 let generation = generation.clone();
                 let ui_ctx = ui_ctx.clone();
                 if let Err(error) = slint::spawn_local(async move {
-                    let snapshot = ui_ctx.selection_snapshot(conversation, ordered_ids.clone()).await;
+                    let snapshot = ui_ctx
+                        .selection_snapshot(conversation, ordered_ids.clone())
+                        .await;
                     let Some(w) = weak.upgrade() else { return };
                     let current_auth = ui_ctx.auth_snapshot();
                     if generation.get() != revision
@@ -441,7 +444,9 @@ pub fn wire_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         || current_auth.current_user_id != auth.current_user_id
                         || current_auth.session_revision != auth.session_revision
                         || selected_ids.borrow().len() != ordered_ids.len()
-                        || !ordered_ids.iter().all(|id| selected_ids.borrow().contains(id))
+                        || !ordered_ids
+                            .iter()
+                            .all(|id| selected_ids.borrow().contains(id))
                     {
                         return;
                     }
@@ -449,15 +454,13 @@ pub fn wire_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     if !snapshot.actions.can_forward {
                         return;
                     }
-                    let sources: Vec<String> = snapshot.targets.iter()
+                    let sources: Vec<String> = snapshot
+                        .targets
+                        .iter()
                         .map(|(sender, ts)| format!("{sender}:{ts}"))
                         .collect();
-                    let preview = chatter_i18n::trn(
-                        "{n} message",
-                        "{n} messages",
-                        sources.len() as u64,
-                        &[],
-                    );
+                    let preview =
+                        chatter_i18n::trn("{n} message", "{n} messages", sources.len() as u64, &[]);
                     exit(&w, &selected_ids, &generation);
                     super::actions::open_forward_modal(&w, &ui_ctx, sources, preview);
                 }) {

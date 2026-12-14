@@ -36,23 +36,28 @@ impl ChatterClient {
         let channel_id: crate::domain::ids::ChannelId = group_id.into();
         let blocked_members = self.anon_group_blocked_members(&group_id);
         let is_owner = group.status.can_send() && group.is_current_user_owner(&current_user_id);
-        let members: Vec<_> = self.get_anon_group_members(&group_id).into_iter().map(|member| {
-            let is_me = member.user_id == current_user_id;
-            let invited = member.mailbox_pk.is_none();
-            PrivateGroupMemberRow {
-                display_name: self.display_name_in(
-                    &crate::domain::message::ConversationType::AnonGroup,
-                    &channel_id, &member.user_id,
-                ),
-                user_id: member.user_id.to_string(),
-                role: member.role.as_str(),
-                avatar: member.avatar,
-                can_make_owner: is_owner && !is_me && !invited,
-                invited,
-                can_block: !is_me,
-                blocked: blocked_members.contains(&member.user_id),
-            }
-        }).collect();
+        let members: Vec<_> = self
+            .get_anon_group_members(&group_id)
+            .into_iter()
+            .map(|member| {
+                let is_me = member.user_id == current_user_id;
+                let invited = member.mailbox_pk.is_none();
+                PrivateGroupMemberRow {
+                    display_name: self.display_name_in(
+                        &crate::domain::message::ConversationType::AnonGroup,
+                        &channel_id,
+                        &member.user_id,
+                    ),
+                    user_id: member.user_id.to_string(),
+                    role: member.role.as_str(),
+                    avatar: member.avatar,
+                    can_make_owner: is_owner && !is_me && !invited,
+                    invited,
+                    can_block: !is_me,
+                    blocked: blocked_members.contains(&member.user_id),
+                }
+            })
+            .collect();
         let invited_count = members.iter().filter(|member| member.invited).count() as i32;
         let member_count = members.len() as i32 - invited_count;
         Some(PrivateGroupRoster {
@@ -61,7 +66,10 @@ impl ChatterClient {
             can_invite: self.can_invite_to_anon_group(&group_id),
             can_leave: self.can_leave_anon_group(&group_id),
             blocked: group.is_blocked(),
-            name: group.name, member_count, invited_count, members,
+            name: group.name,
+            member_count,
+            invited_count,
+            members,
         })
     }
 
@@ -366,8 +374,7 @@ impl ChatterClient {
     ) -> Result<crate::domain::anon_group::AnonGroup, crate::services::anon_group::AnonGroupError>
     {
         let session = self.anon_group_invite_session()?;
-        let send_session =
-            crate::state::send_session::SendSession::capture(self.auth_state());
+        let send_session = crate::state::send_session::SendSession::capture(self.auth_state());
         crate::state::send_session::SEND_SESSION
             .scope(send_session, async {
                 self.anon_groups()
@@ -421,8 +428,7 @@ impl ChatterClient {
     ) -> Result<crate::domain::anon_group::AnonGroup, crate::services::anon_group::AnonGroupError>
     {
         let session = self.anon_group_invite_session()?;
-        let send_session =
-            crate::state::send_session::SendSession::capture(self.auth_state());
+        let send_session = crate::state::send_session::SendSession::capture(self.auth_state());
         let invite = {
             let _admission = session.admit().await?;
             self.anon_groups()
@@ -448,8 +454,7 @@ impl ChatterClient {
         group_id: &crate::domain::anon_group::AnonGroupId,
     ) -> Result<(), crate::services::anon_group::AnonGroupError> {
         let session = self.anon_group_invite_session()?;
-        let send_session =
-            crate::state::send_session::SendSession::capture(self.auth_state());
+        let send_session = crate::state::send_session::SendSession::capture(self.auth_state());
         crate::state::send_session::SEND_SESSION
             .scope(
                 send_session,

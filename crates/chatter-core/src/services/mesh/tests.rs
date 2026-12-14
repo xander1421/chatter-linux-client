@@ -433,6 +433,51 @@ async fn relay_connections_follow_the_explicit_bridge_setting() {
 }
 
 #[tokio::test]
+async fn a_restarted_mesh_rejoins_the_cells_its_sidebar_kept() {
+    let connector = Arc::new(LoopbackConnector::new());
+    let service = service(None, Some(connector.clone()));
+    service.set_bridge_mode(true);
+    let wait_until_joined = || {
+        let service = &service;
+        let connector = &connector;
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while service.joined_geohashes() != ["u4pruy"]
+                    || !connector
+                        .sent
+                        .lock()
+                        .iter()
+                        .any(|frame| frame.contains("geo:u4pruy") && frame.contains("REQ"))
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the runtime subscribes to the cell");
+        }
+    };
+
+    service.start().await.unwrap();
+    assert!(matches!(
+        service.send_geohash("u4pruy", "before joining"),
+        Err(MeshError::GeohashNotJoined)
+    ));
+    service.join_geohash("u4pruy").unwrap();
+    wait_until_joined().await;
+    service.shutdown().await;
+    assert!(
+        service.joined_geohashes().is_empty(),
+        "no subscription outlives its runtime"
+    );
+    assert_eq!(service.timeline.geohash_cells(), ["u4pruy"]);
+
+    connector.sent.lock().clear();
+    service.start().await.unwrap();
+    wait_until_joined().await;
+    service.shutdown().await;
+}
+
+#[tokio::test]
 async fn it_constructs_and_runs_with_no_relay_connector() {
     let radio = MockLink::shared();
     let service = service(Some(Arc::clone(&radio) as Arc<dyn MeshLink>), None);

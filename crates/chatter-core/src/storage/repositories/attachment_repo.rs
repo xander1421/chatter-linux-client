@@ -73,10 +73,15 @@ impl AttachmentRepository {
         Self { db }
     }
 
-    pub(crate) fn channel_uses_private_attachments(&self, channel: &crate::domain::ChannelId) -> bool {
+    pub(crate) fn channel_uses_private_attachments(
+        &self,
+        channel: &crate::domain::ChannelId,
+    ) -> bool {
         use crate::domain::ChannelType;
         let kind = self.db.read_connection().ok().and_then(|conn| {
-            super::channel_repo::ChannelRepository::routing_type_in(&conn, channel).ok().flatten()
+            super::channel_repo::ChannelRepository::routing_type_in(&conn, channel)
+                .ok()
+                .flatten()
         });
         !matches!(kind, Some(ChannelType::Public | ChannelType::SavedMessages))
     }
@@ -300,10 +305,16 @@ impl AttachmentRepository {
         self.insert_or_raise_secret_admitted(attachment, None)
     }
 
-    pub(crate) fn insert_or_raise_secret_admitted(&self, attachment: &Attachment, session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<bool, StorageError> {
+    pub(crate) fn insert_or_raise_secret_admitted(
+        &self,
+        attachment: &Attachment,
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<bool, StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
-        if let Some(session) = session { session.check_owner(&tx)?; }
+        if let Some(session) = session {
+            session.check_owner(&tx)?;
+        }
         let metadata_blob = db_serialize(&attachment.metadata)?;
         let secret = attachment.secret_chat;
         let inserted = tx.execute(
@@ -351,7 +362,9 @@ impl AttachmentRepository {
                 )));
             }
         }
-        if let Some(session) = session { session.check()?; }
+        if let Some(session) = session {
+            session.check()?;
+        }
         tx.commit()?;
         Ok(inserted)
     }
@@ -453,21 +466,31 @@ impl AttachmentRepository {
             let conn = db.connection()?;
             let referenced = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM shared_content WHERE attachment_id = ?1)",
-                [id], |row| row.get(0),
+                [id],
+                |row| row.get(0),
             )?;
-            let file_path = conn.query_row(
-                "SELECT file_path FROM attachments WHERE id = ?1", [id], |row| row.get(0),
-            ).optional()?;
-            let thumbnail_path = conn.query_row(
-                "SELECT local_path FROM thumbnails WHERE attachment_id = ?1", [id], |row| row.get(0),
-            ).optional()?;
+            let file_path = conn
+                .query_row(
+                    "SELECT file_path FROM attachments WHERE id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let thumbnail_path = conn
+                .query_row(
+                    "SELECT local_path FROM thumbnails WHERE attachment_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
             (referenced, file_path.flatten(), thumbnail_path)
         };
         if referenced {
             // A forwarded message still owns the bytes; its eventual delete
             // will put this id back in the queue.
             db.connection()?.execute(
-                "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1", [id],
+                "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1",
+                [id],
             )?;
             return Ok(());
         }
@@ -484,9 +507,13 @@ impl AttachmentRepository {
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM attachments WHERE id = ?1 AND NOT EXISTS
-             (SELECT 1 FROM shared_content WHERE attachment_id = ?1)", [id],
+             (SELECT 1 FROM shared_content WHERE attachment_id = ?1)",
+            [id],
         )?;
-        tx.execute("DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1045,7 +1072,8 @@ mod tests {
         std::fs::write(&owned, b"x").unwrap();
 
         let refused = |path: &std::path::Path| {
-            remove_file_within(&dir, path).map_err(|e| e.kind()) == Err(std::io::ErrorKind::NotFound)
+            remove_file_within(&dir, path).map_err(|e| e.kind())
+                == Err(std::io::ErrorKind::NotFound)
         };
         assert!(refused(&victim));
         assert!(refused(&dir.join("..").join("victim.txt")));

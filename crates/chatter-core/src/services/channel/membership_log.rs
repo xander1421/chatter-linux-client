@@ -18,20 +18,20 @@ use async_trait::async_trait;
 use libsignal_protocol::{KeyPair, PrivateKey};
 use rand::TryRngCore;
 
+use crate::domain::ids::ChannelId;
 use crate::domain::verified_state::canonical::{INVITE_DOMAIN, signed_message};
 use crate::domain::verified_state::{
     self as vs, CachedKtVerifier, IdentityKeyVerifier, KeyBytes, MemberStatus, MembershipState,
     UnsignedDisposition, UnsignedEvent, VerificationStatus, VerifiedChange, VerifiedChannel,
     VerifyError, rules,
 };
-use crate::domain::ids::ChannelId;
 use crate::error::{NetworkError, ServiceError, StorageError};
 use crate::network::grpc::channel_client::is_change_conflict;
 use crate::network::grpc::client_pool::GrpcClientPool;
-use chatter_proto::chat_v1 as pb;
 use crate::services::signal::SignalService;
 use crate::storage::repositories::settings_repo::SettingsRepository;
 use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
+use chatter_proto::chat_v1 as pb;
 use pb::channel_action::Action;
 
 /// A submit refused as `ABORTED` (another change landed first) is retried
@@ -469,7 +469,9 @@ impl MembershipLog {
         backfill: bool,
     ) -> Result<(), LogError> {
         let private_changed = verified.0.new_state.channel_type == pb::ChannelType::ChannelPrivate
-            && prev.as_ref().is_none_or(|state| state.hash() != verified.0.new_state_hash);
+            && prev
+                .as_ref()
+                .is_none_or(|state| state.hash() != verified.0.new_state_hash);
         if self.repo.commit(channel_id, change, &verified)? {
             self.notify(channel_id, MembershipNotice::Verified);
         }
@@ -613,7 +615,10 @@ impl MembershipLog {
                     // copy will be a duplicate). A failure here is logged, not
                     // returned: the server has it, and a later catch-up
                     // brings it.
-                    let committed = match self.step(channel_id, &change, authored_head.as_ref(), false).await {
+                    let committed = match self
+                        .step(channel_id, &change, authored_head.as_ref(), false)
+                        .await
+                    {
                         Ok(Step::Gap) => self.catch_up_locked(channel_id).await,
                         other => other.map(|_| ()),
                     };
@@ -636,7 +641,9 @@ impl MembershipLog {
 
     /// `user_id`'s identity key, KT-verified: what an `AddMember` vouches for.
     pub async fn vouched_identity_key(&self, user_id: &str) -> Result<KeyBytes, LogError> {
-        self.backend.vouched_identity_key(user_id, self.kt.as_ref()).await
+        self.backend
+            .vouched_identity_key(user_id, self.kt.as_ref())
+            .await
     }
 
     /// The asymmetric rule for a membership fact only the server vouches for
@@ -1031,9 +1038,9 @@ impl IdentityKeyVerifier for SignalKtVerifier {
             .await
         {
             Ok(key) => Ok(key == *identity_key),
-            Err(ServiceError::Crypto(crate::error::CryptoError::NotInTransparencyLog { .. })) => {
-                Ok(false)
-            }
+            Err(ServiceError::Crypto(crate::error::CryptoError::NotInTransparencyLog {
+                ..
+            })) => Ok(false),
             Err(e) => Err(VerifyError::KtUnavailable(e.to_string())),
         }
     }

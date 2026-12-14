@@ -311,7 +311,10 @@ mod tests {
 
     #[test]
     fn fragmented_link_local_requests_are_not_forwarded() {
-        for (kind, should_relay) in [(MessageType::RequestSync, false), (MessageType::Message, true)] {
+        for (kind, should_relay) in [
+            (MessageType::RequestSync, false),
+            (MessageType::Message, true),
+        ] {
             let packet = BitchatPacket::new(kind, [0xAA; SENDER_ID_LEN], None, 1, vec![0; 60], 7);
             let fragments = crate::fragment::plan_fragments(&packet, 32, [3; 8]).unwrap();
             for fragment in fragments {

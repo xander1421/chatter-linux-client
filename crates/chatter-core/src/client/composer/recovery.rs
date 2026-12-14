@@ -452,19 +452,18 @@ impl ChatterClient {
                 return path;
             }
         };
-        let encrypted =
-            match chatter_attachment_crypto::AttachmentCrypto::encrypt_file_to_file(
-                &path,
-                staging.path(),
-            ) {
-                Ok(result) => result,
-                Err(error) => {
-                    tracing::warn!(%error, "could not encrypt staged attachment");
-                    drop(staging);
-                    let _ = std::fs::remove_dir(&dir);
-                    return path;
-                }
-            };
+        let encrypted = match chatter_attachment_crypto::AttachmentCrypto::encrypt_file_to_file(
+            &path,
+            staging.path(),
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(%error, "could not encrypt staged attachment");
+                drop(staging);
+                let _ = std::fs::remove_dir(&dir);
+                return path;
+            }
+        };
         let Some(key_name) = self.staging_crypto_key(&dest) else {
             return path;
         };

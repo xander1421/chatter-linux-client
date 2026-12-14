@@ -26,7 +26,9 @@ fn grouping_row(message: &MessageItemData) -> ChannelGroupingRow<'_> {
 }
 
 fn update_reply_continuation(model: &VecModel<MessageItemData>, index: usize) {
-    let Some(mut current) = model.row_data(index) else { return };
+    let Some(mut current) = model.row_data(index) else {
+        return;
+    };
     let previous = index.checked_sub(1).and_then(|i| model.row_data(i));
     let previous_row = previous.as_ref().map(grouping_row);
     let continued = channel_message_is_continuation(previous_row.as_ref(), &grouping_row(&current));
@@ -53,95 +55,167 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 fn wire_thread_composer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     window.global::<crate::ChatPane>().on_thread_paste_image({
-        let weak = window.as_weak(); let client = ui_ctx.clone();
+        let weak = window.as_weak();
+        let client = ui_ctx.clone();
         move || {
-            let Some(thread) = client.active_thread() else { return };
+            let Some(thread) = client.active_thread() else {
+                return;
+            };
             let revision = client.chat_snapshot().attachment_revision;
-            let weak = weak.clone(); let client = client.clone();
+            let weak = weak.clone();
+            let client = client.clone();
             tokio::spawn(async move {
                 let Ok(Ok(path)) = tokio::task::spawn_blocking(
-                    crate::bin_ui::features::composer::read_clipboard_image
-                ).await else { return };
+                    crate::bin_ui::features::composer::read_clipboard_image,
+                )
+                .await
+                else {
+                    return;
+                };
                 let staged = client.stage_owned_file(path.clone());
-                if staged == path { let _ = tokio::fs::remove_file(path).await; return; }
-                if let Err(error) = add_thread_file(&client, thread.root_message_id, revision, staged.clone()).await {
+                if staged == path {
+                    let _ = tokio::fs::remove_file(path).await;
+                    return;
+                }
+                if let Err(error) =
+                    add_thread_file(&client, thread.root_message_id, revision, staged.clone()).await
+                {
                     tracing::warn!(%error, "thread clipboard image preparation failed");
                     client.release_staged_files(&[chatter_core::state::PendingAttachment::new(
                         chatter_core::domain::ids::AttachmentId::new(),
-                        String::new(), staged, 0, String::new(),
+                        String::new(),
+                        staged,
+                        0,
+                        String::new(),
                     )]);
                 }
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
-                    if w.global::<crate::ChatPane>().get_thread_root_message_id().as_str() == thread.root_message_id.to_string() {
-                        render_thread_attachments(&w, &client.thread_pending_attachments(&thread.root_message_id));
+                    if w.global::<crate::ChatPane>()
+                        .get_thread_root_message_id()
+                        .as_str()
+                        == thread.root_message_id.to_string()
+                    {
+                        render_thread_attachments(
+                            &w,
+                            &client.thread_pending_attachments(&thread.root_message_id),
+                        );
                     }
                 });
             });
         }
     });
     refresh_thread_emoji(window, ui_ctx);
-    window.global::<crate::ChatPane>().on_thread_emoji_category_changed({
-        let weak = window.as_weak(); let client = ui_ctx.clone();
-        move |_| { if let Some(w) = weak.upgrade() { refresh_thread_emoji(&w, &client); } }
-    });
-    window.global::<crate::ChatPane>().on_thread_emoji_search_changed({
-        let weak = window.as_weak(); let client = ui_ctx.clone();
-        move |_| { if let Some(w) = weak.upgrade() { refresh_thread_emoji(&w, &client); } }
-    });
-    window.global::<crate::ChatPane>().on_thread_emoji_skin_tone_changed({
-        let weak = window.as_weak(); let client = ui_ctx.clone();
-        move |_| { if let Some(w) = weak.upgrade() { refresh_thread_emoji(&w, &client); } }
-    });
-    window.global::<crate::ChatPane>().on_thread_mention_triggered({
-        let weak = window.as_weak(); let client = ui_ctx.clone();
-        move |query: SharedString| {
-            let Some(w) = weak.upgrade() else { return };
-            w.global::<crate::ChatPane>().set_thread_mention_query(query.clone());
-            if query.is_empty() {
-                w.global::<crate::ChatPane>().set_thread_mention_visible(false);
-                return;
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_emoji_category_changed({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move |_| {
+                if let Some(w) = weak.upgrade() {
+                    refresh_thread_emoji(&w, &client);
+                }
             }
-            let Some(thread) = client.active_thread() else { return };
-            let requested = query.clone();
-            let weak = weak.clone(); let client = client.clone();
-            tokio::spawn(async move {
-                let suggestions = client.search_mention_suggestions(&thread.channel_id, &query.as_str()[1..]).await;
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(w) = weak.upgrade() else { return };
-                    if w.global::<crate::ChatPane>().get_thread_root_message_id().as_str() != thread.root_message_id.to_string() { return; }
-                    if w.global::<crate::ChatPane>().get_thread_mention_query() != requested { return; }
-                    let rows: Vec<_> = suggestions.into_iter().map(|suggestion| MentionSuggestion {
-                        id: suggestion.id.into(), name: suggestion.name.into(),
-                        mention_type: suggestion.kind.as_str().into(),
-                        avatar: suggestion.avatar_bytes.as_deref()
-                            .and_then(crate::bin_ui::converters::avatar_bytes_to_image)
-                            .unwrap_or_default(),
-                    }).collect();
-                    let pane = w.global::<crate::ChatPane>();
-                    pane.set_thread_mention_visible(!rows.is_empty());
-                    pane.set_thread_mention_suggestions(ModelRc::new(VecModel::from(rows)));
-                    pane.set_thread_mention_selected_index(0);
+        });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_emoji_search_changed({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move |_| {
+                if let Some(w) = weak.upgrade() {
+                    refresh_thread_emoji(&w, &client);
+                }
+            }
+        });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_emoji_skin_tone_changed({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move |_| {
+                if let Some(w) = weak.upgrade() {
+                    refresh_thread_emoji(&w, &client);
+                }
+            }
+        });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_mention_triggered({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move |query: SharedString| {
+                let Some(w) = weak.upgrade() else { return };
+                w.global::<crate::ChatPane>()
+                    .set_thread_mention_query(query.clone());
+                if query.is_empty() {
+                    w.global::<crate::ChatPane>()
+                        .set_thread_mention_visible(false);
+                    return;
+                }
+                let Some(thread) = client.active_thread() else {
+                    return;
+                };
+                let requested = query.clone();
+                let weak = weak.clone();
+                let client = client.clone();
+                tokio::spawn(async move {
+                    let suggestions = client
+                        .search_mention_suggestions(&thread.channel_id, &query.as_str()[1..])
+                        .await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(w) = weak.upgrade() else { return };
+                        if w.global::<crate::ChatPane>()
+                            .get_thread_root_message_id()
+                            .as_str()
+                            != thread.root_message_id.to_string()
+                        {
+                            return;
+                        }
+                        if w.global::<crate::ChatPane>().get_thread_mention_query() != requested {
+                            return;
+                        }
+                        let rows: Vec<_> = suggestions
+                            .into_iter()
+                            .map(|suggestion| MentionSuggestion {
+                                id: suggestion.id.into(),
+                                name: suggestion.name.into(),
+                                mention_type: suggestion.kind.as_str().into(),
+                                avatar: suggestion
+                                    .avatar_bytes
+                                    .as_deref()
+                                    .and_then(crate::bin_ui::converters::avatar_bytes_to_image)
+                                    .unwrap_or_default(),
+                            })
+                            .collect();
+                        let pane = w.global::<crate::ChatPane>();
+                        pane.set_thread_mention_visible(!rows.is_empty());
+                        pane.set_thread_mention_suggestions(ModelRc::new(VecModel::from(rows)));
+                        pane.set_thread_mention_selected_index(0);
+                    });
                 });
-            });
-        }
-    });
-    window.global::<crate::ChatPane>().on_thread_mention_selected({
-        let weak = window.as_weak();
-        move |_id: SharedString, display: SharedString| {
-            let Some(w) = weak.upgrade() else { return };
-            let pane = w.global::<crate::ChatPane>();
-            let text = pane.get_thread_composer_text().to_string();
-            let token = super::composer::mention_query(&text);
-            if !token.is_empty() {
-                let at = text.len() - token.len();
-                pane.set_thread_composer_text(format!("{}{} ", &text[..at], display).into());
-                pane.set_thread_composer_caret_end_seq(pane.get_thread_composer_caret_end_seq() + 1);
             }
-            pane.set_thread_mention_visible(false);
-            pane.set_thread_mention_query("".into());
-        }
-    });
+        });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_mention_selected({
+            let weak = window.as_weak();
+            move |_id: SharedString, display: SharedString| {
+                let Some(w) = weak.upgrade() else { return };
+                let pane = w.global::<crate::ChatPane>();
+                let text = pane.get_thread_composer_text().to_string();
+                let token = super::composer::mention_query(&text);
+                if !token.is_empty() {
+                    let at = text.len() - token.len();
+                    pane.set_thread_composer_text(format!("{}{} ", &text[..at], display).into());
+                    pane.set_thread_composer_caret_end_seq(
+                        pane.get_thread_composer_caret_end_seq() + 1,
+                    );
+                }
+                pane.set_thread_mention_visible(false);
+                pane.set_thread_mention_query("".into());
+            }
+        });
     window.global::<crate::ChatPane>().on_thread_cancel_reply({
         let weak = window.as_weak();
         let client = ui_ctx.clone();
@@ -149,83 +223,127 @@ fn wire_thread_composer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             if let Some(thread) = client.active_thread() {
                 client.set_thread_draft_reply(&thread.root_message_id, None);
             }
-            if let Some(w) = weak.upgrade() { clear_thread_reply(&w); }
-        }
-    });
-    window.global::<crate::ChatPane>().on_thread_remove_attachment({
-        let weak = window.as_weak();
-        let client = ui_ctx.clone();
-        move |id: SharedString| {
-            let Some(thread) = client.active_thread() else { return };
-            let Ok(id) = id.parse() else { return };
-            let removed: Vec<_> = client.thread_pending_attachments(&thread.root_message_id)
-                .into_iter().filter(|attachment| attachment.id == id).collect();
-            client.remove_thread_pending_attachment(thread.root_message_id, id);
-            client.release_staged_files(&removed);
             if let Some(w) = weak.upgrade() {
-                render_thread_attachments(&w, &client.thread_pending_attachments(&thread.root_message_id));
+                clear_thread_reply(&w);
             }
         }
     });
-    window.global::<crate::ChatPane>().on_thread_attachment_clicked({
-        let weak = window.as_weak();
-        let client = ui_ctx.clone();
-        move || {
-            let Some(thread) = client.active_thread() else { return };
-            let Some(w) = weak.upgrade() else { return };
-            let revision = client.chat_snapshot().attachment_revision;
-            let pane = w.global::<crate::ChatPane>();
-            pane.set_thread_attachment_prepare_serial(pane.get_thread_attachment_prepare_serial().wrapping_add(1));
-            let weak = weak.clone();
-            let client = client.clone();
-            tokio::spawn(async move {
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                let selected = {
-                    use chatter_core::media::file_picker::{FileFilter, FilePicker, FilePickerConfig};
-                    crate::bin_ui::ui_helpers::picker_or_cancel(&weak, FilePicker::pick_files(FilePickerConfig::new()
-                        .with_title(chatter_i18n::tr("Select attachment"))
-                        .with_filter(FileFilter::all())
-                        .with_multiple(true)).await)
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_remove_attachment({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move |id: SharedString| {
+                let Some(thread) = client.active_thread() else {
+                    return;
                 };
-                #[cfg(target_os = "android")]
-                let selected = crate::platform::android::file_picker::pick_files(&["*/*"]).await;
-                #[cfg(target_os = "ios")]
-                let selected = crate::platform::ios::pick_image().await;
-                for path in selected {
-                    #[cfg(target_os = "android")]
-                    let path = {
-                        let staged = client.stage_owned_file(path.clone());
-                        if staged == path { continue; }
-                        staged
-                    };
-                    #[cfg(target_os = "ios")]
-                    let path = match client.stage_owned_file_async(path.clone()).await {
-                        Ok(staged) if staged != path => staged,
-                        _ => {
-                            let _ = tokio::fs::remove_file(path).await;
-                            continue;
-                        }
-                    };
-                    if let Err(error) = add_thread_file(&client, thread.root_message_id, revision, path.clone()).await {
-                        tracing::warn!(%error, "thread attachment preparation failed");
-                        #[cfg(any(target_os = "android", target_os = "ios"))]
-                        client.release_staged_files(&[chatter_core::state::PendingAttachment::new(
-                            chatter_core::domain::ids::AttachmentId::new(),
-                            String::new(), path, 0, String::new(),
-                        )]);
-                    }
+                let Ok(id) = id.parse() else { return };
+                let removed: Vec<_> = client
+                    .thread_pending_attachments(&thread.root_message_id)
+                    .into_iter()
+                    .filter(|attachment| attachment.id == id)
+                    .collect();
+                client.remove_thread_pending_attachment(thread.root_message_id, id);
+                client.release_staged_files(&removed);
+                if let Some(w) = weak.upgrade() {
+                    render_thread_attachments(
+                        &w,
+                        &client.thread_pending_attachments(&thread.root_message_id),
+                    );
                 }
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(w) = weak.upgrade() else { return };
-                    let pane = w.global::<crate::ChatPane>();
-                    if pane.get_thread_root_message_id().as_str() == thread.root_message_id.to_string() {
-                        render_thread_attachments(&w, &client.thread_pending_attachments(&thread.root_message_id));
-                        pane.set_thread_attachment_restore_serial(pane.get_thread_attachment_restore_serial().wrapping_add(1));
+            }
+        });
+    window
+        .global::<crate::ChatPane>()
+        .on_thread_attachment_clicked({
+            let weak = window.as_weak();
+            let client = ui_ctx.clone();
+            move || {
+                let Some(thread) = client.active_thread() else {
+                    return;
+                };
+                let Some(w) = weak.upgrade() else { return };
+                let revision = client.chat_snapshot().attachment_revision;
+                let pane = w.global::<crate::ChatPane>();
+                pane.set_thread_attachment_prepare_serial(
+                    pane.get_thread_attachment_prepare_serial().wrapping_add(1),
+                );
+                let weak = weak.clone();
+                let client = client.clone();
+                tokio::spawn(async move {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    let selected = {
+                        use chatter_core::media::file_picker::{
+                            FileFilter, FilePicker, FilePickerConfig,
+                        };
+                        crate::bin_ui::ui_helpers::picker_or_cancel(
+                            &weak,
+                            FilePicker::pick_files(
+                                FilePickerConfig::new()
+                                    .with_title(chatter_i18n::tr("Select attachment"))
+                                    .with_filter(FileFilter::all())
+                                    .with_multiple(true),
+                            )
+                            .await,
+                        )
+                    };
+                    #[cfg(target_os = "android")]
+                    let selected =
+                        crate::platform::android::file_picker::pick_files(&["*/*"]).await;
+                    #[cfg(target_os = "ios")]
+                    let selected = crate::platform::ios::pick_image().await;
+                    for path in selected {
+                        #[cfg(target_os = "android")]
+                        let path = {
+                            let staged = client.stage_owned_file(path.clone());
+                            if staged == path {
+                                continue;
+                            }
+                            staged
+                        };
+                        #[cfg(target_os = "ios")]
+                        let path = match client.stage_owned_file_async(path.clone()).await {
+                            Ok(staged) if staged != path => staged,
+                            _ => {
+                                let _ = tokio::fs::remove_file(path).await;
+                                continue;
+                            }
+                        };
+                        if let Err(error) =
+                            add_thread_file(&client, thread.root_message_id, revision, path.clone())
+                                .await
+                        {
+                            tracing::warn!(%error, "thread attachment preparation failed");
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            client.release_staged_files(&[
+                                chatter_core::state::PendingAttachment::new(
+                                    chatter_core::domain::ids::AttachmentId::new(),
+                                    String::new(),
+                                    path,
+                                    0,
+                                    String::new(),
+                                ),
+                            ]);
+                        }
                     }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(w) = weak.upgrade() else { return };
+                        let pane = w.global::<crate::ChatPane>();
+                        if pane.get_thread_root_message_id().as_str()
+                            == thread.root_message_id.to_string()
+                        {
+                            render_thread_attachments(
+                                &w,
+                                &client.thread_pending_attachments(&thread.root_message_id),
+                            );
+                            pane.set_thread_attachment_restore_serial(
+                                pane.get_thread_attachment_restore_serial().wrapping_add(1),
+                            );
+                        }
+                    });
                 });
-            });
-        }
-    });
+            }
+        });
 }
 
 fn refresh_thread_emoji(w: &MainWindow, client: &ChatterClient) {
@@ -233,14 +351,26 @@ fn refresh_thread_emoji(w: &MainWindow, client: &ChatterClient) {
     let pane = w.global::<crate::ChatPane>();
     let query = pane.get_thread_emoji_search();
     let emojis = if query.is_empty() {
-        let recent = client.picker_history_scope().map(|scope| client.recent_emoji(scope)).unwrap_or_default();
-        emoji_data::listing(pane.get_thread_emoji_category(), pane.get_thread_emoji_skin_tone(), &recent)
+        let recent = client
+            .picker_history_scope()
+            .map(|scope| client.recent_emoji(scope))
+            .unwrap_or_default();
+        emoji_data::listing(
+            pane.get_thread_emoji_category(),
+            pane.get_thread_emoji_skin_tone(),
+            &recent,
+        )
     } else {
         emoji_data::search(&query)
     };
-    let rows: Vec<_> = emojis.into_iter().map(|emoji| EmojiData {
-        emoji: emoji.emoji.into(), name: emoji.name.into(), category: emoji.category,
-    }).collect();
+    let rows: Vec<_> = emojis
+        .into_iter()
+        .map(|emoji| EmojiData {
+            emoji: emoji.emoji.into(),
+            name: emoji.name.into(),
+            category: emoji.category,
+        })
+        .collect();
     pane.set_thread_emoji_list(ModelRc::new(VecModel::from(rows)));
 }
 
@@ -250,14 +380,29 @@ async fn add_thread_file(
     revision: u64,
     path: std::path::PathBuf,
 ) -> Result<(), String> {
-    let metadata = tokio::fs::metadata(&path).await.map_err(|error| error.to_string())?;
-    let filename = path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown").to_owned();
-    let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|error| error.to_string())?;
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown")
+        .to_owned();
+    let mime = mime_guess::from_path(&path)
+        .first_or_octet_stream()
+        .to_string();
     let size = client.staged_file_size(&path).unwrap_or(metadata.len());
-    client.add_thread_pending_attachment_for(root, revision,
+    client.add_thread_pending_attachment_for(
+        root,
+        revision,
         chatter_core::state::PendingAttachment::new(
-            chatter_core::domain::ids::AttachmentId::new(), filename, path, size, mime,
-        ));
+            chatter_core::domain::ids::AttachmentId::new(),
+            filename,
+            path,
+            size,
+            mime,
+        ),
+    );
     Ok(())
 }
 
@@ -317,9 +462,16 @@ pub(crate) fn clear_thread_reply(w: &MainWindow) {
     pane.set_thread_reply_thumbnail(slint::Image::default());
 }
 
-pub(crate) fn render_thread_attachments(w: &MainWindow, attachments: &[chatter_core::state::PendingAttachment]) {
-    let rows: Vec<_> = attachments.iter().map(crate::bin_ui::converters::pending_attachment_to_slint).collect();
-    w.global::<crate::ChatPane>().set_thread_pending_attachments(ModelRc::new(VecModel::from(rows)));
+pub(crate) fn render_thread_attachments(
+    w: &MainWindow,
+    attachments: &[chatter_core::state::PendingAttachment],
+) {
+    let rows: Vec<_> = attachments
+        .iter()
+        .map(crate::bin_ui::converters::pending_attachment_to_slint)
+        .collect();
+    w.global::<crate::ChatPane>()
+        .set_thread_pending_attachments(ModelRc::new(VecModel::from(rows)));
 }
 
 /// Show every pinned message of the open chat in the side panel, as the chat
@@ -333,16 +485,21 @@ pub(crate) fn open_pinned_panel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
         return false;
     }
     // A thread that was open gives the panel up first, as closing it would.
-    window.global::<crate::ChatPane>().invoke_close_thread_clicked();
+    window
+        .global::<crate::ChatPane>()
+        .invoke_close_thread_clicked();
     let owner = HistoryOwner::capture(ui_ctx, conversation);
     let weak = window.as_weak();
     let ui_ctx = ui_ctx.clone();
     tokio::spawn(async move {
         let messages = ui_ctx.pinned_timeline(conversation);
         let generation = crate::bin_ui::decode_cache::thumbnail_generation();
-        let display =
-            crate::bin_ui::converters::prepare_rows(ui_ctx.message_rows(&messages), true, generation)
-                .await;
+        let display = crate::bin_ui::converters::prepare_rows(
+            ui_ctx.message_rows(&messages),
+            true,
+            generation,
+        )
+        .await;
         let current_user_id = ui_ctx
             .session_current_user_id()
             .map(|id| id.to_string())
@@ -424,7 +581,9 @@ fn wire_send_thread_reply(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         .global::<crate::ChatPane>()
         .on_send_thread_reply(move |text: SharedString| {
             let text = text.to_string();
-            let Some(w) = weak_window.upgrade() else { return false };
+            let Some(w) = weak_window.upgrade() else {
+                return false;
+            };
             let weak = weak_window.clone();
             let ui_ctx = ui_ctx.clone();
             let Some(thread) = visible_thread(&w, &ui_ctx) else {
@@ -502,25 +661,40 @@ fn wire_send_thread_reply(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 .as_str()
                                 == root.to_string();
                         if shown {
-                            render_thread_attachments(&w, &ui_ctx.thread_pending_attachments(&root));
+                            render_thread_attachments(
+                                &w,
+                                &ui_ctx.thread_pending_attachments(&root),
+                            );
                         }
                         let message = if shown
                             && w.global::<crate::ChatPane>()
                                 .get_thread_composer_text()
                                 .is_empty()
                         {
-                            ui_ctx.park_failed_thread_composer_reply(&root, &text, failed_reply.clone(), session_revision);
+                            ui_ctx.park_failed_thread_composer_reply(
+                                &root,
+                                &text,
+                                failed_reply.clone(),
+                                session_revision,
+                            );
                             if let Some(restored) = ui_ctx.take_failed_thread_reply(&root) {
                                 let pane = w.global::<crate::ChatPane>();
                                 pane.set_thread_composer_text(restored.into());
-                                pane.set_thread_composer_caret_end_seq(pane.get_thread_composer_caret_end_seq() + 1);
+                                pane.set_thread_composer_caret_end_seq(
+                                    pane.get_thread_composer_caret_end_seq() + 1,
+                                );
                             }
                             if let Some(reply) = ui_ctx.thread_draft_reply(&root) {
                                 show_thread_reply(&w, reply);
                             }
                             chatter_i18n::tr("Couldn't send your reply. Try again.")
                         } else {
-                            ui_ctx.park_failed_thread_composer_reply(&root, &text, failed_reply, session_revision);
+                            ui_ctx.park_failed_thread_composer_reply(
+                                &root,
+                                &text,
+                                failed_reply,
+                                session_revision,
+                            );
                             if ui_ctx.has_failed_thread_reply(&root) {
                                 // Parked behind newer text; it comes back once
                                 // the box and the draft are empty.
@@ -550,7 +724,9 @@ fn wire_send_thread_reply(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     // Show our own reply in the panel immediately — the send path
                     // stores it locally but emits no MessageReceived event, so
                     // without this it only appeared after re-opening the thread.
-                    let Some(reply) = thread_reply_display(&ui_ctx, &msg).await else { return; };
+                    let Some(reply) = thread_reply_display(&ui_ctx, &msg).await else {
+                        return;
+                    };
                     let current_user_id = ui_ctx
                         .session_current_user_id()
                         .map(|id| id.to_string())
@@ -644,8 +820,12 @@ fn wire_load_more_thread_replies(window: &MainWindow, ui_ctx: &Arc<ChatterClient
                     return;
                 }
                 let generation = crate::bin_ui::decode_cache::thumbnail_generation();
-                let display =
-                    crate::bin_ui::converters::prepare_rows(ui_ctx.message_rows(&page), true, generation).await;
+                let display = crate::bin_ui::converters::prepare_rows(
+                    ui_ctx.message_rows(&page),
+                    true,
+                    generation,
+                )
+                .await;
                 let current_user_id = ui_ctx
                     .session_current_user_id()
                     .map(|id| id.to_string())
@@ -675,7 +855,9 @@ fn wire_load_more_thread_replies(window: &MainWindow, ui_ctx: &Arc<ChatterClient
                         .iter()
                         .map(|d| d.to_slint_with_user(&current_user_id))
                         .collect();
-                    if let Some(model) = current.as_any().downcast_ref::<VecModel<MessageItemData>>() {
+                    if let Some(model) =
+                        current.as_any().downcast_ref::<VecModel<MessageItemData>>()
+                    {
                         let inserted = rows.len();
                         for row in rows.into_iter().rev() {
                             model.insert(0, row);
@@ -854,13 +1036,8 @@ pub(crate) fn refresh_root_reply_counts(w: &MainWindow, ui_ctx: &ChatterClient) 
         let count = ui_ctx.thread_reply_count(&root) as i32;
         if count != row.reply_count {
             row.reply_count = count;
-            row.reply_count_text = chatter_i18n::trn(
-                "{n} reply",
-                "{n} replies",
-                count.max(0) as u64,
-                &[],
-            )
-            .into();
+            row.reply_count_text =
+                chatter_i18n::trn("{n} reply", "{n} replies", count.max(0) as u64, &[]).into();
             model.set_row_data(i, row);
         }
     }
@@ -870,16 +1047,10 @@ pub(crate) fn refresh_root_reply_counts(w: &MainWindow, ui_ctx: &ChatterClient) 
 /// The panel keeps its own model, so a delete or expiry applied to the main
 /// list never reached it: a reply deleted for everyone stayed in the panel and
 /// the root's "N replies" kept counting it until the channel was reloaded.
-pub(crate) fn remove_thread_replies_where(
-    w: &MainWindow,
-    gone: impl Fn(&MessageItemData) -> bool,
-) {
+pub(crate) fn remove_thread_replies_where(w: &MainWindow, gone: impl Fn(&MessageItemData) -> bool) {
     let pane = w.global::<crate::ChatPane>();
     let replies = pane.get_thread_replies();
-    let Some(model) = replies
-        .as_any()
-        .downcast_ref::<VecModel<MessageItemData>>()
-    else {
+    let Some(model) = replies.as_any().downcast_ref::<VecModel<MessageItemData>>() else {
         return;
     };
     let mut removed = 0;
@@ -907,8 +1078,12 @@ pub async fn thread_reply_display(
     message: &Message,
 ) -> Option<crate::bin_ui::converters::MessageDisplayData> {
     let generation = crate::bin_ui::decode_cache::thumbnail_generation();
-    let display =
-        crate::bin_ui::converters::prepare_rows(ui_ctx.message_rows(std::slice::from_ref(message)), true, generation).await;
+    let display = crate::bin_ui::converters::prepare_rows(
+        ui_ctx.message_rows(std::slice::from_ref(message)),
+        true,
+        generation,
+    )
+    .await;
     display.into_iter().next()
 }
 
@@ -955,8 +1130,12 @@ pub fn load_thread_data(
             // replies" while it shows fewer than this.
             let total_replies = ui_ctx.thread_reply_count(&root_message_id);
             let generation = crate::bin_ui::decode_cache::thumbnail_generation();
-            let display =
-                crate::bin_ui::converters::prepare_rows(ui_ctx.message_rows(&replies), true, generation).await;
+            let display = crate::bin_ui::converters::prepare_rows(
+                ui_ctx.message_rows(&replies),
+                true,
+                generation,
+            )
+            .await;
             let current_user_id = ui_ctx
                 .session_current_user_id()
                 .map(|id| id.to_string())
@@ -985,11 +1164,18 @@ pub fn load_thread_data(
                     if switching {
                         let pane = w.global::<crate::ChatPane>();
                         pane.set_thread_composer_text(draft.into());
-                        pane.set_thread_composer_caret_end_seq(pane.get_thread_composer_caret_end_seq() + 1);
+                        pane.set_thread_composer_caret_end_seq(
+                            pane.get_thread_composer_caret_end_seq() + 1,
+                        );
                         clear_thread_reply(&w);
-                        w.global::<crate::ChatPane>().set_thread_mention_visible(false);
-                        w.global::<crate::ChatPane>().set_thread_mention_query("".into());
-                        render_thread_attachments(&w, &ctx.thread_pending_attachments(&root_message_id));
+                        w.global::<crate::ChatPane>()
+                            .set_thread_mention_visible(false);
+                        w.global::<crate::ChatPane>()
+                            .set_thread_mention_query("".into());
+                        render_thread_attachments(
+                            &w,
+                            &ctx.thread_pending_attachments(&root_message_id),
+                        );
                         // Nothing typed for this thread: a reply that failed
                         // behind newer text, if any, comes back into the box.
                         if w.global::<crate::ChatPane>()
@@ -1031,9 +1217,9 @@ pub fn load_thread_data(
                         for row in pane.get_thread_replies().iter() {
                             if !visible_replies.contains(row.message_id.as_str())
                                 && !(0..model.row_count()).any(|index| {
-                                    model.row_data(index).is_some_and(|loaded| {
-                                        loaded.message_id == row.message_id
-                                    })
+                                    model
+                                        .row_data(index)
+                                        .is_some_and(|loaded| loaded.message_id == row.message_id)
                                 })
                             {
                                 model.push(row);
@@ -1104,16 +1290,40 @@ mod tests {
         ]));
 
         // Another member reusing the reply's timestamp does not rewrite it.
-        assert!(!patch_edited_row(&rows, &[], false, "b", "mallory", 200, "forged"));
+        assert!(!patch_edited_row(
+            &rows,
+            &[],
+            false,
+            "b",
+            "mallory",
+            200,
+            "forged"
+        ));
         assert_eq!(rows.row_data(1).unwrap().content, "two");
 
-        assert!(patch_edited_row(&rows, &[], false, "b", "alice", 200, "two edited"));
+        assert!(patch_edited_row(
+            &rows,
+            &[],
+            false,
+            "b",
+            "alice",
+            200,
+            "two edited"
+        ));
         assert_eq!(rows.row_data(1).unwrap().content, "two edited");
         assert!(rows.row_data(1).unwrap().is_edited);
         assert_eq!(rows.row_data(0).unwrap().content, "one");
 
         // Timestamp is the identity: a message-id match on another row is not enough.
-        assert!(!patch_edited_row(&rows, &[], false, "a", "alice", 999, "wrong"));
+        assert!(!patch_edited_row(
+            &rows,
+            &[],
+            false,
+            "a",
+            "alice",
+            999,
+            "wrong"
+        ));
         assert_eq!(rows.row_data(0).unwrap().content, "one");
     }
 }

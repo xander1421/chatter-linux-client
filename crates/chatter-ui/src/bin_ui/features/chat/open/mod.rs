@@ -117,7 +117,8 @@ pub(crate) fn close_open_conversation(w: &MainWindow, ui_ctx: &Arc<ChatterClient
         w.global::<crate::ChatPane>()
             .set_thread_composer_text("".into());
         crate::bin_ui::features::thread::clear_thread_reply(w);
-        w.global::<crate::ChatPane>().set_thread_panel_visible(false);
+        w.global::<crate::ChatPane>()
+            .set_thread_panel_visible(false);
         w.global::<crate::ChatPane>().set_thread_pinned_mode(false);
         w.global::<crate::ChatPane>()
             .set_thread_replies(slint::ModelRc::new(slint::VecModel::default()));
@@ -177,7 +178,8 @@ pub(crate) fn show_chat_pane(weak: &slint::Weak<MainWindow>) {
         // waiting for the next conversation's asynchronous load.
         w.global::<crate::ChatPane>().set_loading_messages(true);
         w.global::<crate::ChatPane>().set_channel_id("".into());
-        w.global::<crate::ChatPane>().set_header_last_seen("".into());
+        w.global::<crate::ChatPane>()
+            .set_header_last_seen("".into());
         w.global::<crate::ChatPane>().set_channel_name("".into());
         w.global::<crate::ChatPane>().set_header_can_call(false);
         w.global::<crate::ChatPane>().set_header_can_invite(false);

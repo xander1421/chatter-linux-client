@@ -12,14 +12,19 @@ use slint::ComponentHandle;
 use crate::MainWindow;
 use crate::bin_ui::preview_state;
 
+/// Drop the previewed PDF's bytes and any pages rendered from them.
+pub(super) fn discard_content() {
+    preview_state::clear_pdf_preview();
+    #[cfg(feature = "desktop")]
+    pdf_renderer::clear();
+}
+
 /// Wire PDF preview callbacks.
 pub fn wire_pdf_preview_callbacks(window: &MainWindow) {
     // Close PDF preview
     window.global::<crate::ChatPane>().on_close_pdf_preview(|| {
         super::media_viewer::invalidate();
-        preview_state::clear_pdf_preview();
-        #[cfg(feature = "desktop")]
-        pdf_renderer::clear();
+        discard_content();
         tracing::debug!("PDF preview closed");
     });
 
@@ -303,10 +308,8 @@ mod android_renderer {
                     Err(error) => {
                         tracing::warn!(%error, "PDF page render failed");
                         pane.set_pdf_preview_error(
-                            chatter_i18n::tr(
-                                "Unable to show this PDF page. Try Open externally.",
-                            )
-                            .into(),
+                            chatter_i18n::tr("Unable to show this PDF page. Try Open externally.")
+                                .into(),
                         );
                     }
                 }
@@ -389,18 +392,33 @@ mod pdf_renderer {
                 continue;
             }
             let result: Result<(u16, CachedPage), String> = (|| {
-                let pdfium = pdfium.as_ref().ok_or("PDF rendering unavailable. Install libpdfium for in-app viewing.")?;
+                let pdfium = pdfium
+                    .as_ref()
+                    .ok_or("PDF rendering unavailable. Install libpdfium for in-app viewing.")?;
                 if let Some(bytes) = load_data {
-                    document = Some(pdfium.load_pdf_from_byte_vec(bytes, None)
-                        .map_err(|e| format!("Failed to load PDF: {e}"))?);
+                    document = Some(
+                        pdfium
+                            .load_pdf_from_byte_vec(bytes, None)
+                            .map_err(|e| format!("Failed to load PDF: {e}"))?,
+                    );
                 }
                 let document = document.as_ref().ok_or("PDF is no longer loaded")?;
-                let count = u16::try_from(document.pages().len()).map_err(|_| "PDF page count is unavailable")?;
-                if count == 0 { return Err("PDF has no pages".into()); }
-                if page >= count { return Err("PDF page is unavailable".into()); }
+                let count = u16::try_from(document.pages().len())
+                    .map_err(|_| "PDF page count is unavailable")?;
+                if count == 0 {
+                    return Err("PDF has no pages".into());
+                }
+                if page >= count {
+                    return Err("PDF page is unavailable".into());
+                }
                 if let Some(position) = cache.iter().position(|entry| entry.index == page) {
                     let cached = cache.remove(position).unwrap();
-                    let response = CachedPage { index: page, width: cached.width, height: cached.height, rgba: cached.rgba.clone() };
+                    let response = CachedPage {
+                        index: page,
+                        width: cached.width,
+                        height: cached.height,
+                        rgba: cached.rgba.clone(),
+                    };
                     cache.push_back(cached);
                     return Ok((count, response));
                 }
@@ -408,34 +426,50 @@ mod pdf_renderer {
                 let size = rendered.rgba.len();
                 if size <= CACHE_BYTES {
                     while cache_bytes + size > CACHE_BYTES {
-                        if let Some(old) = cache.pop_front() { cache_bytes -= old.rgba.len(); }
-                        else { break; }
+                        if let Some(old) = cache.pop_front() {
+                            cache_bytes -= old.rgba.len();
+                        } else {
+                            break;
+                        }
                     }
                     cache_bytes += size;
-                    cache.push_back(CachedPage { index: page, width: rendered.width, height: rendered.height, rgba: rendered.rgba.clone() });
+                    cache.push_back(CachedPage {
+                        index: page,
+                        width: rendered.width,
+                        height: rendered.height,
+                        rgba: rendered.rgba.clone(),
+                    });
                 }
                 Ok((count, rendered))
             })();
-            if GENERATION.load(Ordering::Acquire) != generation { continue; }
+            if GENERATION.load(Ordering::Acquire) != generation {
+                continue;
+            }
             let _ = weak.upgrade_in_event_loop(move |window| {
                 if GENERATION.load(Ordering::Acquire) != generation
-                    || !window.global::<crate::ChatPane>().get_pdf_preview_visible() { return; }
+                    || !window.global::<crate::ChatPane>().get_pdf_preview_visible()
+                {
+                    return;
+                }
                 let pane = window.global::<crate::ChatPane>();
                 match result {
                     Ok((count, image)) => {
-                        *PAGE.lock().unwrap_or_else(|e| e.into_inner()) = (page as i32, count as i32);
+                        *PAGE.lock().unwrap_or_else(|e| e.into_inner()) =
+                            (page as i32, count as i32);
                         pane.set_pdf_preview_page_count(count as i32);
                         pane.set_pdf_preview_current_page(page as i32 + 1);
-                        pane.set_pdf_preview_image(rgba_to_slint_image(&image.rgba, image.width, image.height));
+                        pane.set_pdf_preview_image(rgba_to_slint_image(
+                            &image.rgba,
+                            image.width,
+                            image.height,
+                        ));
                         pane.set_pdf_preview_error("".into());
                     }
                     Err(error) => {
                         tracing::warn!(%error, "PDF page render failed");
                         pane.set_pdf_preview_error(
-                            chatter_i18n::tr(
-                                "Unable to show this PDF page. Try Open externally.",
-                            )
-                            .into(),
+                            chatter_i18n::tr("Unable to show this PDF page. Try Open externally.")
+                                .into(),
                         );
                     }
                 }
@@ -446,14 +480,22 @@ mod pdf_renderer {
     pub fn load_and_render(window: &MainWindow, pdf_data: &[u8]) {
         let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         *PAGE.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
-        window.global::<crate::ChatPane>().set_pdf_preview_image(slint::Image::default());
-        let _ = worker().send(Command::Load(generation, pdf_data.to_vec(), window.as_weak()));
+        window
+            .global::<crate::ChatPane>()
+            .set_pdf_preview_image(slint::Image::default());
+        let _ = worker().send(Command::Load(
+            generation,
+            pdf_data.to_vec(),
+            window.as_weak(),
+        ));
     }
 
     pub fn navigate(window: &MainWindow, delta: i32) {
         let mut page = PAGE.lock().unwrap_or_else(|e| e.into_inner());
         let next = page.0 + delta;
-        if page.1 == 0 || next < 0 || next >= page.1 { return; }
+        if page.1 == 0 || next < 0 || next >= page.1 {
+            return;
+        }
         page.0 = next;
         let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         let _ = worker().send(Command::Render(generation, next as u16, window.as_weak()));
@@ -466,14 +508,25 @@ mod pdf_renderer {
     }
 
     fn render_page(document: &PdfDocument, page_index: u16) -> Result<CachedPage, String> {
-        let page = document.pages().get(page_index as i32)
+        let page = document
+            .pages()
+            .get(page_index as i32)
             .map_err(|e| format!("Failed to get PDF page: {e}"))?;
         let config = PdfRenderConfig::new()
             .set_target_width(RENDER_WIDTH as Pixels)
             .set_maximum_height((RENDER_WIDTH * 2) as i32);
-        let bitmap = page.render_with_config(&config)
+        let bitmap = page
+            .render_with_config(&config)
             .map_err(|e| format!("Failed to render PDF page: {e}"))?;
-        let image = bitmap.as_image().map_err(|e| format!("Failed to convert PDF page: {e}"))?.to_rgba8();
-        Ok(CachedPage { index: page_index, width: image.width(), height: image.height(), rgba: image.into_raw() })
+        let image = bitmap
+            .as_image()
+            .map_err(|e| format!("Failed to convert PDF page: {e}"))?
+            .to_rgba8();
+        Ok(CachedPage {
+            index: page_index,
+            width: image.width(),
+            height: image.height(),
+            rgba: image.into_raw(),
+        })
     }
 }

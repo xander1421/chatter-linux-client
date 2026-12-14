@@ -40,7 +40,9 @@ pub fn register_call_client(client: Arc<ChatterClient>) {
 /// accept handler.
 pub fn register_main_window(window: slint::Weak<crate::MainWindow>) {
     let (pending, full_screen) = {
-        let mut state = MAIN_WINDOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = MAIN_WINDOW
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.window = Some(window.clone());
         (state.pending_accept.clone(), state.full_screen_call.clone())
     };
@@ -55,14 +57,20 @@ pub fn register_main_window(window: slint::Weak<crate::MainWindow>) {
 /// The registered main window, for other JNI entry points that must reach the
 /// UI (upgrade it only inside `slint::invoke_from_event_loop`).
 pub(crate) fn main_window() -> Option<slint::Weak<crate::MainWindow>> {
-    MAIN_WINDOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).window.clone()
+    MAIN_WINDOW
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .window
+        .clone()
 }
 
 fn dispatch_accept(weak: slint::Weak<crate::MainWindow>, call_id: String) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(w) = weak.upgrade() {
             let should_accept = {
-                let mut state = MAIN_WINDOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut state = MAIN_WINDOW
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if state.pending_accept.as_deref() == Some(call_id.as_str()) {
                     state.pending_accept = None;
                     true
@@ -109,7 +117,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeAcceptIncoming
             }
 
             let weak = {
-                let mut state = MAIN_WINDOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut state = MAIN_WINDOW
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 state.pending_accept = Some(call_id.clone());
                 state.window.clone()
             };
@@ -225,7 +235,9 @@ pub(crate) fn ring_notification_cancelled(call_id: &str) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(w) = weak.upgrade() {
             let view = w.global::<crate::CallView>();
-            if view.get_active_call_visible() && view.get_active_call_data().call_id == call_id.as_str() {
+            if view.get_active_call_visible()
+                && view.get_active_call_data().call_id == call_id.as_str()
+            {
                 return;
             }
         }
@@ -261,7 +273,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeCallWindowClea
                     return;
                 }
                 if navigate != jni::sys::JNI_FALSE {
-                    if view.get_active_call_visible() && view.get_active_call_data().call_id == call_id.as_str() {
+                    if view.get_active_call_visible()
+                        && view.get_active_call_data().call_id == call_id.as_str()
+                    {
                         view.set_active_call_fullscreen(false);
                         view.invoke_restore_call_route();
                     } else if view.get_incoming_call_data().call_id == call_id.as_str() {

@@ -153,8 +153,7 @@ pub(crate) fn show_pending_bubble(
 
 /// The cached preview at the inline bound, not the tray's 160 px one.
 fn inline_cached(id: &str) -> Option<crate::bin_ui::decode_cache::Pixels> {
-    crate::bin_ui::decode_cache::cached_thumbnail(id, 0)
-        .filter(|p| p.width().max(p.height()) > 160)
+    crate::bin_ui::decode_cache::cached_thumbnail(id, 0).filter(|p| p.width().max(p.height()) > 160)
 }
 
 /// Paint the pending row's still images from their staged bytes.
@@ -340,9 +339,9 @@ fn mark_pending_waiting_for_tor(w: &MainWindow, send: &ComposerSend) {
 fn pending_attachment_to_display_data(
     attachment: &chatter_core::state::PendingAttachment,
 ) -> crate::bin_ui::converters::AttachmentDisplayData {
+    use chatter_core::domain::attachment::FileCategory;
     use chatter_core::ui::file_data::category_icon;
     use chatter_core::ui::format::{format_file_size, mime_to_category};
-    use chatter_core::domain::attachment::FileCategory;
     let category = mime_to_category(&attachment.mime_type);
     let icon = category_icon(category);
     let icon_color = crate::bin_ui::converters::category_color(category);
@@ -1159,8 +1158,7 @@ async fn deliver_inner(
             }
             if matches!(
                 &e,
-                SendError::DeliveryUnconfirmed
-                    | SendError::AttemptAlreadyConfirmed
+                SendError::DeliveryUnconfirmed | SendError::AttemptAlreadyConfirmed
             ) {
                 // Taken by core, outcome unresolved: the pending row reads
                 // "not confirmed" (no retry), which is the truth. In

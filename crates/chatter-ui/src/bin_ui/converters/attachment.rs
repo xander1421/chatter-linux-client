@@ -4,8 +4,8 @@ use slint::{Image, ModelRc, VecModel};
 use std::sync::Arc;
 
 use chatter_core::domain::attachment::Attachment;
-use chatter_core::ui::format::{format_file_size, mime_to_category};
 use chatter_core::state::PendingAttachment;
+use chatter_core::ui::format::{format_file_size, mime_to_category};
 
 use crate::bin_ui::audio_state;
 use crate::{MessageAttachmentData, PendingAttachmentData};

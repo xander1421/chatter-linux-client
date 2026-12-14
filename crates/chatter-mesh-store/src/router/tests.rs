@@ -812,7 +812,11 @@ fn flush_all_covers_every_peer_with_retained_mail() {
     let sends = transport.private_sends();
     assert_eq!(sends.len(), 2);
     for (recipient, id) in [(&a, "m1"), (&b, "m2")] {
-        assert!(sends.iter().any(|(_, peer, sent_id)| peer == recipient && sent_id == id));
+        assert!(
+            sends
+                .iter()
+                .any(|(_, peer, sent_id)| peer == recipient && sent_id == id)
+        );
         assert!(router.outbox().queued(recipient, id).is_some());
     }
 

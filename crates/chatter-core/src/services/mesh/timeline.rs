@@ -33,7 +33,6 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
 
-use chatter_attachment_crypto::AttachmentCrypto;
 use crate::domain::UnifiedConversation;
 use crate::domain::attachment::{Attachment, AttachmentStatus, ContentLocation, FileMetadata};
 use crate::domain::ids::{AttachmentId, ChannelId, UserId};
@@ -44,6 +43,7 @@ use crate::storage::repositories::{
     AttachmentRepository, MeshConversationRepository, MeshDeliveryRepository, MessageRepository,
     StoredMeshConversation,
 };
+use chatter_attachment_crypto::AttachmentCrypto;
 use chatter_mesh::ids::PeerId;
 
 use super::error::MeshError;
@@ -312,9 +312,7 @@ fn label_for(conversation: &MeshConversation, nickname: Option<&str>) -> String 
         // should never have to guess which one they are speaking into.
         MeshConversation::Geohash(cell) => format!("#{cell}"),
         MeshConversation::Channel(name) => format!("#{name}"),
-        MeshConversation::PrivateChannel(_) => {
-            nickname.unwrap_or("Private channel").to_string()
-        }
+        MeshConversation::PrivateChannel(_) => nickname.unwrap_or("Private channel").to_string(),
         MeshConversation::Dm(peer) => {
             dm_label(conversation, nickname).unwrap_or_else(|| peer.as_str().to_string())
         }

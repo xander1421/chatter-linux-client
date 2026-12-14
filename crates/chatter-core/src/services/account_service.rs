@@ -9,9 +9,9 @@ use crate::error::{CryptoError, NetworkError, StorageError};
 use crate::network::grpc::auth_client::AuthClient;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::grpc::interceptors::AuthInterceptor;
-use chatter_proto::chat_v1::account_deletion_event::Status as DeletionStatus;
 use crate::services::auth_service::{AuthError, prove_password};
 use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+use chatter_proto::chat_v1::account_deletion_event::Status as DeletionStatus;
 
 /// Account management errors.
 #[derive(Debug, thiserror::Error)]
@@ -185,10 +185,15 @@ impl AccountService {
     pub async fn verify_password(&self, password: &str) -> Result<(), AccountError> {
         let mut auth_client = self.auth_client();
         let proof = prove_password(&mut auth_client, password).await?;
-        auth_client.verify_password(proof).await.map_err(|e| match e {
-            NetworkError::Unauthenticated | NetworkError::PermissionDenied => AccountError::InvalidPassword,
-            e => AccountError::Network(e),
-        })
+        auth_client
+            .verify_password(proof)
+            .await
+            .map_err(|e| match e {
+                NetworkError::Unauthenticated | NetworkError::PermissionDenied => {
+                    AccountError::InvalidPassword
+                }
+                e => AccountError::Network(e),
+            })
     }
 }
 
@@ -202,14 +207,19 @@ impl AccountService {
 pub(crate) fn channels_to_leave_before_deletion(
     channels: &[(
         crate::domain::ids::ChannelId,
-        Option<(crate::domain::verified_state::ChannelRole, crate::domain::verified_state::MemberStatus)>,
+        Option<(
+            crate::domain::verified_state::ChannelRole,
+            crate::domain::verified_state::MemberStatus,
+        )>,
     )],
 ) -> Vec<crate::domain::ids::ChannelId> {
     use crate::domain::verified_state::{ChannelRole, MemberStatus};
     channels
         .iter()
         .filter(|(_, me)| {
-            me.is_some_and(|(role, status)| status == MemberStatus::Active && role != ChannelRole::Owner)
+            me.is_some_and(|(role, status)| {
+                status == MemberStatus::Active && role != ChannelRole::Owner
+            })
         })
         .map(|(id, _)| *id)
         .collect()
@@ -223,8 +233,12 @@ mod deletion_tests {
     #[test]
     fn deletion_leaves_private_channels_it_does_not_own() {
         use crate::domain::verified_state::{ChannelRole, MemberStatus};
-        let (joined, owned, left, unverified) =
-            (ChannelId::new(), ChannelId::new(), ChannelId::new(), ChannelId::new());
+        let (joined, owned, left, unverified) = (
+            ChannelId::new(),
+            ChannelId::new(),
+            ChannelId::new(),
+            ChannelId::new(),
+        );
         assert_eq!(
             channels_to_leave_before_deletion(&[
                 (joined, Some((ChannelRole::Member, MemberStatus::Active))),

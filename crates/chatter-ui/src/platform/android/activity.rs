@@ -36,12 +36,17 @@ pub fn with_jni_env<T>(body: impl FnOnce(&mut Env<'_>) -> Result<T, String>) -> 
 
 /// The registered `MainActivity`, or an error if `onCreate` hasn't run yet.
 pub fn activity() -> Result<Global<JObject<'static>>, String> {
-    let state = ACTIVITY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = ACTIVITY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = state
         .current
         .as_ref()
         .ok_or_else(|| chatter_i18n::tr("MainActivity not registered yet"))?;
-    with_jni_env(|env| env.new_global_ref(current).map_err(|error| error.to_string()))
+    with_jni_env(|env| {
+        env.new_global_ref(current)
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// Handoff only a digest-verified APK in app-private staging to PackageInstaller.
@@ -63,9 +68,9 @@ pub fn install_verified_update(path: &str, version_code: i64) -> Result<(), Stri
         }
         match result.and_then(|value| value.z()) {
             Ok(true) => Ok(()),
-            Ok(false) => {
-                Err(chatter_i18n::tr("Allow Chatter to install updates, then tap Update again"))
-            }
+            Ok(false) => Err(chatter_i18n::tr(
+                "Allow Chatter to install updates, then tap Update again",
+            )),
             Err(error) => Err(error.to_string()),
         }
     })
@@ -85,7 +90,10 @@ pub fn wipe_and_restart() -> Result<(), String> {
         if result.is_err() {
             clear_exception(env);
         }
-        result.and_then(|value| value.z()).map(drop).map_err(|e| e.to_string())
+        result
+            .and_then(|value| value.z())
+            .map(drop)
+            .map_err(|e| e.to_string())
     })
 }
 
@@ -190,7 +198,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeRegisterActivi
         Ok((|| match env.new_global_ref(&this) {
             Ok(gref) => {
                 let secure = {
-                    let mut state = ACTIVITY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut state = ACTIVITY
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     state.current = Some(gref);
                     state.secure
                 };
@@ -223,7 +233,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeClearActivity(
     this: JObject,
 ) {
     env.with_env(|env| -> jni::errors::Result<_> {
-        let mut state = ACTIVITY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = ACTIVITY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(current) = state.current.as_ref() {
             if env.is_same_object(current, &this)? {
                 state.current = None;
@@ -275,7 +287,9 @@ pub fn qa_allows_capture() -> bool {
 pub fn set_secure(secure: bool) {
     let secure = secure && !qa_allows_capture();
     {
-        let mut state = ACTIVITY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = ACTIVITY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.secure = secure;
     }
     let result = (|| -> Result<(), String> {

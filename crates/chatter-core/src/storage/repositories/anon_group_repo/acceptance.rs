@@ -129,9 +129,13 @@ impl AnonGroupRepository {
                     "UPDATE anon_groups SET name=?2,my_role=?3,bootstrap_complete=0,updated_at=?4,status=?5 WHERE id=?1",
                     params![group.id.to_string(),group.name,group.my_role.to_i32(),group.updated_at.to_rfc3339(),group.status.to_i32()],
                 )?;
-                tx.execute("DELETE FROM anon_group_mailboxes WHERE group_id=?1", [group.id.to_string()])?;
+                tx.execute(
+                    "DELETE FROM anon_group_mailboxes WHERE group_id=?1",
+                    [group.id.to_string()],
+                )?;
                 tx.execute("UPDATE anon_group_members SET is_active=0,mailbox_pk=NULL,device_id=NULL WHERE group_id=?1", [group.id.to_string()])?;
-            } else if inviter.user_id != group.owner_id || !uninitialized(&tx, group, &own.user_id)? {
+            } else if inviter.user_id != group.owner_id || !uninitialized(&tx, group, &own.user_id)?
+            {
                 return Err(StorageError::InvalidData(
                     "Group acceptance state changed".into(),
                 ));

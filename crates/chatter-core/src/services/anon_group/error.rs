@@ -89,19 +89,30 @@ impl From<crate::services::pairwise::PairwiseError> for AnonGroupError {
 
 impl AnonGroupError {
     pub(super) fn verifying_key(&self) -> bool {
-        matches!(self, Self::RecipientIdentity(crate::error::CryptoError::KeyVerificationPending { .. }))
+        matches!(
+            self,
+            Self::RecipientIdentity(crate::error::CryptoError::KeyVerificationPending { .. })
+        )
     }
 
     pub(super) fn identity_rejected(&self) -> bool {
-        matches!(self, Self::RecipientIdentity(crate::error::CryptoError::UntrustedIdentity {
-            new_identity_key: None, ..
-        }))
+        matches!(
+            self,
+            Self::RecipientIdentity(crate::error::CryptoError::UntrustedIdentity {
+                new_identity_key: None,
+                ..
+            })
+        )
     }
 
     pub(super) fn awaiting_identity_acceptance(&self) -> bool {
-        matches!(self, Self::RecipientIdentity(crate::error::CryptoError::UntrustedIdentity {
-            new_identity_key: Some(_), ..
-        }))
+        matches!(
+            self,
+            Self::RecipientIdentity(crate::error::CryptoError::UntrustedIdentity {
+                new_identity_key: Some(_),
+                ..
+            })
+        )
     }
 
     /// Static metadata survives redaction without exposing error text or IDs.

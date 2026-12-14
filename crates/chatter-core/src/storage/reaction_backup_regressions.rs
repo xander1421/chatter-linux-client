@@ -179,14 +179,7 @@ fn reaction_backup_admits_only_the_selected_vote_in_every_frame_order_and_reexpo
                 import_frames(&mut target.connection().unwrap(), &bytes).unwrap();
                 let repo = MessageRepository::new(target.clone());
                 let expected = ["B"];
-                assert_projection(
-                    &target,
-                    &repo,
-                    &scope,
-                    author,
-                    &expected,
-                    Some(("B", 20)),
-                );
+                assert_projection(&target, &repo, &scope, author, &expected, Some(("B", 20)));
                 let exported = dump_frames(&target.connection().unwrap(), &own.to_string())
                     .unwrap()
                     .0;
@@ -387,14 +380,7 @@ fn reaction_backup_equal_clock_removal_stays_removed_in_every_frame_order() {
             let dst = open(&dst_dir.path().join("dst.db"), own);
             import_frames(&mut dst.connection().unwrap(), &tagged).unwrap();
             let repo = MessageRepository::new(dst.clone());
-            assert_projection(
-                &dst,
-                &repo,
-                &scope,
-                author,
-                &[],
-                Some(("B", 20)),
-            );
+            assert_projection(&dst, &repo, &scope, author, &[], Some(("B", 20)));
             assert!(
                 !repo
                     .add_reaction_at(&scope, &author, 100, &own, &own, "C", 15)

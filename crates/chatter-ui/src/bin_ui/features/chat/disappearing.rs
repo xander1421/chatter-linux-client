@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chatter_core::client::ChatterClient;
 use chatter_core::domain::disappearing::timer_label;
 use chatter_core::domain::ids::UserId;
-use chatter_core::ui::disappearing;
 use chatter_core::state::ActiveConversation;
+use chatter_core::ui::disappearing;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::{DisappearingGlobal, DisappearingOption, MainWindow};
@@ -40,7 +40,10 @@ fn wire_secret_timer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 return;
             };
             let conv = ctx.active_conversation();
-            if !matches!(conv, ActiveConversation::AnonDm(_) | ActiveConversation::AnonGroup(_)) {
+            if !matches!(
+                conv,
+                ActiveConversation::AnonDm(_) | ActiveConversation::AnonGroup(_)
+            ) {
                 return;
             }
             let (ctx, weak) = (ctx.clone(), weak.clone());
@@ -194,7 +197,9 @@ fn load_for_profile(
     peer_id: &UserId,
     is_friend: bool,
 ) {
-    let request = PROFILE_REQUEST.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    let request = PROFILE_REQUEST
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
     let peer = *peer_id;
     let ctx = ui_ctx.clone();
     let weak = w.as_weak();
@@ -203,22 +208,37 @@ fn load_for_profile(
             let dm = ActiveConversation::ServerDm { peer_id: peer };
             let can_set = is_friend && ctx.can_set_disappearing_timer(dm.clone());
             (can_set, ctx.disappearing_state(dm))
-        }).await else { return };
+        })
+        .await
+        else {
+            return;
+        };
         let _ = weak.upgrade_in_event_loop(move |w| {
             if PROFILE_REQUEST.load(Ordering::Acquire) != request
-                || w.global::<crate::ModalHostState>().get_profile_user_id().to_string() != peer.to_string() {
+                || w.global::<crate::ModalHostState>()
+                    .get_profile_user_id()
+                    .to_string()
+                    != peer.to_string()
+            {
                 return;
             }
-            let seconds = if can_set { state.effective_seconds(chatter_core::util::time::TimestampNanos::now().as_u64()) } else { 0 };
+            let seconds = if can_set {
+                state.effective_seconds(chatter_core::util::time::TimestampNanos::now().as_u64())
+            } else {
+                0
+            };
             let g = w.global::<DisappearingGlobal>();
             g.set_dm_can_set(can_set);
             g.set_dm_seconds(seconds as i32);
             g.set_dm_label(timer_label(seconds).into());
-            g.set_dm_activation_label(timer_label(if state.activation_seconds == 0 {
-                disappearing::DEFAULT_ACTIVATION_SECONDS
-            } else {
-                state.activation_seconds
-            }).into());
+            g.set_dm_activation_label(
+                timer_label(if state.activation_seconds == 0 {
+                    disappearing::DEFAULT_ACTIVATION_SECONDS
+                } else {
+                    state.activation_seconds
+                })
+                .into(),
+            );
         });
     });
 }
@@ -237,9 +257,15 @@ pub(crate) fn refresh_header(w: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     tokio::spawn(async move {
         let read_ctx = ctx.clone();
         let read_conv = conv.clone();
-        let Ok(state) = tokio::task::spawn_blocking(move || read_ctx.disappearing_state(read_conv)).await else { return };
+        let Ok(state) =
+            tokio::task::spawn_blocking(move || read_ctx.disappearing_state(read_conv)).await
+        else {
+            return;
+        };
         let _ = weak.upgrade_in_event_loop(move |w| {
-            if ctx.active_conversation() == conv { apply_header_state(&w, state); }
+            if ctx.active_conversation() == conv {
+                apply_header_state(&w, state);
+            }
         });
     });
 }
@@ -332,7 +358,9 @@ fn wire_refresh(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let initial_weak = weak.clone();
         let initial_ctx = ctx.clone();
         let _ = initial_weak.upgrade_in_event_loop(move |w| {
-            if initial_ctx.active_conversation() == initial_conv { apply_header_state(&w, initial); }
+            if initial_ctx.active_conversation() == initial_conv {
+                apply_header_state(&w, initial);
+            }
         });
         let mut state_conv = current;
         loop {
@@ -371,7 +399,9 @@ fn wire_refresh(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 expiration_sent = false;
                 state = match tokio::task::spawn_blocking(move || {
                     ctx_for_read.disappearing_state(conv)
-                }).await {
+                })
+                .await
+                {
                     Ok(state) => state,
                     Err(_) => break,
                 };
@@ -379,11 +409,15 @@ fn wire_refresh(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let (weak, ctx, state, state_conv) = (weak.clone(), ctx.clone(), state, state_conv);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = weak.upgrade() {
-                    if ctx.active_conversation() != state_conv { return; }
+                    if ctx.active_conversation() != state_conv {
+                        return;
+                    }
                     apply_header_state(&w, state);
                     if changed {
-                        if let Ok(peer) = w.global::<crate::ModalHostState>()
-                            .get_profile_user_id().parse::<UserId>()
+                        if let Ok(peer) = w
+                            .global::<crate::ModalHostState>()
+                            .get_profile_user_id()
+                            .parse::<UserId>()
                         {
                             if w.global::<DisappearingGlobal>().get_dm_can_set() {
                                 load_for_profile(&w, &ctx, &peer, true);

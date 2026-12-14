@@ -23,12 +23,12 @@ use crate::domain::anon_group::AnonGroupId;
 use crate::domain::ids::{AttachmentId, ChannelId, IntegrationId, MessageId, UserId};
 use crate::domain::message::Message;
 use crate::mailbox::group::GroupFanout;
-use chatter_proto::content_v1::AttachmentPointer;
 use crate::services::anon_dm::{AnonDmError, AnonDmService};
 use crate::services::anon_group::{AnonGroupError, AnonGroupService};
 use crate::services::attachment::AttachmentError;
 use crate::services::message::{MessageError, MessageService};
 use crate::services::user::UserError;
+use chatter_proto::content_v1::AttachmentPointer;
 
 // =============================================================================
 // Intent

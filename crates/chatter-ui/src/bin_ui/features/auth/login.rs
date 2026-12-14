@@ -75,7 +75,8 @@ fn wire_accept_new_identity(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 .set_login_reset_needs_new_pin(false);
                             w.global::<crate::AuthFlow>().set_login_pin("".into());
                         }
-                        w.global::<crate::AuthFlow>().set_login_error(message.into());
+                        w.global::<crate::AuthFlow>()
+                            .set_login_error(message.into());
                     }
                 });
                 if ok || wrong_pin {
@@ -134,168 +135,188 @@ fn wire_password_login(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ui_ctx = ui_ctx.clone();
     let weak_window = window.as_weak();
 
-    window.global::<crate::AuthFlow>().on_login(move |username: slint::SharedString, password: slint::SharedString, server_url: slint::SharedString, pin: slint::SharedString| {
-        let ui_ctx = ui_ctx.clone();
-        let weak = weak_window.clone();
-        let username = username.to_string();
-        let password = password.to_string();
-        let server_url = server_url.to_string();
-        let pin = pin.to_string();
+    window.global::<crate::AuthFlow>().on_login(
+        move |username: slint::SharedString,
+              password: slint::SharedString,
+              server_url: slint::SharedString,
+              pin: slint::SharedString| {
+            let ui_ctx = ui_ctx.clone();
+            let weak = weak_window.clone();
+            let username = username.to_string();
+            let password = password.to_string();
+            let server_url = server_url.to_string();
+            let pin = pin.to_string();
 
-        let shield = ui_ctx.anon_mode_enabled();
-        if let Some(w) = weak.upgrade() {
-            if w.global::<crate::AuthFlow>().get_login_loading() {
-                return;
+            let shield = ui_ctx.anon_mode_enabled();
+            if let Some(w) = weak.upgrade() {
+                if w.global::<crate::AuthFlow>().get_login_loading() {
+                    return;
+                }
+                w.global::<crate::AuthFlow>().set_login_loading(true);
+                w.global::<crate::AuthFlow>().set_login_error("".into());
+                w.global::<crate::AuthFlow>()
+                    .set_login_identity_reset_available(false);
+                w.global::<crate::AuthFlow>()
+                    .set_login_reset_needs_new_pin(false);
+                if let Ok(mut pending) = PENDING_RECOVERY.lock() {
+                    *pending = None;
+                }
+                w.global::<crate::AnonMode>().set_onboarding_progress(
+                    if shield {
+                        super::shield::connecting_over_tor()
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                );
             }
-            w.global::<crate::AuthFlow>().set_login_loading(true);
-            w.global::<crate::AuthFlow>().set_login_error("".into());
-            w.global::<crate::AuthFlow>()
-                .set_login_identity_reset_available(false);
-            w.global::<crate::AuthFlow>()
-                .set_login_reset_needs_new_pin(false);
-            if let Ok(mut pending) = PENDING_RECOVERY.lock() {
-                *pending = None;
-            }
-            w.global::<crate::AnonMode>().set_onboarding_progress(
+            tokio::spawn(async move {
+                // Update server URL and connect if different from current
+                if ui_ctx.endpoint() != server_url {
+                    if let Err(e) = ui_ctx.set_server_url(&server_url) {
+                        let error_msg = chatter_i18n::trf("Invalid Server URL: {}", &[&e]);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak.upgrade() {
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>().set_login_loading(false);
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_error(error_msg.into());
+                            }
+                        });
+                        return;
+                    }
+                }
+
+                // Ensure we are connected to the selected server
+                if !ui_ctx.is_connected() {
+                    if let Err(e) = ui_ctx.connect().await {
+                        let error_msg = super::shield::connect_error(shield, &e);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak.upgrade() {
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>().set_login_loading(false);
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_error(error_msg.into());
+                            }
+                        });
+                        return;
+                    }
+                }
+
                 if shield {
-                    super::shield::connecting_over_tor()
-                } else {
-                    String::new()
-                }
-                .into(),
-            );
-        }
-        tokio::spawn(async move {
-            // Update server URL and connect if different from current
-            if ui_ctx.endpoint() != server_url {
-                if let Err(e) = ui_ctx.set_server_url(&server_url) {
-                    let error_msg = chatter_i18n::trf("Invalid Server URL: {}", &[&e]);
+                    let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak.upgrade() {
-                            w.global::<crate::AnonMode>().set_onboarding_progress("".into());
-                            w.global::<crate::AuthFlow>().set_login_loading(false);
-                            w.global::<crate::AuthFlow>().set_login_error(error_msg.into());
-                        }
-                    });
-                    return;
-                }
-            }
-
-            // Ensure we are connected to the selected server
-            if !ui_ctx.is_connected() {
-                if let Err(e) = ui_ctx.connect().await {
-                    let error_msg = super::shield::connect_error(shield, &e);
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak.upgrade() {
-                            w.global::<crate::AnonMode>().set_onboarding_progress("".into());
-                            w.global::<crate::AuthFlow>().set_login_loading(false);
-                            w.global::<crate::AuthFlow>().set_login_error(error_msg.into());
-                        }
-                    });
-                    return;
-                }
-            }
-
-            if shield {
-                let weak = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak.upgrade() {
-                        w.global::<crate::AnonMode>()
-                            .set_onboarding_progress(
+                            w.global::<crate::AnonMode>().set_onboarding_progress(
                                 chatter_i18n::tr("Connected over Tor. Signing in…").into(),
                             );
-                    }
-                });
-            }
+                        }
+                    });
+                }
 
-            // Login via SDK (handles auth + state + inbox + presence)
-            let pin_opt = if pin.is_empty() { None } else { Some(pin.as_str()) };
-            let verifying = forward_login_verifying(weak.clone(), &ui_ctx);
-            let notice_window = weak.clone();
-            let replacement_notice = async move {
-                let (shown, ready) = tokio::sync::oneshot::channel();
-                let queued = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = notice_window.upgrade() {
-                        w.global::<crate::AnonMode>()
-                            .set_onboarding_progress("".into());
-                        w.global::<crate::AuthFlow>().set_login_error(
-                            chatter_i18n::tr("This device was replaced. Clearing local data…").into(),
+                // Login via SDK (handles auth + state + inbox + presence)
+                let pin_opt = if pin.is_empty() {
+                    None
+                } else {
+                    Some(pin.as_str())
+                };
+                let verifying = forward_login_verifying(weak.clone(), &ui_ctx);
+                let notice_window = weak.clone();
+                let replacement_notice = async move {
+                    let (shown, ready) = tokio::sync::oneshot::channel();
+                    let queued = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = notice_window.upgrade() {
+                            w.global::<crate::AnonMode>()
+                                .set_onboarding_progress("".into());
+                            w.global::<crate::AuthFlow>().set_login_error(
+                                chatter_i18n::tr("This device was replaced. Clearing local data…")
+                                    .into(),
+                            );
+                        }
+                        let _ = shown.send(());
+                    });
+                    if queued.is_ok() {
+                        let _ = ready.await;
+                    }
+                };
+                let outcome = ui_ctx
+                    .login_with_replacement_notice(
+                        &username,
+                        &password,
+                        &ChatterClient::current_device_name(),
+                        pin_opt,
+                        replacement_notice,
+                    )
+                    .await;
+                verifying.abort();
+                match outcome {
+                    Ok(_result) => {
+                        // Abort any stale session subscribers and spawn the fresh UI event loops.
+                        super::session_tasks::restart_session_event_subscribers(
+                            weak.clone(),
+                            &ui_ctx,
+                            None,
                         );
-                    }
-                    let _ = shown.send(());
-                });
-                if queued.is_ok() {
-                    let _ = ready.await;
-                }
-            };
-            let outcome = ui_ctx.login_with_replacement_notice(
-                &username,
-                &password,
-                &ChatterClient::current_device_name(),
-                pin_opt,
-                replacement_notice,
-            ).await;
-            verifying.abort();
-            match outcome {
-                Ok(_result) => {
-                    // Abort any stale session subscribers and spawn the fresh UI event loops.
-                    super::session_tasks::restart_session_event_subscribers(
-                        weak.clone(),
-                        &ui_ctx,
-                        None,
-                    );
 
-                    // Switch to main view
-                    let weak_for_view = weak.clone();
-                    let view_client = ui_ctx.clone();
-                    let view_revision = ui_ctx.auth_snapshot().session_revision;
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if !view_client.session_is_current(view_revision) {
-                            return;
-                        }
-                        if let Some(w) = weak_for_view.upgrade() {
-                            w.global::<crate::AnonMode>().set_onboarding_progress("".into());
-                            w.global::<crate::AuthFlow>().set_login_loading(false);
-                            w.global::<crate::AuthFlow>().set_login_password("".into());
-                            w.global::<crate::AuthFlow>().set_login_pin("".into());
-                            w.global::<crate::AuthFlow>()
-                                .set_login_identity_reset_available(false);
-                            w.global::<crate::AuthFlow>().set_is_signed_in(true);
-                            w.set_current_view("main".into());
-                        }
-                    });
-
-                    // Load initial data + presence
-                    load_initial_data(weak.clone(), &ui_ctx).await;
-                    ui_ctx.initialize_presence().await;
-                }
-                Err(e) => {
-                    let recovery = match &e {
-                        ClientError::IdentityRecoveryRequired(need) => Some(*need),
-                        _ => None,
-                    };
-                    if let Ok(mut pending) = PENDING_RECOVERY.lock() {
-                        *pending = recovery;
-                    }
-                    let reset_available = recovery.is_some_and(|need| !need.is_retryable());
-                    let needs_new_pin = recovery == Some(KeyRecoveryNeed::StaleBackup);
-                    let wrong_pin = matches!(recovery, Some(KeyRecoveryNeed::WrongPin { .. }));
-                    tracing::warn!("Login failed");
-                    let error_msg = e.user_message();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak.upgrade() {
-                            w.global::<crate::AnonMode>().set_onboarding_progress("".into());
-                            w.global::<crate::AuthFlow>().set_login_loading(false);
-                            w.global::<crate::AuthFlow>().set_login_error(error_msg.into());
-                            if wrong_pin {
-                                w.global::<crate::AuthFlow>().set_login_pin("".into());
+                        // Switch to main view
+                        let weak_for_view = weak.clone();
+                        let view_client = ui_ctx.clone();
+                        let view_revision = ui_ctx.auth_snapshot().session_revision;
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if !view_client.session_is_current(view_revision) {
+                                return;
                             }
-                            w.global::<crate::AuthFlow>().set_login_reset_needs_new_pin(needs_new_pin);
-                            w.global::<crate::AuthFlow>().set_login_identity_reset_available(reset_available);
+                            if let Some(w) = weak_for_view.upgrade() {
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>().set_login_loading(false);
+                                w.global::<crate::AuthFlow>().set_login_password("".into());
+                                w.global::<crate::AuthFlow>().set_login_pin("".into());
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_identity_reset_available(false);
+                                w.global::<crate::AuthFlow>().set_is_signed_in(true);
+                                w.set_current_view("main".into());
+                            }
+                        });
+
+                        // Load initial data + presence
+                        load_initial_data(weak.clone(), &ui_ctx).await;
+                        ui_ctx.initialize_presence().await;
+                    }
+                    Err(e) => {
+                        let recovery = match &e {
+                            ClientError::IdentityRecoveryRequired(need) => Some(*need),
+                            _ => None,
+                        };
+                        if let Ok(mut pending) = PENDING_RECOVERY.lock() {
+                            *pending = recovery;
                         }
-                    });
+                        let reset_available = recovery.is_some_and(|need| !need.is_retryable());
+                        let needs_new_pin = recovery == Some(KeyRecoveryNeed::StaleBackup);
+                        let wrong_pin = matches!(recovery, Some(KeyRecoveryNeed::WrongPin { .. }));
+                        tracing::warn!("Login failed");
+                        let error_msg = e.user_message();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak.upgrade() {
+                                w.global::<crate::AnonMode>()
+                                    .set_onboarding_progress("".into());
+                                w.global::<crate::AuthFlow>().set_login_loading(false);
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_error(error_msg.into());
+                                if wrong_pin {
+                                    w.global::<crate::AuthFlow>().set_login_pin("".into());
+                                }
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_reset_needs_new_pin(needs_new_pin);
+                                w.global::<crate::AuthFlow>()
+                                    .set_login_identity_reset_available(reset_available);
+                            }
+                        });
+                    }
                 }
-            }
-        });
-    });
+            });
+        },
+    );
 }

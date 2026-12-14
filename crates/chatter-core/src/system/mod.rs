@@ -29,13 +29,13 @@ pub mod tray;
 #[cfg(all(feature = "desktop-native", target_os = "windows"))]
 pub mod tray_windows;
 
+/// SQLCipher bring-up check for new platform targets (iOS smoke test).
+pub use crate::storage::database::sqlite_version_at;
 pub use antidebug::{
     DebuggerStatus, check_debugger, init_protection as init_antidebug,
     periodic_check as antidebug_check,
 };
 pub use directories::Directories;
-/// SQLCipher bring-up check for new platform targets (iOS smoke test).
-pub use crate::storage::database::sqlite_version_at;
 pub use keyring::Keyring;
 pub use notification_sink::{NoopNotificationSink, NotificationSink};
 #[cfg(all(

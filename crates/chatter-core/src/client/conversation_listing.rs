@@ -9,7 +9,8 @@ pub enum MemberRosterRow<M, B> {
 }
 
 pub fn member_roster_rows<M, B>(members: Vec<M>, banned: Vec<B>) -> Vec<MemberRosterRow<M, B>> {
-    let mut rows = Vec::with_capacity(members.len() + banned.len() + usize::from(!banned.is_empty()));
+    let mut rows =
+        Vec::with_capacity(members.len() + banned.len() + usize::from(!banned.is_empty()));
     rows.extend(members.into_iter().map(MemberRosterRow::Member));
     if !banned.is_empty() {
         rows.push(MemberRosterRow::BannedHeader);
@@ -83,8 +84,11 @@ impl ChatterClient {
         #[cfg(feature = "mesh")]
         {
             count.saturating_add(
-                self.mesh_sidebar_rows().unwrap_or_default().iter()
-                    .filter(|row| row.unread_count > 0).count() as u32,
+                self.mesh_sidebar_rows()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|row| row.unread_count > 0)
+                    .count() as u32,
             )
         }
         #[cfg(not(feature = "mesh"))]
@@ -381,5 +385,4 @@ impl ChatterClient {
     ) -> Option<crate::domain::anon_dm::AnonDm> {
         self.anon_dms().get_conversation(id).ok().flatten()
     }
-
 }

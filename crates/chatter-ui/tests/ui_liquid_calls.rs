@@ -126,7 +126,10 @@ fn calls_arrive_and_settle_in_both_themes_and_widths() {
             |participant| participant.is_speaking,
         );
         slint::ModelRc::new(slint::VecModel::from(
-            indices.into_iter().map(|index| index as i32).collect::<Vec<_>>(),
+            indices
+                .into_iter()
+                .map(|index| index as i32)
+                .collect::<Vec<_>>(),
         ))
     });
     window.show().unwrap();

@@ -2,10 +2,10 @@ use super::membership::join_is_news;
 use super::stream::unannounced_invites;
 use super::*;
 use crate::domain::message::ConversationType;
+use crate::storage::Database;
 use chatter_proto::chat_v1::{
     ChannelError as ProtoChannelError, ChannelModeration, OperationFailed,
 };
-use crate::storage::Database;
 
 #[test]
 fn only_joins_after_the_last_sync_and_our_own_are_news() {
@@ -239,12 +239,12 @@ async fn channel_deleted_keeps_the_channel_read_only_with_one_notice() {
     assert_eq!(channel_repo.former_state(&unknown).unwrap(), None);
 }
 
+use crate::domain::verified_state::{ChannelRole, Policy};
+use crate::services::channel::membership_log::AuthorBase;
+use crate::services::channel::membership_log::test_support::{FakeServer, Who, who};
 use chatter_proto::chat_v1::{
     self as pb, channel_action::Action, remove_member::Reason as RmReason,
 };
-use crate::services::channel::membership_log::AuthorBase;
-use crate::services::channel::membership_log::test_support::{FakeServer, Who, who};
-use crate::domain::verified_state::{ChannelRole, Policy};
 
 fn act(a: Action) -> pb::ChannelAction {
     pb::ChannelAction { action: Some(a) }

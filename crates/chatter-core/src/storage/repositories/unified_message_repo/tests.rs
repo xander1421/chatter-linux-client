@@ -12,19 +12,51 @@ fn sidebar_preview_skips_timer_notices_and_thread_replies() {
     let conversation = ChannelId::new();
     let notice_only = ChannelId::new();
     let author = UserId::new();
-    let root = Message::new_text(conversation, ConversationType::Channel, Some(author), "root".into(), 100);
-    let mut reply = Message::new_text(conversation, ConversationType::Channel, Some(author), "reply".into(), 200);
+    let root = Message::new_text(
+        conversation,
+        ConversationType::Channel,
+        Some(author),
+        "root".into(),
+        100,
+    );
+    let mut reply = Message::new_text(
+        conversation,
+        ConversationType::Channel,
+        Some(author),
+        "reply".into(),
+        200,
+    );
     reply.thread_id = Some(root.id);
-    let mut notice = Message::new_text(conversation, ConversationType::Channel, Some(author), String::new(), 300);
-    notice.content = MessageContent::System(SystemMessage::DisappearingTimerChanged { seconds: 30 });
-    let mut only_notice = Message::new_text(notice_only, ConversationType::Channel, Some(author), String::new(), 400);
+    let mut notice = Message::new_text(
+        conversation,
+        ConversationType::Channel,
+        Some(author),
+        String::new(),
+        300,
+    );
+    notice.content =
+        MessageContent::System(SystemMessage::DisappearingTimerChanged { seconds: 30 });
+    let mut only_notice = Message::new_text(
+        notice_only,
+        ConversationType::Channel,
+        Some(author),
+        String::new(),
+        400,
+    );
     only_notice.content = notice.content.clone();
     for message in [&root, &reply, &notice, &only_notice] {
         repo.insert(message).unwrap();
     }
 
-    let previews = repo.sidebar_latest_batch(&[conversation, notice_only]).unwrap();
-    assert_eq!(previews.get(&(conversation.to_string(), ConversationType::Channel)).map(|m| m.id), Some(root.id));
+    let previews = repo
+        .sidebar_latest_batch(&[conversation, notice_only])
+        .unwrap();
+    assert_eq!(
+        previews
+            .get(&(conversation.to_string(), ConversationType::Channel))
+            .map(|m| m.id),
+        Some(root.id)
+    );
     assert!(!previews.contains_key(&(notice_only.to_string(), ConversationType::Channel)));
 }
 
@@ -49,7 +81,11 @@ fn delivery_receipt_batch_rolls_back_when_a_later_update_fails() {
     let original: String = db
         .read_connection()
         .unwrap()
-        .query_row("SELECT delivery_status FROM messages WHERE sent_at=100", [], |row| row.get(0))
+        .query_row(
+            "SELECT delivery_status FROM messages WHERE sent_at=100",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     db.connection()
         .unwrap()
@@ -59,13 +95,18 @@ fn delivery_receipt_batch_rolls_back_when_a_later_update_fails() {
         )
         .unwrap();
 
-    assert!(repo
-        .update_delivery_status_by_timestamps(&conversation, &kind, &[100, 200], "delivered")
-        .is_err());
+    assert!(
+        repo.update_delivery_status_by_timestamps(&conversation, &kind, &[100, 200], "delivered")
+            .is_err()
+    );
     let after: String = db
         .read_connection()
         .unwrap()
-        .query_row("SELECT delivery_status FROM messages WHERE sent_at=100", [], |row| row.get(0))
+        .query_row(
+            "SELECT delivery_status FROM messages WHERE sent_at=100",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(after, original);
 }

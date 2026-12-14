@@ -44,8 +44,8 @@ use libsignal_protocol::{
     CiphertextMessage, DeviceId, GenericSignedPreKey, IdentityKeyPair, InMemSignalProtocolStore,
     KeyPair, KyberPreKeyRecord, PreKeyBundle, PreKeyId, PreKeyRecord, PreKeySignalMessage,
     PreKeyStore, ProtocolAddress, SenderCertificate, SenderKeyDistributionMessage,
-    ServerCertificate, SignedPreKeyId, SignedPreKeyRecord, Timestamp, kem, message_decrypt,
-    message_encrypt, initiate_session,
+    ServerCertificate, SignedPreKeyId, SignedPreKeyRecord, Timestamp, initiate_session, kem,
+    message_decrypt, message_encrypt,
 };
 use rand::{SeedableRng, rngs::StdRng};
 use std::time::SystemTime;

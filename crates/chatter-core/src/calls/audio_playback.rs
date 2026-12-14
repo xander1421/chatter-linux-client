@@ -21,9 +21,9 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::watch;
 
+use super::audio_format::{SYSTEM_DEFAULT, android_stream_rate};
 use super::timing::CallTiming;
 use crate::error::CallError;
-use super::audio_format::{SYSTEM_DEFAULT, android_stream_rate};
 
 /// Manages audio playback for remote participants.
 ///
@@ -90,13 +90,20 @@ impl DesktopOutput {
             pcm: vec![0; (input_rate / 100) as usize * input_channels as usize],
             pending: Vec::with_capacity((output_rate / 100) as usize * output_channels as usize),
             offset: 0,
-            input_rate, input_channels, output_rate, output_channels,
+            input_rate,
+            input_channels,
+            output_rate,
+            output_channels,
         }
     }
 
     fn render<T: cpal::Sample + cpal::FromSample<f32>>(
-        &mut self, data: &mut [T], mixer: &RwLock<TrackMixer>, active: &AtomicBool,
-        volume: &AtomicU32, evidence: &AtomicU8,
+        &mut self,
+        data: &mut [T],
+        mixer: &RwLock<TrackMixer>,
+        active: &AtomicBool,
+        volume: &AtomicU32,
+        evidence: &AtomicU8,
     ) {
         if !active.load(Ordering::Relaxed) {
             data.fill(T::from_sample(0.0));
@@ -111,10 +118,15 @@ impl DesktopOutput {
                     *pcm = (mixed * 32768.0).clamp(-32768.0, 32767.0) as i16;
                 }
                 self.pending.clear();
-                self.pending.extend_from_slice(self.resampler.remix_and_resample(
-                    &self.pcm, self.input_rate / 100, self.input_channels as u32,
-                    self.input_rate, self.output_channels as u32, self.output_rate,
-                ));
+                self.pending
+                    .extend_from_slice(self.resampler.remix_and_resample(
+                        &self.pcm,
+                        self.input_rate / 100,
+                        self.input_channels as u32,
+                        self.input_rate,
+                        self.output_channels as u32,
+                        self.output_rate,
+                    ));
                 self.offset = 0;
             }
             let value = self.pending[self.offset] as f32 / 32768.0;
@@ -359,10 +371,7 @@ impl AudioPlayback {
                 .map_err(|e| {
                     CallError::DeviceError(format!("Failed to list output devices: {}", e))
                 })?
-                .find(|d| {
-                    d.id().map(|id| id.to_string())
-                        .is_ok_and(|n| n == name)
-                })
+                .find(|d| d.id().map(|id| id.to_string()).is_ok_and(|n| n == name))
                 .ok_or_else(|| {
                     CallError::DeviceError(format!("Output device '{}' not found", name))
                 }),
@@ -391,14 +400,19 @@ impl AudioPlayback {
 
     #[cfg(not(target_os = "android"))]
     pub fn selected_output(&self) -> (String, Option<String>) {
-        (self.applied_device.read().clone(), self.output_device.read().clone())
+        (
+            self.applied_device.read().clone(),
+            self.output_device.read().clone(),
+        )
     }
 
     /// Keep the requested choice through a temporary unplug; rebuild only
     /// playback, preserving the mixer, participant mutes and volume.
     #[cfg(not(target_os = "android"))]
     pub fn refresh_device(&self) -> Result<(), CallError> {
-        if crate::system::null_audio() || self.output_stream.read().is_none() { return Ok(()); }
+        if crate::system::null_audio() || self.output_stream.read().is_none() {
+            return Ok(());
+        }
         let requested = self.output_device.read().clone();
         let device = Self::find_output_device(requested.as_deref())
             .or_else(|_| Self::find_output_device(None))?;
@@ -410,7 +424,8 @@ impl AudioPlayback {
                     let fallback = Self::find_output_device(None)?;
                     if fallback.id().map(|id| id.to_string()).unwrap_or_default()
                         == *self.applied_device.read()
-                        && !self.stream_failed.load(Ordering::SeqCst) {
+                        && !self.stream_failed.load(Ordering::SeqCst)
+                    {
                         return Ok(());
                     }
                     let stream = self.build_stream(&fallback)?;
@@ -435,8 +450,12 @@ impl AudioPlayback {
 
     #[cfg(target_os = "android")]
     pub fn recover_stream(&self) -> Result<(), CallError> {
-        if crate::system::null_audio() { return Ok(()); }
-        if !self.stream_failed.load(Ordering::SeqCst) { return Ok(()); }
+        if crate::system::null_audio() {
+            return Ok(());
+        }
+        if !self.stream_failed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         if self.streams.read().tracks.is_empty() {
             self.stream_failed.store(false, Ordering::SeqCst);
             return Ok(());
@@ -486,8 +505,12 @@ impl AudioPlayback {
                 CallError::DeviceError(format!("Failed to open voice output stream: {:?}", e))
             })?;
         tracing::info!(requested_rate, actual_rate = stream.get_sample_rate(), channels = ?stream.get_channel_count(), "Communication output negotiated (not audibility proof)");
-        if stream.get_sample_rate() as u32 != requested_rate || stream.get_channel_count() != oboe::ChannelCount::Mono {
-            return Err(CallError::DeviceError("Communication output refused fixed mono format".into()));
+        if stream.get_sample_rate() as u32 != requested_rate
+            || stream.get_channel_count() != oboe::ChannelCount::Mono
+        {
+            return Err(CallError::DeviceError(
+                "Communication output refused fixed mono format".into(),
+            ));
         }
         *self.sample_rate.write() = requested_rate;
         *self.channels.write() = 1;
@@ -531,7 +554,10 @@ impl AudioPlayback {
 
         let output_stream = self.build_stream(&output_device)?;
         self.install_stream(output_stream);
-        *self.applied_device.write() = output_device.id().map(|id| id.to_string()).unwrap_or_default();
+        *self.applied_device.write() = output_device
+            .id()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         Ok(())
     }
 
@@ -560,11 +586,15 @@ impl AudioPlayback {
                 candidates.push(range.with_sample_rate(rate));
             }
         }
-        let mut last_error = CallError::DeviceError("No compatible mono/stereo output format".into());
+        let mut last_error =
+            CallError::DeviceError("No compatible mono/stereo output format".into());
         for supported in candidates {
             // The existing WebRTC remix supports mono/stereo and 10 ms blocks.
-            if !matches!(supported.channels(), 1 | 2) || supported.sample_rate() < 8000
-                || supported.sample_rate() > 96000 || supported.sample_rate() % 100 != 0 {
+            if !matches!(supported.channels(), 1 | 2)
+                || supported.sample_rate() < 8000
+                || supported.sample_rate() > 96000
+                || supported.sample_rate() % 100 != 0
+            {
                 continue;
             }
             match self.build_supported_stream(device, supported) {
@@ -576,8 +606,11 @@ impl AudioPlayback {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn build_supported_stream(&self, device: &Device, supported: cpal::SupportedStreamConfig)
-        -> Result<OutputStream, CallError> {
+    fn build_supported_stream(
+        &self,
+        device: &Device,
+        supported: cpal::SupportedStreamConfig,
+    ) -> Result<OutputStream, CallError> {
         let config = supported.config();
         match supported.sample_format() {
             cpal::SampleFormat::F32 => self.build_typed_stream::<f32>(device, config),
@@ -592,18 +625,30 @@ impl AudioPlayback {
             cpal::SampleFormat::U24 => self.build_typed_stream::<cpal::U24>(device, config),
             cpal::SampleFormat::U32 => self.build_typed_stream::<u32>(device, config),
             cpal::SampleFormat::U64 => self.build_typed_stream::<u64>(device, config),
-            format => Err(CallError::DeviceError(format!("Unsupported output PCM: {format}"))),
+            format => Err(CallError::DeviceError(format!(
+                "Unsupported output PCM: {format}"
+            ))),
         }
     }
 
     #[cfg(not(target_os = "android"))]
-    fn build_typed_stream<T>(&self, device: &Device, config: StreamConfig) -> Result<OutputStream, CallError>
-    where T: cpal::SizedSample + cpal::FromSample<f32> {
+    fn build_typed_stream<T>(
+        &self,
+        device: &Device,
+        config: StreamConfig,
+    ) -> Result<OutputStream, CallError>
+    where
+        T: cpal::SizedSample + cpal::FromSample<f32>,
+    {
         #[cfg(target_os = "ios")]
         let audio_session = crate::media::ios_audio_session::AudioSession::acquire(false)
             .map_err(CallError::DeviceError)?;
-        let mut output = DesktopOutput::new(*self.sample_rate.read(), *self.channels.read(),
-            config.sample_rate, config.channels);
+        let mut output = DesktopOutput::new(
+            *self.sample_rate.read(),
+            *self.channels.read(),
+            config.sample_rate,
+            config.channels,
+        );
         let mixer = self.streams.clone();
         let active = self.is_active.clone();
         let volume = self.volume.clone();
@@ -614,25 +659,31 @@ impl AudioPlayback {
         let enabled = Arc::new(AtomicBool::new(false));
         let callback_enabled = enabled.clone();
         let error_enabled = enabled.clone();
-        let stream = device.build_output_stream(config,
-            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                if callback_enabled.load(Ordering::SeqCst) {
-                    output.render(data, &mixer, &active, &volume, &evidence);
-                } else {
-                    data.fill(T::from_sample(0.0));
-                }
-            },
-            move |err| {
-                if error_enabled.load(Ordering::SeqCst) {
-                    failed.store(true, Ordering::SeqCst);
-                    tracing::error!("Audio output error: {}", err);
-                }
-            }, None,
-        ).map_err(|e| CallError::DeviceError(format!("Failed to build output stream: {e}")))?;
-        stream.play().map_err(|e|
-            CallError::DeviceError(format!("Failed to start audio playback: {e}")))?;
+        let stream = device
+            .build_output_stream(
+                config,
+                move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                    if callback_enabled.load(Ordering::SeqCst) {
+                        output.render(data, &mixer, &active, &volume, &evidence);
+                    } else {
+                        data.fill(T::from_sample(0.0));
+                    }
+                },
+                move |err| {
+                    if error_enabled.load(Ordering::SeqCst) {
+                        failed.store(true, Ordering::SeqCst);
+                        tracing::error!("Audio output error: {}", err);
+                    }
+                },
+                None,
+            )
+            .map_err(|e| CallError::DeviceError(format!("Failed to build output stream: {e}")))?;
+        stream
+            .play()
+            .map_err(|e| CallError::DeviceError(format!("Failed to start audio playback: {e}")))?;
         Ok(OutputStream {
-            _stream: stream, enabled,
+            _stream: stream,
+            enabled,
             #[cfg(target_os = "ios")]
             _audio_session: audio_session,
         })
@@ -808,7 +859,10 @@ mod tests {
         playback.set_volume(0.4);
         playback.set_peer_muted("alice", true);
         assert!(playback.set_output_device("unavailable-device").is_err());
-        assert_eq!(playback.selected_output(), ("previous-actual".into(), Some("previous-request".into())));
+        assert_eq!(
+            playback.selected_output(),
+            ("previous-actual".into(), Some("previous-request".into()))
+        );
         assert_eq!(playback.volume(), 0.4);
         assert!(playback.is_peer_muted("alice"));
     }
@@ -834,7 +888,11 @@ mod tests {
             for chunk in rendered.chunks_mut(137) {
                 output.render(chunk, &mixer, &active, &volume, &evidence);
             }
-            assert!(rendered[rendered.len() / 2..].iter().all(|s| (*s - 0.25).abs() < 0.005));
+            assert!(
+                rendered[rendered.len() / 2..]
+                    .iter()
+                    .all(|s| (*s - 0.25).abs() < 0.005)
+            );
             assert!(audible.lock().samples.is_empty());
             assert!(muted.lock().samples.is_empty());
             assert!(Arc::ptr_eq(&mixer.read().tracks["a"].queue, &audible));
@@ -851,8 +909,13 @@ mod tests {
         queue.lock().push_pcm(&[16384, -16384].repeat(480));
         let mut output = DesktopOutput::new(48000, 2, 16000, 1);
         let mut rendered = [0u16; 160];
-        output.render(&mut rendered, &mixer, &AtomicBool::new(true),
-            &AtomicU32::new(1.0f32.to_bits()), &AtomicU8::new(0));
+        output.render(
+            &mut rendered,
+            &mixer,
+            &AtomicBool::new(true),
+            &AtomicU32::new(1.0f32.to_bits()),
+            &AtomicU8::new(0),
+        );
         assert!(rendered.iter().all(|s| *s == 32768));
         assert!(queue.lock().samples.is_empty());
     }

@@ -5,12 +5,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static VERIFYING_PEERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub(super) fn verification_pending_for(user_id: &UserId) -> bool {
-    VERIFYING_PEERS.lock().unwrap_or_else(|e| e.into_inner())
+    VERIFYING_PEERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .contains(&user_id.to_string())
 }
 
 fn finish_verification(profile_user_id: &str) {
-    VERIFYING_PEERS.lock().unwrap_or_else(|e| e.into_inner())
+    VERIFYING_PEERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .retain(|id| id != profile_user_id);
 }
 

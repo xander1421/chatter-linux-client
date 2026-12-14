@@ -33,6 +33,8 @@ impl ChatterClient {
     }
 
     pub fn update_thread_reply_count(&self, root: MessageId, count: u32) {
-        self.services.chat_state.update_thread_reply_count(root, count);
+        self.services
+            .chat_state
+            .update_thread_reply_count(root, count);
     }
 }

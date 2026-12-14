@@ -121,9 +121,8 @@ fn run_action<F>(
     clear_link_id: Option<String>,
     action: F,
 ) where
-    F: std::future::Future<
-            Output = Result<Option<String>, chatter_core::client::ChannelError>,
-        > + Send
+    F: std::future::Future<Output = Result<Option<String>, chatter_core::client::ChannelError>>
+        + Send
         + 'static,
 {
     let busy = weak.clone();

@@ -17,11 +17,7 @@ pub struct GifFrame {
 
 /// Browser-compatible GIF timing: unspecified and <=10 ms delays mean 100 ms.
 pub fn normalize_delay_ms(delay: u64) -> u64 {
-    if delay <= 10 {
-        100
-    } else {
-        delay
-    }
+    if delay <= 10 { 100 } else { delay }
 }
 
 /// Advance a loop using elapsed monotonic time, including delayed timer callbacks.

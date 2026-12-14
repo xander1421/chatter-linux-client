@@ -14,7 +14,11 @@ impl UnifiedMessageRepository {
         self.allocate_reaction_clock_admitted(reactor, None)
     }
 
-    pub(crate) fn allocate_reaction_clock_admitted(&self, reactor: &UserId, session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<u64, StorageError> {
+    pub(crate) fn allocate_reaction_clock_admitted(
+        &self,
+        reactor: &UserId,
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<u64, StorageError> {
         let wall = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -22,7 +26,9 @@ impl UnifiedMessageRepository {
         let wall = u64::try_from(wall)
             .map_err(|_| StorageError::InvalidData("Reaction clock overflow".into()))?;
         let mut conn = self.db.connection()?;
-        if let Some(session) = session { session.check_owner(&conn)?; }
+        if let Some(session) = session {
+            session.check_owner(&conn)?;
+        }
         allocate_with_conn_admitted(&mut conn, &reactor.to_string(), wall, session)
     }
 }
@@ -57,7 +63,9 @@ fn allocate_with_conn_admitted(
     )?;
     let next = next_clock(wall, known)?;
     tx.execute("INSERT INTO reaction_send_clocks(actor_id,action_ts) VALUES(?1,?2) ON CONFLICT(actor_id) DO UPDATE SET action_ts=excluded.action_ts", params![actor, next as i64])?;
-    if let Some(session) = session { session.check()?; }
+    if let Some(session) = session {
+        session.check()?;
+    }
     tx.commit()?;
     Ok(next)
 }

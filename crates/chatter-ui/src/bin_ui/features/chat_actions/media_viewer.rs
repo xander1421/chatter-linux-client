@@ -10,10 +10,10 @@ static HAS_NEXT: AtomicBool = AtomicBool::new(false);
 static POSITION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 use chatter_core::client::ChatterClient;
-use chatter_core::domain::ids::{AttachmentId, MessageId};
 use chatter_core::client::{GalleryAttachment, GalleryMessage};
-use chatter_core::ui::ordered_media;
+use chatter_core::domain::ids::{AttachmentId, MessageId};
 use chatter_core::state::ActiveConversation;
+use chatter_core::ui::ordered_media;
 use slint::{ComponentHandle, Model};
 
 use crate::MainWindow;
@@ -33,6 +33,15 @@ pub(crate) fn invalidate() {
         .unwrap_or_else(|poison| poison.into_inner())
         .2 = false;
 }
+
+pub(super) fn clear_session() {
+    invalidate();
+    #[cfg(target_os = "android")]
+    crate::platform::android::media::invalidate_pending_video();
+    *GALLERY.lock().unwrap_or_else(|poison| poison.into_inner()) =
+        (ActiveConversation::None, Vec::new(), false, 0);
+}
+
 pub(crate) fn is_current(request: u64) -> bool {
     REQUEST.load(std::sync::atomic::Ordering::SeqCst) == request
 }
@@ -119,7 +128,9 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
             Ordering::Relaxed,
         );
         POSITION.store(
-            index.map(|i| ((i as u64 + 1) << 32) | items.len() as u64).unwrap_or(0),
+            index
+                .map(|i| ((i as u64 + 1) << 32) | items.len() as u64)
+                .unwrap_or(0),
             Ordering::Relaxed,
         );
     }
@@ -137,28 +148,44 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
         let client = client.clone();
         let weak = w.as_weak();
         let selected = id.to_string();
-        let message_id = w.global::<crate::ChatPane>()
+        let message_id = w
+            .global::<crate::ChatPane>()
             .get_messages()
             .iter()
             .chain(w.global::<crate::ChatPane>().get_thread_replies().iter())
-            .find(|message| message.attachments.iter().any(|attachment| attachment.id == id))
+            .find(|message| {
+                message
+                    .attachments
+                    .iter()
+                    .any(|attachment| attachment.id == id)
+            })
             .and_then(|message| message.message_id.as_str().parse::<MessageId>().ok());
         let header_conversation = conversation.clone();
         std::thread::spawn(move || {
-            let attachment_id = selected.parse::<AttachmentId>()
+            let attachment_id = selected
+                .parse::<AttachmentId>()
                 .unwrap_or_else(|_| AttachmentId::from_cdn_key(&selected));
-            let header = client.media_viewer_header(&header_conversation, message_id.as_ref(), &attachment_id);
+            let header = client.media_viewer_header(
+                &header_conversation,
+                message_id.as_ref(),
+                &attachment_id,
+            );
             let _ = weak.upgrade_in_event_loop(move |w| {
                 if !is_current(request)
-                    || w.global::<crate::ChatPane>().get_media_viewer_attachment_id().as_str() != selected
+                    || w.global::<crate::ChatPane>()
+                        .get_media_viewer_attachment_id()
+                        .as_str()
+                        != selected
                     || client.active_conversation() != header_conversation
                     || client.auth_snapshot().session_revision != session_revision
                 {
                     return;
                 }
                 if let Some((sender, datetime, caption)) = header {
-                    w.global::<crate::ChatPane>().set_image_viewer_sender(sender.into());
-                    w.global::<crate::ChatPane>().set_image_viewer_datetime(datetime.into());
+                    w.global::<crate::ChatPane>()
+                        .set_image_viewer_sender(sender.into());
+                    w.global::<crate::ChatPane>()
+                        .set_image_viewer_datetime(datetime.into());
                     w.global::<crate::ChatPane>().set_image_viewer_caption(
                         chatter_core::ui::markdown::strip_markdown(&caption).into(),
                     );
@@ -247,7 +274,10 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
                 {
                     HAS_PREVIOUS.store(index > 0, Ordering::Relaxed);
                     HAS_NEXT.store(index + 1 < all.len(), Ordering::Relaxed);
-                    POSITION.store(((index as u64 + 1) << 32) | all.len() as u64, Ordering::Relaxed);
+                    POSITION.store(
+                        ((index as u64 + 1) << 32) | all.len() as u64,
+                        Ordering::Relaxed,
+                    );
                 }
             });
         });
@@ -474,8 +504,9 @@ pub(crate) fn export(
             let (width, height) = image.dimensions();
             check()?;
             // Keep ownership for the application lifetime on Wayland and X11.
-            let mut clipboard =
-                CLIPBOARD.lock().map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?;
+            let mut clipboard = CLIPBOARD
+                .lock()
+                .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?;
             if clipboard.is_none() {
                 *clipboard = Some(
                     arboard::Clipboard::new()
@@ -500,9 +531,8 @@ pub(crate) fn export(
             .map_err(|_| chatter_i18n::tr("Unable to create download folder"))?;
         let safe = export_basename(&attachment.metadata.name);
         let destination = folder.join(format!("{id}-{safe}"));
-        let (path, mut output) =
-            create_export_file(&destination)
-                .map_err(|_| chatter_i18n::tr("Download cannot be created"))?;
+        let (path, mut output) = create_export_file(&destination)
+            .map_err(|_| chatter_i18n::tr("Download cannot be created"))?;
         if let Err(error) = stream_export(&reader, &mut output, check) {
             drop(output);
             let _ = std::fs::remove_file(path);

@@ -14,13 +14,13 @@
 
 use sha2::{Digest, Sha256};
 
-use chatter_attachment_crypto::{AttachmentCrypto, KEY_SET_LENGTH};
 use crate::domain::anon_dm_init::MAX_AVATAR_SIZE;
-use chatter_proto::content_v1::AttachmentPointer;
 use crate::services::attachment::{
     AttachmentError, AttachmentService, attachments_dir, ensure_attachments_dir,
 };
 use crate::storage::repositories::SettingsRepository;
+use chatter_attachment_crypto::{AttachmentCrypto, KEY_SET_LENGTH};
+use chatter_proto::content_v1::AttachmentPointer;
 
 /// Settings key prefix: `<prefix><hex sha256(avatar)>` holds the encoded
 /// pointer of that avatar's upload.
@@ -347,7 +347,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(svc.my_avatar_pointer_without_upload(), Some(cached.clone()));
-        assert_eq!(svc.my_uploaded_avatar_pointer(), (Some(cached.clone()), false));
+        assert_eq!(
+            svc.my_uploaded_avatar_pointer(),
+            (Some(cached.clone()), false)
+        );
         assert_eq!(cached_pointer(&svc.settings_repo, &avatar), Some(cached));
         assert_eq!(cached_pointer(&svc.settings_repo, &[]), None);
     }

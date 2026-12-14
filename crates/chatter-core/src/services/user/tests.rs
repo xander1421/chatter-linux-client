@@ -6,9 +6,9 @@ mod tests {
 
     use crate::domain::ids::UserId;
     use crate::domain::user::{FriendshipStatus, PresenceStatus};
-    use chatter_proto::chat_v1::{UserProfile, friend_requests_filter};
     use crate::storage::repositories::settings_repo::SettingsRepository;
     use crate::storage::repositories::user_repo::UserRepository;
+    use chatter_proto::chat_v1::{UserProfile, friend_requests_filter};
 
     use super::super::conversions::{
         domain_presence_to_proto, presence_from_proto, proto_friend_status_to_domain,

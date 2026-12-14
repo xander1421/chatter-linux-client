@@ -13,12 +13,12 @@ pub mod mesh_identity_store;
 #[cfg(feature = "mesh")]
 pub mod mesh_store;
 pub mod migrations;
+pub(crate) mod peer_kt_heads;
+pub(crate) mod peer_verification;
 pub mod receive_artifact;
 pub mod repositories;
 pub mod serialization;
 pub mod unlink;
-pub(crate) mod peer_kt_heads;
-pub(crate) mod peer_verification;
 
 pub use database::Database;
 pub use key_store::KeyStore;

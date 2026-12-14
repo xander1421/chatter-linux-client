@@ -161,8 +161,11 @@ impl ChatterClient {
         exclude: &std::collections::HashSet<crate::domain::ids::MessageId>,
     ) -> [i32; 7] {
         let joined_channels: std::collections::HashSet<String> = self
-            .list_channels().unwrap_or_default().into_iter()
-            .map(|channel| channel.id.to_string()).collect();
+            .list_channels()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|channel| channel.id.to_string())
+            .collect();
         let mut seen = exclude.clone();
         let mut counts = [0; 7];
         let mut offset = 0;
@@ -172,9 +175,18 @@ impl ChatterClient {
                 &query.text,
                 query.from.as_deref(),
                 query.in_chat.as_deref(),
-                query.since.as_ref().and_then(|date| date.timestamp_nanos_opt()),
-                query.until.as_ref().and_then(|date| date.timestamp_nanos_opt()),
-                None, "newest", BATCH, offset,
+                query
+                    .since
+                    .as_ref()
+                    .and_then(|date| date.timestamp_nanos_opt()),
+                query
+                    .until
+                    .as_ref()
+                    .and_then(|date| date.timestamp_nanos_opt()),
+                None,
+                "newest",
+                BATCH,
+                offset,
             ) {
                 Ok(batch) => batch,
                 Err(error) => {
@@ -184,9 +196,15 @@ impl ChatterClient {
             };
             let count = batch.len();
             for row in batch {
-                let Ok(message_id) = row.message_id.parse() else { continue };
-                if !seen.insert(message_id) { continue; }
-                let Some(message) = self.get_message_local(&message_id) else { continue };
+                let Ok(message_id) = row.message_id.parse() else {
+                    continue;
+                };
+                if !seen.insert(message_id) {
+                    continue;
+                }
+                let Some(message) = self.get_message_local(&message_id) else {
+                    continue;
+                };
                 if message.conversation_type == crate::domain::message::ConversationType::Channel
                     && !joined_channels.contains(&message.conversation_id.to_string())
                 {
@@ -215,7 +233,9 @@ impl ChatterClient {
                 };
                 counts[slot] += 1;
             }
-            if count < BATCH as usize { break; }
+            if count < BATCH as usize {
+                break;
+            }
             offset += BATCH;
         }
         counts
@@ -245,8 +265,14 @@ impl ChatterClient {
                 &query.text,
                 query.from.as_deref(),
                 query.in_chat.as_deref(),
-                query.since.as_ref().and_then(|date| date.timestamp_nanos_opt()),
-                query.until.as_ref().and_then(|date| date.timestamp_nanos_opt()),
+                query
+                    .since
+                    .as_ref()
+                    .and_then(|date| date.timestamp_nanos_opt()),
+                query
+                    .until
+                    .as_ref()
+                    .and_then(|date| date.timestamp_nanos_opt()),
                 match query.category {
                     SearchCategory::Media => Some("media"),
                     SearchCategory::Files => Some("files"),
@@ -270,9 +296,15 @@ impl ChatterClient {
             };
             let count = batch.len();
             for row in batch {
-                let Ok(message_id) = row.message_id.parse() else { continue };
-                if !seen.insert(message_id) { continue; }
-                let Some(message) = self.get_message_local(&message_id) else { continue };
+                let Ok(message_id) = row.message_id.parse() else {
+                    continue;
+                };
+                if !seen.insert(message_id) {
+                    continue;
+                }
+                let Some(message) = self.get_message_local(&message_id) else {
+                    continue;
+                };
                 if message.conversation_type == crate::domain::message::ConversationType::Channel
                     && !joined_channels.contains(&message.conversation_id.to_string())
                 {
@@ -294,7 +326,9 @@ impl ChatterClient {
                     row,
                     category,
                 });
-                if candidates.len() == limit { break; }
+                if candidates.len() == limit {
+                    break;
+                }
             }
             if count < fetch as usize {
                 break;
@@ -347,34 +381,43 @@ impl ChatterClient {
         #[cfg(target_os = "android")]
         let revision = self.auth_snapshot().session_revision;
         tokio::task::spawn_blocking(move || {
-            client.shared_content_repo().list_scoped(
-                &conv_type, &conv_id, category, limit, offset, sender.as_ref(),
-            ).map(|rows| rows
-                    .iter()
-                    .map(|row| {
-                        let mut item = SharedContentItemData::from(row);
-                        item.is_video = category == SharedCategory::Video;
-                        #[cfg(target_os = "android")]
-                        if item.is_video
-                            && item.thumbnail.is_empty()
-                            && client.auth_snapshot().session_revision == revision
-                        {
-                            if let Ok(id) = item.attachment_id.parse() {
-                                if client
-                                    .get_attachment_metadata(&id)
-                                    .is_some_and(|attachment| !attachment.needs_download())
-                                {
-                                    if let Ok(result) =
-                                        client.decrypt_and_extract_video_thumbnail(&id)
+            client
+                .shared_content_repo()
+                .list_scoped(
+                    &conv_type,
+                    &conv_id,
+                    category,
+                    limit,
+                    offset,
+                    sender.as_ref(),
+                )
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| {
+                            let mut item = SharedContentItemData::from(row);
+                            item.is_video = category == SharedCategory::Video;
+                            #[cfg(target_os = "android")]
+                            if item.is_video
+                                && item.thumbnail.is_empty()
+                                && client.auth_snapshot().session_revision == revision
+                            {
+                                if let Ok(id) = item.attachment_id.parse() {
+                                    if client
+                                        .get_attachment_metadata(&id)
+                                        .is_some_and(|attachment| !attachment.needs_download())
                                     {
-                                        item.thumbnail = result.image_bytes;
+                                        if let Ok(result) =
+                                            client.decrypt_and_extract_video_thumbnail(&id)
+                                        {
+                                            item.thumbnail = result.image_bytes;
+                                        }
                                     }
                                 }
                             }
-                        }
-                        item
-                    })
-                    .collect())
+                            item
+                        })
+                        .collect()
+                })
         })
         .await
         .map_err(|error| crate::error::StorageError::ConnectionPool(error.to_string()))?

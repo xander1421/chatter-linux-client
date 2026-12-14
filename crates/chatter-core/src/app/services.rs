@@ -346,9 +346,10 @@ impl ServiceContainer {
                         relay_connector: None,
                         radio_factory: None,
                     };
-                    let settings = crate::storage::repositories::settings_repo::SettingsRepository::new(
-                        infra.database.clone(),
-                    );
+                    let settings =
+                        crate::storage::repositories::settings_repo::SettingsRepository::new(
+                            infra.database.clone(),
+                        );
                     use crate::storage::repositories::settings_repo::keys;
                     let config = MeshConfig::default();
                     if let Ok(Some(nickname)) = settings.get_string(keys::MESH_NICKNAME) {

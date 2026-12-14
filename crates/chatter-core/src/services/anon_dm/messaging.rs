@@ -2,15 +2,15 @@ use crate::domain::UserId;
 use crate::domain::anon_dm::{AnonDm, AnonDmId};
 use crate::domain::ids::{ChannelId, MessageId};
 use crate::domain::message::{ConversationType, Message, MessageContent};
-use chatter_proto::content_v1::{
-    self, AnonDmMessage as ProtoAnonDmMessage, AnonDmPresence, AnonDmProfileUpdate, Content,
-    anon_dm_presence,
-};
 use crate::services::gateway::builders::{
     build_data_message_content_with_quote, build_delivery_receipt_content, build_edit_content,
     build_pin_content, build_read_receipt_content, build_typing_content,
 };
 use crate::util::time::TimestampNanos;
+use chatter_proto::content_v1::{
+    self, AnonDmMessage as ProtoAnonDmMessage, AnonDmPresence, AnonDmProfileUpdate, Content,
+    anon_dm_presence,
+};
 
 use super::{AnonDmError, AnonDmService};
 
@@ -116,11 +116,10 @@ impl AnonDmService {
         let sent_at = TimestampNanos::now().as_u64();
         let mut inner_content =
             build_data_message_content_with_quote(text, attachments, quote.clone(), sent_at);
-        let timer =
-            crate::services::disappearing::secret_chat_state(
-                &self.settings_repo,
-                crate::services::disappearing::SecretChat::Dm(*conversation_id),
-            );
+        let timer = crate::services::disappearing::secret_chat_state(
+            &self.settings_repo,
+            crate::services::disappearing::SecretChat::Dm(*conversation_id),
+        );
         if let Some(content_v1::content::Content::DataMessage(data)) =
             inner_content.content.as_mut()
         {
@@ -229,10 +228,14 @@ impl AnonDmService {
 
         // The stored row stays retryable if encryption never reached a deposit.
         match self.send_message(conversation_id, inner_content).await {
-            Err(AnonDmError::RecipientIdentity(crate::error::CryptoError::KeyVerificationPending { .. })) => {
+            Err(AnonDmError::RecipientIdentity(
+                crate::error::CryptoError::KeyVerificationPending { .. },
+            )) => {
                 crate::services::message::core::update_retry_status(
                     self.settings_repo.database(),
-                    &message_id, "failed", Some(crate::services::message::core::VERIFYING_KEY),
+                    &message_id,
+                    "failed",
+                    Some(crate::services::message::core::VERIFYING_KEY),
                 )?;
                 return Ok((message_id, sent_at));
             }
@@ -320,11 +323,10 @@ impl AnonDmService {
         let original_ttl = ephemeral_repo
             .get(&message.id)?
             .map(|armed| armed.ttl.as_secs() as u32);
-        let mut timer =
-            crate::services::disappearing::secret_chat_state(
-                &self.settings_repo,
-                crate::services::disappearing::SecretChat::Dm(conversation_id),
-            );
+        let mut timer = crate::services::disappearing::secret_chat_state(
+            &self.settings_repo,
+            crate::services::disappearing::SecretChat::Dm(conversation_id),
+        );
         timer.seconds = original_ttl.unwrap_or(0);
         // The original timer version is not stored on the row. Preserve its
         // per-message TTL without announcing a possibly newer conversation timer.
@@ -341,7 +343,8 @@ impl AnonDmService {
         }
         if !message.attachments.is_empty() {
             crate::mailbox::timing::TimingObfuscation::with_defaults()
-                .delay_for_attachment_decorrelation().await;
+                .delay_for_attachment_decorrelation()
+                .await;
         }
         self.send_message(&conversation_id, inner_content).await
     }
@@ -928,8 +931,8 @@ mod reaction_test_fixture;
 #[cfg(test)]
 mod reaction_outcome_tests {
     use super::*;
-    use crate::domain::anon_dm::{AnonDm, AnonDmStatus};
     use crate::client::conversation::ConversationError;
+    use crate::domain::anon_dm::{AnonDm, AnonDmStatus};
     use reaction_test_fixture::{Fixture, assert_encoded_action};
     use std::cell::Cell;
 

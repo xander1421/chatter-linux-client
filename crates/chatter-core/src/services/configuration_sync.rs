@@ -12,8 +12,8 @@
 
 use crate::domain::ids::UserId;
 use crate::error::StorageError;
-use chatter_proto::content_v1::{ConfigurationSync, Content, content};
 use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+use chatter_proto::content_v1::{ConfigurationSync, Content, content};
 
 /// The settings as they stand on this device (each defaults to on, as the
 /// settings screen and the receipt path read them).

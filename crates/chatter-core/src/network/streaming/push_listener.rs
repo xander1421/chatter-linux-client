@@ -599,7 +599,11 @@ impl PushListener {
         if !response.status().is_success() {
             return Err(PushError::Status(response.status().as_u16()).into());
         }
-        tracing::info!(phase = "sse_stream", "anonymous ntfy wake connected");
+        tracing::info!(
+            phase = "sse_stream",
+            http_version = ?response.version(),
+            "anonymous ntfy wake connected"
+        );
         // Hyper has no redirect-following machinery here: a 3xx is an error.
         let stream = response.into_body().into_data_stream().map(|r| {
             r.map_err(|_| Box::new(PushError::Stream) as Box<dyn std::error::Error + Send + Sync>)
@@ -1190,11 +1194,29 @@ mod log_redaction_tests {
         let mut wakes = listener.subscribe();
         let payload = b"error: https://private-host/secret-url/opaque-capability-topic secret-bearer\n\nevent: message\ndata: {\"id\":\"private-event-id\",\"event\":\"message\",\"title\":\"private-title\",\"message\":\"New activity\"}\n\n";
         let stream = futures::stream::iter(vec![Ok(bytes::Bytes::from_static(payload))]);
-        listener
-            .dispatch_from_stream(stream)
-            .with_subscriber(subscriber)
-            .await
-            .unwrap();
+        async {
+            listener.dispatch_from_stream(stream).await.unwrap();
+            #[cfg(feature = "onion")]
+            {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let url =
+                    url::Url::parse("http://private-host/opaque-capability-topic/sse").unwrap();
+                let (client, mut server) = tokio::io::duplex(4096);
+                let serving = tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    assert!(server.read(&mut request).await.unwrap() > 0);
+                    // Use a different response version from the client's request.
+                    server
+                        .write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .unwrap();
+                });
+                listener.dispatch_onion(client, &url).await.unwrap();
+                serving.await.unwrap();
+            }
+        }
+        .with_subscriber(subscriber)
+        .await;
         assert_eq!(
             wakes.try_recv().unwrap().kind(),
             crate::inbox::handlers::PushKind::ContentFree
@@ -1202,6 +1224,10 @@ mod log_redaction_tests {
         let captured = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
         assert!(captured.contains("ntfy SSE reported error"));
         assert!(captured.contains("Push wake event received"));
+        #[cfg(feature = "onion")]
+        assert!(captured.lines().any(|line| {
+            line.contains("anonymous ntfy wake connected") && line.contains("http_version=HTTP/1.0")
+        }));
         for secret in [
             "private-host",
             "secret-url",

@@ -32,6 +32,52 @@ pub(crate) use transfer_status::update_attachment_upload_state;
 mod video_player;
 mod viewer_image_cache;
 
+/// These overlays can outlive the chat screen. Clear them on session end
+/// without reloading the previous conversation's media.
+pub fn close_media_overlays(window: &MainWindow) {
+    use slint::ComponentHandle;
+    media_viewer::clear_session();
+    let pane = window.global::<crate::ChatPane>();
+    pane.set_image_viewer_visible(false);
+    pane.set_image_viewer_source(slint::Image::default());
+    pane.set_image_viewer_filename("".into());
+    pane.set_image_viewer_size("".into());
+    pane.set_image_viewer_datetime("".into());
+    pane.set_image_viewer_sender("".into());
+    pane.set_image_viewer_caption("".into());
+    pane.set_media_viewer_attachment_id("".into());
+    pane.set_media_viewer_previous_thumbnail(slint::Image::default());
+    pane.set_media_viewer_next_thumbnail(slint::Image::default());
+    pane.set_media_viewer_position("".into());
+    pane.set_media_viewer_has_previous(false);
+    pane.set_media_viewer_has_next(false);
+    pane.set_video_player_visible(false);
+    pane.set_video_player_frame(slint::Image::default());
+    pane.set_video_player_filename("".into());
+    pane.set_video_player_is_playing(false);
+    pane.set_video_player_progress(0.0);
+    pane.set_video_player_elapsed("0:00".into());
+    pane.set_video_player_duration("0:00".into());
+    pane.set_code_preview_visible(false);
+    pane.set_code_preview_plain_text("".into());
+    pane.set_code_preview_filename("".into());
+    pane.set_code_preview_language("".into());
+    pane.set_code_preview_line_count(0);
+    pane.set_pdf_preview_visible(false);
+    pane.set_pdf_preview_image(slint::Image::default());
+    pane.set_pdf_preview_filename("".into());
+    pane.set_pdf_preview_error("".into());
+    pane.set_pdf_preview_page_count(0);
+    pane.set_pdf_preview_current_page(1);
+    pane.set_pdf_preview_external_only(false);
+    crate::bin_ui::gif_state::stop_gif_animation();
+    crate::bin_ui::video_state::stop_video();
+    timers::stop_video_progress_timer();
+    crate::bin_ui::preview_state::clear_code_preview();
+    pdf_preview::discard_content();
+    viewer_image_cache::clear();
+}
+
 /// Wire message action callbacks.
 pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     links::wire(window, ui_ctx);

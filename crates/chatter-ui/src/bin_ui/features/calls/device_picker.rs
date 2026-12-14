@@ -25,17 +25,23 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     {
         thread_local! { static REFRESH: slint::Timer = slint::Timer::default(); }
         let weak = weak.clone();
-        REFRESH.with(|timer| timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(2), move || {
-            let Some(w) = weak.upgrade() else { return };
-            let view = w.global::<crate::CallView>();
-            if view.get_device_picker_visible() {
-                match view.get_device_picker_type().as_str() {
-                    "audio" => view.invoke_show_audio_device_picker(),
-                    "audio_output" => view.invoke_show_audio_output_picker(),
-                    _ => {},
-                }
-            }
-        }));
+        REFRESH.with(|timer| {
+            timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_secs(2),
+                move || {
+                    let Some(w) = weak.upgrade() else { return };
+                    let view = w.global::<crate::CallView>();
+                    if view.get_device_picker_visible() {
+                        match view.get_device_picker_type().as_str() {
+                            "audio" => view.invoke_show_audio_device_picker(),
+                            "audio_output" => view.invoke_show_audio_output_picker(),
+                            _ => {}
+                        }
+                    }
+                },
+            )
+        });
     }
 
     for output in [false, true] {
@@ -43,15 +49,20 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let ui_ctx = ui_ctx.clone();
         let show = move || {
             #[cfg(target_os = "android")]
-            { crate::platform::android::audio_route::show_picker(); }
+            {
+                crate::platform::android::audio_route::show_picker();
+            }
             #[cfg(not(target_os = "android"))]
             {
                 let weak = weak.clone();
                 let ui_ctx = ui_ctx.clone();
                 // Open immediately; a late refresh must never reopen a dismissed sheet.
                 if let Some(w) = weak.upgrade() {
-                    w.global::<crate::CallView>().set_device_picker_type(if output { "audio_output" } else { "audio" }.into());
-                    w.global::<crate::CallView>().set_device_picker_visible(true);
+                    w.global::<crate::CallView>().set_device_picker_type(
+                        if output { "audio_output" } else { "audio" }.into(),
+                    );
+                    w.global::<crate::CallView>()
+                        .set_device_picker_visible(true);
                 }
                 slint::spawn_local(async move {
                     let result = ui_ctx.call_audio_device_snapshot(output).await;
@@ -59,9 +70,14 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     let view = w.global::<crate::CallView>();
                     match result {
                         Ok((devices, selected)) => {
-                            let rows: Vec<AudioDeviceData> = devices.into_iter().map(|d| AudioDeviceData {
-                                id: d.id.into(), name: d.name.into(), is_default: d.is_default,
-                            }).collect();
+                            let rows: Vec<AudioDeviceData> = devices
+                                .into_iter()
+                                .map(|d| AudioDeviceData {
+                                    id: d.id.into(),
+                                    name: d.name.into(),
+                                    is_default: d.is_default,
+                                })
+                                .collect();
                             let model = ModelRc::new(VecModel::from(rows));
                             if output {
                                 view.set_audio_output_devices(model);
@@ -79,11 +95,19 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             );
                         }
                     }
-                }).unwrap();
+                })
+                .unwrap();
             }
         };
-        if output { window.global::<crate::CallView>().on_show_audio_output_picker(show); }
-        else { window.global::<crate::CallView>().on_show_audio_device_picker(show); }
+        if output {
+            window
+                .global::<crate::CallView>()
+                .on_show_audio_output_picker(show);
+        } else {
+            window
+                .global::<crate::CallView>()
+                .on_show_audio_device_picker(show);
+        }
     }
 
     // Show screen source picker (desktop only)
@@ -104,7 +128,8 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 {
                     let _ = &ui_ctx;
                     if let Some(w) = weak.upgrade() {
-                        w.global::<crate::CallView>().invoke_call_toggle_screen_share();
+                        w.global::<crate::CallView>()
+                            .invoke_call_toggle_screen_share();
                     }
                     return;
                 }
@@ -146,24 +171,35 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                                 name: s.name.into(),
                                                 width: 0,
                                                 height: 0,
-                                                is_monitor: s.source_type == ScreenSourceType::Monitor,
-                                                is_primary: idx == 0 && s.source_type == ScreenSourceType::Monitor,
+                                                is_monitor: s.source_type
+                                                    == ScreenSourceType::Monitor,
+                                                is_primary: idx == 0
+                                                    && s.source_type == ScreenSourceType::Monitor,
                                             })
                                             .collect();
                                         let (monitors, windows): (Vec<_>, Vec<_>) = ui_sources
-                                            .into_iter().partition(|source| source.is_monitor);
-                                        w.global::<crate::CallView>()
-                                            .set_screen_monitors(ModelRc::new(VecModel::from(monitors)));
-                                        w.global::<crate::CallView>()
-                                            .set_screen_windows(ModelRc::new(VecModel::from(windows)));
+                                            .into_iter()
+                                            .partition(|source| source.is_monitor);
+                                        w.global::<crate::CallView>().set_screen_monitors(
+                                            ModelRc::new(VecModel::from(monitors)),
+                                        );
+                                        w.global::<crate::CallView>().set_screen_windows(
+                                            ModelRc::new(VecModel::from(windows)),
+                                        );
                                         w.global::<crate::CallView>()
                                             .set_device_picker_type("screen".into());
                                         w.global::<crate::CallView>()
                                             .set_device_picker_visible(true);
-                                        tracing::info!("Showing screen source picker with {} sources", source_count);
+                                        tracing::info!(
+                                            "Showing screen source picker with {} sources",
+                                            source_count
+                                        );
                                     }
                                     Err(e) => {
-                                        tracing::error!("Failed to enumerate screen sources: {}", e);
+                                        tracing::error!(
+                                            "Failed to enumerate screen sources: {}",
+                                            e
+                                        );
                                         picker_error(
                                             &w,
                                             &chatter_i18n::tr("Could not list screens. Try again."),
@@ -186,7 +222,10 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak.clone();
             move |device_id| {
                 #[cfg(target_os = "android")]
-                { crate::platform::android::audio_route::select(&device_id); return; }
+                {
+                    crate::platform::android::audio_route::select(&device_id);
+                    return;
+                }
                 let device_id_str = device_id.to_string();
                 tracing::info!("Audio input device selected: {}", device_id_str);
 
@@ -199,7 +238,8 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     if let Some(w) = weak.upgrade() {
                         #[cfg(not(target_os = "android"))]
                         if let Ok((_, selected)) = snapshot {
-                            w.global::<crate::CallView>().set_selected_audio_device_id(selected.into());
+                            w.global::<crate::CallView>()
+                                .set_selected_audio_device_id(selected.into());
                         }
                         if let Err(error) = result {
                             tracing::warn!(%error, "Microphone switch failed");
@@ -222,7 +262,10 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak.clone();
             move |device_id| {
                 #[cfg(target_os = "android")]
-                { crate::platform::android::audio_route::select(&device_id); return; }
+                {
+                    crate::platform::android::audio_route::select(&device_id);
+                    return;
+                }
                 let device_id_str = device_id.to_string();
                 let ui_ctx = ui_ctx.clone();
                 let weak = weak.clone();
@@ -233,7 +276,8 @@ pub fn wire_device_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     let Some(w) = weak.upgrade() else { return };
                     #[cfg(not(target_os = "android"))]
                     if let Ok((_, selected)) = snapshot {
-                        w.global::<crate::CallView>().set_selected_audio_output_id(selected.into());
+                        w.global::<crate::CallView>()
+                            .set_selected_audio_output_id(selected.into());
                     }
                     // Failed lookup/build leaves the prior stream and tick intact.
                     if let Err(error) = result {

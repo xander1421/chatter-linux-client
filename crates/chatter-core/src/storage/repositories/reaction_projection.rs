@@ -18,8 +18,8 @@ pub(crate) fn rebuild_all(conn: &Connection) -> Result<(), StorageError> {
     let own = own
         .and_then(|v| serde_json::from_str::<String>(&v).ok())
         .unwrap_or_default();
-    let mut stmt =
-        conn.prepare("SELECT id,conversation_id,conversation_type,sender_id,sent_at FROM messages")?;
+    let mut stmt = conn
+        .prepare("SELECT id,conversation_id,conversation_type,sender_id,sent_at FROM messages")?;
     let targets = stmt
         .query_map([], |r| {
             Ok((

@@ -70,11 +70,17 @@ impl ChatterClient {
     }
 
     pub fn get_newer_messages_local_asc(
-        &self, channel_id: &crate::domain::ids::ChannelId,
+        &self,
+        channel_id: &crate::domain::ids::ChannelId,
         conversation_type: &crate::domain::message::ConversationType,
         after: &crate::domain::ids::MessageId,
     ) -> Result<Vec<crate::domain::message::Message>, crate::services::message::MessageError> {
-        self.messages().get_newer_messages_local_asc(channel_id,conversation_type,after,crate::config::MESSAGE_PAGE_SIZE as u32)
+        self.messages().get_newer_messages_local_asc(
+            channel_id,
+            conversation_type,
+            after,
+            crate::config::MESSAGE_PAGE_SIZE as u32,
+        )
     }
 
     /// See [`crate::services::message::MessageService::get_messages_local_reaching`].
@@ -173,9 +179,9 @@ impl ChatterClient {
         tokio::task::spawn_blocking(move || {
             let targets = client.selected_message_targets(conversation, &ids)?;
             let handle = client.conversation(conversation);
-            let can_delete_everyone = targets.iter().all(|(author, ts)| {
-                handle.can_delete_for_everyone(author, *ts).unwrap_or(false)
-            });
+            let can_delete_everyone = targets
+                .iter()
+                .all(|(author, ts)| handle.can_delete_for_everyone(author, *ts).unwrap_or(false));
             let copy_text = targets
                 .iter()
                 .filter_map(|(author, ts)| handle.get_message_text(author, *ts).ok().flatten())
@@ -225,8 +231,13 @@ impl ChatterClient {
                 }
                 ConversationType::AnonDm => {
                     message.delivery_status == "failed"
-                        && matches!(message.failure_reason.as_deref(),
-                            Some("Message not submitted" | crate::services::message::core::VERIFYING_KEY))
+                        && matches!(
+                            message.failure_reason.as_deref(),
+                            Some(
+                                "Message not submitted"
+                                    | crate::services::message::core::VERIFYING_KEY
+                            )
+                        )
                 }
                 ConversationType::AnonGroup
                 | ConversationType::SavedMessages

@@ -73,10 +73,17 @@ impl Clone for SignalService {
 
 impl SignalService {
     pub(crate) fn for_anonymous_route(&self) -> Self {
-        Self { actor: self.actor.for_anonymous_route(), ..self.clone() }
+        Self {
+            actor: self.actor.for_anonymous_route(),
+            ..self.clone()
+        }
     }
 
-    pub(crate) fn require_sendable_key(&self, peer: &str, key: &[u8]) -> Result<(), crate::error::CryptoError> {
+    pub(crate) fn require_sendable_key(
+        &self,
+        peer: &str,
+        key: &[u8],
+    ) -> Result<(), crate::error::CryptoError> {
         let mut store = crate::crypto::SignalStore::new(self.key_store.clone());
         store.set_kt_route(self.actor.kt_route());
         store.require_sendable_key(peer, key)
@@ -212,7 +219,10 @@ mod tests {
                 .unwrap()
         );
         store.save_identity(&dev1, &real).await.unwrap();
-        store.key_store().mark_peer_verified(dev1.name(), &real.serialize()).unwrap();
+        store
+            .key_store()
+            .mark_peer_verified(dev1.name(), &real.serialize())
+            .unwrap();
 
         // A second legitimate device shares the SAME identity key -> trusted,
         // even though its (user:device) address was never seen before.
@@ -224,11 +234,12 @@ mod tests {
         );
 
         // A server-injected ghost device presents a DIFFERENT key -> rejected.
-        assert!(
-            !matches!(store
+        assert!(!matches!(
+            store
                 .is_trusted_identity(&dev3, &attacker, Direction::Sending)
-                .await, Ok(true))
-        );
+                .await,
+            Ok(true)
+        ));
     }
 
     /// A peer reinstall wedges the conversation, and accepting the new key must
@@ -325,11 +336,12 @@ mod tests {
                 .unwrap(),
             "the reinstalled key must be untrusted, or the pin means nothing"
         );
-        assert!(
-            !matches!(store
+        assert!(!matches!(
+            store
                 .is_trusted_identity(&dev1, &reinstalled, Direction::Sending)
-                .await, Ok(true))
-        );
+                .await,
+            Ok(true)
+        ));
 
         // A malformed key must never reach the pin — it would fail to parse on
         // every later trust check and wedge the peer worse than the reinstall.

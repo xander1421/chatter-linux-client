@@ -50,12 +50,18 @@ pub fn select_visible_tiles<T>(
         include(index);
     }
     for (index, tile) in tiles.iter().enumerate() {
-        if sharing(tile) { include(index); }
+        if sharing(tile) {
+            include(index);
+        }
     }
     for (index, tile) in tiles.iter().enumerate() {
-        if speaking(tile) { include(index); }
+        if speaking(tile) {
+            include(index);
+        }
     }
-    for index in 0..tiles.len() { include(index); }
+    for index in 0..tiles.len() {
+        include(index);
+    }
     chosen.sort_unstable();
     chosen
 }

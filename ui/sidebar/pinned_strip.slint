@@ -24,6 +24,10 @@ export component PinnedStrip inherits Flickable {
     viewport-height: self.height;
     viewport-width: max(self.width, root.rows.length * root.slot-step - Spacing.xs);
     interactive: self.viewport-width > self.width;
+    // On touch the strip sits inside a scrolling card: let HoldArea take the
+    // press at once and keep a horizontal drag from fighting the outer scroll.
+    immediate-child-press: root.touch;
+    drag-axis-lock: root.touch;
 
     // Keep the parent sidebar's roving focus visible when it moves past the
     // edge of the horizontally scrolling strip.

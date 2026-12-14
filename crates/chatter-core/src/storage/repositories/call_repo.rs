@@ -127,15 +127,18 @@ impl CallHistoryRepository {
     /// close the row and file the chat's Call bubble from it.
     ///
     /// Returns the number of rows deleted.
-    pub fn delete_ids(&self, ids: &[String], live_since: DateTime<Utc>) -> Result<u64, StorageError> {
+    pub fn delete_ids(
+        &self,
+        ids: &[String],
+        live_since: DateTime<Utc>,
+    ) -> Result<u64, StorageError> {
         if ids.is_empty() {
             return Ok(0);
         }
         let conn = self.db.connection()?;
         let marks = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "DELETE FROM call_history WHERE id IN ({marks}) AND {CLOSED_OR_ORPHANED}"
-        );
+        let sql =
+            format!("DELETE FROM call_history WHERE id IN ({marks}) AND {CLOSED_OR_ORPHANED}");
         let mut args: Vec<SqlValue> = ids.iter().cloned().map(SqlValue::Text).collect();
         args.push(SqlValue::Text(live_since.to_rfc3339()));
         let rows = conn.execute(&sql, params_from_iter(args.iter()))?;
@@ -271,8 +274,7 @@ impl CallHistoryRepository {
 
 /// A row a delete may remove: closed, or left open by an earlier process
 /// (app killed mid-call) and so never closing. One `?` binds `live_since`.
-const CLOSED_OR_ORPHANED: &str =
-    "(ended_at IS NOT NULL OR julianday(started_at) < julianday(?))";
+const CLOSED_OR_ORPHANED: &str = "(ended_at IS NOT NULL OR julianday(started_at) < julianday(?))";
 
 /// `AND …` clause selecting the rows `filter` lists.
 fn filter_sql(filter: CallHistoryFilter) -> &'static str {

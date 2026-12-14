@@ -60,9 +60,12 @@ impl ChannelSync {
             .map_err(|e| SyncError::Storage(e.to_string()))?
             .into_iter()
             .filter(|id| {
-                !self.channel_repo.get(id).ok().flatten().is_some_and(|c| {
-                    c.channel_type == crate::domain::channel::ChannelType::Private
-                })
+                !self
+                    .channel_repo
+                    .get(id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.channel_type == crate::domain::channel::ChannelType::Private)
             })
             .collect())
     }

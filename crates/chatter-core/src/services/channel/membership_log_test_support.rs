@@ -11,14 +11,14 @@ use async_trait::async_trait;
 use libsignal_protocol::IdentityKeyPair;
 
 use crate::domain::ids::ChannelId;
-use crate::error::NetworkError;
-use chatter_proto::chat_v1 as pb;
-use crate::services::channel::membership_log::{LogBackend, LogError, MembershipLog};
 use crate::domain::verified_state::{
     self as vs, IdentityKeyVerifier, KeyBytes, MembershipState, VerifyError,
 };
+use crate::error::NetworkError;
+use crate::services::channel::membership_log::{LogBackend, LogError, MembershipLog};
 use crate::storage::Database;
 use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
+use chatter_proto::chat_v1 as pb;
 
 pub(crate) struct Who {
     pub id: String,

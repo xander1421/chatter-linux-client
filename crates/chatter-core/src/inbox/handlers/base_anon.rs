@@ -11,7 +11,9 @@ use std::str::FromStr;
 use crate::domain::UserId;
 use crate::domain::ids::{AttachmentId, ChannelId, MessageId};
 use crate::domain::message::{ConversationType, Message, MessageContent};
-use chatter_proto::content_v1::{self, AttachmentPointer, Content, receipt_message, typing_message};
+use chatter_proto::content_v1::{
+    self, AttachmentPointer, Content, receipt_message, typing_message,
+};
 
 use super::DomainEvent;
 
@@ -494,9 +496,9 @@ pub fn dispatch_common_content<B: AnonInboxBackend>(
                     );
                     // Retain the envelope (and its receive journal row): a
                     // transient storage error must not lose the message.
-                    return CommonDispatchOutcome::Failed(
-                        crate::error::StorageError::InvalidData(e),
-                    );
+                    return CommonDispatchOutcome::Failed(crate::error::StorageError::InvalidData(
+                        e,
+                    ));
                 }
             }
             CommonDispatchOutcome::Handled(events)

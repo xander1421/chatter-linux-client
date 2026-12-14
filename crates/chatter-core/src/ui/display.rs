@@ -31,7 +31,6 @@ pub struct ReplyParentMedia {
     pub waveform: Vec<i32>,
 }
 
-
 impl ChatterClient {
     // ── Resolved display fields (all business rules live here, not in the UI) ──
     //
@@ -71,7 +70,9 @@ impl ChatterClient {
                 self.get_messages(conversation, i32::MAX as u32)
                     .ok()?
                     .into_iter()
-                    .find(|message| !message.is_deleted && message.attachments.contains(attachment_id))
+                    .find(|message| {
+                        !message.is_deleted && message.attachments.contains(attachment_id)
+                    })
             })
     }
 

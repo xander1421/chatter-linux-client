@@ -305,7 +305,6 @@ impl MessageService {
         &self,
         message: &crate::domain::message::Message,
     ) -> Result<usize, MessageError> {
-
         let us = self.settings_repo.current_user_id()?;
         let original =
             crate::storage::repositories::message_receipt_repo::MessageReceiptRepository::new(
@@ -553,7 +552,10 @@ mod padding_tests {
             // No padding length lands exactly on 4096 from these (tag +
             // varint + bytes cannot add up to 1..=3 or 131 bytes).
             if base <= 4096 && ![3965, 4093, 4094, 4095].contains(&base) {
-                assert!([256, 512, 1024, 4096].contains(&padded), "len {len}: {padded}");
+                assert!(
+                    [256, 512, 1024, 4096].contains(&padded),
+                    "len {len}: {padded}"
+                );
             } else {
                 assert_eq!(padded, base, "len {len}: oversized content unchanged");
             }

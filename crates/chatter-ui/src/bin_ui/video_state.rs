@@ -104,7 +104,9 @@ impl LoadRequest {
     }
 
     fn publish_frame(&self, width: u32, height: u32, rgb_data: Vec<u8>) {
-        if !self.is_current() { return; }
+        if !self.is_current() {
+            return;
+        }
         // Prepare the presentation buffer on the decoder thread. The UI only
         // wraps the shared pixels; it never copies a full RGB frame on a tick.
         let pixels = slint::SharedPixelBuffer::clone_from_slice(&rgb_data, width, height);
@@ -140,7 +142,9 @@ fn clear_playback() -> Option<VideoPlayer> {
 }
 
 fn stop_hardware_for(generation: u64) {
-    if !hw_video::is_hw_available() {
+    // Stop is safe with no installed pipeline. Probing decoder plugins here
+    // would require GStreamer even on a sign-out before the first playback.
+    if !cfg!(any(target_os = "linux", target_os = "windows")) {
         return;
     }
     // Hardware state belongs to the UI thread. A delayed stop cannot stop a
@@ -217,7 +221,12 @@ pub fn start_video_from_memory_guarded_async<G, F>(
     G: Fn() -> bool + Send + Sync + 'static,
     F: FnOnce(Result<(f64, String), String>) + Send + 'static,
 {
-    start_video_source_guarded_async(SoftwareSource::Memory(data), filename, still_current, on_ready);
+    start_video_source_guarded_async(
+        SoftwareSource::Memory(data),
+        filename,
+        still_current,
+        on_ready,
+    );
 }
 
 pub fn start_video_from_range_async<F>(
@@ -239,7 +248,12 @@ pub fn start_video_from_range_guarded_async<G, F>(
     G: Fn() -> bool + Send + Sync + 'static,
     F: FnOnce(Result<(f64, String), String>) + Send + 'static,
 {
-    start_video_source_guarded_async(SoftwareSource::Range(dec), filename, still_current, on_ready);
+    start_video_source_guarded_async(
+        SoftwareSource::Range(dec),
+        filename,
+        still_current,
+        on_ready,
+    );
 }
 
 /// Result of attempting to commit a background-prepared hardware video on the UI thread.
@@ -321,7 +335,9 @@ fn start_video_source_guarded_async<G, F>(
                             hw_video::prepare_hw_video(data.clone(), move || check.is_current())
                         }
                         SoftwareSource::Range(dec) => {
-                            hw_video::prepare_hw_video_range(dec.clone(), move || check.is_current())
+                            hw_video::prepare_hw_video_range(dec.clone(), move || {
+                                check.is_current()
+                            })
                         }
                     }
                 } else {

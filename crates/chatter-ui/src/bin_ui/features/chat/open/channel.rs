@@ -8,8 +8,8 @@ use chatter_core::client::ChatterClient;
 use chatter_core::domain::channel::ChannelType;
 use chatter_core::domain::ids::ChannelId;
 
-use chatter_core::client::PageAnchor;
 use crate::{MainWindow, run_ui};
+use chatter_core::client::PageAnchor;
 
 use crate::bin_ui::features::history_owner::HistoryOwner;
 
@@ -150,10 +150,9 @@ pub fn wire_channel_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
                 // Active conversation already committed pre-spawn.
                 let ui_ctx_for_sel = ui_ctx.clone();
-                crate::run_history_ui!(weak, owner, |w| crate::bin_ui::features::sidebar::refresh_selection(
-                    &w,
-                    &ui_ctx_for_sel
-                ));
+                crate::run_history_ui!(weak, owner, |w| {
+                    crate::bin_ui::features::sidebar::refresh_selection(&w, &ui_ctx_for_sel)
+                });
 
                 // Mark as read
                 let handle = ui_ctx
@@ -170,10 +169,9 @@ pub fn wire_channel_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 );
                 // Reading a foldered channel has to clear its folder badge too.
                 let ui_ctx_badges = ui_ctx.clone();
-                crate::run_history_ui!(weak, owner, |w| crate::bin_ui::features::sidebar::refresh_section_badges(
-                    &w,
-                    &ui_ctx_badges
-                ));
+                crate::run_history_ui!(weak, owner, |w| {
+                    crate::bin_ui::features::sidebar::refresh_section_badges(&w, &ui_ctx_badges)
+                });
 
                 load_channel_into_ui_owned(
                     weak,
@@ -377,7 +375,8 @@ pub(crate) async fn load_channel_into_ui_owned(
 
     // 3. Prepare the rows' images (pixels stay in the UI)
     let display_messages =
-        crate::bin_ui::converters::prepare_rows(std::mem::take(&mut page.rows), false, generation).await;
+        crate::bin_ui::converters::prepare_rows(std::mem::take(&mut page.rows), false, generation)
+            .await;
     if let Some(started) = open_started {
         tracing::info!(
             kind = "channel",
@@ -442,5 +441,4 @@ pub(crate) async fn load_channel_into_ui_owned(
         // Auto-register GIF animations for inline playback
         crate::bin_ui::gif_state::auto_register_gifs_from_messages(w.as_weak(), ui_ctx_gifs);
     });
-
 }

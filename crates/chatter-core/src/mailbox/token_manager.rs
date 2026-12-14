@@ -21,10 +21,10 @@ use rusqlite::OptionalExtension;
 use uuid::Uuid;
 
 use crate::error::MailboxError;
-use crate::mailbox::blind_signature::{blind_key, unblind, ServerPublicKey};
+use crate::mailbox::blind_signature::{ServerPublicKey, blind_key, unblind};
 use crate::network::grpc::{AnonymousKtClient, GrpcClientPool, MailboxClient};
-use crate::storage::repositories::SettingsRepository;
 use crate::storage::Database;
+use crate::storage::repositories::SettingsRepository;
 
 /// Default number of mailbox tokens to request at once.
 pub const DEFAULT_TOKEN_REQUEST_COUNT: u32 = 5;
@@ -52,7 +52,9 @@ pub struct MailboxToken {
 
 fn credential_error(error: MailboxError) -> crate::error::NetworkError {
     match error {
-        MailboxError::NoTokensAvailable => crate::error::NetworkError::AnonymousCredentialsUnavailable,
+        MailboxError::NoTokensAvailable => {
+            crate::error::NetworkError::AnonymousCredentialsUnavailable
+        }
         other => crate::error::NetworkError::ServerError(other.to_string()),
     }
 }
@@ -254,7 +256,9 @@ impl TokenManager {
             |consistency| {
                 let mut client = client.clone();
                 async move {
-                    let response = client.get_blind_signature_public_key(consistency).await
+                    let response = client
+                        .get_blind_signature_public_key(consistency)
+                        .await
                         .map_err(|error| MailboxError::Network(error.to_string()))?;
                     self.verify_purpose(&response)?;
                     if let Some(previous) = previous {
@@ -316,7 +320,9 @@ impl TokenManager {
     /// manifest again on every load and use its authenticated activation times.
     pub fn get_cached_server_key(&self) -> Result<Option<ServerPublicKey>, MailboxError> {
         let key = match self.load_cached_manifest() {
-            Ok(manifest) => manifest.as_ref().and_then(|m| ServerPublicKey::from_manifest(m).ok()),
+            Ok(manifest) => manifest
+                .as_ref()
+                .and_then(|m| ServerPublicKey::from_manifest(m).ok()),
             Err(MailboxError::InvalidServerKey(_)) => None,
             Err(error) => return Err(error),
         };
@@ -567,7 +573,9 @@ impl TokenManager {
     /// Drop expired, unused credentials. Claimed tokens can be referenced by
     /// live mailboxes, including a mailbox whose creation is still in flight.
     pub(crate) fn prune_expired_unused_tokens(&self) -> Result<(), MailboxError> {
-        let conn = self.db.connection()
+        let conn = self
+            .db
+            .connection()
             .map_err(|error| MailboxError::Storage(error.to_string()))?;
         let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
         conn.execute(
@@ -575,7 +583,8 @@ impl TokenManager {
              WHERE purpose = ?2 AND (used_at IS NULL OR purpose != 0) AND server_key_id IN
                 (SELECT key_id FROM mailbox_server_keys WHERE valid_until <= ?1)",
             rusqlite::params![now, self.purpose as i32],
-        ).map_err(|error| MailboxError::Storage(error.to_string()))?;
+        )
+        .map_err(|error| MailboxError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -753,16 +762,19 @@ impl TokenManager {
         reserve: usize,
         debit: impl FnOnce(&rusqlite::Connection) -> Result<(), crate::error::NetworkError>,
     ) -> Result<MailboxToken, crate::error::NetworkError> {
-        let mut conn = self.db.connection().map_err(|error| {
-            crate::error::NetworkError::ServerError(error.to_string())
-        })?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        let mut conn = self
+            .db
+            .connection()
+            .map_err(|error| crate::error::NetworkError::ServerError(error.to_string()))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| crate::error::NetworkError::ServerError(error.to_string()))?;
         debit(&tx)?;
         let token = Self::claim_available_token_in(&tx, reserve, self.purpose)
             .map_err(credential_error)?
             .ok_or(crate::error::NetworkError::AnonymousCredentialsUnavailable)?;
-        tx.commit().map_err(|error| crate::error::NetworkError::ServerError(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| crate::error::NetworkError::ServerError(error.to_string()))?;
         Ok(token)
     }
 

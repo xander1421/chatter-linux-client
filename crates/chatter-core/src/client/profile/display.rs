@@ -24,8 +24,9 @@ impl ChatterClient {
         user_id: &crate::domain::ids::UserId,
         name: &str,
     ) -> Result<(), crate::error::StorageError> {
-        let owner = self.session_current_user_id().ok_or_else(||
-            crate::error::StorageError::InvalidData("signed out".into()))?;
+        let owner = self
+            .session_current_user_id()
+            .ok_or_else(|| crate::error::StorageError::InvalidData("signed out".into()))?;
         crate::storage::repositories::UserRepository::new(self.services.database.clone())
             .set_contact_name(&owner, user_id, name.trim())
     }
@@ -40,12 +41,16 @@ impl ChatterClient {
         if self.is_friend(user_id) {
             return Some(format!("chatter://connect/{user_id}"));
         }
-        self.known_username(user_id).map(|handle| format!("@{handle}"))
+        self.known_username(user_id)
+            .map(|handle| format!("@{handle}"))
     }
 
     /// Eligible destinations use the same mode-scoped conversation list as
     /// the forward picker, without imposing a source-message constraint.
-    pub fn share_contact_destinations(&self, query: &str) -> Vec<crate::client::ForwardDestination> {
+    pub fn share_contact_destinations(
+        &self,
+        query: &str,
+    ) -> Vec<crate::client::ForwardDestination> {
         self.forward_destinations(query)
     }
 
@@ -129,14 +134,12 @@ impl ChatterClient {
             value == user_id.to_string()
                 || (value.len() >= 24 && value.chars().all(|c| c.is_ascii_hexdigit()))
         };
-        if name != crate::services::user::friend_display_name_placeholder(user_id)
-            && !opaque(&name)
+        if name != crate::services::user::friend_display_name_placeholder(user_id) && !opaque(&name)
         {
             return name;
         }
         let username = username.trim();
-        if !username.is_empty() && !opaque(username)
-        {
+        if !username.is_empty() && !opaque(username) {
             return username.to_string();
         }
         "Pending request".to_string()
@@ -229,7 +232,6 @@ impl ChatterClient {
             },
         }
     }
-
 }
 
 fn typing_text(names: &[String]) -> String {

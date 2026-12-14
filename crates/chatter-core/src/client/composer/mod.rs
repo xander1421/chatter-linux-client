@@ -6,11 +6,11 @@
 //! whatever the composer and the active conversation hold when the upload
 //! finishes.
 
+use prost::Message as _;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use prost::Message as _;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) mod queue;
@@ -88,9 +88,8 @@ pub struct ComposerSend {
 /// encryption, profile keys, quote metadata, and attachment pointers.
 fn split_composer_text(text: &str) -> Vec<String> {
     let budget = crate::crypto::signal::sealed_sender::MAX_SEALED_BODY_BYTES / 2;
-    let encoded_len = |body: &str| {
-        crate::services::build_data_message_content(body, vec![], 0).encoded_len()
-    };
+    let encoded_len =
+        |body: &str| crate::services::build_data_message_content(body, vec![], 0).encoded_len();
     if encoded_len(text) <= budget {
         return vec![text.to_owned()];
     }
@@ -101,8 +100,10 @@ fn split_composer_text(text: &str) -> Vec<String> {
             parts.push(rest.to_owned());
             break;
         }
-        let boundaries: Vec<usize> = rest.grapheme_indices(true)
-            .map(|(index, grapheme)| index + grapheme.len()).collect();
+        let boundaries: Vec<usize> = rest
+            .grapheme_indices(true)
+            .map(|(index, grapheme)| index + grapheme.len())
+            .collect();
         let mut low = 0;
         let mut high = boundaries.len();
         while low < high {
@@ -115,9 +116,16 @@ fn split_composer_text(text: &str) -> Vec<String> {
         }
         let limit = boundaries[low.saturating_sub(1)];
         let candidate = &rest[..limit];
-        let boundary = candidate.rfind('\n').map(|i| i + 1)
-            .or_else(|| candidate.char_indices().rev()
-                .find(|(_, c)| c.is_whitespace()).map(|(i, c)| i + c.len_utf8()))
+        let boundary = candidate
+            .rfind('\n')
+            .map(|i| i + 1)
+            .or_else(|| {
+                candidate
+                    .char_indices()
+                    .rev()
+                    .find(|(_, c)| c.is_whitespace())
+                    .map(|(i, c)| i + c.len_utf8())
+            })
             .unwrap_or(limit);
         parts.push(rest[..boundary].to_owned());
         rest = &rest[boundary..];
@@ -127,23 +135,39 @@ fn split_composer_text(text: &str) -> Vec<String> {
 
 impl ComposerSend {
     pub fn is_upload_queued(&self) -> bool {
-        self.queue_ticket.as_ref().is_some_and(|ticket| ticket.is_waiting())
+        self.queue_ticket
+            .as_ref()
+            .is_some_and(|ticket| ticket.is_waiting())
     }
 
     /// Normal messages, in wire order. Attachments and the quote belong to the
     /// first part; each later part receives its own send identity.
     pub fn ordered_parts(self) -> Vec<Self> {
         let texts = split_composer_text(&self.text);
-        if texts.len() == 1 { return vec![self]; }
-        texts.into_iter().enumerate().map(|(index, text)| Self {
-            attempt_id: if index == 0 { self.attempt_id } else { uuid::Uuid::new_v4() },
-            session_revision: self.session_revision,
-            conversation: self.conversation,
-            text,
-            reply: if index == 0 { self.reply.clone() } else { None },
-            attachments: if index == 0 { self.attachments.clone() } else { vec![] },
-            queue_ticket: self.queue_ticket.clone(),
-        }).collect()
+        if texts.len() == 1 {
+            return vec![self];
+        }
+        texts
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| Self {
+                attempt_id: if index == 0 {
+                    self.attempt_id
+                } else {
+                    uuid::Uuid::new_v4()
+                },
+                session_revision: self.session_revision,
+                conversation: self.conversation,
+                text,
+                reply: if index == 0 { self.reply.clone() } else { None },
+                attachments: if index == 0 {
+                    self.attachments.clone()
+                } else {
+                    vec![]
+                },
+                queue_ticket: self.queue_ticket.clone(),
+            })
+            .collect()
     }
 
     /// The staged still images whose own bytes the in-flight bubble paints
@@ -185,7 +209,13 @@ mod preview_tests {
     #[test]
     fn staged_sources_pair_in_order_only_when_nothing_was_dropped() {
         let staged = |mime: &str| {
-            PendingAttachment::new(AttachmentId::new(), "f".into(), Default::default(), 1, mime.into())
+            PendingAttachment::new(
+                AttachmentId::new(),
+                "f".into(),
+                Default::default(),
+                1,
+                mime.into(),
+            )
         };
         let send = ComposerSend {
             attempt_id: uuid::Uuid::new_v4(),
@@ -193,7 +223,11 @@ mod preview_tests {
             conversation: ActiveConversation::Channel(ChannelId::new()),
             text: String::new(),
             reply: None,
-            attachments: vec![staged("image/jpeg"), staged("image/gif"), staged("video/mp4")],
+            attachments: vec![
+                staged("image/jpeg"),
+                staged("image/gif"),
+                staged("video/mp4"),
+            ],
             queue_ticket: None,
         };
         let stored: Vec<_> = (0..3).map(|_| AttachmentId::new()).collect();
@@ -222,11 +256,17 @@ mod split_tests {
             assert!(parts.len() > 1);
             assert_eq!(parts.concat(), text);
             assert_eq!(
-                parts.iter().flat_map(|part| part.graphemes(true)).collect::<Vec<_>>(),
+                parts
+                    .iter()
+                    .flat_map(|part| part.graphemes(true))
+                    .collect::<Vec<_>>(),
                 text.graphemes(true).collect::<Vec<_>>()
             );
             for part in parts {
-                assert!(crate::services::build_data_message_content(&part, vec![], 0).encoded_len() <= budget);
+                assert!(
+                    crate::services::build_data_message_content(&part, vec![], 0).encoded_len()
+                        <= budget
+                );
             }
         }
     }
@@ -521,7 +561,11 @@ impl ChatterClient {
         };
         if let Err(error) = self.persist_queued_composer(&send) {
             for attachment in send.attachments {
-                self.chat_state().add_pending_attachment_for(conversation, chat.attachment_revision, attachment);
+                self.chat_state().add_pending_attachment_for(
+                    conversation,
+                    chat.attachment_revision,
+                    attachment,
+                );
             }
             return Err(error);
         }
@@ -534,7 +578,9 @@ impl ChatterClient {
         root: MessageId,
         text: String,
     ) -> Result<ComposerSend, String> {
-        let thread = self.active_thread().filter(|thread| thread.root_message_id == root)
+        let thread = self
+            .active_thread()
+            .filter(|thread| thread.root_message_id == root)
             .ok_or_else(|| "The thread changed. Nothing was sent.".to_string())?;
         let chat = self.chat_state().get();
         let conversation = chat.active_conversation;
@@ -543,7 +589,9 @@ impl ChatterClient {
         }
         if let ActiveConversation::Channel(channel) = conversation {
             let notice = self.channel_send_notice(&channel);
-            if !notice.is_empty() { return Err(notice); }
+            if !notice.is_empty() {
+                return Err(notice);
+            }
             if self.is_former_channel(&channel) {
                 return Err("You can no longer post in this channel.".into());
             }
@@ -553,14 +601,16 @@ impl ChatterClient {
         if text.is_empty() && attachments.is_empty() {
             return Err("Add a message or attachment first.".into());
         }
-        self.ensure_send_available(conversation).map_err(|e| e.to_string())?;
+        self.ensure_send_available(conversation)
+            .map_err(|e| e.to_string())?;
         let session_revision = self.auth_state().get().session_revision;
         if !self.composer_session_is_current(session_revision) {
             return Err("The account session changed. Nothing was sent.".into());
         }
         let reply = self.thread_draft_reply(&root);
         thread_quote_intent(reply.as_ref())?;
-        let attachments = self.chat_state()
+        let attachments = self
+            .chat_state()
             .take_thread_attachments_for(root, chat.attachment_revision)
             .ok_or_else(|| "The thread changed. Nothing was sent.".to_string())?;
         Ok(ComposerSend {
@@ -615,7 +665,9 @@ impl ChatterClient {
         if !self.composer_session_is_current(send.session_revision) {
             return Err("The account session changed. Nothing was sent.".into());
         }
-        let channel = send.conversation.channel_id()
+        let channel = send
+            .conversation
+            .channel_id()
             .ok_or_else(|| "The conversation changed. Nothing was sent.".to_string())?;
         let mut result = None;
         for (index, part) in send.clone().ordered_parts().into_iter().enumerate() {
@@ -623,17 +675,32 @@ impl ChatterClient {
                 &part.attachments,
                 &self.attachments().for_conversation(&part.conversation),
                 Some(self),
-            ).await.map_err(|error| error.to_string())?;
+            )
+            .await
+            .map_err(|error| error.to_string())?;
             if !self.composer_session_is_current(part.session_revision) {
                 return Err("The account session changed. Nothing was sent.".into());
             }
-            let ids = uploaded.pointers.iter()
+            let ids = uploaded
+                .pointers
+                .iter()
                 .map(|pointer| AttachmentId::from_cdn_key(&pointer.cdn_key))
                 .collect();
-            result = Some(self.send_channel_message_with_quote(
-                None, &channel, &part.text, ids, uploaded.pointers,
-                Some(&root), vec![], false, if index == 0 { quote.as_ref() } else { None },
-            ).await.map_err(|error| error.to_string())?);
+            result = Some(
+                self.send_channel_message_with_quote(
+                    None,
+                    &channel,
+                    &part.text,
+                    ids,
+                    uploaded.pointers,
+                    Some(&root),
+                    vec![],
+                    false,
+                    if index == 0 { quote.as_ref() } else { None },
+                )
+                .await
+                .map_err(|error| error.to_string())?,
+            );
         }
         result.ok_or_else(|| "Add a message or attachment first.".into())
     }
@@ -688,11 +755,15 @@ impl ChatterClient {
         if !self.composer_session_is_current(send.session_revision) {
             return None;
         }
-        if send.queue_ticket.as_ref().is_some_and(|ticket| ticket.is_cancelled()) {
+        if send
+            .queue_ticket
+            .as_ref()
+            .is_some_and(|ticket| ticket.is_cancelled())
+        {
             return None;
         }
         match self.park_unstarted_queued_send(&send) {
-            Ok(false) => {},
+            Ok(false) => {}
             // Parked durably (never reached the send journal). Its own
             // composer still empty and open: hand it straight back, as an
             // unqueued failure is. Core installs its trays in that transfer,
@@ -701,7 +772,7 @@ impl ChatterClient {
                 let mut back = self.take_parked(composer_empty, Some(send.attempt_id))?;
                 back.attachments.clear();
                 return Some(back);
-            },
+            }
             Err(()) => return None,
         }
         // A completed failed task no longer owns admission. Keeping its
@@ -736,7 +807,11 @@ impl ChatterClient {
     }
 
     /// [`Self::take_parked_send`], limited to one attempt when `attempt` is set.
-    fn take_parked(&self, composer_empty: bool, attempt: Option<uuid::Uuid>) -> Option<ComposerSend> {
+    fn take_parked(
+        &self,
+        composer_empty: bool,
+        attempt: Option<uuid::Uuid>,
+    ) -> Option<ComposerSend> {
         let active = self.chat_state().active_conversation();
         if !self.composer_has_room(active, composer_empty) {
             return None;
@@ -751,13 +826,11 @@ impl ChatterClient {
         }
         let mut parked = self.parked_sends.lock();
         let revision = self.auth_state().get().session_revision;
-        let at = parked
-            .iter()
-            .position(|s| {
-                s.conversation == active
-                    && s.session_revision == revision
-                    && attempt.is_none_or(|id| s.attempt_id == id)
-            })?;
+        let at = parked.iter().position(|s| {
+            s.conversation == active
+                && s.session_revision == revision
+                && attempt.is_none_or(|id| s.attempt_id == id)
+        })?;
         let send = parked[at].clone();
         let key = active.channel_id()?.to_string();
         let mut next_drafts = drafts.clone();
@@ -1011,17 +1084,25 @@ impl ChatterClient {
 
     pub fn thread_draft_reply(&self, root: &MessageId) -> Option<ComposerReply> {
         let (drafts, _) = self.composer_drafts_for_session();
-        drafts.get(&Self::thread_draft_key(root)).and_then(|draft| draft.reply.clone())
+        drafts
+            .get(&Self::thread_draft_key(root))
+            .and_then(|draft| draft.reply.clone())
     }
 
     pub fn set_thread_draft_reply(&self, root: &MessageId, reply: Option<ComposerReply>) {
         let (mut drafts, changed_session) = self.composer_drafts_for_session();
-        if changed_session { return; }
+        if changed_session {
+            return;
+        }
         let key = Self::thread_draft_key(root);
         let draft = drafts.entry(key.clone()).or_default();
-        if draft.reply == reply { return; }
+        if draft.reply == reply {
+            return;
+        }
         draft.reply = reply;
-        if draft.is_empty() { drafts.remove(&key); }
+        if draft.is_empty() {
+            drafts.remove(&key);
+        }
         self.persist_composer_drafts(&drafts);
     }
 
@@ -1033,7 +1114,9 @@ impl ChatterClient {
             return;
         }
         let key = Self::thread_draft_key(root);
-        let same = drafts.get(&key).map_or(text.is_empty(), |held| held.text == text);
+        let same = drafts
+            .get(&key)
+            .map_or(text.is_empty(), |held| held.text == text);
         if same {
             if self.composer_drafts_dirty.load(Ordering::SeqCst) {
                 self.persist_composer_drafts(&drafts);
@@ -1042,7 +1125,9 @@ impl ChatterClient {
         }
         let draft = drafts.entry(key.clone()).or_default();
         draft.text = text.to_owned();
-        if draft.is_empty() { drafts.remove(&key); }
+        if draft.is_empty() {
+            drafts.remove(&key);
+        }
         self.persist_composer_drafts(&drafts);
     }
 

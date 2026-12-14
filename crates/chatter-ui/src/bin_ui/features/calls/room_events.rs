@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use chatter_core::ui::message_row::initials_from_name;
 use crate::{CallParticipantData, MainWindow};
 use chatter_core::calls::{LiveKitRoomEvent, RoomState, tiles};
 use chatter_core::client::ChatterClient;
+use chatter_core::ui::message_row::initials_from_name;
 
 /// Core's tile order ([`chatter_core::calls::tiles::order_tiles`]).
 fn order_participants(
@@ -38,7 +38,8 @@ pub(super) fn reconcile_roster(
             .unwrap_or_default();
         tile.user_id = identity.clone().into();
         tile.display_name = info.display_name.clone().into();
-        tile.initials = chatter_core::ui::message_row::initials_from_name(&info.display_name).into();
+        tile.initials =
+            chatter_core::ui::message_row::initials_from_name(&info.display_name).into();
         tile.avatar_source = info
             .avatar_bytes
             .as_deref()

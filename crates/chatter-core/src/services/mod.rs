@@ -74,7 +74,6 @@ pub mod validation;
 
 // Re-exports for call verification
 
-
 // Re-exports for AI service
 
 pub mod channel_bootstrap_service;

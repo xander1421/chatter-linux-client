@@ -87,8 +87,7 @@ pub(crate) fn restart_session_event_subscribers(
     pre_subscribed_domain_rx: Option<tokio::sync::broadcast::Receiver<DomainEvent>>,
 ) {
     SESSION_TASKS.replace_with(|| {
-        let mut domain_rx =
-            pre_subscribed_domain_rx.unwrap_or_else(|| ui_ctx.subscribe_events());
+        let mut domain_rx = pre_subscribed_domain_rx.unwrap_or_else(|| ui_ctx.subscribe_events());
         let weak_for_domain = weak_window.clone();
         let ui_ctx_for_domain = ui_ctx.clone();
         let domain_handle = tokio::spawn(async move {
@@ -110,11 +109,10 @@ pub(crate) fn restart_session_event_subscribers(
             }
         });
 
-        let group_invite_handle =
-            crate::bin_ui::features::modals::spawn_anon_group_invite_handler(
-                weak_window.clone(),
-                ui_ctx,
-            );
+        let group_invite_handle = crate::bin_ui::features::modals::spawn_anon_group_invite_handler(
+            weak_window.clone(),
+            ui_ctx,
+        );
         let [dm_request_handle, dm_action_handle] =
             crate::bin_ui::features::modals::spawn_anon_dm_request_handler(
                 weak_window.clone(),

@@ -86,7 +86,9 @@ impl AuthService {
             })
             .await
             .map_err(|_| {
-                crate::error::CryptoError::KeyDerivationFailed("PIN key derivation task failed".into())
+                crate::error::CryptoError::KeyDerivationFailed(
+                    "PIN key derivation task failed".into(),
+                )
             })??
         };
         let svr_public_key = keypair.public_key_bytes();

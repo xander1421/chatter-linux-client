@@ -837,7 +837,9 @@ mod result_scope_tests {
             .build()
             .expect("build client");
         let a = ActiveConversation::Channel(ChannelId::new());
-        let b = ActiveConversation::ServerDm { peer_id: UserId::new() };
+        let b = ActiveConversation::ServerDm {
+            peer_id: UserId::new(),
+        };
         client.select_conversation(a);
 
         let session = client.session_scope();

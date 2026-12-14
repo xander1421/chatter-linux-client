@@ -137,9 +137,14 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
     // Chrome effects are device-local and applied before the first frame.
     // Match the Skia backdrop debug switch so material tokens select flat fills.
-    appearance.set_backdrop_effects_available(!matches!(
-        std::env::var("SLINT_BACKDROP_EFFECTS").as_deref(),
-        Ok("0" | "false" | "off")
+    appearance.set_backdrop_effects_available(backdrop_effects_available(
+        // The software-only Windows cross build has no backdrop blur.
+        cfg!(any(
+            feature = "desktop",
+            feature = "mobile",
+            feature = "ios"
+        )),
+        std::env::var("SLINT_BACKDROP_EFFECTS").ok().as_deref(),
     ));
     appearance.set_prefer_glass_effects(ui_ctx.glass_effects_enabled());
     let ui_ctx_glass = ui_ctx.clone();
@@ -188,6 +193,26 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             }
         }
     });
+}
+
+/// Backdrop blur needs the Skia renderer and is off when the debug switch says so.
+fn backdrop_effects_available(skia: bool, switch: Option<&str>) -> bool {
+    skia && !matches!(switch, Some("0" | "false" | "off"))
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::backdrop_effects_available as available;
+
+    #[test]
+    fn backdrop_needs_skia_and_an_unset_or_enabled_switch() {
+        assert!(available(true, None));
+        assert!(available(true, Some("1")));
+        assert!(!available(false, None));
+        assert!(!available(true, Some("off")));
+        assert!(!available(true, Some("0")));
+        assert!(!available(false, Some("1")));
+    }
 }
 
 /// Switch the UI to `choice` ("system" or a shipped code) and return the

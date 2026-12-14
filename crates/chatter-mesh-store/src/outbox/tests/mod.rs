@@ -1,8 +1,8 @@
 use super::codec::{decode, encode};
 use super::*;
 use crate::storage::MemoryStorage;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A real (if trivial) seal: the stored bytes are not the serialized ones, and
 /// `open` rejects anything this did not produce. Deliberately not an identity
@@ -123,7 +123,10 @@ impl Storage for BlindStorage {
     fn load_archive_packets(&self) -> Result<Vec<([u8; 16], Vec<u8>)>, StoreError> {
         self.inner.load_archive_packets()
     }
-    fn apply_archive_changes(&self, changes: &[([u8; 16], Option<Vec<u8>>)]) -> Result<(), StoreError> {
+    fn apply_archive_changes(
+        &self,
+        changes: &[([u8; 16], Option<Vec<u8>>)],
+    ) -> Result<(), StoreError> {
         self.inner.apply_archive_changes(changes)
     }
     fn wipe_archive(&self) -> Result<(), StoreError> {

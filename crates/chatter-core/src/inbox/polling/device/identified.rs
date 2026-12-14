@@ -59,7 +59,9 @@ pub(super) async fn process_identified_sender_message(
     };
 
     // Decrypt using regular Signal Protocol (not sealed sender)
-    let result = if let Some(result) = super::sender_key::retry_pairwise_channel(&msg.message_guid, message_gateway).await {
+    let result = if let Some(result) =
+        super::sender_key::retry_pairwise_channel(&msg.message_guid, message_gateway).await
+    {
         result
     } else {
         message_gateway
@@ -296,7 +298,11 @@ pub(super) async fn process_identified_sender_message(
         }) => {
             if let Some(inner) = content.content {
                 if let Some(decision) = apply_exact_saved_delete(
-                    &inner, actual_sender, message_gateway, event_tx, stats,
+                    &inner,
+                    actual_sender,
+                    message_gateway,
+                    event_tx,
+                    stats,
                 ) {
                     return decision;
                 }
@@ -341,7 +347,11 @@ pub(super) async fn process_identified_sender_message(
         }
         Ok(SealedSenderResult::AwaitingChannelMembership(pending)) => {
             return super::sender_key::retain_pairwise_channel(
-                msg, pending, message_gateway, domain_tx, retry_budget,
+                msg,
+                pending,
+                message_gateway,
+                domain_tx,
+                retry_budget,
             );
         }
         Ok(SealedSenderResult::DroppedChannelContent) => {

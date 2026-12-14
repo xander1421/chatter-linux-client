@@ -8,18 +8,18 @@
 //! has builder functions that construct the correct protobuf envelope.
 //! These are pure functions with no dependencies.
 
-use chatter_proto::content_v1::{self, content};
 use chatter_core::testing::services::gateway::CallHangupReason;
 use chatter_core::testing::services::gateway::builders::{
-    PADDING_GROUP_CONTROL, PADDING_LARGE, PADDING_MESSAGE,
-    build_call_hangup_content, build_call_key_answer, build_call_key_offer,
-    build_data_message_content, build_delete_for_me_content, build_targeted_delete_content,
-    build_delivery_receipt_content, build_edit_content, build_edit_content_with_channel,
-    build_group_call_signal_content, build_pin_content, build_reaction_content,
-    build_reaction_content_with_channel, build_read_receipt_content,
+    PADDING_GROUP_CONTROL, PADDING_LARGE, PADDING_MESSAGE, build_call_hangup_content,
+    build_call_key_answer, build_call_key_offer, build_data_message_content,
+    build_delete_for_me_content, build_delivery_receipt_content, build_edit_content,
+    build_edit_content_with_channel, build_group_call_signal_content, build_pin_content,
+    build_reaction_content, build_reaction_content_with_channel, build_read_receipt_content,
     build_read_receipt_content_with_channel, build_reply_content, build_saved_message_sync_content,
-    build_text_content, build_typing_content, build_typing_content_with_channel, generate_padding,
+    build_targeted_delete_content, build_text_content, build_typing_content,
+    build_typing_content_with_channel, generate_padding,
 };
+use chatter_proto::content_v1::{self, content};
 
 // ---------------------------------------------------------------------------
 // Padding

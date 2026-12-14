@@ -136,7 +136,10 @@ impl ConversationType {
     /// Whether a chat-list row of this kind offers Mute.
     #[must_use]
     pub fn can_mute(&self) -> bool {
-        matches!(self, Self::ServerDm | Self::AnonDm | Self::AnonGroup | Self::Channel)
+        matches!(
+            self,
+            Self::ServerDm | Self::AnonDm | Self::AnonGroup | Self::Channel
+        )
     }
 
     /// Whether Mute offers durations. Anon groups mute by status, no timer.
@@ -294,8 +297,13 @@ pub fn newest_window_reaching<E>(
             return Ok(newer);
         }
         let count = page.len();
-        if page.first().is_some_and(|oldest| oldest.sent_at < target_sent_at) {
-            let start = page.iter().position(|message| message.sent_at >= target_sent_at)
+        if page
+            .first()
+            .is_some_and(|oldest| oldest.sent_at < target_sent_at)
+        {
+            let start = page
+                .iter()
+                .position(|message| message.sent_at >= target_sent_at)
                 .unwrap_or(page.len());
             let mut window = page.split_off(start);
             window.extend(newer);
@@ -320,17 +328,26 @@ mod window_tests {
     fn distant_target_uses_bounded_cursor_pages() {
         let channel = ChannelId::new();
         let messages: Vec<_> = (0..650u64)
-            .map(|sent_at| Message::new_text(channel, ConversationType::Channel,
-                Some(UserId::new()), "row".into(), sent_at))
+            .map(|sent_at| {
+                Message::new_text(
+                    channel,
+                    ConversationType::Channel,
+                    Some(UserId::new()),
+                    "row".into(),
+                    sent_at,
+                )
+            })
             .collect();
         let mut max_fetch = 0;
         let window = newest_window_reaching(100, 50, |before, limit| {
             max_fetch = max_fetch.max(limit);
-            let end = before.and_then(|id| messages.iter().position(|m| &m.id == id))
+            let end = before
+                .and_then(|id| messages.iter().position(|m| &m.id == id))
                 .unwrap_or(messages.len());
             let start = end.saturating_sub(limit as usize);
             Ok::<_, ()>(messages[start..end].to_vec())
-        }).unwrap();
+        })
+        .unwrap();
         assert!(max_fetch <= 200);
         assert_eq!(window.first().map(|m| m.sent_at), Some(100));
         assert!(window.len() <= 200);
@@ -339,14 +356,25 @@ mod window_tests {
     #[test]
     fn divider_index_counts_displayed_rows_only() {
         let channel = ChannelId::new();
-        let text = |sent_at| Message::new_text(channel, ConversationType::ServerDm,
-            Some(UserId::new()), "row".into(), sent_at);
+        let text = |sent_at| {
+            Message::new_text(
+                channel,
+                ConversationType::ServerDm,
+                Some(UserId::new()),
+                "row".into(),
+                sent_at,
+            )
+        };
         let mut notice = text(2);
         notice.content = crate::domain::message::MessageContent::System(
-            crate::domain::message::SystemMessage::DisappearingTimerChanged { seconds: 30 });
+            crate::domain::message::SystemMessage::DisappearingTimerChanged { seconds: 30 },
+        );
         // Displayed rows: 1, 3, 4 — the unread 4 is displayed row 2, not raw 3.
         let page = vec![text(1), notice, text(3), text(4)];
-        let anchor = UnreadAnchor { unread_count: 1, unread_sent_at: vec![4] };
+        let anchor = UnreadAnchor {
+            unread_count: 1,
+            unread_sent_at: vec![4],
+        };
         assert_eq!(anchor.divider_index(&page), Some(2));
     }
 }
@@ -369,7 +397,11 @@ mod capability_tests {
             (CT::MeshDm, false, false, false, false, false),
         ] {
             assert_eq!(kind.can_thread(), thread, "{kind:?}");
-            assert_eq!(kind.can_set_disappearing_from_menu(), disappearing, "{kind:?}");
+            assert_eq!(
+                kind.can_set_disappearing_from_menu(),
+                disappearing,
+                "{kind:?}"
+            );
             assert_eq!(kind.can_delete_from_list(), delete, "{kind:?}");
             assert_eq!(kind.can_mute(), mute, "{kind:?}");
             assert_eq!(kind.can_mute_timed(), timed, "{kind:?}");

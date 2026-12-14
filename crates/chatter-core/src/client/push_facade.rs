@@ -165,5 +165,4 @@ impl ChatterClient {
         tracing::info!("Ntfy push listener configured");
         Ok(())
     }
-
 }

@@ -82,9 +82,11 @@ fn flush_drops_expired_before_looking_at_the_link() {
     let (_storage, mut store) = new_store();
     let p = peer("aa");
     assert!(store.enqueue(&p, message("old", 0)).is_none());
-    assert!(store
-        .enqueue(&p, message("new", MESSAGE_TTL_SECS))
-        .is_none());
+    assert!(
+        store
+            .enqueue(&p, message("new", MESSAGE_TTL_SECS))
+            .is_none()
+    );
 
     let plan = store.flush(&p, LinkState::Secure, MESSAGE_TTL_SECS + 1);
     assert_eq!(plan.dropped.len(), 1);
@@ -148,9 +150,11 @@ fn attempt_cap_boundary_is_exact() {
     ] {
         let (_storage, mut store) = new_store();
         let p = peer("aa");
-        assert!(store
-            .enqueue(&p, message("m1", 100).with_send_attempts(spent))
-            .is_none());
+        assert!(
+            store
+                .enqueue(&p, message("m1", 100).with_send_attempts(spent))
+                .is_none()
+        );
 
         let plan = store.flush(&p, LinkState::Reachable, 200);
         if sends {
@@ -266,9 +270,11 @@ fn insecure_and_reachable_differ_only_in_the_attempt_charge() {
 fn an_unreachable_flush_changes_nothing() {
     let (_storage, mut store) = new_store();
     let p = peer("aa");
-    assert!(store
-        .enqueue(&p, message("m1", 100).with_send_attempts(3))
-        .is_none());
+    assert!(
+        store
+            .enqueue(&p, message("m1", 100).with_send_attempts(3))
+            .is_none()
+    );
 
     let plan = store.flush(&p, LinkState::Unreachable, 200);
     assert!(plan.is_empty());

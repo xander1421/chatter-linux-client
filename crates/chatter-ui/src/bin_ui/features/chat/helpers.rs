@@ -64,7 +64,8 @@ pub fn build_own_message_item(
     let standalone_attachment_indices =
         crate::bin_ui::converters::standalone_attachment_indices(&slint_attachments);
 
-    let (content, rich_content) = crate::bin_ui::converters::body_fields(text, mention_members, mention_broadcast);
+    let (content, rich_content) =
+        crate::bin_ui::converters::body_fields(text, mention_members, mention_broadcast);
     crate::MessageItemData {
         // See converters::message — selection marking is applied afterwards.
         message_id: message_id.into(),
@@ -182,7 +183,9 @@ pub(crate) fn edit_messages(
 /// Recompute grouping from visible neighbours after insertions, prepends and
 /// removals. Only changed rows notify Slint, preserving the list's model and
 /// scroll anchor.
-pub(crate) fn recompute_channel_continuations(model: &dyn slint::Model<Data = crate::MessageItemData>) {
+pub(crate) fn recompute_channel_continuations(
+    model: &dyn slint::Model<Data = crate::MessageItemData>,
+) {
     use chatter_core::ui::chat_data::{ChannelGroupingRow, channel_continuation_flags};
 
     let rows: Vec<_> = (0..model.row_count())
@@ -393,9 +396,11 @@ pub(crate) fn remove_messages_where(
                 // The pill counts remote rows below the unread boundary, or
                 // the live tail when no opening boundary remains. Remove a
                 // deleted/expired bubble from that count in the same UI turn.
-                if unread_count > 0 && !row.is_own
+                if unread_count > 0
+                    && !row.is_own
                     && (i as i32 >= unread_index && unread_index >= 0
-                        || unread_index < 0 && i >= model.row_count().saturating_sub(unread_count as usize))
+                        || unread_index < 0
+                            && i >= model.row_count().saturating_sub(unread_count as usize))
                 {
                     unread_count -= 1;
                 }
@@ -404,8 +409,11 @@ pub(crate) fn remove_messages_where(
                 }
                 removed_ids.push(row.message_id);
                 model.remove(i);
-                for index in &mut changed { if *index > i { *index -= 1; }
-        }
+                for index in &mut changed {
+                    if *index > i {
+                        *index -= 1;
+                    }
+                }
                 changed.push(i);
             }
         }

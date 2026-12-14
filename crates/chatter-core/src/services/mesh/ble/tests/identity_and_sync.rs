@@ -123,7 +123,11 @@ async fn an_announce_only_claim_cannot_lock_out_the_noise_key_owner() {
     });
 
     for _ in 0..2 {
-        assert!(runtime.on_announce(&attacker_link, &forged_packet, &victim).await);
+        assert!(
+            runtime
+                .on_announce(&attacker_link, &forged_packet, &victim)
+                .await
+        );
     }
     assert!(state.with(|inner| {
         inner.links.peer_for(&attacker_link).is_none()
@@ -139,12 +143,15 @@ async fn an_announce_only_claim_cannot_lock_out_the_noise_key_owner() {
             && !record.verified_nickname
     }));
 
-    assert!(runtime.on_announce(&victim_link, &honest_packet, &victim).await);
+    assert!(
+        runtime
+            .on_announce(&victim_link, &honest_packet, &victim)
+            .await
+    );
     let pinned_signing_key = victim_identity.signing_public().to_vec();
     assert!(state.with(|inner| {
         let record = inner.peers.info(&victim).unwrap();
-        record.signing_public_key.as_ref() == Some(&pinned_signing_key)
-            && !record.verified_nickname
+        record.signing_public_key.as_ref() == Some(&pinned_signing_key) && !record.verified_nickname
     }));
     assert!(state.with(|inner| inner.peers.pin_noise_identity(
         &victim,
@@ -451,7 +458,9 @@ async fn sync_requests_require_the_claimed_peers_own_link() {
             inner.links.set_writable(ingress, true);
             inner.max_write.insert(ingress.clone(), 512);
         }
-        inner.links.bind_if_unbound(&other_bound, &PeerId::from_str("cccccccccccccccc"));
+        inner
+            .links
+            .bind_if_unbound(&other_bound, &PeerId::from_str("cccccccccccccccc"));
     });
 
     let before = radio.write_count();
@@ -490,14 +499,22 @@ async fn sync_requests_require_the_claimed_peers_own_link() {
     assert_eq!(announce.payload.pop(), Some(0x04));
     announce.payload.extend_from_slice(&[0x04, 0x01, 0xa5]);
     announce.signature = Some(sign_packet(&author, &announce).unwrap());
-    assert!(AnnouncementPacket::decode(&announce.payload).unwrap().direct_neighbors.is_none());
+    assert!(
+        AnnouncementPacket::decode(&announce.payload)
+            .unwrap()
+            .direct_neighbors
+            .is_none()
+    );
     runtime.gossip.on_public_packet_seen(&announce, now_secs());
     let before = radio.write_count();
     runtime.on_request_sync(&link, &packet, &subject_peer).await;
     runtime.drain_writes().await;
     let replies = radio.writes();
     assert_eq!(replies.len(), before + 1);
-    assert_eq!(codec::decode(&replies[before].1).unwrap().message_type(), Some(MessageType::Message));
+    assert_eq!(
+        codec::decode(&replies[before].1).unwrap().message_type(),
+        Some(MessageType::Message)
+    );
 
     assert!(state.with(|inner| inner.links.mark_noise_authenticated(&link, &subject_peer)));
     let before = radio.write_count();
@@ -519,10 +536,20 @@ async fn rejected_announces_do_not_use_the_new_candidate_budget() {
     let owner = MeshIdentity::generate(&mut os_rng());
     let peer = owner.peer_id();
     let announce = AnnouncementPacket::new(
-        "owner".into(), owner.static_public().to_vec(), owner.signing_public().to_vec(),
-        None, None, None,
+        "owner".into(),
+        owner.static_public().to_vec(),
+        owner.signing_public().to_vec(),
+        None,
+        None,
+        None,
     );
-    let mut packet = signed(&peer, &owner, MessageType::Announce, announce.encode().unwrap(), true);
+    let mut packet = signed(
+        &peer,
+        &owner,
+        MessageType::Announce,
+        announce.encode().unwrap(),
+        true,
+    );
     let signature = packet.signature.take();
     for _ in 0..61 {
         assert!(!runtime.on_announce(&link, &packet, &peer).await);
@@ -538,8 +565,12 @@ async fn out_of_order_link_local_fragments_never_enter_the_gossip_store() {
     state.with(|inner| inner.links.link_up(link.clone(), LinkRole::Central));
     let request = RequestSyncPacket::new(19, 4096, (0..160).collect());
     let packet = BitchatPacket::new(
-        MessageType::RequestSync, [0xAC; 8], None, now_millis(),
-        request.encode().unwrap(), chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
+        MessageType::RequestSync,
+        [0xAC; 8],
+        None,
+        now_millis(),
+        request.encode().unwrap(),
+        chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
     );
     let fragments = chatter_mesh::fragment::plan_fragments(&packet, 48, [5; 8]).unwrap();
     assert!(fragments.len() > 1);

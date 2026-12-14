@@ -511,9 +511,7 @@ async fn test_fetch_prekeys_all_devices() {
                     assert!(b.device_id > 0, "Device ID should be positive");
                     assert!(!b.identity_key.is_empty(), "Should have identity key");
                 }
-                chatter_proto::chat_v1::get_pre_key_bundle_response::Result::Devices(
-                    list,
-                ) => {
+                chatter_proto::chat_v1::get_pre_key_bundle_response::Result::Devices(list) => {
                     // Multiple devices
                     assert!(
                         !list.bundles.is_empty(),
@@ -549,9 +547,8 @@ async fn test_prekey_bundles_have_required_fields() {
     let response = auth_client.get_pre_key_bundle(&target.user_id, "1").await;
 
     if let Ok(resp) = response {
-        if let Some(chatter_proto::chat_v1::get_pre_key_bundle_response::Result::Bundle(
-            bundle,
-        )) = resp.result
+        if let Some(chatter_proto::chat_v1::get_pre_key_bundle_response::Result::Bundle(bundle)) =
+            resp.result
         {
             // Verify bundle has required fields for PQXDH
             assert!(!bundle.identity_key.is_empty(), "Should have identity key");

@@ -41,12 +41,21 @@ pub(crate) fn wire_drag_drop(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 crate::platform::macos::refresh_window_button_insets(_win);
                 EventResult::Propagate
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Back | MouseButton::Forward, .. } => {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Back | MouseButton::Forward,
+                ..
+            } => {
                 // Both edges are consumed; navigate once per physical click.
                 if *state == ElementState::Pressed {
                     if let Some(w) = weak.upgrade() {
-                        w.invoke_mouse_navigation(matches!(event,
-                            WindowEvent::MouseInput { button: MouseButton::Forward, .. }));
+                        w.invoke_mouse_navigation(matches!(
+                            event,
+                            WindowEvent::MouseInput {
+                                button: MouseButton::Forward,
+                                ..
+                            }
+                        ));
                     }
                 }
                 EventResult::PreventDefault
@@ -115,9 +124,17 @@ fn handle_dropped_file(
     let Some(window) = weak.upgrade() else { return };
     if window.get_current_view().as_str() != "main"
         || window.get_active_modal().as_str() != "none"
-        || window.global::<crate::SearchPane>().get_unified_search_open()
-        || window.global::<crate::SidebarPane>().get_active_tab().as_str() != "chats"
-        || window.global::<crate::ChatPane>().get_thread_panel_visible()
+        || window
+            .global::<crate::SearchPane>()
+            .get_unified_search_open()
+        || window
+            .global::<crate::SidebarPane>()
+            .get_active_tab()
+            .as_str()
+            != "chats"
+        || window
+            .global::<crate::ChatPane>()
+            .get_thread_panel_visible()
     {
         show_drop_error(weak, chatter_i18n::tr("Open a chat to attach a file."));
         return;

@@ -1,8 +1,12 @@
 #[cfg(test)]
 mod tests {
-    use crate::state::chat_state::*;
     #[allow(unused_imports)]
-    use crate::domain::{anon_dm::AnonDmId, anon_group::AnonGroupId, ids::{AttachmentId, MessageId}};
+    use crate::domain::{
+        anon_dm::AnonDmId,
+        anon_group::AnonGroupId,
+        ids::{AttachmentId, MessageId},
+    };
+    use crate::state::chat_state::*;
 
     #[test]
     fn is_for_channel_matches_only_its_own_conversation() {
@@ -200,9 +204,13 @@ mod tests {
     // Pinned-bar substate tests (relocated from pinned_state.rs)
     // ========================================================================
     mod pinned_tests {
-        use crate::state::chat_state::*;
         #[allow(unused_imports)]
-        use crate::domain::{anon_dm::AnonDmId, anon_group::AnonGroupId, ids::{AttachmentId, MessageId}};
+        use crate::domain::{
+            anon_dm::AnonDmId,
+            anon_group::AnonGroupId,
+            ids::{AttachmentId, MessageId},
+        };
+        use crate::state::chat_state::*;
 
         #[test]
         fn test_pinned_state_default() {
@@ -458,9 +466,13 @@ mod tests {
     // Streaming substate tests (relocated from streaming_state.rs)
     // ========================================================================
     mod streaming_tests {
-        use crate::state::chat_state::*;
         #[allow(unused_imports)]
-        use crate::domain::{anon_dm::AnonDmId, anon_group::AnonGroupId, ids::{AttachmentId, MessageId}};
+        use crate::domain::{
+            anon_dm::AnonDmId,
+            anon_group::AnonGroupId,
+            ids::{AttachmentId, MessageId},
+        };
+        use crate::state::chat_state::*;
         use uuid::Uuid;
 
         fn make_channel_id() -> ChannelId {
@@ -625,9 +637,13 @@ mod tests {
 
 #[cfg(test)]
 mod attachment_tray_tests {
-    use crate::state::chat_state::*;
     #[allow(unused_imports)]
-    use crate::domain::{anon_dm::AnonDmId, anon_group::AnonGroupId, ids::{AttachmentId, MessageId}};
+    use crate::domain::{
+        anon_dm::AnonDmId,
+        anon_group::AnonGroupId,
+        ids::{AttachmentId, MessageId},
+    };
+    use crate::state::chat_state::*;
 
     fn file(name: &str) -> PendingAttachment {
         PendingAttachment::new(

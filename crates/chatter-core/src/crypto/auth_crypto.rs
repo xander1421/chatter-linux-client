@@ -248,8 +248,8 @@ mod tests {
             username_proof: proof,
             ..Default::default()
         };
-        let wire =
-            chatter_proto::chat_v1::RegisterRequest::decode(req.encode_to_vec().as_slice()).unwrap();
+        let wire = chatter_proto::chat_v1::RegisterRequest::decode(req.encode_to_vec().as_slice())
+            .unwrap();
         assert_eq!(wire.username_proof.len(), 128);
         let wire_hash: [u8; 32] = wire.username_lookup_hash.as_slice().try_into().unwrap();
         assert!(verify_username_proof(&wire.username_proof, wire_hash).is_ok());

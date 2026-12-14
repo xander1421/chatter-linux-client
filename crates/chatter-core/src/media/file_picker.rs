@@ -197,11 +197,31 @@ async fn check_file_chooser() -> Result<(), FilePickerError> {
             Ok(Ok(_)) => {}
             error => {
                 tracing::warn!(?error, "XDG desktop FileChooser unavailable");
-                return Err(FilePickerError::PortalUnavailable);
+                // rfd retries a failed portal call with Zenity.
+                if !zenity_runnable(std::env::var_os("PATH").as_deref()) {
+                    return Err(FilePickerError::PortalUnavailable);
+                }
             }
         }
     }
     Ok(())
+}
+
+/// Probe the fallback without launching a dialog or changing PATH.
+#[cfg(target_os = "linux")]
+fn zenity_runnable(path: Option<&std::ffi::OsStr>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .any(|dir| {
+            let candidate = dir.join("zenity");
+            let Ok(name) = std::ffi::CString::new(candidate.as_os_str().as_bytes()) else {
+                return false;
+            };
+            // SAFETY: name owns the terminated path for the duration of access.
+            candidate.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
+        })
 }
 
 impl FilePicker {
@@ -343,6 +363,49 @@ mod tests {
         assert_eq!(config.title, Some("Select file".to_string()));
         assert!(config.multiple);
         assert_eq!(config.filters.len(), 1);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod zenity_fallback_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn zenity_with_mode(dir: &std::path::Path, mode: u32) {
+        let file = dir.join("zenity");
+        std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn executable_zenity_in_a_later_path_entry_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        zenity_with_mode(dir.path(), 0o755);
+        let path =
+            std::env::join_paths([std::path::Path::new("/nonexistent"), dir.path()]).unwrap();
+        assert!(zenity_runnable(Some(path.as_os_str())));
+    }
+
+    #[test]
+    fn nonexecutable_zenity_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        zenity_with_mode(dir.path(), 0o644);
+        assert!(!zenity_runnable(Some(dir.path().as_os_str())));
+    }
+
+    #[test]
+    fn a_directory_named_zenity_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("zenity")).unwrap();
+        assert!(!zenity_runnable(Some(dir.path().as_os_str())));
+    }
+
+    #[test]
+    fn missing_binary_unset_or_empty_path_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!zenity_runnable(Some(dir.path().as_os_str())));
+        assert!(!zenity_runnable(None));
+        assert!(!zenity_runnable(Some(std::ffi::OsStr::new(""))));
     }
 }
 

@@ -90,7 +90,6 @@ impl From<ChatRowSendData> for SidebarCardRow {
     }
 }
 
-
 impl ChatterClient {
     /// Sidebar cards in display order. Saved follows its existing Shield
     /// visibility policy, and only explicitly created sections are projected.
@@ -165,10 +164,14 @@ impl ChatterClient {
                 show_empty_hint: false,
             }
         }));
-        let has_conversations = cards.iter()
+        let has_conversations = cards
+            .iter()
             .filter(|card| card.kind != SidebarCardKind::Saved)
             .any(|card| !card.rows.is_empty() || !card.pinned.is_empty());
-        if let Some(chats) = cards.iter_mut().find(|card| card.kind == SidebarCardKind::Chats) {
+        if let Some(chats) = cards
+            .iter_mut()
+            .find(|card| card.kind == SidebarCardKind::Chats)
+        {
             chats.show_empty_hint = !has_conversations;
         }
         cards
@@ -252,27 +255,34 @@ impl ChatterClient {
         forward: bool,
         archive_open: bool,
     ) -> Option<crate::state::ActiveConversation> {
-        use crate::ui::sidebar_data::{sidebar_slots, SidebarSlot};
+        use crate::ui::sidebar_data::{SidebarSlot, sidebar_slots};
 
-        let rows = if archive_open { self.archived_sidebar_rows() } else { self.sidebar_rows() };
+        let rows = if archive_open {
+            self.archived_sidebar_rows()
+        } else {
+            self.sidebar_rows()
+        };
         let sections = if archive_open {
             Vec::new()
         } else {
             self.list_sections_with_conversations().unwrap_or_default()
         };
-        let shape: Vec<_> = sections.iter()
+        let shape: Vec<_> = sections
+            .iter()
             .map(|section| (section.is_expanded, section.conversations.len()))
             .collect();
-        let ordered: Vec<_> = sidebar_slots(rows.len(), &shape).into_iter().filter_map(|slot| {
-            match slot {
-                SidebarSlot::Chat(index) => rows.get(index)
-                    .map(|row| (&row.id, &row.kind)),
-                SidebarSlot::SectionChat(section, index) => sections.get(section)
+        let ordered: Vec<_> = sidebar_slots(rows.len(), &shape)
+            .into_iter()
+            .filter_map(|slot| match slot {
+                SidebarSlot::Chat(index) => rows.get(index).map(|row| (&row.id, &row.kind)),
+                SidebarSlot::SectionChat(section, index) => sections
+                    .get(section)
                     .and_then(|section| section.conversations.get(index))
                     .map(|row| (&row.conversation_id, &row.conversation_type)),
                 _ => None,
-            }
-        }).filter_map(|(id, kind)| self.resolve_row_conversation(id, kind)).collect();
+            })
+            .filter_map(|(id, kind)| self.resolve_row_conversation(id, kind))
+            .collect();
         let current = self.active_conversation();
         let index = ordered.iter().position(|&row| row == current);
         let next = match (index, forward) {
@@ -291,11 +301,18 @@ impl ChatterClient {
     /// kind. ChannelService's archive RPC is owner-only channel management,
     /// so it cannot represent a member's personal chat archive.
     pub fn archived_conversation_ids(&self) -> std::collections::HashSet<String> {
-        self.channels().settings_repo.get_all().unwrap_or_default().into_iter()
+        self.channels()
+            .settings_repo
+            .get_all()
+            .unwrap_or_default()
+            .into_iter()
             .filter_map(|(key, value)| {
-                (value.trim() == "true").then(|| key.strip_prefix(Self::ARCHIVE_PREFIX))
-                    .flatten().map(str::to_owned)
-            }).collect()
+                (value.trim() == "true")
+                    .then(|| key.strip_prefix(Self::ARCHIVE_PREFIX))
+                    .flatten()
+                    .map(str::to_owned)
+            })
+            .collect()
     }
 
     pub fn set_conversation_archived(
@@ -319,10 +336,16 @@ impl ChatterClient {
     ) -> Result<(), crate::error::StorageError> {
         let id = message.conversation_id.to_string();
         let key = format!("{}{id}", Self::ARCHIVE_PREFIX);
-        if !self.channels().settings_repo.get_bool(&key)?.unwrap_or(false) {
+        if !self
+            .channels()
+            .settings_repo
+            .get_bool(&key)?
+            .unwrap_or(false)
+        {
             return Ok(());
         }
-        let Some(conversation) = self.resolve_row_conversation(&id, &message.conversation_type) else {
+        let Some(conversation) = self.resolve_row_conversation(&id, &message.conversation_type)
+        else {
             return Ok(());
         };
         if self.is_conversation_muted(conversation).unwrap_or(true) {
@@ -358,7 +381,9 @@ impl ChatterClient {
             .is_none_or(|conv| !self.read_conversation_mute(&conv).unwrap_or(false))
         {
             conversation.unread_count
-        } else { 0 }
+        } else {
+            0
+        }
     }
 
     // ── Sidebar sections (custom grouping) façade ────────────────────────
@@ -385,12 +410,22 @@ impl ChatterClient {
                     && !archived.contains(&c.conversation_id)
             });
             for conversation in &mut section.conversations {
-                if conversation.conversation_type == crate::domain::message::ConversationType::ServerDm {
-                    if let Ok(peer) = conversation.conversation_id.parse::<crate::domain::ids::UserId>() {
+                if conversation.conversation_type
+                    == crate::domain::message::ConversationType::ServerDm
+                {
+                    if let Ok(peer) = conversation
+                        .conversation_id
+                        .parse::<crate::domain::ids::UserId>()
+                    {
                         conversation.display_name = self.display_name(&peer);
                     }
-                } else if conversation.conversation_type == crate::domain::message::ConversationType::AnonDm {
-                    if let Ok(id) = conversation.conversation_id.parse::<crate::domain::anon_dm::AnonDmId>() {
+                } else if conversation.conversation_type
+                    == crate::domain::message::ConversationType::AnonDm
+                {
+                    if let Ok(id) = conversation
+                        .conversation_id
+                        .parse::<crate::domain::anon_dm::AnonDmId>()
+                    {
                         if let Some(dm) = self.get_anon_dm_conversation(&id) {
                             conversation.display_name = self.anon_dm_peer_name(&dm);
                         }
@@ -647,7 +682,6 @@ impl ChatterClient {
             .find(|c| !matches!(c.channel_type, ChannelType::SavedMessages))
             .map(|c| c.id)
     }
-
 }
 
 #[cfg(test)]
@@ -661,7 +695,7 @@ mod tests {
     use crate::state::ActiveConversation;
     use crate::storage::repositories::{
         channel_repo::ChannelRepository,
-        settings_repo::{keys, SettingsRepository},
+        settings_repo::{SettingsRepository, keys},
     };
 
     #[tokio::test]
@@ -686,10 +720,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(ids(), [SAVED_CARD_ID, CHATS_CARD_ID]);
-        assert!(client
-            .list_sections_with_conversations()
-            .unwrap()
-            .is_empty());
+        assert!(
+            client
+                .list_sections_with_conversations()
+                .unwrap()
+                .is_empty()
+        );
 
         let repo = ChannelRepository::new(client.services.database.clone());
         let add_channel = |name: &str| {
@@ -738,9 +774,11 @@ mod tests {
                 first.id.to_string().as_str()
             ]
         );
-        assert!(client
-            .move_conversation_to_card(&filed_id, &SectionId::new().to_string())
-            .is_err());
+        assert!(
+            client
+                .move_conversation_to_card(&filed_id, &SectionId::new().to_string())
+                .is_err()
+        );
 
         let cards = client.sidebar_cards();
         assert_eq!(cards[1].pinned.len(), 1);
@@ -779,9 +817,11 @@ mod tests {
         assert!(client.anon_mode_enabled());
         let cards = client.sidebar_cards();
         assert_eq!(cards[0].id, CHATS_CARD_ID);
-        assert!(cards
-            .iter()
-            .all(|card| card.rows.is_empty() && card.pinned.is_empty()));
+        assert!(
+            cards
+                .iter()
+                .all(|card| card.rows.is_empty() && card.pinned.is_empty())
+        );
 
         #[cfg(feature = "onion")]
         client.set_anon_mode_enabled(false);
@@ -794,10 +834,12 @@ mod tests {
             .unwrap();
         let cards = client.sidebar_cards();
         assert!(cards[2].rows.is_empty());
-        assert!(cards[1]
-            .pinned
-            .iter()
-            .any(|row| row.conversation_id == filed_id));
+        assert!(
+            cards[1]
+                .pinned
+                .iter()
+                .any(|row| row.conversation_id == filed_id)
+        );
         assert_eq!(cards[1].unread, 2);
     }
 

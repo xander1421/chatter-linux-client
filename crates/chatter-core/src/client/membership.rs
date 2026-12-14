@@ -15,11 +15,11 @@ use std::sync::Arc;
 
 use crate::domain::channel::{Channel, ChannelType, MemberRole};
 use crate::domain::ids::{ChannelId, UserId};
-use crate::services::channel::ChannelError;
 use crate::domain::verified_state::{
     ChannelRole, JoinMode, MemberStatus, MembershipState, VerificationStatus, VerifiedChannel,
     VerifiedMembership,
 };
+use crate::services::channel::ChannelError;
 
 use super::ChatterClient;
 
@@ -176,9 +176,7 @@ pub(crate) fn banner_for(
         ChannelVerification::VerificationFailed => Some(MembershipBanner {
             severity: BannerSeverity::Warning,
             can_acknowledge: false,
-            title: chatter_i18n::tr(
-                "Membership could not be verified \u{2014} sending is paused",
-            ),
+            title: chatter_i18n::tr("Membership could not be verified \u{2014} sending is paused"),
             detail: chatter_i18n::trf(
                 "A change to this channel's member list was not signed by someone allowed to make it, or did not match the list this device holds. It was not applied, and nobody it named receives your messages. Sending resumes when a later change verifies. {}",
                 &[&verified.map(at).unwrap_or_default()],
@@ -578,7 +576,9 @@ impl ChatterClient {
         url: &str,
     ) -> Result<Channel, ChannelError> {
         let channel = self.channels().join_via_link(url).await?;
-        self.services.channel_event_service.record_own_join(&channel.id);
+        self.services
+            .channel_event_service
+            .record_own_join(&channel.id);
         self.resubscribe_channel_messages();
         if let Err(e) = self
             .messages()

@@ -48,8 +48,7 @@ pub fn update_attachment_upload_state(
                         updated_att.upload_state = state_str.into();
                         // Keep is-uploading in step so any existing upload
                         // styling that reads it stays consistent.
-                        updated_att.is_uploading =
-                            state == AttachmentUploadState::Uploading;
+                        updated_att.is_uploading = state == AttachmentUploadState::Uploading;
                         if !is_active {
                             updated_att.progress = 0.0;
                         }

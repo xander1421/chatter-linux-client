@@ -5,7 +5,10 @@ pub(crate) enum SignalCommand {
     /// FIFO fence: earlier submitted crypto has finished before acknowledgement.
     Barrier { response: oneshot::Sender<()> },
     #[cfg(test)]
-    TestPause { entered: oneshot::Sender<()>, resume: oneshot::Receiver<()> },
+    TestPause {
+        entered: oneshot::Sender<()>,
+        resume: oneshot::Receiver<()>,
+    },
     GetIdentityFingerprint {
         response: oneshot::Sender<Result<String, ServiceError>>,
     },

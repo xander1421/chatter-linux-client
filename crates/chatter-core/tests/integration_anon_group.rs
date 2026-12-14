@@ -32,7 +32,11 @@ async fn test_request_blind_signature_tokens() {
 
     let mut mailbox_client = MailboxClient::new(pool.channel(), pool.auth_clone());
 
-    let manifest = assert_ok(mailbox_client.get_blind_signature_public_key(Default::default()).await);
+    let manifest = assert_ok(
+        mailbox_client
+            .get_blind_signature_public_key(Default::default())
+            .await,
+    );
     // Request blind signature tokens
     // The server provides blinded tokens that can be used to register anonymous mailboxes
     // Note: get_mailbox_tokens requires blinded keys to be provided
@@ -88,11 +92,7 @@ async fn test_create_ephemeral_mailbox() {
     let ttl_seconds = 24 * 60 * 60; // 1 day
 
     let result = mailbox_client
-        .create_ephemeral_mailbox(
-            public_key.clone(),
-            fake_signature,
-            ttl_seconds,
-        )
+        .create_ephemeral_mailbox(public_key.clone(), fake_signature, ttl_seconds)
         .await;
 
     match result {
@@ -218,7 +218,11 @@ async fn test_blind_token_full_flow() {
 
     let mut mailbox_client = MailboxClient::new(pool.channel(), pool.auth_clone());
 
-    let manifest = assert_ok(mailbox_client.get_blind_signature_public_key(Default::default()).await);
+    let manifest = assert_ok(
+        mailbox_client
+            .get_blind_signature_public_key(Default::default())
+            .await,
+    );
     // Step 1: Request blind tokens
     let blinded_keys: Vec<Vec<u8>> = (0..3)
         .map(|_| {
@@ -490,9 +494,7 @@ async fn test_anon_group_leave_content() {
 async fn test_anon_group_member_list_content() {
     skip_if_no_server!();
 
-    use chatter_proto::content_v1::{
-        self, AnonGroupMemberInfo, AnonGroupMemberList, Content,
-    };
+    use chatter_proto::content_v1::{self, AnonGroupMemberInfo, AnonGroupMemberList, Content};
     use prost::Message;
 
     let group_id = uuid::Uuid::new_v4().as_bytes().to_vec();

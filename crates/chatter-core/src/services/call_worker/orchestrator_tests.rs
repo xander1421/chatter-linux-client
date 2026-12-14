@@ -542,30 +542,67 @@ mod incoming_expiry_tests {
 
     fn worker() -> CallWorkerHandle {
         let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:9").connect_lazy();
-        CallWorkerHandle::spawn(CallClient::new(channel.into(), crate::network::grpc::interceptors::AuthInterceptor::new()))
+        CallWorkerHandle::spawn(CallClient::new(
+            channel.into(),
+            crate::network::grpc::interceptors::AuthInterceptor::new(),
+        ))
     }
 
     async fn expire(worker: &CallWorkerHandle, elapsed: Duration) {
         let (response, rx) = oneshot::channel();
-        worker.cmd_tx.send(CallCommand::TestExpireIncoming { elapsed, response }).await.unwrap();
+        worker
+            .cmd_tx
+            .send(CallCommand::TestExpireIncoming { elapsed, response })
+            .await
+            .unwrap();
         rx.await.unwrap();
     }
 
-    async fn present(worker: &CallWorkerHandle, call: &str, kind: OrchestratedCallKind, timestamp: u64) {
-        worker.orch_present_incoming_offer(CallHandle::from(call), kind, UserId::new(), "Caller".into(), false,
-            true, String::new(), None, None, "conversation".into(), timestamp);
+    async fn present(
+        worker: &CallWorkerHandle,
+        call: &str,
+        kind: OrchestratedCallKind,
+        timestamp: u64,
+    ) {
+        worker.orch_present_incoming_offer(
+            CallHandle::from(call),
+            kind,
+            UserId::new(),
+            "Caller".into(),
+            false,
+            true,
+            String::new(),
+            None,
+            None,
+            "conversation".into(),
+            timestamp,
+        );
         // FIFO snapshot is an actor barrier, not a wall-clock sleep.
         worker.incoming_presentation_snapshot().await.unwrap();
     }
 
     struct NotificationProbe(tokio::sync::mpsc::UnboundedSender<String>);
     impl crate::system::notification_sink::NotificationSink for NotificationProbe {
-        fn show(&self, _: &str, _: &str, _: crate::domain::notification::NotificationPriority) -> Result<(), crate::error::SystemError> { Ok(()) }
-        fn show_incoming_call(&self, call: &str, _: &str, _: &str) -> Result<(), crate::error::SystemError> {
-            let _ = self.0.send(format!("show {call}")); Ok(())
+        fn show(
+            &self,
+            _: &str,
+            _: &str,
+            _: crate::domain::notification::NotificationPriority,
+        ) -> Result<(), crate::error::SystemError> {
+            Ok(())
+        }
+        fn show_incoming_call(
+            &self,
+            call: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), crate::error::SystemError> {
+            let _ = self.0.send(format!("show {call}"));
+            Ok(())
         }
         fn cancel_incoming_call(&self, call: &str) -> Result<(), crate::error::SystemError> {
-            let _ = self.0.send(format!("cancel {call}")); Ok(())
+            let _ = self.0.send(format!("cancel {call}"));
+            Ok(())
         }
     }
 
@@ -574,12 +611,37 @@ mod incoming_expiry_tests {
         let worker = worker();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let bridge = crate::services::call_notification_bridge::spawn_call_notification_bridge(
-            worker.clone(), Arc::new(crate::services::notification_service::NotificationService::new(Arc::new(NotificationProbe(tx)))));
+            worker.clone(),
+            Arc::new(
+                crate::services::notification_service::NotificationService::new(Arc::new(
+                    NotificationProbe(tx),
+                )),
+            ),
+        );
         present(&worker, "notification", OrchestratedCallKind::DmStandard, 0).await;
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap(), "show notification");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            "show notification"
+        );
         expire(&worker, Duration::from_secs(60)).await;
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap(), "cancel notification");
-        assert!(worker.incoming_presentation_snapshot().await.unwrap().presentations.is_empty());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            "cancel notification"
+        );
+        assert!(
+            worker
+                .incoming_presentation_snapshot()
+                .await
+                .unwrap()
+                .presentations
+                .is_empty()
+        );
         bridge.abort();
         worker.shutdown();
     }
@@ -587,9 +649,18 @@ mod incoming_expiry_tests {
     #[test]
     fn incoming_expiry_budget_bounds_clock_skew_and_boundary() {
         let now = 1_800_000_000_000_000_000;
-        assert_eq!(incoming_ring_budget(now - 59_000_000_000, now), Duration::from_secs(1));
-        assert_eq!(incoming_ring_budget(now - 60_000_000_000, now), Duration::ZERO);
-        assert_eq!(incoming_ring_budget(now - 61_000_000_000, now), Duration::ZERO);
+        assert_eq!(
+            incoming_ring_budget(now - 59_000_000_000, now),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            incoming_ring_budget(now - 60_000_000_000, now),
+            Duration::ZERO
+        );
+        assert_eq!(
+            incoming_ring_budget(now - 61_000_000_000, now),
+            Duration::ZERO
+        );
         for stamp in [0, now, now + 1, u64::MAX] {
             assert_eq!(incoming_ring_budget(stamp, now), RING_TIMEOUT);
         }
@@ -597,22 +668,55 @@ mod incoming_expiry_tests {
 
     #[tokio::test]
     async fn incoming_expiry_real_actor_all_transports_missing_cancel_exactly_once() {
-        for kind in [OrchestratedCallKind::DmStandard, OrchestratedCallKind::GroupChannel] {
+        for kind in [
+            OrchestratedCallKind::DmStandard,
+            OrchestratedCallKind::GroupChannel,
+        ] {
             let worker = worker();
             let mut events = worker.subscribe_call_events();
             present(&worker, "missing-cancel", kind, 0).await;
-            assert!(matches!(events.recv().await.unwrap(), CallOrchestratorEvent::IncomingPresented { .. }));
+            assert!(matches!(
+                events.recv().await.unwrap(),
+                CallOrchestratorEvent::IncomingPresented { .. }
+            ));
             expire(&worker, Duration::from_secs(59)).await;
-            assert_eq!(worker.incoming_presentation_snapshot().await.unwrap().presentations.len(), 1);
+            assert_eq!(
+                worker
+                    .incoming_presentation_snapshot()
+                    .await
+                    .unwrap()
+                    .presentations
+                    .len(),
+                1
+            );
             let (response, advanced) = oneshot::channel();
-            worker.cmd_tx.send(CallCommand::TestAdvanceIncomingClock { elapsed: Duration::from_secs(60), response }).await.unwrap();
+            worker
+                .cmd_tx
+                .send(CallCommand::TestAdvanceIncomingClock {
+                    elapsed: Duration::from_secs(60),
+                    response,
+                })
+                .await
+                .unwrap();
             advanced.await.unwrap();
             // Exercise the real sleep_until/select branch on the worker's own
             // paused clock, rather than invoking only the expiration helper.
-            assert!(matches!(events.recv().await.unwrap(), CallOrchestratorEvent::IncomingWithdrawn { call, reason: CallEndReason::NoAnswer } if call.as_str() == "missing-cancel"));
-            assert!(worker.incoming_presentation_snapshot().await.unwrap().presentations.is_empty());
+            assert!(
+                matches!(events.recv().await.unwrap(), CallOrchestratorEvent::IncomingWithdrawn { call, reason: CallEndReason::NoAnswer } if call.as_str() == "missing-cancel")
+            );
+            assert!(
+                worker
+                    .incoming_presentation_snapshot()
+                    .await
+                    .unwrap()
+                    .presentations
+                    .is_empty()
+            );
             expire(&worker, Duration::from_secs(120)).await;
-            assert!(events.try_recv().is_err(), "expiry must not record a second missed call");
+            assert!(
+                events.try_recv().is_err(),
+                "expiry must not record a second missed call"
+            );
             worker.shutdown();
         }
     }
@@ -622,26 +726,54 @@ mod incoming_expiry_tests {
         let worker = worker();
         let mut events = worker.subscribe_call_events();
         let active = CallHandle::from("active");
-        worker.orch_mark_connected(active.clone(), OrchestratedCallKind::DmStandard, UserId::new(), false);
+        worker.orch_mark_connected(
+            active.clone(),
+            OrchestratedCallKind::DmStandard,
+            UserId::new(),
+            false,
+        );
         let now = crate::util::time::TimestampNanos::now().as_u64();
-        present(&worker, "old", OrchestratedCallKind::DmStandard, now - 59_000_000_000).await;
+        present(
+            &worker,
+            "old",
+            OrchestratedCallKind::DmStandard,
+            now - 59_000_000_000,
+        )
+        .await;
         present(&worker, "fresh", OrchestratedCallKind::DmStandard, 0).await;
         // Re-delivery with an unstamped/future clock cannot renew the old slot.
         present(&worker, "old", OrchestratedCallKind::DmStandard, u64::MAX).await;
         expire(&worker, Duration::from_secs(2)).await;
         let snapshot = worker.incoming_presentation_snapshot().await.unwrap();
         assert_eq!(snapshot.presentations.len(), 1);
-        assert!(matches!(&snapshot.presentations[0], CallOrchestratorEvent::IncomingPresented { call, .. } if call.as_str() == "fresh"));
-        assert_eq!(worker.orch_active_kind().await, Some(OrchestratedCallKind::DmStandard));
+        assert!(
+            matches!(&snapshot.presentations[0], CallOrchestratorEvent::IncomingPresented { call, .. } if call.as_str() == "fresh")
+        );
+        assert_eq!(
+            worker.orch_active_kind().await,
+            Some(OrchestratedCallKind::DmStandard)
+        );
         let observed: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
         assert_eq!(observed.iter().filter(|e| matches!(e, CallOrchestratorEvent::IncomingPresented { call, .. } if call.as_str() == "old")).count(), 1);
         assert_eq!(observed.iter().filter(|e| matches!(e, CallOrchestratorEvent::IncomingWithdrawn { call, reason: CallEndReason::NoAnswer } if call.as_str() == "old")).count(), 1);
-        assert!(!observed.iter().any(|e| matches!(e, CallOrchestratorEvent::ActiveEnded { .. })));
+        assert!(
+            !observed
+                .iter()
+                .any(|e| matches!(e, CallOrchestratorEvent::ActiveEnded { .. }))
+        );
         // Reusing the removed handle creates a new instance. The old short
         // deadline cannot target it because deadlines live in current slots.
         present(&worker, "old", OrchestratedCallKind::DmStandard, 0).await;
         expire(&worker, Duration::from_secs(2)).await;
-        assert_eq!(worker.incoming_presentation_snapshot().await.unwrap().presentations.len(), 2);
+        assert_eq!(
+            worker
+                .incoming_presentation_snapshot()
+                .await
+                .unwrap()
+                .presentations
+                .len(),
+            2
+        );
         worker.shutdown();
     }
 
@@ -649,12 +781,34 @@ mod incoming_expiry_tests {
     async fn incoming_expiry_accept_decline_hangup_and_session_reset_fence_old_slots() {
         let worker = worker();
         let mut events = worker.subscribe_call_events();
-        for call in ["accepted", "declined", "hung-up"] { present(&worker, call, OrchestratedCallKind::DmStandard, 0).await; }
-        worker.orch_accept_incoming(CallHandle::from("accepted")).await.unwrap();
-        worker.orch_decline_incoming(CallHandle::from("declined")).await.unwrap();
-        worker.orch_withdraw_incoming_reliably(CallHandle::from("hung-up"), CallEndReason::RemoteHangup).await.unwrap();
+        for call in ["accepted", "declined", "hung-up"] {
+            present(&worker, call, OrchestratedCallKind::DmStandard, 0).await;
+        }
+        worker
+            .orch_accept_incoming(CallHandle::from("accepted"))
+            .await
+            .unwrap();
+        worker
+            .orch_decline_incoming(CallHandle::from("declined"))
+            .await
+            .unwrap();
+        worker
+            .orch_withdraw_incoming_reliably(
+                CallHandle::from("hung-up"),
+                CallEndReason::RemoteHangup,
+            )
+            .await
+            .unwrap();
         expire(&worker, Duration::from_secs(120)).await;
-        assert!(!std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CallOrchestratorEvent::IncomingWithdrawn { reason: CallEndReason::NoAnswer, .. })));
+        assert!(
+            !std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(
+                e,
+                CallOrchestratorEvent::IncomingWithdrawn {
+                    reason: CallEndReason::NoAnswer,
+                    ..
+                }
+            ))
+        );
         worker.incoming_presentation_state().begin_session(1);
         let old = worker.for_presentation_session(1);
         present(&old, "reused", OrchestratedCallKind::DmStandard, 0).await;
@@ -665,9 +819,22 @@ mod incoming_expiry_tests {
         // An old session's queued presentation cannot replace/renew the new slot.
         present(&old, "reused", OrchestratedCallKind::DmStandard, u64::MAX).await;
         expire(&worker, Duration::from_secs(59)).await;
-        assert_eq!(next.incoming_presentation_snapshot().await.unwrap().presentations.len(), 1);
+        assert_eq!(
+            next.incoming_presentation_snapshot()
+                .await
+                .unwrap()
+                .presentations
+                .len(),
+            1
+        );
         expire(&worker, Duration::from_secs(60)).await;
-        assert!(next.incoming_presentation_snapshot().await.unwrap().presentations.is_empty());
+        assert!(
+            next.incoming_presentation_snapshot()
+                .await
+                .unwrap()
+                .presentations
+                .is_empty()
+        );
         worker.shutdown();
     }
 }

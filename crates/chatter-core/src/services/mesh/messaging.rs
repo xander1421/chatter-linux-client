@@ -13,6 +13,9 @@ impl MeshService {
         if !self.bridge_mode_enabled() {
             return Err(MeshError::BridgeModeDisabled);
         }
+        if !self.nostr_state.is_joined(cell) {
+            return Err(MeshError::GeohashNotJoined);
+        }
         let message_id = new_message_id();
         self.nostr
             .send(NostrCommand::GeohashMessage {

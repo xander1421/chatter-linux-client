@@ -182,7 +182,10 @@ rm -f "$f""#;
     let out = std::process::Command::new("docker")
         .args(["compose", "exec", "-T"])
         .arg("-e")
-        .arg(format!("REDISCLI_AUTH={}", env_value("REDIS_ADMIN_PASSWORD")))
+        .arg(format!(
+            "REDISCLI_AUTH={}",
+            env_value("REDIS_ADMIN_PASSWORD")
+        ))
         .arg("-e")
         .arg(format!("DUMP_LUA={DUMP_PAGE_LUA}"))
         .args(["redis", "sh", "-c", PAGE_LOOP])
@@ -4372,7 +4375,8 @@ async fn v14_forged_identity_key_is_rejected_via_key_transparency() {
         bundle: &PreKeyBundle,
     ) -> Result<(), String> {
         let identity = bundle.identity_key().unwrap().serialize();
-        service.verify_identity_key_transparency(auth_client, peer_user_id, &identity)
+        service
+            .verify_identity_key_transparency(auth_client, peer_user_id, &identity)
             .await
             .map_err(|error| error.to_string())
     }
@@ -4399,7 +4403,6 @@ async fn v14_forged_identity_key_is_rejected_via_key_transparency() {
         std::sync::Arc::new(KeyStore::new(db.clone())),
         std::sync::Arc::new(SettingsRepository::new(db)),
     );
-
 
     // Bob's REAL identity key, as committed at registration (33-byte serialized).
     let ik_bob = IdentityKey::decode(&bob.public_key).expect("Bob identity key decodes");
@@ -5207,9 +5210,11 @@ async fn v16_message_roundtrip_fidelity() {
         assert!(
             matches!(
                 r,
-                Err(chatter_core::testing::services::gateway::SendError::Message(
-                    chatter_core::testing::services::message::MessageError::InvalidContent(_)
-                ))
+                Err(
+                    chatter_core::testing::services::gateway::SendError::Message(
+                        chatter_core::testing::services::message::MessageError::InvalidContent(_)
+                    )
+                )
             ),
             "[{name}] expected InvalidContent rejection at send, got {outcome}"
         );
@@ -7368,7 +7373,14 @@ async fn v24_anon_dm_forged_identity_key_is_rejected_via_key_transparency() {
     // real. --------------------------------------------------------------------
     {
         let (svc, db, _file) = make_signal_service(&mut rng).await;
-        cache_verified_peer(&svc, &db, &mut pool.auth_client(), &bob.user_id, &bob.public_key).await;
+        cache_verified_peer(
+            &svc,
+            &db,
+            &mut pool.auth_client(),
+            &bob.user_id,
+            &bob.public_key,
+        )
+        .await;
         let honest = build_proto_bundle_response(&bob_kp, device_id, &mut rng);
 
         svc.ensure_session_with_bundle(&bob.user_id, device_id, honest)
@@ -7390,7 +7402,14 @@ async fn v24_anon_dm_forged_identity_key_is_rejected_via_key_transparency() {
     // gate. --------------------------------------------------------------------
     {
         let (svc, db, _file) = make_signal_service(&mut rng).await;
-        cache_verified_peer(&svc, &db, &mut pool.auth_client(), &bob.user_id, &bob.public_key).await;
+        cache_verified_peer(
+            &svc,
+            &db,
+            &mut pool.auth_client(),
+            &bob.user_id,
+            &bob.public_key,
+        )
+        .await;
         let forged = build_proto_bundle_response(&mallory_kp, device_id, &mut rng);
 
         let verdict = svc
@@ -7700,16 +7719,27 @@ async fn v25_consistency_proof_rejects_a_forked_log() {
     let pool = common::create_test_pool().await.unwrap();
     let first = common::register_test_user(&pool).await.unwrap();
     let mut kt = pool.anonymous_kt_client();
-    let initial = kt.search(kt_search_request(&first.user_id, None))
-        .await.unwrap().unwrap();
+    let initial = kt
+        .search(kt_search_request(&first.user_id, None))
+        .await
+        .unwrap()
+        .unwrap();
     let verified = verify_test_kt_response(&first.user_id, initial, None).unwrap();
     let update = verified.state_update;
     let pin = LastTreeHead(update.tree_head, update.tree_root);
 
     let second = common::register_test_user(&pool).await.unwrap();
-    let proof = kt.search(kt_search_request(&second.user_id, Some(pin.0.tree_size)))
-        .await.unwrap().unwrap();
-    assert_eq!(verify_test_kt_response(&second.user_id, proof.clone(), Some(&pin)).unwrap().value, second.public_key);
+    let proof = kt
+        .search(kt_search_request(&second.user_id, Some(pin.0.tree_size)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        verify_test_kt_response(&second.user_id, proof.clone(), Some(&pin))
+            .unwrap()
+            .value,
+        second.public_key
+    );
 
     let mut tampered = proof.clone();
     tampered.tree_head.as_mut().unwrap().last[0][0] ^= 1;
@@ -7728,7 +7758,10 @@ fn kt_search_request(label: &str, last: Option<u64>) -> chatter_proto::chat_v1::
     chatter_proto::chat_v1::KtSearchRequest {
         search_key: label.as_bytes().to_vec(),
         version: None,
-        consistency: Some(chatter_proto::chat_v1::KtConsistency { last, distinguished: None }),
+        consistency: Some(chatter_proto::chat_v1::KtConsistency {
+            last,
+            distinguished: None,
+        }),
     }
 }
 
@@ -7740,12 +7773,16 @@ fn verify_test_kt_response(
     use chatter_core::config::{KT_TREE_HEAD_PUBLIC_KEY_BYTES, KT_VRF_PUBLIC_KEY_BYTES};
     use libsignal_keytrans::{
         CondensedTreeSearchResponse, DeploymentMode, FullSearchResponse, FullTreeHead,
-        KeyTransparency, PublicConfig, SearchContext, SlimSearchRequest, VerifyingKey, VrfPublicKey,
+        KeyTransparency, PublicConfig, SearchContext, SlimSearchRequest, VerifyingKey,
+        VrfPublicKey,
     };
     use prost::Message;
 
-    let head = FullTreeHead::decode(response.tree_head.unwrap().encode_to_vec().as_slice()).unwrap();
-    let condensed = CondensedTreeSearchResponse::decode(response.condensed.unwrap().encode_to_vec().as_slice()).unwrap();
+    let head =
+        FullTreeHead::decode(response.tree_head.unwrap().encode_to_vec().as_slice()).unwrap();
+    let condensed =
+        CondensedTreeSearchResponse::decode(response.condensed.unwrap().encode_to_vec().as_slice())
+            .unwrap();
     let verifier = KeyTransparency {
         config: PublicConfig {
             mode: DeploymentMode::ContactMonitoring,
@@ -7756,7 +7793,10 @@ fn verify_test_kt_response(
     verifier.verify_search(
         SlimSearchRequest::new(label.as_bytes().to_vec()),
         FullSearchResponse::new(condensed, &head),
-        SearchContext { last_tree_head: last, ..Default::default() },
+        SearchContext {
+            last_tree_head: last,
+            ..Default::default()
+        },
         false,
         std::time::SystemTime::now(),
     )
@@ -9277,12 +9317,24 @@ async fn v37_kt_query_privacy_vrf_verified_and_forgery_still_rejected() {
     }
     let pool = common::create_test_pool().await.unwrap();
     let peer = common::register_test_user(&pool).await.unwrap();
-    let proof = pool.anonymous_kt_client()
+    let proof = pool
+        .anonymous_kt_client()
         .search(kt_search_request(&peer.user_id, None))
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     let verifier = VrfPublicKey::try_from(KT_VRF_PUBLIC_KEY_BYTES).unwrap();
-    let vrf = proof.condensed.as_ref().unwrap().vrf_proof.as_slice().try_into().unwrap();
-    let index = verifier.proof_to_hash(peer.user_id.as_bytes(), vrf).unwrap();
+    let vrf = proof
+        .condensed
+        .as_ref()
+        .unwrap()
+        .vrf_proof
+        .as_slice()
+        .try_into()
+        .unwrap();
+    let index = verifier
+        .proof_to_hash(peer.user_id.as_bytes(), vrf)
+        .unwrap();
     let verified = verify_test_kt_response(&peer.user_id, proof.clone(), None).unwrap();
     assert_eq!(verified.value, peer.public_key);
     assert_eq!(verified.state_update.monitoring_data.unwrap().index, index);
@@ -11100,7 +11152,8 @@ async fn v48_username_link_resolves_privately_end_to_end() {
         .await
         .expect("B failed to resolve A's username link");
     assert_eq!(
-        resolved_username.as_deref(), Some(full_username.as_str()),
+        resolved_username.as_deref(),
+        Some(full_username.as_str()),
         "B decrypted a DIFFERENT username than A encrypted"
     );
     assert_eq!(
@@ -11193,8 +11246,9 @@ async fn v48_username_link_resolves_privately_end_to_end() {
 
 /// One SELECT tuple of the marker row — the byte-exactness witness.
 fn marker_message_row(db_path: &std::path::Path, marker: &str) -> Vec<String> {
-    let db = chatter_core::testing::storage::Database::open(db_path, "validated-harness-passphrase")
-        .expect("open sqlcipher db for verification");
+    let db =
+        chatter_core::testing::storage::Database::open(db_path, "validated-harness-passphrase")
+            .expect("open sqlcipher db for verification");
     let conn = db.connection().expect("db conn");
     let mut stmt = conn
         .prepare(
@@ -11990,7 +12044,9 @@ async fn channel_restart_receive(inject_retained_failure: bool) {
             )
             .unwrap();
         let settings =
-            chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(db);
+            chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(
+                db,
+            );
         settings.set(&sync_key, &0_u64).unwrap();
         // No stored cursor means subscribe starts at the current server tail.
         // Offline rows below must therefore arrive through GetMessages backfill,
@@ -12081,9 +12137,10 @@ async fn channel_restart_receive(inject_retained_failure: bool) {
             refresh.is_some(),
             "partial backfill stored rows but failed to notify the visible chat to reload"
         );
-        let settings = chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(
-            client_b2.messages().database(),
-        );
+        let settings =
+            chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(
+                client_b2.messages().database(),
+            );
         assert_eq!(
             settings.get::<u64>(&sync_key).unwrap(),
             Some(0),
@@ -12435,9 +12492,12 @@ async fn v56_linked_device_restricts_profile_visibility_with_pin() {
                 .get_passphrase()
                 .expect("linked DB passphrase unavailable"),
         );
-        let db = Arc::new(chatter_core::testing::storage::Database::open(&path, &passphrase).unwrap());
+        let db =
+            Arc::new(chatter_core::testing::storage::Database::open(&path, &passphrase).unwrap());
         chatter_core::testing::storage::repositories::settings_repo::SettingsRepository::new(db)
-            .get_bytes(chatter_core::testing::storage::repositories::settings_repo::keys::PIN_FINGERPRINT)
+            .get_bytes(
+                chatter_core::testing::storage::repositories::settings_repo::keys::PIN_FINGERPRINT,
+            )
             .unwrap()
             .is_some()
     };
@@ -12800,9 +12860,12 @@ async fn v57_group_resend_reaches_only_original_recipients_still_in_the_channel(
     // The DEM each of them would send for m1: named by A's sent_at, A's device
     // 1. libsignal ignores the ciphertext for a SenderKey DEM (protocol.rs
     // `for_original`: SenderKey => no ratchet key).
-    let dem =
-        chatter_core::testing::services::signal::SignalService::group_decryption_error(&[], m1_sent_at, 1)
-            .expect("build the DecryptionErrorMessage");
+    let dem = chatter_core::testing::services::signal::SignalService::group_decryption_error(
+        &[],
+        m1_sent_at,
+        1,
+    )
+    .expect("build the DecryptionErrorMessage");
 
     // NEGATIVES first, so by the time the positive control's resend has landed
     // A has already handled both.
@@ -13406,8 +13469,8 @@ async fn v58_group_call_key_rotates_on_join_and_leave() {
 //     relays it to the live client. That is "the server relays a change".
 // ============================================================================
 
-use chatter_core::testing::services::channel::membership_log::MembershipNotice;
 use chatter_core::domain::verified_state::{MemberStatus, VerifiedChannel};
+use chatter_core::testing::services::channel::membership_log::MembershipNotice;
 
 fn verified_of(client: &Arc<ChatterClient>, gid: &ChannelId) -> Option<VerifiedChannel> {
     client.channels().membership_log().load(gid).ok().flatten()
@@ -14154,8 +14217,8 @@ async fn v61_invite_link_join_and_revocation() {
 async fn v62_unverifiable_change_send_blocks_until_a_genuine_one() {
     use base64::Engine as _;
     use chatter_core::domain::channel::ChannelType;
-    use chatter_proto::chat_v1::{self as pb, channel_action::Action};
     use chatter_core::domain::verified_state::rules;
+    use chatter_proto::chat_v1::{self as pb, channel_action::Action};
     use tokio_stream::StreamExt as _;
     skip_if_no_server!();
     no_keyring_prompts();
@@ -14170,7 +14233,8 @@ async fn v62_unverifiable_change_send_blocks_until_a_genuine_one() {
     let owner = common::setup_authenticated_test(&pool)
         .await
         .expect("raw owner");
-    let mut cc = chatter_core::testing::network::grpc::ChannelClient::new(pool.channel(), pool.auth_clone());
+    let mut cc =
+        chatter_core::testing::network::grpc::ChannelClient::new(pool.channel(), pool.auth_clone());
     let (_, genesis) = common::membership::genesis(&owner, false);
     let stream = cc
         .create_channel(

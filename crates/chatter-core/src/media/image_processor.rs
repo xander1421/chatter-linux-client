@@ -369,8 +369,7 @@ impl ImageProcessor {
                 "preview byte budget exceeded".into(),
             ));
         }
-        Self::decode_preview(std::io::BufReader::new(file))
-            .map(Self::inline_pixels)
+        Self::decode_preview(std::io::BufReader::new(file)).map(Self::inline_pixels)
     }
 
     fn load_preview_image(data: &[u8]) -> Result<DynamicImage, MediaError> {
@@ -655,7 +654,11 @@ mod tests {
             for &byte in data {
                 crc ^= u32::from(byte);
                 for _ in 0..8 {
-                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
                 }
             }
             !crc
@@ -673,8 +676,8 @@ mod tests {
     #[test]
     fn untrusted_decode_refuses_huge_claimed_dimensions_without_allocating() {
         use super::ImageProcessor;
-        let ok = ImageProcessor::decode_untrusted(&png(image::DynamicImage::new_rgba8(64, 32)))
-            .unwrap();
+        let ok =
+            ImageProcessor::decode_untrusted(&png(image::DynamicImage::new_rgba8(64, 32))).unwrap();
         assert_eq!((ok.width(), ok.height()), (64, 32));
 
         // ~70 bytes claiming a 60000x60000 RGBA canvas (~14 GB).
@@ -822,19 +825,23 @@ mod preview_budget_tests {
 
     #[test]
     fn small_sidecars_keep_native_dimensions_and_pixels() {
-        let source = image::RgbaImage::from_fn(80, 40, |x, y| {
-            image::Rgba([x as u8, y as u8, 210, 127])
-        });
+        let source =
+            image::RgbaImage::from_fn(80, 40, |x, y| image::Rgba([x as u8, y as u8, 210, 127]));
         for format in [ImageFormat::Png, ImageFormat::WebP] {
             let mut encoded = Cursor::new(Vec::new());
-            DynamicImage::ImageRgba8(source.clone()).write_to(&mut encoded, format).unwrap();
+            DynamicImage::ImageRgba8(source.clone())
+                .write_to(&mut encoded, format)
+                .unwrap();
             let inline = ImageProcessor::inline_pixels_from_memory(encoded.get_ref()).unwrap();
             let tray = ImageProcessor::tray_preview_from_memory(encoded.get_ref()).unwrap();
             assert_eq!(inline, source);
             assert_eq!(tray, source);
             let file = tempfile::NamedTempFile::new().unwrap();
             std::fs::write(file.path(), encoded.get_ref()).unwrap();
-            assert_eq!(ImageProcessor::inline_pixels_from_path(file.path()).unwrap(), source);
+            assert_eq!(
+                ImageProcessor::inline_pixels_from_path(file.path()).unwrap(),
+                source
+            );
         }
     }
 
@@ -865,7 +872,9 @@ mod preview_budget_tests {
     #[test]
     fn source_pixel_budget_rejects_small_encoded_large_canvas_before_decode() {
         let mut encoded = Cursor::new(Vec::new());
-        DynamicImage::new_rgb8(1, 1).write_to(&mut encoded, ImageFormat::Png).unwrap();
+        DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut encoded, ImageFormat::Png)
+            .unwrap();
         let data = encoded.get_mut();
         data[16..20].copy_from_slice(&8192u32.to_be_bytes());
         data[20..24].copy_from_slice(&4096u32.to_be_bytes());
@@ -874,7 +883,9 @@ mod preview_budget_tests {
         let mut crc = !0u32;
         for byte in &data[12..29] {
             crc ^= u32::from(*byte);
-            for _ in 0..8 { crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1)); }
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+            }
         }
         data[29..33].copy_from_slice(&(!crc).to_be_bytes());
         let error = ImageProcessor::inline_pixels_from_memory(data).unwrap_err();

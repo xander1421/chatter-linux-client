@@ -85,8 +85,9 @@ rand = { version = "0.9", features = ["os_rng"] }
 rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
 rand_core_10 = { package = "rand_core", version = "0.10.1" }
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
-blind-rsa-signatures = "0.18.0"
-rsa = "0.9.10"
+blind-rsa-signatures = "0.19.0"
+# 0.10 is the first release outside RUSTSEC-2023-0071; Arti still pulls 0.9.
+rsa = "0.10.0"
 sha2 = { workspace = true }
 # opaque-ke 4.0.1 exposes digest 0.10 in its TripleDh cipher-suite bound.
 sha2_10 = { package = "sha2", version = "0.10" }

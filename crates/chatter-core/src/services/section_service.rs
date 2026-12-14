@@ -57,11 +57,9 @@ impl SectionService {
     ) -> Result<CustomSection, SectionError> {
         let section = self.section_repo.create_section(name, icon)?;
         if let Some((conversation_id, conversation_type)) = conversation {
-            if let Err(error) = self.move_conversation_to_section(
-                conversation_id,
-                conversation_type,
-                &section.id,
-            ) {
+            if let Err(error) =
+                self.move_conversation_to_section(conversation_id, conversation_type, &section.id)
+            {
                 self.section_repo.delete_section(&section.id)?;
                 return Err(error);
             }
@@ -140,7 +138,9 @@ impl SectionService {
 
         let mut result = Vec::with_capacity(sections.len());
         for section in sections {
-            let memberships = memberships_by_section.remove(&section.id).unwrap_or_default();
+            let memberships = memberships_by_section
+                .remove(&section.id)
+                .unwrap_or_default();
             let mut unread_count: u32 = 0;
 
             let mut conversations: Vec<SectionConversation> = memberships
@@ -182,7 +182,9 @@ impl SectionService {
     pub fn all_conversation_keys(
         &self,
     ) -> Result<std::collections::HashSet<(String, ConversationType)>, SectionError> {
-        Ok(self.section_repo.all_section_conversations()?
+        Ok(self
+            .section_repo
+            .all_section_conversations()?
             .into_values()
             .flatten()
             .map(|m| (m.conversation_id, m.conversation_type))

@@ -164,7 +164,8 @@ impl NotificationService {
                     let (_, generation, remaining) = service.app_lock_state();
                     service.cancel_locked_previews(&mut posts, generation, remaining)
                 })
-                .await else {
+                .await
+                else {
                     break;
                 };
                 if let Some(remaining) = remaining {
@@ -191,10 +192,7 @@ impl NotificationService {
             .map_or((false, 0, None), |lock| lock.notification_lock_state())
     }
 
-    fn with_message_privacy<T>(
-        &self,
-        f: impl FnOnce(&mut MessageNotifications) -> T,
-    ) -> T {
+    fn with_message_privacy<T>(&self, f: impl FnOnce(&mut MessageNotifications) -> T) -> T {
         let mut posts = self.message_posts();
         let (_, generation, _) = self.app_lock_state();
         self.cancel_locked_previews(&mut posts, generation, None);
@@ -477,7 +475,10 @@ async fn wait_including_suspend(delay: Duration) -> std::io::Result<()> {
     // SAFETY: timerfd_create returned a new, valid file descriptor.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let timer = libc::itimerspec {
-        it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
+        it_interval: libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        },
         it_value: libc::timespec {
             tv_sec: delay.as_secs() as libc::time_t,
             tv_nsec: delay.subsec_nanos() as _,

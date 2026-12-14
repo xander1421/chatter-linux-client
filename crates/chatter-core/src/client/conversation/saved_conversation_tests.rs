@@ -282,34 +282,84 @@ fn saved_reactions_persist_replace_and_remove_without_touching_colliding_scopes(
     let now = crate::util::time::TimestampNanos::now().as_u64();
     let scope = ReactionScope::new(id, ConversationType::SavedMessages);
     let mut rows = Vec::new();
-    for kind in [ConversationType::SavedMessages, ConversationType::Channel, ConversationType::ServerDm] {
+    for kind in [
+        ConversationType::SavedMessages,
+        ConversationType::Channel,
+        ConversationType::ServerDm,
+    ] {
         let mut row = Message::new_text(id, kind, Some(own), "note".into(), now);
         row.delivery_status = "delivered".into();
         repo.insert(&row).unwrap();
         rows.push(row);
     }
-    let react = |emoji: &str, remove| super::reactions::persist_saved_reaction(
-        &repo, &scope, own, &own, now, emoji, remove,
-    );
+    let react = |emoji: &str, remove| {
+        super::reactions::persist_saved_reaction(&repo, &scope, own, &own, now, emoji, remove)
+    };
     react("👍", false).unwrap();
-    assert_eq!(scoped_stored_message(&repo, &scope, &own, now).unwrap().current_user_reactions, vec!["👍"]);
+    assert_eq!(
+        scoped_stored_message(&repo, &scope, &own, now)
+            .unwrap()
+            .current_user_reactions,
+        vec!["👍"]
+    );
     react("❤️", false).unwrap();
     let stored = scoped_stored_message(&repo, &scope, &own, now).unwrap();
     assert_eq!(stored.current_user_reactions, vec!["❤️"]);
     assert_eq!(stored.reaction_counts.len(), 1);
     for row in &rows[1..] {
         let untouched = repo.get(&row.id).unwrap().unwrap();
-        assert!(untouched.current_user_reactions.is_empty() && untouched.reaction_counts.is_empty());
+        assert!(
+            untouched.current_user_reactions.is_empty() && untouched.reaction_counts.is_empty()
+        );
     }
     // A fresh database handle sees the same persisted projection.
-    let reopened = MessageRepository::new(Arc::new(Database::open(&path, "test-password").unwrap()));
-    assert_eq!(scoped_stored_message(&reopened, &scope, &own, now).unwrap().current_user_reactions, vec!["❤️"]);
+    let reopened =
+        MessageRepository::new(Arc::new(Database::open(&path, "test-password").unwrap()));
+    assert_eq!(
+        scoped_stored_message(&reopened, &scope, &own, now)
+            .unwrap()
+            .current_user_reactions,
+        vec!["❤️"]
+    );
     react("❤️", true).unwrap();
     let stored = scoped_stored_message(&repo, &scope, &own, now).unwrap();
     assert!(stored.current_user_reactions.is_empty() && stored.reaction_counts.is_empty());
-    assert!(super::reactions::persist_saved_reaction(&repo, &scope, UserId::new(), &own, now, "👍", false).is_err());
-    assert!(super::reactions::persist_saved_reaction(&repo, &scope, own, &UserId::new(), now, "👍", false).is_err());
-    assert!(super::reactions::persist_saved_reaction(&repo, &ReactionScope::of(&rows[1]), own, &own, now, "👍", false).is_err());
+    assert!(
+        super::reactions::persist_saved_reaction(
+            &repo,
+            &scope,
+            UserId::new(),
+            &own,
+            now,
+            "👍",
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        super::reactions::persist_saved_reaction(
+            &repo,
+            &scope,
+            own,
+            &UserId::new(),
+            now,
+            "👍",
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        super::reactions::persist_saved_reaction(
+            &repo,
+            &ReactionScope::of(&rows[1]),
+            own,
+            &own,
+            now,
+            "👍",
+            false
+        )
+        .is_err()
+    );
     assert!(react("", false).is_err());
     repo.delete(&rows[0].id).unwrap();
     assert!(react("👍", false).is_err());
@@ -320,11 +370,17 @@ async fn saved_reaction_handle_resolves_saved_scope_and_toggles_without_transpor
     let (client, _dir) = super::tests::test_client();
     let own = UserId::new();
     let id = ChannelId::from(own);
-    client.auth_state().set_logged_in(own, 1, "reaction fixture".into());
+    client
+        .auth_state()
+        .set_logged_in(own, 1, "reaction fixture".into());
     let channel = Channel::new(id, "Saved Messages".into(), ChannelType::SavedMessages, own);
     client.channels().channel_repo.insert(&channel).unwrap();
     let now = crate::util::time::TimestampNanos::now().as_u64();
-    for kind in [ConversationType::SavedMessages, ConversationType::Channel, ConversationType::ServerDm] {
+    for kind in [
+        ConversationType::SavedMessages,
+        ConversationType::Channel,
+        ConversationType::ServerDm,
+    ] {
         let mut row = Message::new_text(id, kind, Some(own), "note".into(), now);
         row.delivery_status = "delivered".into();
         client.messages().message_repo.insert(&row).unwrap();
@@ -333,11 +389,30 @@ async fn saved_reaction_handle_resolves_saved_scope_and_toggles_without_transpor
     let snapshot = handle.reaction_snapshot(&own, now).unwrap().unwrap();
     assert_eq!(snapshot.scope.kind, ConversationType::SavedMessages);
     assert!(handle.toggle_reaction("👍", &own, now).await.unwrap());
-    assert_eq!(handle.reaction_snapshot(&own, now).unwrap().unwrap().own_emojis, vec!["👍"]);
+    assert_eq!(
+        handle
+            .reaction_snapshot(&own, now)
+            .unwrap()
+            .unwrap()
+            .own_emojis,
+        vec!["👍"]
+    );
     assert!(!handle.toggle_reaction("👍", &own, now).await.unwrap());
-    assert!(handle.reaction_snapshot(&own, now).unwrap().unwrap().own_emojis.is_empty());
+    assert!(
+        handle
+            .reaction_snapshot(&own, now)
+            .unwrap()
+            .unwrap()
+            .own_emojis
+            .is_empty()
+    );
     let foreign = ReactionScope::new(id, ConversationType::Channel);
-    assert!(handle.toggle_reaction_for_scope(&foreign, "👍", &own, now).await.is_err());
+    assert!(
+        handle
+            .toggle_reaction_for_scope(&foreign, "👍", &own, now)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -460,7 +535,9 @@ async fn saved_messages_sidebar_preview_tracks_visible_history() {
     let (client, dir) = super::tests::test_client();
     let owner = UserId::new();
     let id = ChannelId::from(owner);
-    client.auth_state().set_logged_in(owner, 1, "fixture".into());
+    client
+        .auth_state()
+        .set_logged_in(owner, 1, "fixture".into());
     let repo = &client.messages().message_repo;
     let empty = (String::new(), String::new());
     assert_eq!(client.saved_messages_sidebar_preview(), empty);
@@ -520,10 +597,14 @@ async fn saved_messages_sidebar_preview_tracks_visible_history() {
         .auth_state()
         .set_logged_in(UserId::new(), 1, "next account".into());
     assert_eq!(client.saved_messages_sidebar_preview(), empty);
-    client.auth_state().set_logged_in(owner, 1, "fixture".into());
+    client
+        .auth_state()
+        .set_logged_in(owner, 1, "fixture".into());
     client.auth_state().set_logged_out();
     assert_eq!(client.saved_messages_sidebar_preview(), empty);
-    client.auth_state().set_logged_in(owner, 1, "fixture".into());
+    client
+        .auth_state()
+        .set_logged_in(owner, 1, "fixture".into());
     repo.delete(&note.id).unwrap();
     assert_eq!(client.saved_messages_sidebar_preview(), empty);
 }

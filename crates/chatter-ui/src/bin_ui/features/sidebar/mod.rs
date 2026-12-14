@@ -246,7 +246,9 @@ fn index_sidebar(window: &MainWindow) {
     }
     for (i, row) in flat.iter().enumerate() {
         if row.kind == "section-header" {
-            index.section_headers.insert(row.section.section_id.to_string(), i);
+            index
+                .section_headers
+                .insert(row.section.section_id.to_string(), i);
         }
         if row.kind == "chat" {
             index
@@ -323,7 +325,10 @@ pub(crate) fn refresh_flat_rows(window: &MainWindow) {
     let chats = pane.get_chat_rows();
     let sections = pane.get_custom_sections();
     let sections: Vec<_> = sections.iter().collect();
-    let shape: Vec<_> = sections.iter().map(|s| (s.is_expanded, s.conversations.row_count())).collect();
+    let shape: Vec<_> = sections
+        .iter()
+        .map(|s| (s.is_expanded, s.conversations.row_count()))
+        .collect();
     let mut rows: Vec<crate::SidebarRowData> = sidebar_slots(chats.row_count(), &shape)
         .into_iter()
         .map(|slot| {
@@ -340,16 +345,27 @@ pub(crate) fn refresh_flat_rows(window: &MainWindow) {
                 SidebarSlot::SectionHeader(index) => {
                     ("section-header", None, sections.get(index).cloned())
                 }
-                SidebarSlot::SectionChat(index, row) => ("section-chat", sections[index].conversations.row_data(row), sections.get(index).cloned(),
+                SidebarSlot::SectionChat(index, row) => (
+                    "section-chat",
+                    sections[index].conversations.row_data(row),
+                    sections.get(index).cloned(),
                 ),
                 SidebarSlot::Bottom => ("bottom", None, None),
             };
             let key = match slot {
-                SidebarSlot::Chat(_) => format!("chat:{}", chat.as_ref().map_or("", |r| r.conversation_id.as_str())),
-                SidebarSlot::SectionHeader(_) => format!("section:{}", section.as_ref().map_or("", |s| s.section_id.as_str())),
-                SidebarSlot::SectionChat(_, _) => format!("section-chat:{}:{}",
+                SidebarSlot::Chat(_) => format!(
+                    "chat:{}",
+                    chat.as_ref().map_or("", |r| r.conversation_id.as_str())
+                ),
+                SidebarSlot::SectionHeader(_) => format!(
+                    "section:{}",
+                    section.as_ref().map_or("", |s| s.section_id.as_str())
+                ),
+                SidebarSlot::SectionChat(_, _) => format!(
+                    "section-chat:{}:{}",
                     section.as_ref().map_or("", |s| s.section_id.as_str()),
-                    chat.as_ref().map_or("", |r| r.conversation_id.as_str())),
+                    chat.as_ref().map_or("", |r| r.conversation_id.as_str())
+                ),
                 _ => kind.to_string(),
             };
             crate::SidebarRowData {
@@ -389,12 +405,19 @@ pub(crate) fn refresh_flat_rows(window: &MainWindow) {
         rows.insert(2, empty("archive-entry"));
     }
     let model = pane.get_flat_rows();
-    if let Some(vec) = model.as_any().downcast_ref::<VecModel<crate::SidebarRowData>>() {
+    if let Some(vec) = model
+        .as_any()
+        .downcast_ref::<VecModel<crate::SidebarRowData>>()
+    {
         let target_len = rows.len();
-        let mut keys = (0..vec.row_count()).filter_map(|i| vec.row_data(i)
-            .map(|row| row.key.to_string())).collect::<Vec<_>>();
-        let mut positions = keys.iter().enumerate()
-            .map(|(i, key)| (key.clone(), i)).collect::<std::collections::HashMap<_, _>>();
+        let mut keys = (0..vec.row_count())
+            .filter_map(|i| vec.row_data(i).map(|row| row.key.to_string()))
+            .collect::<Vec<_>>();
+        let mut positions = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (key.clone(), i))
+            .collect::<std::collections::HashMap<_, _>>();
         for (target, row) in rows.into_iter().enumerate() {
             let key = row.key.to_string();
             if positions.get(&key).copied() == Some(target) {
@@ -470,25 +493,39 @@ fn settle_arrivals(
 pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     CARD_REFRESH.with(|state| state.borrow_mut().client = Arc::downgrade(ui_ctx));
     let focus_window = window.as_weak();
-    window.global::<crate::SidebarPane>().on_sidebar_focus_target(move |current, move_by, mobile, shield, requests, desktop_rail| {
-        use slint::Model;
-        let Some(window) = focus_window.upgrade() else { return current; };
-        let rows = window.global::<crate::SidebarPane>().get_flat_rows();
-        let visible: Vec<_> = (0..rows.row_count()).filter(|&index| {
-            rows.row_data(index).is_some_and(|row| match row.kind.as_str() {
-                "search" | "channel-actions" => desktop_rail,
-                "saved" => !shield && !desktop_rail,
-                "friends" | "calls" => !mobile && !desktop_rail,
-                "requests" => requests && !desktop_rail,
-                "chat" | "section-chat" | "archived-chat" => true,
-                "archive-entry" | "archive-back" | "section-header" => !desktop_rail,
-                _ => false,
-            })
-        }).collect();
-        chatter_core::ui::sidebar_data::sidebar_focus_target(&visible, current.max(0) as usize, move_by,
-            )
-            .map_or(current, |index| index as i32)
-    });
+    window
+        .global::<crate::SidebarPane>()
+        .on_sidebar_focus_target(
+            move |current, move_by, mobile, shield, requests, desktop_rail| {
+                use slint::Model;
+                let Some(window) = focus_window.upgrade() else {
+                    return current;
+                };
+                let rows = window.global::<crate::SidebarPane>().get_flat_rows();
+                let visible: Vec<_> = (0..rows.row_count())
+                    .filter(|&index| {
+                        rows.row_data(index)
+                            .is_some_and(|row| match row.kind.as_str() {
+                                "search" | "channel-actions" => desktop_rail,
+                                "saved" => !shield && !desktop_rail,
+                                "friends" | "calls" => !mobile && !desktop_rail,
+                                "requests" => requests && !desktop_rail,
+                                "chat" | "section-chat" | "archived-chat" => true,
+                                "archive-entry" | "archive-back" | "section-header" => {
+                                    !desktop_rail
+                                }
+                                _ => false,
+                            })
+                    })
+                    .collect();
+                chatter_core::ui::sidebar_data::sidebar_focus_target(
+                    &visible,
+                    current.max(0) as usize,
+                    move_by,
+                )
+                .map_or(current, |index| index as i32)
+            },
+        );
     // Cards and the phone pinned strip share the existing conversation entry points.
     let card_window = window.as_weak();
     window
@@ -530,17 +567,21 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         });
     let navigation_client = ui_ctx.clone();
     let navigation_window = window.as_weak();
-    window.global::<crate::SidebarPane>().on_navigate_chat(move |direction| {
-        let Some(window) = navigation_window.upgrade() else { return; };
-        let pane = window.global::<crate::SidebarPane>();
-        if let Some(target) = navigation_client.adjacent_sidebar_conversation(
-            direction > 0,
-            pane.get_archive_open()) {
-            pane.set_active_tab("chats".into());
-            pane.set_mobile_show_chat(true);
-            super::chat::open::select_conversation(&window, target);
-        }
-    });
+    window
+        .global::<crate::SidebarPane>()
+        .on_navigate_chat(move |direction| {
+            let Some(window) = navigation_window.upgrade() else {
+                return;
+            };
+            let pane = window.global::<crate::SidebarPane>();
+            if let Some(target) = navigation_client
+                .adjacent_sidebar_conversation(direction > 0, pane.get_archive_open())
+            {
+                pane.set_active_tab("chats".into());
+                pane.set_mobile_show_chat(true);
+                super::chat::open::select_conversation(&window, target);
+            }
+        });
     wire_context_menu_mute(window, ui_ctx);
     wire_context_menu_mark_read(window, ui_ctx);
     wire_context_menu_mark_unread(window, ui_ctx);
@@ -575,104 +616,122 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 fn wire_context_menu_mute(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ctx = ui_ctx.clone();
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_row_context_menu_opened(move |row_id, kind| {
-        let Some(w) = weak.upgrade() else { return };
-        let kind = crate::bin_ui::converters::conversation_type(kind);
-        let muted = ctx.resolve_row_conversation(row_id.as_str(), &kind)
-            .and_then(|conv| ctx.is_conversation_muted(conv).ok())
-            .unwrap_or(false);
-        w.global::<crate::SidebarPane>().set_row_context_menu_muted(muted);
-    });
+    window
+        .global::<crate::SidebarPane>()
+        .on_row_context_menu_opened(move |row_id, kind| {
+            let Some(w) = weak.upgrade() else { return };
+            let kind = crate::bin_ui::converters::conversation_type(kind);
+            let muted = ctx
+                .resolve_row_conversation(row_id.as_str(), &kind)
+                .and_then(|conv| ctx.is_conversation_muted(conv).ok())
+                .unwrap_or(false);
+            w.global::<crate::SidebarPane>()
+                .set_row_context_menu_muted(muted);
+        });
 
     let ctx = ui_ctx.clone();
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_set_conversation_muted(move |row_id, kind, muted| {
-        let Some(w) = weak.upgrade() else { return };
-        let kind = crate::bin_ui::converters::conversation_type(kind);
-        let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else { return;
+    window
+        .global::<crate::SidebarPane>()
+        .on_set_conversation_muted(move |row_id, kind, muted| {
+            let Some(w) = weak.upgrade() else { return };
+            let kind = crate::bin_ui::converters::conversation_type(kind);
+            let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else {
+                return;
             };
-        match ctx.mute_conversation(conv, muted) {
-            Ok(()) => {
-                w.global::<crate::SidebarPane>().set_row_context_menu_muted(muted);
-                refresh_mute_rows(&w, &ctx);
+            match ctx.mute_conversation(conv, muted) {
+                Ok(()) => {
+                    w.global::<crate::SidebarPane>()
+                        .set_row_context_menu_muted(muted);
+                    refresh_mute_rows(&w, &ctx);
+                }
+                Err(error) => {
+                    tracing::error!(%error, "Could not update conversation mute");
+                    w.set_toast_message(chatter_i18n::tr("Couldn't update mute setting").into());
+                    w.set_toast_variant("error".into());
+                    w.set_toast_visible(true);
+                }
             }
-            Err(error) => {
-                tracing::error!(%error, "Could not update conversation mute");
-                w.set_toast_message(chatter_i18n::tr("Couldn't update mute setting").into());
-                w.set_toast_variant("error".into());
-                w.set_toast_visible(true);
-            }
-        }
-    });
+        });
 }
 
 /// Row menu "Mute…" durations: 1 hour / 8 hours / 1 day, or 0 = always.
 fn wire_context_menu_mute_for(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ctx = ui_ctx.clone();
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_set_conversation_muted_for(move |row_id, kind, seconds| {
-        let Some(w) = weak.upgrade() else { return };
-        let kind = crate::bin_ui::converters::conversation_type(kind);
-        let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else { return;
+    window
+        .global::<crate::SidebarPane>()
+        .on_set_conversation_muted_for(move |row_id, kind, seconds| {
+            let Some(w) = weak.upgrade() else { return };
+            let kind = crate::bin_ui::converters::conversation_type(kind);
+            let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else {
+                return;
             };
-        let seconds = u64::try_from(seconds).ok().filter(|s| *s > 0);
-        match ctx.mute_conversation_for(conv, seconds) {
-            Ok(()) => {
-                w.global::<crate::SidebarPane>().set_row_context_menu_muted(true);
-                refresh_mute_rows(&w, &ctx);
-                // Redraw the row when the mute runs out; a restart before then
-                // rebuilds the list from the lapsed state anyway.
-                if let Some(seconds) = seconds {
-                    let (weak, ctx) = (weak.clone(), ctx.clone());
-                    tokio::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(seconds + 1)).await;
-                        history_changed(&weak, &ctx);
-                    });
+            let seconds = u64::try_from(seconds).ok().filter(|s| *s > 0);
+            match ctx.mute_conversation_for(conv, seconds) {
+                Ok(()) => {
+                    w.global::<crate::SidebarPane>()
+                        .set_row_context_menu_muted(true);
+                    refresh_mute_rows(&w, &ctx);
+                    // Redraw the row when the mute runs out; a restart before then
+                    // rebuilds the list from the lapsed state anyway.
+                    if let Some(seconds) = seconds {
+                        let (weak, ctx) = (weak.clone(), ctx.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(seconds + 1)).await;
+                            history_changed(&weak, &ctx);
+                        });
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "Could not update conversation mute");
+                    w.set_toast_message(chatter_i18n::tr("Couldn't update mute setting").into());
+                    w.set_toast_variant("error".into());
+                    w.set_toast_visible(true);
                 }
             }
-            Err(error) => {
-                tracing::error!(%error, "Could not update conversation mute");
-                w.set_toast_message(chatter_i18n::tr("Couldn't update mute setting").into());
-                w.set_toast_variant("error".into());
-                w.set_toast_visible(true);
-            }
-        }
-    });
+        });
 }
 
 /// Row menu "Mark as unread": badges the chat again without opening it.
 fn wire_context_menu_mark_unread(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ctx = ui_ctx.clone();
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_mark_conversation_unread(move |row_id, kind| {
-        let kind = crate::bin_ui::converters::conversation_type(kind);
-        let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else { return;
+    window
+        .global::<crate::SidebarPane>()
+        .on_mark_conversation_unread(move |row_id, kind| {
+            let kind = crate::bin_ui::converters::conversation_type(kind);
+            let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else {
+                return;
             };
-        if let Err(error) = ctx.conversation(conv).mark_as_unread() {
-            tracing::warn!(%error, "Could not mark conversation unread");
-        }
-        let (weak, ctx) = (weak.clone(), ctx.clone());
-        tokio::spawn(async move { history_changed(&weak, &ctx) });
-    });
+            if let Err(error) = ctx.conversation(conv).mark_as_unread() {
+                tracing::warn!(%error, "Could not mark conversation unread");
+            }
+            let (weak, ctx) = (weak.clone(), ctx.clone());
+            tokio::spawn(async move { history_changed(&weak, &ctx) });
+        });
 }
 
 /// Row menu "Mark as read": clears the chat's unread without opening it.
 fn wire_context_menu_mark_read(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ctx = ui_ctx.clone();
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_mark_conversation_read(move |row_id, kind| {
-        let kind = crate::bin_ui::converters::conversation_type(kind);
-        let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else { return;
+    window
+        .global::<crate::SidebarPane>()
+        .on_mark_conversation_read(move |row_id, kind| {
+            let kind = crate::bin_ui::converters::conversation_type(kind);
+            let Some(conv) = ctx.resolve_row_conversation(row_id.as_str(), &kind) else {
+                return;
             };
-        let ctx = ctx.clone();
-        let weak = weak.clone();
-        tokio::spawn(async move {
-            if let Err(error) = ctx.conversation(conv).mark_as_read().await {
-                tracing::warn!(%error, "Could not mark conversation read");
-            }
-            history_changed(&weak, &ctx);
+            let ctx = ctx.clone();
+            let weak = weak.clone();
+            tokio::spawn(async move {
+                if let Err(error) = ctx.conversation(conv).mark_as_read().await {
+                    tracing::warn!(%error, "Could not mark conversation read");
+                }
+                history_changed(&weak, &ctx);
+            });
         });
-    });
 }
 
 /// Refresh loose, archived and section rows after a persisted mute change.
@@ -726,7 +785,10 @@ pub(crate) fn refresh_selection(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
         let model = window.global::<crate::SidebarPane>().get_archived_rows();
         for i in 0..model.row_count() {
             if let Some(mut item) = model.row_data(i) {
-                let selected = row_is_active(&active, item.conversation_type, item.conversation_id.as_str(),
+                let selected = row_is_active(
+                    &active,
+                    item.conversation_type,
+                    item.conversation_id.as_str(),
                 );
                 if item.is_selected != selected {
                     item.is_selected = selected;
@@ -912,9 +974,13 @@ pub fn apply_thread_reply_badges(
     let model = window.global::<crate::SidebarPane>().get_chat_rows();
     let mut found = false;
     use slint::Model as _;
-    if let Some(vec) = model.as_any().downcast_ref::<slint::VecModel<crate::ChatRowData>>() {
+    if let Some(vec) = model
+        .as_any()
+        .downcast_ref::<slint::VecModel<crate::ChatRowData>>()
+    {
         if let Some(i) = (0..vec.row_count()).find(|&i| {
-            vec.row_data(i).is_some_and(|row| row.conversation_id.as_str() == key.as_str())
+            vec.row_data(i)
+                .is_some_and(|row| row.conversation_id.as_str() == key.as_str())
         }) {
             if let Some(mut row) = vec.row_data(i) {
                 found = true;
@@ -928,12 +994,16 @@ pub fn apply_thread_reply_badges(
     }
     refresh_sidebar_cards(window, ui_ctx);
     let foldered = SIDEBAR_INDEX.with(|slot| slot.borrow().foldered.contains(&key));
-    if !found && foldered { sections::refresh_member(window, ui_ctx, &key); }
+    if !found && foldered {
+        sections::refresh_member(window, ui_ctx, &key);
+    }
     if !found && !foldered {
         let (weak, ui_ctx) = (window.as_weak(), ui_ctx.clone());
         tokio::spawn(async move { rebuild_chat_list(&weak, &ui_ctx) });
     }
-    window.global::<crate::SidebarPane>().set_total_unread_count(badges.total as i32);
+    window
+        .global::<crate::SidebarPane>()
+        .set_total_unread_count(badges.total as i32);
 }
 
 /// Move the row for `conversation` to the top with a new preview line, and
@@ -1108,31 +1178,35 @@ fn rebuild_archived_list(weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<ChatterCli
 
 fn wire_archive(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak = window.as_weak();
-    window.global::<crate::SidebarPane>().on_archive_view_changed(move || {
-        if let Some(w) = weak.upgrade() {
-            refresh_flat_rows(&w);
-        }
-    });
+    window
+        .global::<crate::SidebarPane>()
+        .on_archive_view_changed(move || {
+            if let Some(w) = weak.upgrade() {
+                refresh_flat_rows(&w);
+            }
+        });
     let weak = window.as_weak();
     let ui_ctx = ui_ctx.clone();
-    window.global::<crate::SidebarPane>().on_set_conversation_archived(move |id, archived| {
-        let weak = weak.clone();
-        let ui_ctx = ui_ctx.clone();
-        tokio::spawn(async move {
-            if let Err(error) = ui_ctx.set_conversation_archived(id.as_str(), archived) {
-                tracing::error!(%error, "Failed to change chat archive state");
-                let message = chatter_i18n::trf("Couldn't change archive: {}", &[&error]);
-                run_ui!(weak, |w| {
-                    w.set_toast_message(message.into());
-                    w.set_toast_variant("error".into());
-                    w.set_toast_visible(true);
-                });
-                return;
-            }
-            rebuild_chat_list(&weak, &ui_ctx);
-            sections::refresh_sections_ui(&weak, &ui_ctx);
+    window
+        .global::<crate::SidebarPane>()
+        .on_set_conversation_archived(move |id, archived| {
+            let weak = weak.clone();
+            let ui_ctx = ui_ctx.clone();
+            tokio::spawn(async move {
+                if let Err(error) = ui_ctx.set_conversation_archived(id.as_str(), archived) {
+                    tracing::error!(%error, "Failed to change chat archive state");
+                    let message = chatter_i18n::trf("Couldn't change archive: {}", &[&error]);
+                    run_ui!(weak, |w| {
+                        w.set_toast_message(message.into());
+                        w.set_toast_variant("error".into());
+                        w.set_toast_visible(true);
+                    });
+                    return;
+                }
+                rebuild_chat_list(&weak, &ui_ctx);
+                sections::refresh_sections_ui(&weak, &ui_ctx);
+            });
         });
-    });
 }
 
 pub(crate) struct SavedPreview {
@@ -1207,17 +1281,21 @@ pub(crate) fn apply_chat_list(
     // is not painted back over the cleared one (desktop: an opened channel
     // kept "1" after a mention until another chat was selected).
     let active_badge = ui_ctx.unread_badges(&active).row as i32;
-    let rows: Vec<_> = rows.into_iter().map(|r| {
-        let mut row = r.to_slint();
-        row.is_selected = row_is_active(&active, row.conversation_type, row.conversation_id.as_str());
-        if row.is_selected {
-            row.unread_count = active_badge;
-            if active_badge == 0 {
-                row.mention_count = 0;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            let mut row = r.to_slint();
+            row.is_selected =
+                row_is_active(&active, row.conversation_type, row.conversation_id.as_str());
+            if row.is_selected {
+                row.unread_count = active_badge;
+                if active_badge == 0 {
+                    row.mention_count = 0;
+                }
             }
-        }
-        row
-    }).collect();
+            row
+        })
+        .collect();
     let model = window.global::<crate::SidebarPane>().get_chat_rows();
     let arrivals;
     if let Some(vec) = model
@@ -1254,10 +1332,14 @@ pub(super) fn reconcile_chat_rows(
 ) -> Vec<(slint::SharedString, i32)> {
     use slint::Model;
     let had_rows = vec.row_count() > 0;
-    let mut keys = (0..vec.row_count()).filter_map(|i| vec.row_data(i)
-        .map(|row| row.conversation_id.to_string())).collect::<Vec<_>>();
-    let mut positions = keys.iter().enumerate()
-        .map(|(i, key)| (key.clone(), i)).collect::<std::collections::HashMap<_, _>>();
+    let mut keys = (0..vec.row_count())
+        .filter_map(|i| vec.row_data(i).map(|row| row.conversation_id.to_string()))
+        .collect::<Vec<_>>();
+    let mut positions = keys
+        .iter()
+        .enumerate()
+        .map(|(i, key)| (key.clone(), i))
+        .collect::<std::collections::HashMap<_, _>>();
     let mut arrivals = Vec::new();
     let target_len = rows.len();
     for (target, mut row) in rows.into_iter().enumerate() {

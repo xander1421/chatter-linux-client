@@ -324,12 +324,10 @@ impl<S: Storage> CourierStore<S> {
         // through the wire clamp. The excess is refused, not honoured.
         let copies = envelope.copies.clamp(1, MAX_COPIES);
 
-        let duplicate = self
-            .envelopes
-            .iter()
-            .position(|stored| {
-                stored.recipient_tag == envelope.recipient_tag && stored.ciphertext == envelope.ciphertext
-            });
+        let duplicate = self.envelopes.iter().position(|stored| {
+            stored.recipient_tag == envelope.recipient_tag
+                && stored.ciphertext == envelope.ciphertext
+        });
         if let Some(index) = duplicate {
             if let Some(stored) = self.envelopes.get_mut(index) {
                 stored.copies = stored.copies.max(copies);
@@ -380,9 +378,15 @@ impl<S: Storage> CourierStore<S> {
         }
         self.prune_expired(now_unix_secs)?;
         let tags = candidate_tags(recipient_noise_static_key, now_unix_secs);
-        Ok(self.envelopes.iter()
-            .filter(|stored| tags.contains(&stored.recipient_tag)
-                && stored.offer.is_none_or(|offer| offer.can_retry(now_unix_secs)))
+        Ok(self
+            .envelopes
+            .iter()
+            .filter(|stored| {
+                tags.contains(&stored.recipient_tag)
+                    && stored
+                        .offer
+                        .is_none_or(|offer| offer.can_retry(now_unix_secs))
+            })
             .map(StoredEnvelope::envelope)
             .collect())
     }
@@ -395,7 +399,8 @@ impl<S: Storage> CourierStore<S> {
         now_unix_secs: u64,
     ) -> Result<(), StoreError> {
         let Some(index) = self.envelopes.iter().position(|stored| {
-            stored.recipient_tag == envelope.recipient_tag && stored.ciphertext == envelope.ciphertext
+            stored.recipient_tag == envelope.recipient_tag
+                && stored.ciphertext == envelope.ciphertext
         }) else {
             return Ok(());
         };
@@ -437,7 +442,9 @@ impl<S: Storage> CourierStore<S> {
         let tags = candidate_tags(recipient_noise_static_key, now_unix_secs);
         let matches = |stored: &StoredEnvelope| {
             tags.contains(&stored.recipient_tag)
-                && stored.offer.is_some_and(|offer| !supports_receipts || offer.awaiting_hello)
+                && stored
+                    .offer
+                    .is_some_and(|offer| !supports_receipts || offer.awaiting_hello)
         };
         if !self.envelopes.iter().any(matches) {
             return Ok(());
@@ -505,10 +512,11 @@ impl<S: Storage> CourierStore<S> {
         let now_ms = unix_millis(now_unix_secs);
         let before = self.envelopes.len();
         self.envelopes.retain(|stored| {
-            !stored.is_expired(now_ms) && !stored.offer.is_some_and(|offer| {
-                offer.awaiting_hello
-                    && now_unix_secs.saturating_sub(offer.at) >= RECEIPT_NEGOTIATION_SECS
-            })
+            !stored.is_expired(now_ms)
+                && !stored.offer.is_some_and(|offer| {
+                    offer.awaiting_hello
+                        && now_unix_secs.saturating_sub(offer.at) >= RECEIPT_NEGOTIATION_SECS
+                })
         });
         before - self.envelopes.len()
     }
@@ -648,7 +656,11 @@ fn decode_pool(bytes: &[u8]) -> Result<Vec<StoredEnvelope>, StoreError> {
                         1 if attempts == 1 => true,
                         _ => return Err(malformed()),
                     };
-                    Some(Offer { at, attempts, awaiting_hello })
+                    Some(Offer {
+                        at,
+                        attempts,
+                        awaiting_hello,
+                    })
                 }
                 _ => return Err(malformed()),
             }
@@ -770,16 +782,37 @@ mod tests {
         let receipt = courier_receipt_id(&mail.ciphertext);
         store.deposit(&mail, &key(0xA1), NOW).expect("deposit");
 
-        let offered = store.offer_envelopes(&recipient, NOW, direct()).expect("offer");
+        let offered = store
+            .offer_envelopes(&recipient, NOW, direct())
+            .expect("offer");
         assert_eq!(offered, vec![mail.clone()]);
-        store.record_offer(&mail, CourierReceiptSupport::Supported, NOW).unwrap();
-        assert!(store.offer_envelopes(&recipient, NOW, direct()).unwrap().is_empty());
+        store
+            .record_offer(&mail, CourierReceiptSupport::Supported, NOW)
+            .unwrap();
+        assert!(
+            store
+                .offer_envelopes(&recipient, NOW, direct())
+                .unwrap()
+                .is_empty()
+        );
         let mut store = CourierStore::new(store.into_storage());
         assert_eq!(store.restore(NOW).expect("durable copy"), 1);
-        assert!(!store.acknowledge_delivery(&key(0xCC), &receipt, NOW).unwrap());
-        assert!(!store.acknowledge_delivery(&recipient, &[0; 32], NOW).unwrap());
+        assert!(
+            !store
+                .acknowledge_delivery(&key(0xCC), &receipt, NOW)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .acknowledge_delivery(&recipient, &[0; 32], NOW)
+                .unwrap()
+        );
         assert_eq!(store.carried_count(), 1);
-        assert!(store.acknowledge_delivery(&recipient, &receipt, NOW).unwrap());
+        assert!(
+            store
+                .acknowledge_delivery(&recipient, &receipt, NOW)
+                .unwrap()
+        );
         assert!(store.is_empty());
         assert!(store.storage().is_empty());
     }
@@ -824,20 +857,41 @@ mod tests {
         let recipient = key(0xB0);
         let mail = envelope(&recipient, 1);
         store.deposit(&mail, &key(0xA1), NOW).unwrap();
-        store.record_offer(&mail, CourierReceiptSupport::Unknown, NOW).unwrap();
-        store.resolve_receipt_support(&recipient, true, NOW + 1).unwrap();
+        store
+            .record_offer(&mail, CourierReceiptSupport::Unknown, NOW)
+            .unwrap();
+        store
+            .resolve_receipt_support(&recipient, true, NOW + 1)
+            .unwrap();
 
         let mut deadline = NOW;
         for retry in [30, 60, 120] {
             deadline += retry;
             let mut restored = CourierStore::new(store.into_storage());
             assert_eq!(restored.restore(deadline - 1).unwrap(), 1);
-            assert!(restored.offer_envelopes(&recipient, deadline - 1, direct()).unwrap().is_empty());
-            assert_eq!(restored.offer_envelopes(&recipient, deadline, direct()).unwrap(), vec![mail.clone()]);
-            restored.record_offer(&mail, CourierReceiptSupport::Supported, deadline).unwrap();
+            assert!(
+                restored
+                    .offer_envelopes(&recipient, deadline - 1, direct())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                restored
+                    .offer_envelopes(&recipient, deadline, direct())
+                    .unwrap(),
+                vec![mail.clone()]
+            );
+            restored
+                .record_offer(&mail, CourierReceiptSupport::Supported, deadline)
+                .unwrap();
             store = restored;
         }
-        assert!(store.offer_envelopes(&recipient, deadline + 600, direct()).unwrap().is_empty());
+        assert!(
+            store
+                .offer_envelopes(&recipient, deadline + 600, direct())
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(store.carried_count(), 1);
     }
 
@@ -845,16 +899,35 @@ mod tests {
     fn a_legacy_offer_releases_the_slot_without_a_second_offer() {
         let recipient = key(0xB0);
         let mail = envelope(&recipient, 1);
-        for support in [CourierReceiptSupport::Unknown, CourierReceiptSupport::Unsupported] {
+        for support in [
+            CourierReceiptSupport::Unknown,
+            CourierReceiptSupport::Unsupported,
+        ] {
             let mut store = store();
             store.deposit(&mail, &key(0xA1), NOW).unwrap();
-            assert_eq!(store.offer_envelopes(&recipient, NOW, direct()).unwrap(), vec![mail.clone()]);
+            assert_eq!(
+                store.offer_envelopes(&recipient, NOW, direct()).unwrap(),
+                vec![mail.clone()]
+            );
             store.record_offer(&mail, support, NOW).unwrap();
             let deadline = NOW + RECEIPT_NEGOTIATION_SECS;
             let mut restored = CourierStore::new(store.into_storage());
-            assert_eq!(restored.restore(deadline - 1).unwrap(), usize::from(support == CourierReceiptSupport::Unknown));
-            assert!(restored.offer_envelopes(&recipient, deadline - 1, direct()).unwrap().is_empty());
-            assert!(restored.offer_envelopes(&recipient, deadline, direct()).unwrap().is_empty());
+            assert_eq!(
+                restored.restore(deadline - 1).unwrap(),
+                usize::from(support == CourierReceiptSupport::Unknown)
+            );
+            assert!(
+                restored
+                    .offer_envelopes(&recipient, deadline - 1, direct())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                restored
+                    .offer_envelopes(&recipient, deadline, direct())
+                    .unwrap()
+                    .is_empty()
+            );
             assert_eq!(restored.carried_count(), 0);
         }
     }
@@ -882,7 +955,10 @@ mod tests {
         store.deposit(&first, &key(0xA1), NOW).unwrap();
         store.deposit(&second, &key(0xA1), NOW).unwrap();
         assert_eq!(store.carried_count(), 2);
-        assert_eq!(store.offer_envelopes(&key(0xB1), NOW, direct()).unwrap(), vec![second]);
+        assert_eq!(
+            store.offer_envelopes(&key(0xB1), NOW, direct()).unwrap(),
+            vec![second]
+        );
     }
 
     // MARK: - Non-negotiable 2: the ingress rule
@@ -898,9 +974,17 @@ mod tests {
             AnnounceIngress::direct_but_link_not_authenticated(),
             AnnounceIngress::new(false, true),
         ] {
-            assert!(store.offer_envelopes(&recipient, NOW, ingress).unwrap().is_empty());
+            assert!(
+                store
+                    .offer_envelopes(&recipient, NOW, ingress)
+                    .unwrap()
+                    .is_empty()
+            );
         }
-        assert_eq!(store.offer_envelopes(&recipient, NOW, direct()).unwrap(), vec![mail]);
+        assert_eq!(
+            store.offer_envelopes(&recipient, NOW, direct()).unwrap(),
+            vec![mail]
+        );
         assert_eq!(store.carried_count(), 1);
     }
 

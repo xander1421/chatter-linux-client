@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 use crate::domain::ids::{ChannelId, MessageId, UserId};
 use crate::domain::message::{ConversationType, Message, MessageContent};
-use chatter_proto::content_v1::DataMessage;
 use crate::services::SignalService;
 use crate::storage::repositories::MessageRepository;
+use chatter_proto::content_v1::DataMessage;
 
 // Re-export inbound types (moved from inline definitions)
 use crate::util::time::TimestampNanos;
@@ -48,9 +48,7 @@ pub use builders::{
 };
 
 // Re-export outgoing router
-pub use outgoing::{
-    QuoteIntent, SendError, SendResult,
-};
+pub use outgoing::{QuoteIntent, SendError, SendResult};
 
 // ============================================================================
 // Types
@@ -260,7 +258,8 @@ impl MessageGateway {
             let Some(sid) = sender_id else {
                 return Ok(SealedSenderResult::DroppedChannelContent);
             };
-            profile_key_changed = self.store_skdm_profile_key(&sid, data_message.profile_key.as_deref())
+            profile_key_changed = self
+                .store_skdm_profile_key(&sid, data_message.profile_key.as_deref())
                 && self.channel_repo.is_routed_public(&cid);
             // A server channel (sender-key or not) is filed as Channel;
             // anon groups never arrive on this path (they use the mailbox).

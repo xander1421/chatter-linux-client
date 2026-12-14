@@ -14,11 +14,12 @@ impl MessageService {
         sender_id: UserId,
         device_id: u32,
     ) -> bool {
-        self.is_public_channel(&channel_id) && sender_key_request_due(
-            &mut self.sender_key_requests.lock(),
-            (channel_id, sender_id, device_id),
-            std::time::Instant::now(),
-        )
+        self.is_public_channel(&channel_id)
+            && sender_key_request_due(
+                &mut self.sender_key_requests.lock(),
+                (channel_id, sender_id, device_id),
+                std::time::Instant::now(),
+            )
     }
 
     /// Queue a group-encrypted proto whose sender key isn't stored yet.
@@ -224,11 +225,13 @@ impl MessageService {
         device_id: u32,
     ) {
         use crate::events::DomainEvent;
+        use crate::services::message::conversion::proto_to_domain_message_with_sender;
         use chatter_proto::chat_v1;
         use chatter_proto::content_v1::GroupEncrypted;
-        use crate::services::message::conversion::proto_to_domain_message_with_sender;
 
-        let Ok(session) = self.receive_session() else { return; };
+        let Ok(session) = self.receive_session() else {
+            return;
+        };
         // An SKDM reply is not proof that it supplied a missing historical key.
         // Keep request backoff until a parked message is durably persisted.
 
@@ -245,21 +248,33 @@ impl MessageService {
         let has_pending = !pending.is_empty();
         let messages = self.clone();
         let admitted = session.clone();
-        let membership = self.database.run_blocking(move || {
-            admitted.check()?;
-            messages.sync_channel_state_if_behind_received(&channel_id, &admitted)?;
-            Ok(!has_pending || messages.group_gate().admits_content(&channel_id, &sender_id))
-        }).await;
-        if session.check().is_err() { return; }
-        if pending.is_empty() { return; }
+        let membership = self
+            .database
+            .run_blocking(move || {
+                admitted.check()?;
+                messages.sync_channel_state_if_behind_received(&channel_id, &admitted)?;
+                Ok(!has_pending
+                    || messages
+                        .group_gate()
+                        .admits_content(&channel_id, &sender_id))
+            })
+            .await;
+        if session.check().is_err() {
+            return;
+        }
+        if pending.is_empty() {
+            return;
+        }
         match membership {
-            Ok(true) => {},
+            Ok(true) => {}
             Ok(false) => {
                 tracing::warn!(%channel_id, %sender_id, "Dropping parked group messages: sender is no longer a verified member");
                 return;
             }
             Err(_) => {
-                for proto in pending { self.defer_pending_group_decrypt(channel_id, sender_id, device_id, proto); }
+                for proto in pending {
+                    self.defer_pending_group_decrypt(channel_id, sender_id, device_id, proto);
+                }
                 return;
             }
         }
@@ -273,20 +288,26 @@ impl MessageService {
         );
 
         for proto_msg in pending {
-            if session.check().is_err() { return; }
+            if session.check().is_err() {
+                return;
+            }
             let messages = self.clone();
             let metadata = super::super::channel_inbound::prepare::preflight_metadata(&proto_msg);
-            match self.database.run_blocking(move || super::super::channel_inbound::ChannelInbound::drop_blocked_sender(
-                &messages, &metadata, channel_id,
-            )).await {
+            match self
+                .database
+                .run_blocking(move || {
+                    super::super::channel_inbound::ChannelInbound::drop_blocked_sender(
+                        &messages, &metadata, channel_id,
+                    )
+                })
+                .await
+            {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%channel_id, %sender_id, %error,
                         "Failed to check blocked deferred channel sender");
-                    self.defer_pending_group_decrypt(
-                        channel_id, sender_id, device_id, proto_msg,
-                    );
+                    self.defer_pending_group_decrypt(channel_id, sender_id, device_id, proto_msg);
                     continue;
                 }
             }
@@ -321,24 +342,23 @@ impl MessageService {
                     // `chat_v1::message::Content`. Decoding it as the wire
                     // Content silently yielded r#type=None and dropped every
                     // healed message; mirror the stream path exactly instead.
-                    let dm =
-                        match chatter_proto::protovalidate::decode_inbound_content(
-                            plaintext.as_slice(),
-                            "channel_retry",
-                        )
-                        .ok()
-                        .and_then(|c| c.content)
-                        {
-                            Some(chatter_proto::content_v1::content::Content::DataMessage(dm)) => dm,
-                            _ => {
-                                tracing::warn!(
-                                    sender_id = %sender_id,
-                                    device_id,
-                                    "Retry: decrypted plaintext is not a valid DataMessage; dropping"
-                                );
-                                continue;
-                            }
-                        };
+                    let dm = match chatter_proto::protovalidate::decode_inbound_content(
+                        plaintext.as_slice(),
+                        "channel_retry",
+                    )
+                    .ok()
+                    .and_then(|c| c.content)
+                    {
+                        Some(chatter_proto::content_v1::content::Content::DataMessage(dm)) => dm,
+                        _ => {
+                            tracing::warn!(
+                                sender_id = %sender_id,
+                                device_id,
+                                "Retry: decrypted plaintext is not a valid DataMessage; dropping"
+                            );
+                            continue;
+                        }
+                    };
                     if dm.channel_id.parse::<ChannelId>().ok() != Some(channel_id)
                         || dm.timestamp == 0
                         || proto_msg.channel_id.parse::<ChannelId>().ok() != Some(channel_id)
@@ -417,9 +437,13 @@ impl MessageService {
                         );
                         Ok(persisted.map(|persisted| (message, persisted)))
                     }).await;
-                    if session.check().is_err() { return; }
+                    if session.check().is_err() {
+                        return;
+                    }
                     let Ok(Some((message, persisted))) = stored else {
-                        self.defer_pending_group_decrypt(channel_id, sender_id, device_id, proto_msg);
+                        self.defer_pending_group_decrypt(
+                            channel_id, sender_id, device_id, proto_msg,
+                        );
                         continue;
                     };
                     {
@@ -428,7 +452,10 @@ impl MessageService {
                         gate.remove(&(channel_id, sender_id, 0));
                     }
                     if persisted == super::super::channel_inbound::Persisted::New {
-                        let _ = self.event_bus.domain_sender().send(DomainEvent::MessageReceived { message });
+                        let _ = self
+                            .event_bus
+                            .domain_sender()
+                            .send(DomainEvent::MessageReceived { message });
                     }
                 }
                 // libsignal's DuplicatedMessage: the message's iteration is

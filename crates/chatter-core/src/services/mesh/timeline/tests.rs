@@ -463,6 +463,37 @@ fn a_left_cell_stays_left_across_a_restart() {
     );
 }
 
+/// A joined cell is offered to the next Nostr runtime after a restart.
+#[test]
+fn a_joined_cell_is_rejoined_after_a_restart_and_a_left_one_is_not() {
+    use crate::storage::Database;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = Arc::new(Database::open(&dir.path().join("joined.db"), "testpass").expect("open"));
+    db.run_migrations().expect("migrations");
+
+    let messages = Arc::new(MessageRepository::new(db.clone()));
+    let directory = Arc::new(MeshConversationRepository::new(db.clone()));
+    let deliveries = Arc::new(MeshDeliveryRepository::new(db.clone()));
+    let attachments = Arc::new(AttachmentRepository::new(db.clone()));
+
+    {
+        let timeline = MeshTimeline::new(
+            messages.clone(),
+            directory.clone(),
+            deliveries.clone(),
+            attachments.clone(),
+        );
+        timeline.note_geohash("u4pruy");
+        timeline.note_geohash("dr5rsj7");
+        timeline.forget_geohash("dr5rsj7");
+        timeline.join_channel("not-a-cell");
+    }
+
+    let restarted = MeshTimeline::new(messages, directory, deliveries, attachments);
+    assert_eq!(restarted.geohash_cells(), ["u4pruy"]);
+}
+
 /// One inbound message, as a runtime would surface it.
 fn inbound(
     wire_id: &str,

@@ -6,7 +6,12 @@ impl SignalActorHandle {
         local: ProtocolAddress,
         bundle: PreKeyBundle,
     ) -> Result<u32, ServiceError> {
-        self.send(|response| SignalCommand::ValidatePrivateEchoBundle { local, bundle, response }).await?
+        self.send(|response| SignalCommand::ValidatePrivateEchoBundle {
+            local,
+            bundle,
+            response,
+        })
+        .await?
     }
 
     pub(crate) fn shield_mode(&self) -> Arc<std::sync::atomic::AtomicBool> {
@@ -14,7 +19,10 @@ impl SignalActorHandle {
     }
 
     pub(crate) fn for_anonymous_route(&self) -> Self {
-        Self { force_anonymous: true, ..self.clone() }
+        Self {
+            force_anonymous: true,
+            ..self.clone()
+        }
     }
 
     pub(crate) fn kt_route(&self) -> KtRoute {
@@ -26,17 +34,37 @@ impl SignalActorHandle {
     }
 
     pub(crate) async fn complete_kt_job(
-        &self, owner: String, job: KtJob, verdict: KtVerdict,
+        &self,
+        owner: String,
+        job: KtJob,
+        verdict: KtVerdict,
     ) -> Result<KtUpdate, ServiceError> {
-        self.send(|response| SignalCommand::CompleteKtJob { owner, job, verdict, response }).await?
+        self.send(|response| SignalCommand::CompleteKtJob {
+            owner,
+            job,
+            verdict,
+            response,
+        })
+        .await?
     }
 
     pub(crate) async fn drain_submitted(&self) -> Result<(), ServiceError> {
-        self.send(|response| SignalCommand::Barrier { response }).await
+        self.send(|response| SignalCommand::Barrier { response })
+            .await
     }
     #[cfg(test)]
-    pub(crate) async fn test_pause(&self, entered: oneshot::Sender<()>, resume: oneshot::Receiver<()>) {
-        self.sender.send((self.kt_route(), SignalCommand::TestPause { entered, resume })).await.unwrap();
+    pub(crate) async fn test_pause(
+        &self,
+        entered: oneshot::Sender<()>,
+        resume: oneshot::Receiver<()>,
+    ) {
+        self.sender
+            .send((
+                self.kt_route(),
+                SignalCommand::TestPause { entered, resume },
+            ))
+            .await
+            .unwrap();
     }
 
     async fn send<T>(
@@ -99,7 +127,8 @@ impl SignalActorHandle {
     pub async fn refresh_prekeys(
         &self,
         count: u32,
-    ) -> Result<Vec<chatter_proto::chat_v1::signal_pre_key_bundle::PreKeyRecord>, ServiceError> {
+    ) -> Result<Vec<chatter_proto::chat_v1::signal_pre_key_bundle::PreKeyRecord>, ServiceError>
+    {
         self.send(|tx| SignalCommand::RefreshPrekeys {
             count,
             response: tx,

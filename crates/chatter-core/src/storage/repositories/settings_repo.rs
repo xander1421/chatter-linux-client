@@ -239,7 +239,12 @@ impl SettingsRepository {
         Self::set_with_connection(&conn, key, value)
     }
 
-    pub(crate) fn set_received<T: Serialize>(&self, key: &str, value: &T, session: &crate::state::receive_session::ReceiveSession) -> Result<(), StorageError> {
+    pub(crate) fn set_received<T: Serialize>(
+        &self,
+        key: &str,
+        value: &T,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
         session.check_owner(&tx)?;
@@ -249,7 +254,11 @@ impl SettingsRepository {
         Ok(())
     }
 
-    pub(crate) fn set_with_connection<T: Serialize>(conn: &rusqlite::Connection, key: &str, value: &T) -> Result<(), StorageError> {
+    pub(crate) fn set_with_connection<T: Serialize>(
+        conn: &rusqlite::Connection,
+        key: &str,
+        value: &T,
+    ) -> Result<(), StorageError> {
         let json = serde_json::to_string(value).map_err(|e| {
             StorageError::InvalidData(format!("Failed to serialize setting '{}': {}", key, e))
         })?;
@@ -267,7 +276,11 @@ impl SettingsRepository {
         Ok(())
     }
 
-    pub(crate) fn delete_received(&self, key: &str, session: &crate::state::receive_session::ReceiveSession) -> Result<(), StorageError> {
+    pub(crate) fn delete_received(
+        &self,
+        key: &str,
+        session: &crate::state::receive_session::ReceiveSession,
+    ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
         session.check_owner(&tx)?;

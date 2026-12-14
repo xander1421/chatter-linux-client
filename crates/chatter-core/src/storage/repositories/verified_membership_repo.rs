@@ -8,13 +8,13 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension, params};
 
 use crate::domain::ids::ChannelId;
-use crate::error::StorageError;
-use chatter_proto::chat_v1 as pb;
 use crate::domain::verified_state::{
     ChannelRole, Invite, JoinMode, KeyBytes, Member, MemberStatus, MembershipState, Policy,
     StateHash, VerificationStatus, VerifiedChange, VerifiedChannel,
 };
+use crate::error::StorageError;
 use crate::storage::Database;
+use chatter_proto::chat_v1 as pb;
 
 pub struct VerifiedMembershipRepository {
     db: Arc<Database>,
@@ -189,7 +189,9 @@ impl VerifiedMembershipRepository {
                 },
             )
             .optional()?;
-        let Some((revision, stored_hash, roles, join, disappearing_seconds, status, channel_type)) = head else {
+        let Some((revision, stored_hash, roles, join, disappearing_seconds, status, channel_type)) =
+            head
+        else {
             return Ok(None);
         };
         let policy = Policy {
@@ -281,7 +283,8 @@ impl VerifiedMembershipRepository {
             policy,
             invites,
             disappearing_seconds,
-            channel_type: MembershipState::routing_type(channel_type).map_err(|_| bad("channel type"))?,
+            channel_type: MembershipState::routing_type(channel_type)
+                .map_err(|_| bad("channel type"))?,
         };
         let state_hash = state.hash();
         if stored_hash.as_slice() != state_hash.as_slice() {
@@ -333,7 +336,13 @@ impl VerifiedMembershipRepository {
              FROM (SELECT 1)
              LEFT JOIN verified_channel_members m ON m.channel_id = ?1 AND m.user_id = ?2",
             params![channel_id.to_string(), user_id],
-            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i32>>(1)?, row.get::<_, Option<i64>>(2)?)),
+            |row| {
+                Ok((
+                    row.get::<_, bool>(0)?,
+                    row.get::<_, Option<i32>>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            },
         )?;
         if excluded {
             return Ok(Some(false));
@@ -398,15 +407,24 @@ impl VerifiedMembershipRepository {
         self.set_status_admitted(channel_id, status, None)
     }
 
-    pub(crate) fn set_status_admitted(&self, channel_id: &ChannelId, status: VerificationStatus, session: Option<&crate::state::receive_session::ReceiveSession>) -> Result<(), StorageError> {
+    pub(crate) fn set_status_admitted(
+        &self,
+        channel_id: &ChannelId,
+        status: VerificationStatus,
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let tx = conn.unchecked_transaction()?;
-        if let Some(session) = session { session.check_owner(&tx)?; }
+        if let Some(session) = session {
+            session.check_owner(&tx)?;
+        }
         tx.execute(
             "UPDATE verified_channel_state SET status = ?2 WHERE channel_id = ?1",
             params![channel_id.to_string(), status as u8],
         )?;
-        if let Some(session) = session { session.check()?; }
+        if let Some(session) = session {
+            session.check()?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -544,7 +562,10 @@ mod tests {
 
     #[test]
     fn signed_channel_type_overrides_server_metadata_and_survives_refresh() {
-        use crate::domain::{channel::{Channel, ChannelType}, ids::UserId};
+        use crate::domain::{
+            channel::{Channel, ChannelType},
+            ids::UserId,
+        };
         use crate::storage::repositories::ChannelRepository;
 
         let (_dir, repo) = repo();
@@ -562,7 +583,9 @@ mod tests {
 
         let identity = KeyPair::generate(&mut rand::rng());
         let (signed, verified) = change(
-            &channel.to_string(), None, (&owner.to_string(), &identity),
+            &channel.to_string(),
+            None,
+            (&owner.to_string(), &identity),
             vec![Action::Genesis(pb::Genesis {
                 policy: Some(Policy::defaults(false).to_proto()),
                 disappearing_seconds: 0,
@@ -576,20 +599,23 @@ mod tests {
         forged_state.channel_type = pb::ChannelType::ChannelPublic;
         assert_ne!(saved.state_hash, forged_state.hash());
 
-        for returned in [
-            channels.save_remote(metadata.clone()).unwrap(),
-            {
-                channels.update(&metadata).unwrap();
-                channels.get(&channel).unwrap().unwrap()
-            },
-        ] {
+        for returned in [channels.save_remote(metadata.clone()).unwrap(), {
+            channels.update(&metadata).unwrap();
+            channels.get(&channel).unwrap().unwrap()
+        }] {
             assert_eq!(returned.channel_type, ChannelType::Private);
             assert!(returned.config.require_encryption);
         }
         // Removing provisional metadata cannot erase signed routing evidence.
         channels.delete(&channel).unwrap();
-        assert_eq!(channels.routing_type(&channel).unwrap(), Some(ChannelType::Private));
-        assert_eq!(channels.save_remote(metadata).unwrap().channel_type, ChannelType::Private);
+        assert_eq!(
+            channels.routing_type(&channel).unwrap(),
+            Some(ChannelType::Private)
+        );
+        assert_eq!(
+            channels.save_remote(metadata).unwrap().channel_type,
+            ChannelType::Private
+        );
     }
 
     /// The signed mute survives storage exactly, `u64::MAX` (stored as the
@@ -599,8 +625,14 @@ mod tests {
         let (_dir, repo) = repo();
         let channel = ChannelId::new();
         let cid = channel.to_string();
-        let owner = (uuid::Uuid::new_v4().to_string(), KeyPair::generate(&mut rand::rng()));
-        let bob = (uuid::Uuid::new_v4().to_string(), KeyPair::generate(&mut rand::rng()));
+        let owner = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        let bob = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
         let (c1, v1) = change(
             &cid,
             None,
@@ -626,12 +658,19 @@ mod tests {
             &cid,
             Some(&v1.0.new_state),
             (&owner.0, &owner.1),
-            vec![Action::SetMuted(pb::SetMuted { user_id: bob.0.clone(), muted_until: u64::MAX })],
+            vec![Action::SetMuted(pb::SetMuted {
+                user_id: bob.0.clone(),
+                muted_until: u64::MAX,
+            })],
         );
         repo.commit(&channel, &c2, &v2).unwrap();
         assert_eq!(repo.muted_until(&channel, &bob.0).unwrap(), u64::MAX);
         assert!(repo.load(&channel).unwrap().unwrap().state.members[&bob.0].is_muted(u64::MAX - 1));
-        assert_eq!(repo.muted_until(&channel, "00000000-0000-4000-8000-000000000000").unwrap(), 0);
+        assert_eq!(
+            repo.muted_until(&channel, "00000000-0000-4000-8000-000000000000")
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

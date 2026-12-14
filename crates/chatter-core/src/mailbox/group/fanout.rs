@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use ed25519_dalek::{Signer, SigningKey};
-use futures::{future::join_all, stream, Stream, StreamExt};
+use futures::{Stream, StreamExt, future::join_all, stream};
 use tokio::sync::Mutex;
 
 use crate::domain::{ChannelId, UserId};

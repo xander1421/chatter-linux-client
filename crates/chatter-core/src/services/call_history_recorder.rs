@@ -203,9 +203,7 @@ fn withdrawal_closes_row(
         return false;
     }
     match history.get(call.as_str()) {
-        Ok(Some(entry)) => {
-            entry.ended_at.is_none() && entry.direction == CallDirection::Incoming
-        }
+        Ok(Some(entry)) => entry.ended_at.is_none() && entry.direction == CallDirection::Incoming,
         // No row (or no reading it): `finish` has nothing to close either,
         // and the bubble/badge paths read the row themselves.
         _ => true,
@@ -491,18 +489,34 @@ mod incoming_expiry_history_tests {
     #[test]
     fn incoming_expiry_no_answer_finishes_one_missed_history_row() {
         let directory = tempfile::tempdir().unwrap();
-        let db = Arc::new(crate::storage::Database::open(&directory.path().join("expiry.db"), "fixture-passphrase").unwrap());
+        let db = Arc::new(
+            crate::storage::Database::open(
+                &directory.path().join("expiry.db"),
+                "fixture-passphrase",
+            )
+            .unwrap(),
+        );
         db.run_migrations().unwrap();
         let history = CallHistoryRepository::new(db);
-        for kind in [OrchestratedCallKind::DmStandard, OrchestratedCallKind::GroupChannel] {
+        for kind in [
+            OrchestratedCallKind::DmStandard,
+            OrchestratedCallKind::GroupChannel,
+        ] {
             let call = CallHandle::new(uuid::Uuid::new_v4().to_string());
-            history.insert_entry(&CallHistoryEntry {
-                id: call.as_str().into(), conversation_id: "fixture-peer".into(),
-                conversation_type: kind.conversation_type(), peer_name: "Fixture".into(),
-                started_at: chrono::Utc::now(), ended_at: None,
-                direction: CallDirection::Incoming, result: CallResult::Missed,
-                duration_secs: None, has_video: false,
-            }).unwrap();
+            history
+                .insert_entry(&CallHistoryEntry {
+                    id: call.as_str().into(),
+                    conversation_id: "fixture-peer".into(),
+                    conversation_type: kind.conversation_type(),
+                    peer_name: "Fixture".into(),
+                    started_at: chrono::Utc::now(),
+                    ended_at: None,
+                    direction: CallDirection::Incoming,
+                    result: CallResult::Missed,
+                    duration_secs: None,
+                    has_video: false,
+                })
+                .unwrap();
             finish(&history, &call, None, &CallEndReason::NoAnswer);
             let row = history.get(call.as_str()).unwrap().unwrap();
             assert_eq!(row.result, CallResult::Missed);
@@ -514,18 +528,31 @@ mod incoming_expiry_history_tests {
     #[test]
     fn a_withdrawn_ring_only_closes_its_own_open_incoming_row() {
         let directory = tempfile::tempdir().unwrap();
-        let db = Arc::new(crate::storage::Database::open(&directory.path().join("withdraw.db"), "fixture-passphrase").unwrap());
+        let db = Arc::new(
+            crate::storage::Database::open(
+                &directory.path().join("withdraw.db"),
+                "fixture-passphrase",
+            )
+            .unwrap(),
+        );
         db.run_migrations().unwrap();
         let history = CallHistoryRepository::new(db);
         let row = |direction, ended: bool| {
             let call = CallHandle::new(uuid::Uuid::new_v4().to_string());
-            history.insert_entry(&CallHistoryEntry {
-                id: call.as_str().into(), conversation_id: "fixture-channel".into(),
-                conversation_type: OrchestratedCallKind::GroupChannel.conversation_type(),
-                peer_name: "Fixture".into(), started_at: chrono::Utc::now(),
-                ended_at: ended.then(chrono::Utc::now), direction, result: CallResult::Missed,
-                duration_secs: None, has_video: false,
-            }).unwrap();
+            history
+                .insert_entry(&CallHistoryEntry {
+                    id: call.as_str().into(),
+                    conversation_id: "fixture-channel".into(),
+                    conversation_type: OrchestratedCallKind::GroupChannel.conversation_type(),
+                    peer_name: "Fixture".into(),
+                    started_at: chrono::Utc::now(),
+                    ended_at: ended.then(chrono::Utc::now),
+                    direction,
+                    result: CallResult::Missed,
+                    duration_secs: None,
+                    has_video: false,
+                })
+                .unwrap();
             call
         };
         let mut connected = HashMap::new();

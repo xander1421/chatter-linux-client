@@ -20,12 +20,22 @@ impl ChannelInbound {
         proto_msg: &chat_v1::Message,
         channel_id: ChannelId,
     ) -> Ingested {
-        let Ok(session) = self.messages.receive_session() else { return Ingested::RetryableFailure };
-        self.ingest_edit_with_session(proto_msg, channel_id, session).await
+        let Ok(session) = self.messages.receive_session() else {
+            return Ingested::RetryableFailure;
+        };
+        self.ingest_edit_with_session(proto_msg, channel_id, session)
+            .await
     }
 
-    pub(crate) async fn ingest_edit_with_session(&self, proto_msg: &chat_v1::Message, channel_id: ChannelId, session: ReceiveSession) -> Ingested {
-        if session.check().is_err() { return Ingested::RetryableFailure; }
+    pub(crate) async fn ingest_edit_with_session(
+        &self,
+        proto_msg: &chat_v1::Message,
+        channel_id: ChannelId,
+        session: ReceiveSession,
+    ) -> Ingested {
+        if session.check().is_err() {
+            return Ingested::RetryableFailure;
+        }
         let message = match self.prepare(proto_msg, channel_id, true, &session).await {
             Ok(m) => m,
             Err(outcome) => return outcome,
@@ -39,10 +49,16 @@ impl ChannelInbound {
         // not be the original's).
         let messages = self.messages.clone();
         let edit_ts = proto_msg.edited_at;
-        self.messages.database.run_blocking(move || {
-            session.check()?;
-            Ok(Self::apply_edit_unit(&messages, &session, message, channel_id, author, edit_ts))
-        }).await.unwrap_or(Ingested::RetryableFailure)
+        self.messages
+            .database
+            .run_blocking(move || {
+                session.check()?;
+                Ok(Self::apply_edit_unit(
+                    &messages, &session, message, channel_id, author, edit_ts,
+                ))
+            })
+            .await
+            .unwrap_or(Ingested::RetryableFailure)
     }
 
     fn apply_edit_unit(
@@ -54,13 +70,25 @@ impl ChannelInbound {
         edit_ts: u64,
     ) -> Ingested {
         let body = message.as_text().unwrap_or_default();
-        let modifiers = crate::storage::repositories::message_modifier_repo::MessageModifierRepository::new(messages.database.clone());
+        let modifiers =
+            crate::storage::repositories::message_modifier_repo::MessageModifierRepository::new(
+                messages.database.clone(),
+            );
         match modifiers.apply_received_edit_admitted(
-            &messages.message_repo, &author, Some(channel_id), message.sent_at,
-            body, edit_ts, edit_ts, Some(&message.id), Some(session),
+            &messages.message_repo,
+            &author,
+            Some(channel_id),
+            message.sent_at,
+            body,
+            edit_ts,
+            edit_ts,
+            Some(&message.id),
+            Some(session),
         ) {
             Ok(Some(edited)) => {
-                if session.check().is_err() { return Ingested::RetryableFailure; }
+                if session.check().is_err() {
+                    return Ingested::RetryableFailure;
+                }
                 let _ = messages
                     .event_bus
                     .domain_sender()
