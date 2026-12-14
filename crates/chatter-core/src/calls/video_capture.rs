@@ -12,7 +12,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+#[cfg(not(target_os = "android"))]
+use livekit::webrtc::video_frame::I420Buffer;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+use livekit::webrtc::video_frame::{VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::VideoResolution;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 

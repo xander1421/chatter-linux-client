@@ -193,7 +193,7 @@ fn record(
     }))
 }
 
-#[cfg(test)]
+#[cfg(any(target_os = "android", test))]
 fn waveform(samples: &[i16], samples_per_second: usize) -> Vec<u8> {
     crate::media::waveform::waveform_from_pcm(samples, samples_per_second)
 }

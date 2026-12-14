@@ -448,15 +448,7 @@ fn orient_preview(
             };
         }
     }
-    (
-        out,
-        out_width as u32,
-        if rotation == 90 || rotation == 270 {
-            width as u32
-        } else {
-            height as u32
-        },
-    )
+    (out, out_width as u32, out_height)
 }
 
 #[cfg(test)]
