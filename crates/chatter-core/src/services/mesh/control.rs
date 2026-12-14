@@ -19,9 +19,17 @@ impl MeshService {
 
     /// Leave a geohash channel.
     pub fn leave_geohash(&self, cell: &str) -> Result<(), MeshError> {
-        self.nostr
+        if self
+            .nostr
             .send(NostrCommand::Leave(cell.to_string()))
-            .map_err(|_| MeshError::WorkerGone)
+            .is_err()
+        {
+            // No Nostr runtime is alive (Mesh is stopped or started without a
+            // relay connector), so forget the cell durably here and notify
+            // subscribers instead of leaving it saved for the next bridge start.
+            self.events.send(MeshEvent::GeohashLeft(cell.to_string()));
+        }
+        Ok(())
     }
 
     #[cfg(test)]

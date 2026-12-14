@@ -3,7 +3,7 @@
 use chatter_mesh::ids::PeerId;
 use chatter_mesh::packet::MessageType;
 use chatter_mesh_nostr::relay::DEFAULT_RELAYS;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,7 @@ pub struct MeshConfig {
     nickname: Arc<RwLock<MeshNickname>>,
     bridge_mode: Arc<AtomicBool>,
     public_chat: Arc<AtomicBool>,
+    public_chat_epoch: Arc<AtomicU64>,
     pairing: Arc<Mutex<Option<PairingWindow>>>,
 
     /// Nostr relays to use. Empty means the built-in default set.
@@ -82,6 +83,7 @@ impl Default for MeshConfig {
             })),
             bridge_mode: Arc::new(AtomicBool::new(false)),
             public_chat: Arc::new(AtomicBool::new(false)),
+            public_chat_epoch: Arc::new(AtomicU64::new(0)),
             pairing: Arc::new(Mutex::new(None)),
             relays: Vec::new(),
             bridge_enabled: false,
@@ -128,7 +130,13 @@ impl MeshConfig {
     }
 
     pub fn set_public_chat(&self, enabled: bool) {
-        self.public_chat.store(enabled, Ordering::Relaxed);
+        if self.public_chat.swap(enabled, Ordering::AcqRel) && !enabled {
+            self.public_chat_epoch.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(super) fn public_chat_epoch(&self) -> u64 {
+        self.public_chat_epoch.load(Ordering::Acquire)
     }
 
     pub(super) fn pairing_active(&self, now: Instant) -> bool {

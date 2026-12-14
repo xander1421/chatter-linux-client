@@ -103,6 +103,7 @@ impl BleRuntime {
         if !self.admit_public_send(message_id) {
             return;
         }
+        self.sync_public_chat_epoch();
         // Our own copy first, and a failure here aborts the send.
         //
         // The opposite of `broadcast_file`, which puts the packet on the air and
@@ -137,6 +138,7 @@ impl BleRuntime {
         transfer: OutboundTransfer,
         attachment: crate::domain::ids::AttachmentId,
     ) {
+        self.sync_public_chat_epoch();
         let now_ms = now_millis();
         let transfer_id = transfer.manifest.transfer_id;
         let message_id = &transfer.message_id;
@@ -216,12 +218,35 @@ impl BleRuntime {
         Some(self.maybe_sign(packet, true))
     }
 
+    pub(super) fn abandon_outbound_files(&mut self) {
+        for id in std::mem::take(&mut self.files_out).into_keys() {
+            tracing::debug!(
+                target: "mesh::ble",
+                transfer = %hex_encode(&id),
+                "abandoning outbound public file transfer while public chat is disabled"
+            );
+        }
+    }
+
+    pub(super) fn sync_public_chat_epoch(&mut self) {
+        let epoch = self.config.public_chat_epoch();
+        if epoch != self.public_chat_epoch {
+            self.public_chat_epoch = epoch;
+            self.abandon_outbound_files();
+        }
+    }
+
     /// Put the next chunk of each live transfer on the air, and repeat manifests.
     ///
     /// Called from the tick, one chunk at a time, rather than looping over the
     /// whole file: the loop is also the only thing servicing link events, and a
     /// 16 MiB transfer emitted in one pass would leave the mesh deaf for minutes.
     pub(super) async fn pump_streamed_files(&mut self, now_s: u64) {
+        self.sync_public_chat_epoch();
+        if !self.config.public_chat_enabled() {
+            self.abandon_outbound_files();
+            return;
+        }
         // A drained transfer is kept, not dropped, for as long as a receiver
         // might still ask: there is no acknowledgement, so "drained" only means
         // we have nothing left to offer unprompted.
@@ -242,7 +267,7 @@ impl BleRuntime {
             );
             self.files_out.remove(&id);
         }
-        if self.files_out.is_empty() || !self.config.public_chat_enabled() {
+        if self.files_out.is_empty() {
             return;
         }
 

@@ -478,6 +478,99 @@ async fn a_restarted_mesh_rejoins_the_cells_its_sidebar_kept() {
 }
 
 #[tokio::test]
+async fn leaving_a_geohash_while_stopped_or_without_relays_forgets_it_durably() {
+    use crate::storage::{
+        Database,
+        repositories::{AttachmentRepository, MeshConversationRepository, MeshDeliveryRepository},
+    };
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = Arc::new(Database::open(&dir.path().join("mesh.db"), "testpass").expect("open"));
+    db.run_migrations().expect("migrations");
+
+    let build_service = |connector: Option<Arc<dyn RelayConnector>>| {
+        let mut config = MeshConfig::default();
+        config.relays = vec!["wss://relay.example".into()];
+        let service = MeshService::new(
+            MeshDeps {
+                key_store: Arc::new(KeyStore::new(db.clone())),
+                binding_store: Arc::new(MeshBindingStore::new(db.clone())),
+                private_channels: Arc::new(PrivateChannelStore::new(db.clone())),
+                identity_store: Arc::new(MeshIdentityStore::new(db.clone())),
+                storage: Arc::new(MemoryStorage::new()),
+                messages: Arc::new(MessageRepository::new(db.clone())),
+                conversations: Arc::new(MeshConversationRepository::new(db.clone())),
+                deliveries: Arc::new(MeshDeliveryRepository::new(db.clone())),
+                attachments: Arc::new(AttachmentRepository::new(db.clone())),
+                sealer: Arc::new(NoopSealer),
+                relay_connector: connector,
+                radio_factory: None,
+            },
+            config,
+        )
+        .expect("build service");
+        service.set_bridge_mode(true);
+        service
+    };
+
+    let connector = Arc::new(LoopbackConnector::new());
+    let service = build_service(Some(connector.clone()));
+    service.start().await.expect("start");
+    service.join_geohash("u4pruy").expect("join");
+    service.join_geohash("u4pruz").expect("join");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while service.joined_geohashes().len() != 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both cells joined");
+    service.shutdown().await;
+    assert_eq!(service.timeline.geohash_cells().len(), 2);
+
+    // 1. Stopped service: leave_geohash must succeed, persist the removal, and emit GeohashLeft.
+    let mut events = service.subscribe();
+    service
+        .leave_geohash("u4pruy")
+        .expect("leave_geohash succeeds while stopped");
+    assert!(matches!(
+        events.try_recv(),
+        Ok(MeshEvent::GeohashLeft(ref cell)) if cell == "u4pruy"
+    ));
+    assert_eq!(service.timeline.geohash_cells(), ["u4pruz"]);
+
+    // 2. Running service with no relay connector (nostr_rx dropped): same durable behavior.
+    let offline_service = build_service(None);
+    offline_service.start().await.expect("start offline");
+    let mut offline_events = offline_service.subscribe();
+    offline_service
+        .leave_geohash("u4pruz")
+        .expect("leave_geohash succeeds without relay connector");
+    assert!(matches!(
+        offline_events.try_recv(),
+        Ok(MeshEvent::GeohashLeft(ref cell)) if cell == "u4pruz"
+    ));
+    assert!(offline_service.timeline.geohash_cells().is_empty());
+    offline_service.shutdown().await;
+
+    // 3. Reopening a fresh service with bridge mode enabled must NOT rejoin either left cell.
+    connector.sent.lock().clear();
+    let restarted = build_service(Some(connector.clone()));
+    assert!(restarted.timeline.geohash_cells().is_empty());
+    restarted.start().await.expect("restart");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(restarted.joined_geohashes().is_empty());
+    assert!(
+        !connector
+            .sent
+            .lock()
+            .iter()
+            .any(|frame| frame.contains("geo:u4pruy") || frame.contains("geo:u4pruz"))
+    );
+    restarted.shutdown().await;
+}
+
+#[tokio::test]
 async fn it_constructs_and_runs_with_no_relay_connector() {
     let radio = MockLink::shared();
     let service = service(Some(Arc::clone(&radio) as Arc<dyn MeshLink>), None);

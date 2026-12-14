@@ -385,6 +385,66 @@ async fn a_streamed_send_puts_a_manifest_out_first_then_paces_chunks_by_tick() {
 }
 
 #[tokio::test]
+async fn disabling_public_chat_abandons_undrained_streamed_transfer_and_does_not_resume() {
+    let (mut runtime, radio, state, _timeline) = runtime_parts();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let source = dir.path().join("undrained.bin");
+    let bytes = body(4_000);
+    std::fs::write(&source, &bytes).expect("write");
+    writable_link_on(&state, &radio, "/mock/toggle", 4096);
+
+    let manifest = test_manifest([0x1C; 8], &bytes);
+    assert!(manifest.chunk_count > 1, "test requires a multi-chunk file");
+    runtime
+        .start_streamed_file("MSG-UNDRAINED-1", manifest.clone(), source.clone())
+        .await;
+    runtime.drain_writes().await;
+
+    // Pump only the first chunk so the transfer stays active and undrained.
+    runtime.pump_streamed_files(now_secs()).await;
+    runtime.drain_writes().await;
+    let transfer = runtime
+        .files_out
+        .get(&manifest.transfer_id)
+        .expect("transfer should still be active");
+    assert!(!transfer.is_drained());
+
+    // Disabling public chat abandons the undrained transfer immediately (no 1h wait),
+    // and re-enabling public chat later must not resume broadcasting chunks or manifests.
+    runtime.config.set_public_chat(false);
+    let writes_when_disabled = radio.write_count();
+    runtime.pump_streamed_files(now_secs()).await;
+    runtime.drain_writes().await;
+    assert!(runtime.files_out.is_empty());
+    assert_eq!(radio.write_count(), writes_when_disabled);
+
+    runtime.config.set_public_chat(true);
+    runtime
+        .pump_streamed_files(now_secs() + MANIFEST_REPEAT_SECS + 1)
+        .await;
+    runtime.drain_writes().await;
+    assert!(runtime.files_out.is_empty());
+    assert_eq!(radio.write_count(), writes_when_disabled);
+
+    // Even a rapid false -> true toggle between ticks must abandon the prior transfer.
+    let manifest2 = test_manifest([0x1D; 8], &bytes);
+    runtime
+        .start_streamed_file("MSG-UNDRAINED-2", manifest2.clone(), source)
+        .await;
+    runtime.drain_writes().await;
+    assert!(runtime.files_out.contains_key(&manifest2.transfer_id));
+    runtime.config.set_public_chat(false);
+    runtime.config.set_public_chat(true);
+    let writes_after_toggle = radio.write_count();
+    runtime
+        .pump_streamed_files(now_secs() + MANIFEST_REPEAT_SECS + 1)
+        .await;
+    runtime.drain_writes().await;
+    assert!(runtime.files_out.is_empty());
+    assert_eq!(radio.write_count(), writes_after_toggle);
+}
+
+#[tokio::test]
 async fn a_chunk_request_from_a_receiver_is_served_before_the_first_pass() {
     // The other half of receiver-driven retransmission. The peer that asked is
     // *blocked* on that chunk; the first pass is merely unfinished.
