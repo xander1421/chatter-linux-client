@@ -180,7 +180,10 @@ pub const REKOR_LOG_PUBLIC_KEY: [u8; 65] = DEV_REKOR_LOG_PUBLIC_KEY;
 /// stored checkpoint names an unlisted origin refuses every update, because
 /// its order against the listed shards is unknown. Mirrored in `scripts/publish-update.py`
 /// (server repo) `PUBLIC_REKOR_ORIGINS`.
-pub const PUBLIC_GOOD_REKOR_ORIGINS: &[&str] = &["rekor.sigstore.dev - 1193050959916656506"];
+pub const PUBLIC_GOOD_REKOR_ORIGINS: &[&str] = &[
+    "rekor.sigstore.dev - 1193050959916656506",
+    "rekor.sigstore.dev - 4550998590437189948",
+];
 
 /// Origin of `publish-update.py --test-dev-seed`'s mock log (`DEV_LOG_ORIGIN`).
 pub const DEV_REKOR_ORIGINS: &[&str] = &["chatter-dev-rekor - 1"];
