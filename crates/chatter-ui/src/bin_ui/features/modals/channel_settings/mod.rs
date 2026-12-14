@@ -28,6 +28,13 @@ struct IconRequest {
     session_revision: u64,
     settings_id: String,
 }
+
+/// Cancellation returns `Ok(None)`. Only picker errors carry user-facing text.
+enum IconFailure {
+    Read(String),
+    Picker(String),
+}
+
 #[derive(Default)]
 struct IconState {
     generation: u64,
@@ -93,7 +100,7 @@ fn finish_icon_request(
     w: &MainWindow,
     ctx: &ChatterClient,
     generation: u64,
-    result: Result<Option<(std::path::PathBuf, Vec<u8>)>, String>,
+    result: Result<Option<(std::path::PathBuf, Vec<u8>)>, IconFailure>,
 ) {
     ICON_STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -135,7 +142,10 @@ fn finish_icon_request(
                 w.set_toast_variant("info".into());
                 w.set_toast_visible(true);
             }
-            Err(error) => w
+            Err(IconFailure::Picker(message)) => w
+                .global::<crate::ModalHostState>()
+                .set_channel_settings_error(message.into()),
+            Err(IconFailure::Read(error)) => w
                 .global::<crate::ModalHostState>()
                 .set_channel_settings_error({
                     tracing::warn!(%error, "channel icon could not be opened");
@@ -143,6 +153,15 @@ fn finish_icon_request(
                 }),
         }
     });
+}
+
+/// A Save may start its RPC only for the channel and sign-in it began in.
+fn save_target_current(
+    ctx: &ChatterClient,
+    opened: &ActiveConversation,
+    session_revision: u64,
+) -> bool {
+    ctx.composer_session_is_current(session_revision) && ctx.active_conversation() == *opened
 }
 
 /// Wire channel settings modal callbacks.
@@ -923,24 +942,20 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 description.as_str(),
             );
             let channel_id = settings.get_channel_settings_id().to_string();
-            let icon_path = settings.get_channel_settings_icon_path().to_string();
+            let session_revision = ui_ctx.session_revision();
+            // Upload only the bytes previewed in this session. The path can go stale.
             let staged_icon = ICON_STATE.with(|state| {
                 state.borrow().staged.as_ref().and_then(|(request, bytes)| {
                     icon_draft_current(&w, &ui_ctx, request).then(|| bytes.clone())
                 })
             });
-            if name.is_none()
-                && description.is_none()
-                && staged_icon.is_none()
-                && icon_path.is_empty()
-            {
+            if name.is_none() && description.is_none() && staged_icon.is_none() {
                 return;
             }
             let opened = ui_ctx.active_conversation();
             let Some(epoch) = begin_settings_save(&w, &ui_ctx) else {
                 return;
             };
-            let session_revision = ui_ctx.auth_snapshot().session_revision;
             tokio::spawn(async move {
                 if channel_id.is_empty() {
                     return;
@@ -950,40 +965,15 @@ fn wire_save_settings(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     Err(_) => return,
                 };
 
-                let icon_bytes: Option<Vec<u8>> = if staged_icon.is_some() {
-                    staged_icon
-                } else if icon_path.is_empty() {
-                    None
-                } else {
-                    match std::fs::read(&icon_path) {
-                        Ok(b) => Some(b),
-                        Err(e) => {
-                            let ctx_for_error = ui_ctx.clone();
-                            paint_if_current(weak, ui_ctx, opened, channel_id, move |w| {
-                                if save_request_current(w, &ctx_for_error, epoch) {
-                                    w.global::<crate::ModalHostState>()
-                                        .set_channel_settings_saving(false);
-                                    w.global::<crate::ModalHostState>()
-                                        .set_channel_settings_error({
-                                            tracing::warn!(error = %e, "channel icon unreadable");
-                                            chatter_i18n::tr(
-                                                "Couldn't open that image. Try another one.",
-                                            )
-                                            .into()
-                                        });
-                                }
-                            });
-                            return;
-                        }
-                    }
-                };
-
+                if !save_target_current(&ui_ctx, &opened, session_revision) {
+                    return;
+                }
                 let result = ui_ctx
                     .update_channel(
                         &channel_uuid,
                         name.as_deref(),
                         description.as_deref(),
-                        icon_bytes.as_deref(),
+                        staged_icon.as_deref(),
                     )
                     .await;
                 if !ui_ctx.composer_session_is_current(session_revision) {
@@ -1042,27 +1032,31 @@ fn wire_pick_icon(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let ctx = ctx.clone();
             tokio::spawn(async move {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                let picked = {
+                let picked: Result<Option<std::path::PathBuf>, String> = {
                     let config = chatter_core::media::FilePickerConfig::new()
                         .with_title(chatter_i18n::tr("Select channel icon"))
                         .with_filter(chatter_core::media::FileFilter::images());
-                    crate::bin_ui::ui_helpers::picker_or_cancel(
-                        &weak,
-                        chatter_core::media::FilePicker::pick_file(config).await,
-                    )
+                    chatter_core::media::FilePicker::pick_file(config)
+                        .await
+                        .map_err(|error| error.user_message())
                 };
                 #[cfg(target_os = "android")]
-                let picked = crate::platform::android::file_picker::pick_files(&["image/*"])
-                    .await
-                    .into_iter()
-                    .next();
+                let picked: Result<Option<std::path::PathBuf>, String> = Ok(
+                    crate::platform::android::file_picker::pick_files(&["image/*"])
+                        .await
+                        .into_iter()
+                        .next(),
+                );
                 #[cfg(target_os = "ios")]
-                let picked = crate::platform::ios::pick_image().await;
+                let picked: Result<Option<std::path::PathBuf>, String> =
+                    Ok(crate::platform::ios::pick_image().await);
+                // A failed picker is its own message, never "No icon selected".
                 let result = match picked {
-                    Some(path) => std::fs::read(&path)
+                    Ok(Some(path)) => std::fs::read(&path)
                         .map(|data| Some((path, data)))
-                        .map_err(|e| e.to_string()),
-                    None => Ok(None),
+                        .map_err(|e| IconFailure::Read(e.to_string())),
+                    Ok(None) => Ok(None),
+                    Err(message) => Err(IconFailure::Picker(message)),
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {

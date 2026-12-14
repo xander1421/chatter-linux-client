@@ -39,6 +39,8 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         return;
                     }
                     super::session_tasks::abort_session_event_subscribers();
+                    crate::bin_ui::decode_cache::on_logout();
+                    crate::bin_ui::features::chat_actions::close_media_overlays(&w);
                     w.global::<crate::AuthFlow>().set_is_signed_in(false);
                     w.set_current_view("login".into());
                     crate::bin_ui::features::back::reset_to_chats(&w);
@@ -83,6 +85,7 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
                         crate::bin_ui::features::composer::reset_session(&w, &ui_ctx);
+                        crate::bin_ui::features::chat_actions::close_media_overlays(&w);
                         w.global::<crate::AuthFlow>().set_is_signed_in(false);
                         w.set_current_view("login".into());
                         crate::bin_ui::features::back::reset_to_chats(&w);

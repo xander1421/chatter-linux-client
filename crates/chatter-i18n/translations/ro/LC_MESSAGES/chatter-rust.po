@@ -2407,7 +2407,7 @@ msgstr "Copiat"
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:452
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:481
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:488
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:450
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
 #: crates/chatter-ui/src/platform/android/media_export.rs:139
 msgid "Session changed"
 msgstr "Sesiune schimbată"
@@ -2419,7 +2419,7 @@ msgstr "Atașamentul nu a putut fi descărcat"
 
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
 #: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:445
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:480
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:489
 msgid "Saved to Chatter downloads"
 msgstr "Salvat în descărcările Chatter"
 
@@ -2682,85 +2682,85 @@ msgstr ""
 "Acest fișier nu poate fi deschis. Instalează un vizualizator de text și "
 "încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:193
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:243
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:202
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:252
 msgid "{} / {}"
 msgstr "{} / {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:387
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:396
 msgid "Unable to export this media"
 msgstr "Acest fișier media nu poate fi exportat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:427
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
 #: crates/chatter-ui/src/platform/android/media_export.rs:167
 msgid "Incomplete authenticated read"
 msgstr "Citirea autentificată este incompletă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:431
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:440
 #: crates/chatter-ui/src/platform/android/media_export.rs:171
 msgid "Download write failed"
 msgstr "Scrierea fișierului descărcat a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:445
 #: crates/chatter-ui/src/platform/android/media_export.rs:176
 msgid "Unable to finish download"
 msgstr "Descărcarea nu a putut fi terminată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:455
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:464
 #: crates/chatter-ui/src/platform/android/media_export.rs:145
 msgid "Attachment unavailable"
 msgstr "Atașament indisponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:468
 #: crates/chatter-ui/src/platform/android/media_export.rs:149
 msgid "Authenticated source unavailable"
 msgstr "Sursa autentificată nu este disponibilă"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:473
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:482
 #: crates/chatter-ui/src/platform/android/media_export.rs:159
 msgid "Export descriptor unavailable"
 msgstr "Descriptorul de export nu este disponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:478
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:516
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:487
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:525
 msgid "Image copied"
 msgstr "Imagine copiată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:488
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:497
 msgid "Image too large for clipboard"
 msgstr "Imaginea este prea mare pentru clipboard"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:493
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:502
 msgid "Image decoding failed"
 msgstr "Decodarea imaginii a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:500
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:504
 #: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:509
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:513
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:518
 msgid "Clipboard unavailable"
 msgstr "Clipboard indisponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:515
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:524
 msgid "Image copy failed"
 msgstr "Copierea imaginii a eșuat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:519
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:528
 msgid "Downloads folder unavailable"
 msgstr "Dosarul Descărcări nu este disponibil"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:522
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:531
 msgid "Unable to create download folder"
 msgstr "Dosarul de descărcări nu a putut fi creat"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:526
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:535
 msgid "Download cannot be created"
 msgstr "Descărcarea nu poate fi creată"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:532
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:541
 msgid "Saved to Downloads/Chatter"
 msgstr "Salvat în Descărcări/Chatter"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:537
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:546
 #: crates/chatter-ui/src/platform/android/media_export.rs:45
 msgid "Media export unavailable"
 msgstr "Exportul fișierelor media nu este disponibil"
@@ -2769,26 +2769,26 @@ msgstr "Exportul fișierelor media nu este disponibil"
 msgid "Delivery is taking longer. The original retry is still running."
 msgstr "Livrarea durează mai mult. Reîncercarea inițială este încă în curs."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:254
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:259
 msgid "Unable to preview PDF. Try Open externally."
 msgstr "PDF-ul nu poate fi previzualizat. Încearcă Deschide extern."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:306
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:466
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:311
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:471
 msgid "Unable to show this PDF page. Try Open externally."
 msgstr "Această pagină PDF nu poate fi afișată. Încearcă Deschide extern."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:45
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:50
 msgid "Unable to open PDF. Install a PDF viewer and try Open externally again."
 msgstr ""
 "PDF-ul nu poate fi deschis. Instalează un vizualizator PDF și încearcă din "
 "nou Deschide extern."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:55
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:60
 msgid "PDF content is no longer available. Reopen the attachment."
 msgstr "Conținutul PDF nu mai este disponibil. Deschide din nou atașamentul."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:69
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:74
 msgid "Save PDF file"
 msgstr "Salvează fișierul PDF"
 
@@ -3684,15 +3684,15 @@ msgstr "Asocierile în așteptare nu au putut fi încărcate: {}"
 msgid "Loading pending links timed out."
 msgstr "Timpul de încărcare a asocierilor în așteptare a expirat."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:161
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:162
 msgid "Incorrect password. Try again."
 msgstr "Parolă incorectă. Încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:163
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:164
 msgid "Your session ended. Sign in again before deleting your account."
 msgstr "Sesiunea s-a încheiat. Conectează-te din nou înainte să ștergi contul."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:166
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:167
 msgid ""
 "Could not leave {} private channel(s), so your account was not deleted. "
 "Check your connection and try again."
@@ -3700,7 +3700,7 @@ msgstr ""
 "Nu s-a putut părăsi {} canal(e) privat(e), așa că contul tău nu a fost "
 "șters. Verifică conexiunea și încearcă din nou."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:170
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:171
 msgid "Could not delete your account. Check your connection and try again."
 msgstr "Contul nu a putut fi șters. Verifică conexiunea și încearcă din nou."
 

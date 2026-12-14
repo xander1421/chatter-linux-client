@@ -33,6 +33,15 @@ pub(crate) fn invalidate() {
         .unwrap_or_else(|poison| poison.into_inner())
         .2 = false;
 }
+
+pub(super) fn clear_session() {
+    invalidate();
+    #[cfg(target_os = "android")]
+    crate::platform::android::media::invalidate_pending_video();
+    *GALLERY.lock().unwrap_or_else(|poison| poison.into_inner()) =
+        (ActiveConversation::None, Vec::new(), false, 0);
+}
+
 pub(crate) fn is_current(request: u64) -> bool {
     REQUEST.load(std::sync::atomic::Ordering::SeqCst) == request
 }

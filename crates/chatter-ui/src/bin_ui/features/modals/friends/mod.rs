@@ -114,55 +114,53 @@ fn wire_switch_tab(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let ui_ctx = ui_ctx.clone();
     window
         .global::<crate::ModalHostState>()
-        .on_friends_modal_switch_tab(move |tab| {
-            match tab.as_str() {
-                "friends" => {
-                    crate::bin_ui::features::auth::initial_data::refresh_friends_list(
-                        weak.clone(),
-                        ui_ctx.clone(),
-                    );
-                }
-                "requests" => {
-                    refresh_requests(weak.clone(), ui_ctx.clone());
-                }
-                "blocked" => {
-                    let weak = weak.clone();
-                    let ui_ctx = ui_ctx.clone();
-                    std::thread::spawn(move || {
-                        private_requests::refresh_blocked_users(weak, &ui_ctx);
-                    });
-                }
-                "find" => {
-                    if let Some(w) = weak.upgrade() {
-                        let host = w.global::<crate::ModalHostState>();
-                        host.set_friends_my_code("".into());
-                        host.set_friends_show_qr(false);
-                        host.set_friends_qr_code_image(slint::Image::default());
-                    }
-                    let weak = weak.clone();
-                    let ui_ctx = ui_ctx.clone();
-                    std::thread::spawn(move || {
-                        let private_mode = ui_ctx.anon_mode_enabled();
-                        let code = ui_ctx.current_friend_code(private_mode);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            let Some(w) = weak.upgrade() else { return };
-                            let host = w.global::<crate::ModalHostState>();
-                            // A later Shield switch owns the currently displayed code.
-                            if ui_ctx.anon_mode_enabled() != private_mode {
-                                return;
-                            }
-                            match code {
-                                Ok(code) => host.set_friends_my_code(code.into()),
-                                Err(error) => {
-                                    host.set_friends_my_code("".into());
-                                    tracing::warn!("Could not load current friend code: {}", error);
-                                }
-                            }
-                        });
-                    });
-                }
-                _ => {}
+        .on_friends_modal_switch_tab(move |tab| match tab.as_str() {
+            "friends" => {
+                crate::bin_ui::features::auth::initial_data::refresh_friends_list(
+                    weak.clone(),
+                    ui_ctx.clone(),
+                );
             }
+            "requests" => {
+                refresh_requests(weak.clone(), ui_ctx.clone());
+            }
+            "blocked" => {
+                let weak = weak.clone();
+                let ui_ctx = ui_ctx.clone();
+                std::thread::spawn(move || {
+                    private_requests::refresh_blocked_users(weak, &ui_ctx);
+                });
+            }
+            "find" => {
+                if let Some(w) = weak.upgrade() {
+                    let host = w.global::<crate::ModalHostState>();
+                    host.set_friends_my_code("".into());
+                    host.set_friends_show_qr(false);
+                    host.set_friends_qr_code_image(slint::Image::default());
+                }
+                let weak = weak.clone();
+                let ui_ctx = ui_ctx.clone();
+                let revision = ui_ctx.session_revision();
+                let private_mode = ui_ctx.anon_mode_enabled();
+                std::thread::spawn(move || {
+                    let code = ui_ctx.current_friend_code(private_mode);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(w) = weak.upgrade() else { return };
+                        let host = w.global::<crate::ModalHostState>();
+                        if !friend_code::generation_current(&ui_ctx, revision, private_mode) {
+                            return;
+                        }
+                        match code {
+                            Ok(code) => host.set_friends_my_code(code.into()),
+                            Err(error) => {
+                                host.set_friends_my_code("".into());
+                                tracing::warn!("Could not load current friend code: {}", error);
+                            }
+                        }
+                    });
+                });
+            }
+            _ => {}
         });
 }
 

@@ -12,14 +12,19 @@ use slint::ComponentHandle;
 use crate::MainWindow;
 use crate::bin_ui::preview_state;
 
+/// Drop the previewed PDF's bytes and any pages rendered from them.
+pub(super) fn discard_content() {
+    preview_state::clear_pdf_preview();
+    #[cfg(feature = "desktop")]
+    pdf_renderer::clear();
+}
+
 /// Wire PDF preview callbacks.
 pub fn wire_pdf_preview_callbacks(window: &MainWindow) {
     // Close PDF preview
     window.global::<crate::ChatPane>().on_close_pdf_preview(|| {
         super::media_viewer::invalidate();
-        preview_state::clear_pdf_preview();
-        #[cfg(feature = "desktop")]
-        pdf_renderer::clear();
+        discard_content();
         tracing::debug!("PDF preview closed");
     });
 

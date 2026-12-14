@@ -250,13 +250,38 @@ fn icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions() 
     );
     client.select_conversation(ActiveConversation::Channel(id));
     let read_error = begin_icon_request(&w, &client).unwrap();
-    finish_icon_request(&w, &client, read_error, Err("fixture read failed".into()));
-    assert!(
+    finish_icon_request(
+        &w,
+        &client,
+        read_error,
+        Err(IconFailure::Read("fixture read failed".into())),
+    );
+    let shown = w
+        .global::<crate::ModalHostState>()
+        .get_channel_settings_error();
+    // The cause is logged; the user gets plain copy (fb46b93b).
+    assert!(shown.contains("Couldn't open that image"));
+    assert!(!shown.contains("fixture read failed"));
+    // A picker failure shows its own message; a cancel (`Ok(None)`) never does.
+    w.global::<crate::ModalHostState>()
+        .set_channel_settings_error("".into());
+    let unavailable = begin_icon_request(&w, &client).unwrap();
+    let failure = || Err(IconFailure::Picker("Picker fixture unavailable".into()));
+    finish_icon_request(&w, &client, unavailable, failure());
+    let error = || {
         w.global::<crate::ModalHostState>()
             .get_channel_settings_error()
-            // The cause is logged; the user gets plain copy (fb46b93b).
-            .contains("Couldn't open that image")
+            .to_string()
+    };
+    assert_eq!(error(), "Picker fixture unavailable");
+    // The request was consumed: a replay must not overwrite the message.
+    finish_icon_request(
+        &w,
+        &client,
+        unavailable,
+        Err(IconFailure::Picker("replayed".into())),
     );
+    assert_eq!(error(), "Picker fixture unavailable");
     let old_session = begin_icon_request(&w, &client).unwrap();
     client.clear_composer_session();
     client.select_conversation(ActiveConversation::Channel(id));
@@ -265,6 +290,28 @@ fn icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions() 
         !w.global::<crate::ModalHostState>()
             .get_channel_settings_has_icon_preview()
     );
+    // A picker failure from a replaced session is dropped, not shown.
+    w.global::<crate::ModalHostState>()
+        .set_channel_settings_error("".into());
+    let stale = begin_icon_request(&w, &client).unwrap();
+    client.clear_composer_session();
+    client.select_conversation(ActiveConversation::Channel(id));
+    finish_icon_request(&w, &client, stale, failure());
+    assert!(error().is_empty());
+
+    // An obsolete Save never starts its RPC: other channel, then replaced session.
+    client.select_conversation(ActiveConversation::Channel(id));
+    let opened = client.active_conversation();
+    let revision = client.auth_snapshot().session_revision;
+    assert!(save_target_current(&client, &opened, revision));
+    client.select_conversation(ActiveConversation::Channel(ChannelId::new()));
+    assert!(!save_target_current(&client, &opened, revision));
+    client.select_conversation(ActiveConversation::Channel(id));
+    let opened = client.active_conversation();
+    let revision = client.auth_snapshot().session_revision;
+    assert!(save_target_current(&client, &opened, revision));
+    client.clear_composer_session();
+    assert!(!save_target_current(&client, &opened, revision));
     eprintln!("{FIXTURE_COMPLETED}");
 }
 

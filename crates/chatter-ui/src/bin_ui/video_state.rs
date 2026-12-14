@@ -142,7 +142,9 @@ fn clear_playback() -> Option<VideoPlayer> {
 }
 
 fn stop_hardware_for(generation: u64) {
-    if !hw_video::is_hw_available() {
+    // Stop is safe with no installed pipeline. Probing decoder plugins here
+    // would require GStreamer even on a sign-out before the first playback.
+    if !cfg!(any(target_os = "linux", target_os = "windows")) {
         return;
     }
     // Hardware state belongs to the UI thread. A delayed stop cannot stop a

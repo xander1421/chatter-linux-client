@@ -2389,7 +2389,7 @@ msgstr "Copiato"
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:452
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:481
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:488
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:450
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
 #: crates/chatter-ui/src/platform/android/media_export.rs:139
 msgid "Session changed"
 msgstr "Sessione cambiata"
@@ -2401,7 +2401,7 @@ msgstr "Impossibile scaricare l'allegato"
 
 #: crates/chatter-ui/src/bin_ui/features/chat/actions.rs:463
 #: crates/chatter-ui/src/bin_ui/features/chat_actions/attachment_view.rs:445
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:480
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:489
 msgid "Saved to Chatter downloads"
 msgstr "Salvato nei download di Chatter"
 
@@ -2659,85 +2659,85 @@ msgstr ""
 "Impossibile aprire questo file. Installa un visualizzatore di testo e "
 "riprova."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:193
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:243
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:202
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:252
 msgid "{} / {}"
 msgstr "{} / {}"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:387
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:396
 msgid "Unable to export this media"
 msgstr "Impossibile esportare questo contenuto"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:427
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
 #: crates/chatter-ui/src/platform/android/media_export.rs:167
 msgid "Incomplete authenticated read"
 msgstr "Lettura autenticata incompleta"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:431
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:440
 #: crates/chatter-ui/src/platform/android/media_export.rs:171
 msgid "Download write failed"
 msgstr "Scrittura del download non riuscita"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:436
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:445
 #: crates/chatter-ui/src/platform/android/media_export.rs:176
 msgid "Unable to finish download"
 msgstr "Impossibile completare il download"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:455
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:464
 #: crates/chatter-ui/src/platform/android/media_export.rs:145
 msgid "Attachment unavailable"
 msgstr "Allegato non disponibile"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:459
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:468
 #: crates/chatter-ui/src/platform/android/media_export.rs:149
 msgid "Authenticated source unavailable"
 msgstr "Sorgente autenticata non disponibile"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:473
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:482
 #: crates/chatter-ui/src/platform/android/media_export.rs:159
 msgid "Export descriptor unavailable"
 msgstr "Descrittore di esportazione non disponibile"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:478
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:516
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:487
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:525
 msgid "Image copied"
 msgstr "Immagine copiata"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:488
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:497
 msgid "Image too large for clipboard"
 msgstr "Immagine troppo grande per gli appunti"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:493
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:502
 msgid "Image decoding failed"
 msgstr "Decodifica dell'immagine non riuscita"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:500
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:504
 #: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:509
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:513
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:518
 msgid "Clipboard unavailable"
 msgstr "Appunti non disponibili"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:515
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:524
 msgid "Image copy failed"
 msgstr "Copia dell'immagine non riuscita"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:519
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:528
 msgid "Downloads folder unavailable"
 msgstr "Cartella Download non disponibile"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:522
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:531
 msgid "Unable to create download folder"
 msgstr "Impossibile creare la cartella di download"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:526
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:535
 msgid "Download cannot be created"
 msgstr "Impossibile creare il download"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:532
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:541
 msgid "Saved to Downloads/Chatter"
 msgstr "Salvato in Download/Chatter"
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:537
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/media_viewer.rs:546
 #: crates/chatter-ui/src/platform/android/media_export.rs:45
 msgid "Media export unavailable"
 msgstr "Esportazione contenuti non disponibile"
@@ -2748,26 +2748,26 @@ msgstr ""
 "Il recapito sta richiedendo più tempo. Il tentativo di reinvio originale è "
 "ancora in corso."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:254
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:259
 msgid "Unable to preview PDF. Try Open externally."
 msgstr "Impossibile vedere l'anteprima del PDF. Prova «Apri esternamente»."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:306
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:466
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:311
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:471
 msgid "Unable to show this PDF page. Try Open externally."
 msgstr "Impossibile mostrare questa pagina del PDF. Prova «Apri esternamente»."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:45
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:50
 msgid "Unable to open PDF. Install a PDF viewer and try Open externally again."
 msgstr ""
 "Impossibile aprire il PDF. Installa un lettore PDF e riprova «Apri "
 "esternamente»."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:55
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:60
 msgid "PDF content is no longer available. Reopen the attachment."
 msgstr "Il contenuto del PDF non è più disponibile. Riapri l'allegato."
 
-#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:69
+#: crates/chatter-ui/src/bin_ui/features/chat_actions/pdf_preview.rs:74
 msgid "Save PDF file"
 msgstr "Salva file PDF"
 
@@ -3660,15 +3660,15 @@ msgstr "Impossibile caricare i collegamenti in sospeso: {}"
 msgid "Loading pending links timed out."
 msgstr "Tempo scaduto per il caricamento dei collegamenti in sospeso."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:161
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:162
 msgid "Incorrect password. Try again."
 msgstr "Password errata. Riprova."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:163
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:164
 msgid "Your session ended. Sign in again before deleting your account."
 msgstr "La sessione è terminata. Accedi di nuovo prima di eliminare l'account."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:166
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:167
 msgid ""
 "Could not leave {} private channel(s), so your account was not deleted. "
 "Check your connection and try again."
@@ -3676,7 +3676,7 @@ msgstr ""
 "Impossibile uscire da {} canale/i privato/i, quindi il tuo account non è "
 "stato eliminato. Controlla la connessione e riprova."
 
-#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:170
+#: crates/chatter-ui/src/bin_ui/features/modals/settings/account.rs:171
 msgid "Could not delete your account. Check your connection and try again."
 msgstr "Impossibile eliminare l'account. Controlla la connessione e riprova."
 

@@ -800,6 +800,80 @@ fn channel_settings_save_reaches_core_and_drafts_are_wired() {
     );
 }
 
+// Sign-out must not leave a full-screen media layer (image viewer, video
+// player, code or PDF preview) open: those overlays are gated only by their own
+// visible flags, so they would sit above the login screen and the next
+// account's first screen, and their decrypted bytes would stay in RAM.
+#[test]
+fn sign_out_closes_media_overlays_and_drops_their_content() {
+    use chatter_ui::bin_ui::{features::chat_actions, preview_state};
+    let w = boot();
+    let pane = w.global::<chatter_ui::ChatPane>();
+    pane.set_image_viewer_visible(true);
+    pane.set_image_viewer_filename("old-account.png".into());
+    pane.set_media_viewer_attachment_id("attachment-of-old-account".into());
+    let thumbnail = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(8, 8));
+    pane.set_media_viewer_previous_thumbnail(thumbnail.clone());
+    pane.set_media_viewer_next_thumbnail(thumbnail);
+    pane.set_media_viewer_has_next(true);
+    pane.set_video_player_visible(true);
+    pane.set_video_player_filename("old-account.mp4".into());
+    pane.set_code_preview_visible(true);
+    pane.set_code_preview_plain_text("fn old_account() {}".into());
+    pane.set_pdf_preview_visible(true);
+    pane.set_pdf_preview_filename("old-account.pdf".into());
+    preview_state::set_code_preview_content("a.rs".into(), b"secret code".to_vec());
+    preview_state::set_pdf_preview_content("a.pdf".into(), b"secret pdf".to_vec());
+
+    chat_actions::close_media_overlays(&w);
+
+    assert!(!pane.get_image_viewer_visible());
+    assert!(!pane.get_video_player_visible());
+    assert!(!pane.get_code_preview_visible());
+    assert!(!pane.get_pdf_preview_visible());
+    assert!(pane.get_image_viewer_filename().is_empty());
+    assert!(pane.get_media_viewer_attachment_id().is_empty());
+    assert_eq!(pane.get_media_viewer_previous_thumbnail().size().width, 0);
+    assert_eq!(pane.get_media_viewer_next_thumbnail().size().width, 0);
+    assert!(!pane.get_media_viewer_has_next());
+    assert!(pane.get_video_player_filename().is_empty());
+    assert!(pane.get_code_preview_plain_text().is_empty());
+    assert!(pane.get_pdf_preview_filename().is_empty());
+    assert!(preview_state::get_code_preview_content().is_none());
+    assert!(preview_state::get_pdf_preview_content().is_none());
+}
+
+// Every path that ends the signed-in UI must close them: expiry or revocation
+// (`session_ended`), the Settings sign-out, and account deletion.
+#[test]
+fn every_sign_out_path_closes_media_overlays() {
+    let call = "chat_actions::close_media_overlays(&w)";
+    let logout = include_str!("../src/bin_ui/features/auth/logout.rs");
+    let ended = logout
+        .find("if !state.session_ended")
+        .expect("session-ended branch");
+    let ended_end = ended + logout[ended..].find("login_error").expect("end of branch");
+    assert!(
+        logout[ended..ended_end].contains(call),
+        "session end must close media overlays before showing login"
+    );
+    let manual = logout
+        .find(".on_settings_logout(")
+        .expect("settings sign-out handler");
+    assert!(
+        logout[manual..].contains(call),
+        "Settings sign-out must close media overlays"
+    );
+    let account = include_str!("../src/bin_ui/features/modals/settings/account.rs");
+    let deleted = account
+        .find("match ui_ctx.delete_account(")
+        .expect("account deletion handler");
+    assert!(
+        account[deleted..].contains(call),
+        "account deletion must close media overlays"
+    );
+}
+
 // ============================================================================
 // #3b (RESOLVED): the channel-settings modal now has a working ICON picker.
 // Was a triple-unwired scoped gap — facade hardcoded icon `None`,
@@ -808,8 +882,8 @@ fn channel_settings_save_reaches_core_and_drafts_are_wired() {
 //  Property round-trip: `channel-settings-icon-path` exists + binds.
 //  L1 (DYNAMIC): `on_channel_settings_pick_icon` runs without panicking.
 //  L2 (STATIC, Rust): the pick handler stashes the chosen path via
-//    `set_channel_settings_icon_path`, and Save reads it
-//    (`get_channel_settings_icon_path`) and passes the bytes to update_channel.
+//    `set_channel_settings_icon_path`, and Save uploads only the bytes that
+//    guarded picker completion staged (the path property is never re-read).
 //  L2 (STATIC, Slint): the modal has a Change-Icon button invoking
 //    `pick-channel-icon`. Icon propagation to members proven by validated.rs::v30.
 //  L2 (STATIC, core): the facade `ChatterClient::update_channel` routes the
@@ -885,9 +959,14 @@ fn channel_settings_icon_picker_is_wired() {
         .expect("save handler present");
     let save_body = &src[save_idx..];
     assert!(
-        save_body.contains(".get_channel_settings_icon_path(")
-            && save_body.contains("icon_bytes.as_deref()"),
-        "Save must read the picked icon path and pass its bytes to update_channel"
+        save_body.contains(".staged.as_ref()")
+            && save_body.contains("staged_icon.as_deref()")
+            && save_body.contains("save_target_current(&ui_ctx, &opened, session_revision)"),
+        "Save must upload only staged picker bytes, and only for the current target"
+    );
+    assert!(
+        !src.contains(".get_channel_settings_icon_path("),
+        "Save must not re-read a stale picker cache path from disk"
     );
 
     // L2 static (Slint): the modal has a Change-Icon button invoking pick-channel-icon.
@@ -932,7 +1011,7 @@ fn thread_reply_actions_focus_and_send_through_the_thread_composer() {
     assert!(thread.contains("send_thread_composer_message(&send, root)"));
     assert!(core.contains("let reply = self.thread_draft_reply(&root);"));
     assert!(core.contains("let quote = thread_quote_intent(send.reply.as_ref())?;"));
-    assert!(core.contains("Some(&root), vec![], false, if index == 0 { quote.as_ref() }"));
+    assert!(squash(core).contains("Some(&root), vec![], false, if index == 0 { quote.as_ref() }"));
 }
 
 // ============================================================================
@@ -4016,14 +4095,13 @@ fn foldered_private_groups_leave_the_loose_list() {
     // sidebar_rows filters archived rows out of sidebar_rows_unfiltered,
     // which builds the rows.
     assert!(
-        rows.contains("self.sidebar_rows_unfiltered().into_iter()"),
+        compact_function(rows, "pub fn sidebar_rows(")
+            .contains("self.sidebar_rows_unfiltered().into_iter()"),
         "sidebar_rows must build from sidebar_rows_unfiltered"
     );
-    let idx = rows
-        .find("fn sidebar_rows_unfiltered")
-        .expect("sidebar_rows present");
     assert!(
-        rows[idx..idx + 300].contains("let groups = self.sidebar_private_groups();"),
+        compact_function(rows, "fn sidebar_rows_unfiltered(")
+            .contains("letgroups=self.sidebar_private_groups();"),
         "the chat list's group rows must come from the folder-aware core list"
     );
 
@@ -4135,18 +4213,14 @@ fn channel_and_group_rows_show_their_latest_activity() {
     // bucket renders the row as a bare name). See
     // `integration_message_storage.rs` for the storage-level proof.
     let core = include_str!("../../chatter-core/src/client/messaging/sidebar.rs");
-    let idx = core.find("fn channel_row(").expect("channel_row present");
     assert!(
         // Read from the batched sidebar projection, keyed by the channel's bucket.
-        core[idx..idx + 900]
-            .contains("projection.latest.get(&(id.clone(), channel.conversation_type()))"),
+        compact_function(core, "fn channel_row(")
+            .contains("projection.latest.get(&(id.clone(),channel.conversation_type()))"),
         "a channel row's preview must come from the channel's own bucket"
     );
-    let idx = core
-        .find("fn private_group_row(")
-        .expect("private_group_row present");
     assert!(
-        core[idx..idx + 700].contains("sidebar_activity("),
+        compact_function(core, "fn private_group_row(").contains("sidebar_activity("),
         "private-group rows must take core's preview wording"
     );
 
@@ -6626,6 +6700,15 @@ fn secondary_chrome_exposes_its_shared_material() {
     );
 }
 
+/// Match a method chain only inside the intended function, across rustfmt wraps.
+fn compact_function(source: &str, signature: &str) -> String {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("missing {signature}"));
+    let body = start + source[start..].find('{').expect("function body") + 1;
+    block_around(source, body, 1).split_whitespace().collect()
+}
+
 /// `src` with every whitespace run collapsed to one space, so a source pin
 /// survives reindentation and rewrapping.
 fn squash(src: &str) -> String {
@@ -7056,6 +7139,10 @@ fn video_call_lives_in_the_header_more_menu() {
             .find(|e| e.accessible_role() == Some(testing::AccessibleRole::Button))
     };
     let click = |w: &MainWindow, label: &str| {
+        // The exiting menu absorbs touches until its closing animation ends.
+        if label == "More options" {
+            settle_view_handoff();
+        }
         button(w, label)
             .unwrap_or_else(|| panic!("no {label:?} button"))
             .mock_single_click(slint::platform::PointerEventButton::Left);
@@ -7177,6 +7264,7 @@ fn video_call_lives_in_the_header_more_menu() {
 
         // Back closes the menu like any other layer.
         click(&w, "More options");
+        assert_eq!(w.get_active_modal().as_str(), "chat-menu", "{kind:?}");
         assert!(back::handle_back(&w));
         assert_eq!(w.get_active_modal().as_str(), "none");
     }
