@@ -176,6 +176,7 @@ pub struct BleRuntime {
     beacon_cursor: usize,
     published_beacons: Vec<chatter_mesh::tlv::pairing::PairingBeacon>,
     config: Arc<MeshConfig>,
+    public_chat_epoch: u64,
     matched_scans: Arc<parking_lot::Mutex<admission::MatchedScans>>,
     pairing_previews: Arc<parking_lot::Mutex<admission::PairingPreviews>>,
     failed_pairing_proofs: admission::FailedPairingProofs,
@@ -271,6 +272,7 @@ impl BleRuntime {
             now,
         );
         let couriers = CourierStore::new(storage.clone());
+        let public_chat_epoch = config.public_chat_epoch();
         let (dial_tx, dial_rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
             binding_store,
@@ -291,6 +293,7 @@ impl BleRuntime {
             beacon_cursor: 0,
             published_beacons: Vec::new(),
             config,
+            public_chat_epoch,
             matched_scans: Arc::default(),
             pairing_previews: Arc::default(),
             failed_pairing_proofs: Default::default(),

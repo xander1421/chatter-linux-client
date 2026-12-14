@@ -527,6 +527,11 @@ impl BleRuntime {
     /// attribution: serving a request costs *our* airtime, so an unauthenticated
     /// request would be an amplification lever for anyone in range.
     pub(super) fn on_file_chunk_request(&mut self, packet: &BitchatPacket, claimed: &PeerId) {
+        self.sync_public_chat_epoch();
+        if !self.config.public_chat_enabled() {
+            self.abandon_outbound_files();
+            return;
+        }
         let Ok(request) = FileChunkRequest::decode(&packet.payload) else {
             return;
         };

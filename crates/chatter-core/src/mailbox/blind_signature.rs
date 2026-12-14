@@ -21,6 +21,7 @@ use rsa::pkcs8::DecodePublicKey;
 use rsa::traits::PublicKeyParts;
 
 use std::future::Future;
+use zeroize::Zeroize;
 
 use crate::error::{MailboxError, NetworkError};
 use crate::network::grpc::AnonymousKtClient;
@@ -296,10 +297,11 @@ pub struct BlindingSecret {
 }
 
 impl BlindingSecret {
-    /// Create from blind-rsa-signatures secret.
-    fn from_inner(secret: &Secret) -> Self {
+    /// Create from blind-rsa-signatures secret, moving its buffer directly so
+    /// no unzeroized `r^-1 mod n` copy remains on drop.
+    fn from_inner(secret: Secret) -> Self {
         Self {
-            secret_bytes: secret.as_slice().to_vec(),
+            secret_bytes: secret.0,
         }
     }
 
@@ -380,8 +382,8 @@ pub fn blind_key(
         .map_err(|e| MailboxError::BlindSignature(format!("blinding failed: {}", e)))?;
 
     Ok(BlindingOperation {
-        blinded_message: blind_message.as_slice().to_vec(),
-        secret: BlindingSecret::from_inner(&secret),
+        blinded_message: blind_message.0,
+        secret: BlindingSecret::from_inner(secret),
     })
 }
 
@@ -413,17 +415,19 @@ pub fn unblind(
         ));
     }
     let blind_sig = BlindSignature::from(blinded_sig.to_vec());
-    let result = BlindingResult {
+    let mut result = BlindingResult {
         blind_message: operation.blinded_message.clone().into(),
         secret: operation.secret.to_inner(),
         msg_randomizer: None,
     };
-    let signature = server_pk
+    let finalized = server_pk
         .inner()
-        .finalize(&blind_sig, &result, original_message)
-        .map_err(|e| MailboxError::BlindSignature(format!("unblinding failed: {}", e)))?;
+        .finalize(&blind_sig, &result, original_message);
+    result.secret.0.zeroize();
+    let signature =
+        finalized.map_err(|e| MailboxError::BlindSignature(format!("unblinding failed: {}", e)))?;
 
-    Ok(signature.as_slice().to_vec())
+    Ok(signature.0)
 }
 
 /// Verify a signature against the server's public key.
@@ -740,6 +744,92 @@ pub(crate) mod tests {
                 ServerPublicKey::from_der(der.as_bytes(), "bad".into(), u64::MAX).unwrap_err();
             assert!(matches!(err, MailboxError::InvalidServerKey(m) if m.contains("RSA-2048")));
         }
+    }
+
+    #[test]
+    fn server_key_rejects_under_2048_bits_and_raw_pkcs1_der() {
+        use rsa::pkcs1::EncodeRsaPublicKey;
+        use rsa::pkcs8::EncodePublicKey;
+
+        // < 2048-bit modulus (1024-bit) must be rejected.
+        let mut narrow = vec![0u8; 128];
+        narrow[0] = 0x80;
+        narrow[127] = 1;
+        let small_der = rsa::PublicKey::new(
+            rsa::BoxedUint::from_be_slice(&narrow, 1024).unwrap(),
+            rsa::BoxedUint::from(65537u32),
+        )
+        .unwrap()
+        .to_public_key_der()
+        .unwrap();
+        let err =
+            ServerPublicKey::from_der(small_der.as_bytes(), "small".into(), u64::MAX).unwrap_err();
+        assert!(matches!(err, MailboxError::InvalidServerKey(m) if m.contains("RSA-2048")));
+
+        // Raw PKCS#1 RSAPublicKey DER (non-SPKI) must be rejected even for a valid 2048-bit key.
+        let spki_der = blind_rsa_signatures::KeyPairSha384PSSZeroDeterministic::generate(
+            &mut DefaultRng,
+            2048,
+        )
+        .unwrap()
+        .pk
+        .to_der()
+        .unwrap();
+        let pkcs1_der = rsa::PublicKey::from_public_key_der(&spki_der)
+            .unwrap()
+            .to_pkcs1_der()
+            .unwrap();
+        let err =
+            ServerPublicKey::from_der(pkcs1_der.as_bytes(), "pkcs1".into(), u64::MAX).unwrap_err();
+        assert!(matches!(err, MailboxError::InvalidServerKey(_)));
+    }
+
+    #[test]
+    fn unblind_rejects_empty_truncated_and_oversized_blind_signatures() {
+        use blind_rsa_signatures::KeyPairSha384PSSZeroDeterministic as KeyPair;
+
+        let kp = KeyPair::generate(&mut DefaultRng, 2048).expect("RSA keygen");
+        let server_pk = ServerPublicKey {
+            inner: kp.pk,
+            key_id: "test-key".to_string(),
+            valid_until: u64::MAX,
+            valid_from: 0,
+        };
+        let msg = [0x42u8; 32];
+        let op = blind_key(&server_pk, &msg).expect("blinding");
+        let blind_sig = kp.sk.blind_sign(&op.blinded_message).expect("blind_sign");
+
+        // Control: valid blind signature unblinds and verifies.
+        let sig = unblind(&server_pk, blind_sig.as_slice(), &op, &msg).expect("valid unblind");
+        assert!(verify(&server_pk, &msg, &sig));
+
+        // Negative cases: empty, truncated, oversized, and corrupted blind signatures.
+        let oversized_257 = [blind_sig.as_slice(), &[0u8]].concat();
+        let oversized_512 = vec![0u8; 512];
+        let mut tampered = blind_sig.as_slice().to_vec();
+        tampered[0] ^= 1;
+
+        for bad in [
+            &[][..],
+            &blind_sig.as_slice()[..1],
+            &blind_sig.as_slice()[..255],
+            &oversized_257[..],
+            &oversized_512[..],
+            &tampered[..],
+        ] {
+            let err = unblind(&server_pk, bad, &op, &msg).unwrap_err();
+            assert!(matches!(err, MailboxError::BlindSignature(_)));
+            assert!(!verify(&server_pk, &msg, bad));
+        }
+    }
+
+    #[test]
+    fn blinding_secret_from_inner_moves_buffer_without_copying() {
+        let raw = vec![0x5Au8; 256];
+        let expected_ptr = raw.as_ptr();
+        let secret = Secret(raw);
+        let wrapped = BlindingSecret::from_inner(secret);
+        assert_eq!(wrapped.as_bytes().as_ptr(), expected_ptr);
     }
 
     /// Public vector from the Go server's own signer and blind client
