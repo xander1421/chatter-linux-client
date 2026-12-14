@@ -28,16 +28,23 @@ pub mod svr_backup;
 
 pub use call_key_provider::{
     CallKeyState,
-    // Ephemeral key exchange (Signal-style PFS for DM calls)
+    // Ephemeral hybrid key exchange (X25519 + ML-KEM-768 PQ-PFS for DM calls)
     EphemeralCallKey,
+    MLKEM768_CT_LEN,
+    MLKEM768_EK_LEN,
     derive_call_key,
     derive_call_key_ephemeral,
+    encapsulate_hybrid_for_offer,
     // Group call key generation
     generate_group_call_key,
 };
 pub use device_credentials::{DeviceCredentials, DeviceToken, derive_uak};
 pub use dm_crypto::{decrypt_dm_bytes, decrypt_dm_message, encrypt_dm_bytes, encrypt_dm_message};
-pub use envelope_crypto::{decrypt_envelope, encrypt_envelope, generate_mailbox_encryption_key};
+pub use envelope_crypto::{
+    ENVELOPE_OVERHEAD, ENVELOPE_VERSION, MAILBOX_ENC_PRIVATE_LEN, MAILBOX_ENC_PUBLIC_LEN,
+    decrypt_envelope, encrypt_envelope, generate_mailbox_encryption_key,
+    mailbox_encryption_public_key,
+};
 
 pub use provisioning::{
     ProvisioningKeypair, decrypt_envelope as decrypt_provision_envelope,

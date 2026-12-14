@@ -92,11 +92,13 @@ pub struct AnonGroupInviteEvent {
 /// Produced by [`ChatterClient::subscribe_call_key_events`](super::ChatterClient::subscribe_call_key_events).
 #[derive(Debug, Clone)]
 pub enum CallKeyEvent {
-    /// Callee's ephemeral public key arrived — completes PFS exchange.
+    /// Callee's hybrid X25519 public key and ML-KEM-768 ciphertext arrived —
+    /// completes PQ-PFS key exchange.
     AnswerReceived {
         call_id: String,
         peer_id: UserId,
         ephemeral_public_key: [u8; 32],
+        pq_ciphertext: Vec<u8>,
     },
 }
 

@@ -324,12 +324,14 @@ pub enum DomainEvent {
         peer_id: UserId,
         reason: crate::services::gateway::CallHangupReason,
     },
-    /// Call key answer received (callee's ephemeral key for PFS).
+    /// Call key answer received (callee's hybrid X25519 + ML-KEM-768 answer).
     CallKeyAnswerReceived {
         call_id: String,
         peer_id: UserId,
         /// Callee's ephemeral X25519 public key (32 bytes).
         ephemeral_public_key: [u8; 32],
+        /// Callee's ML-KEM-768 ciphertext (1088 bytes).
+        pq_ciphertext: Vec<u8>,
     },
     /// Channel group-call signal (pairwise sealed sender): ring, key, or
     /// key request. Handled by the call key policy (`client/mod.rs`).
@@ -473,12 +475,14 @@ pub enum DomainEvent {
     // ========================================================================
     // UI-Specific Events
     // ========================================================================
-    /// Call key offer received (incoming call with ephemeral key for PFS).
+    /// Call key offer received (incoming call with hybrid X25519 + ML-KEM-768 key).
     CallKeyOfferReceived {
         call_id: String,
         peer_id: UserId,
         /// Caller's ephemeral X25519 public key (32 bytes).
         ephemeral_public_key: [u8; 32],
+        /// Caller's ephemeral ML-KEM-768 encapsulation key (1184 bytes).
+        pq_encapsulation_key: Vec<u8>,
         /// Call type: "Voice Call" or "Video Call".
         call_type: String,
         /// Whether caller's identity is verified (known identity key).

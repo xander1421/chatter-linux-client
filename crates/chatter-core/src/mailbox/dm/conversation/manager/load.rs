@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
+use zeroize::Zeroizing;
 
+use crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN;
 use crate::domain::UserId;
 use crate::error::MailboxError;
 
@@ -100,9 +102,13 @@ impl super::DmConversationManager {
                 let private_key_arr: [u8; 64] = private_key
                     .try_into()
                     .map_err(|_| MailboxError::Storage("Invalid private key length".into()))?;
-                let encryption_private_key: [u8; 32] = encryption_private_key
-                    .try_into()
-                    .map_err(|_| MailboxError::Storage("Invalid encryption key length".into()))?;
+                let encryption_private_key = Zeroizing::new(encryption_private_key);
+                if encryption_private_key.len() != MAILBOX_ENC_PRIVATE_LEN {
+                    return Err(MailboxError::Storage(format!(
+                        "Invalid encryption key length: {} (expected {MAILBOX_ENC_PRIVATE_LEN})",
+                        encryption_private_key.len()
+                    )));
+                }
 
                 let created_at = DateTime::parse_from_rfc3339(&created_at)
                     .map_err(|e| MailboxError::Storage(format!("Invalid created_at: {}", e)))?

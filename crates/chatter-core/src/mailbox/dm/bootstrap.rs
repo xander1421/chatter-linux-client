@@ -93,39 +93,52 @@ pub struct BootstrapResult {
 /// ```text
 /// mailbox_pk (32, Ed25519: address + signing key) ||
 /// conversation_pk (32, X25519 conversation ephemeral) ||
-/// mailbox_encryption_pk (32, X25519: what bootstrap envelopes are sealed to)
+/// mailbox_encryption_pk (1216 = 32 X25519 || 1184 ML-KEM-768 ek:
+///   what bootstrap envelopes are sealed to)
 /// ```
 ///
 /// The signing and encryption keys are separate key pairs: no key does both
-/// signing and DH (see `crypto::envelope_crypto`).
+/// signing and key encapsulation (see `crypto::envelope_crypto`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxAnnouncement {
     pub mailbox_pk: [u8; 32],
     pub conversation_pk: [u8; 32],
-    pub mailbox_encryption_pk: [u8; 32],
+    pub mailbox_encryption_pk: Vec<u8>,
 }
 
 impl MailboxAnnouncement {
-    /// Encoded length; any other `ephemeral_pk` length is not an announcement.
-    pub const LEN: usize = 96;
+    /// Encoded length (`32 + 32 + 1216 = 1280`); any other `ephemeral_pk`
+    /// length is not an announcement.
+    pub const LEN: usize = 32 + 32 + crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN;
 
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> Result<Vec<u8>, MailboxError> {
+        if self.mailbox_encryption_pk.len()
+            != crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN
+        {
+            return Err(MailboxError::InvalidServerKey(format!(
+                "Invalid mailbox encryption public key length: {} (expected {})",
+                self.mailbox_encryption_pk.len(),
+                crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN
+            )));
+        }
         let mut out = Vec::with_capacity(Self::LEN);
         out.extend_from_slice(&self.mailbox_pk);
         out.extend_from_slice(&self.conversation_pk);
         out.extend_from_slice(&self.mailbox_encryption_pk);
-        out
+        Ok(out)
     }
 
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         if bytes.len() != Self::LEN {
             return None;
         }
-        let part = |i: usize| <[u8; 32]>::try_from(&bytes[i * 32..(i + 1) * 32]).expect("32 bytes");
+        let mailbox_pk: [u8; 32] = bytes[..32].try_into().ok()?;
+        let conversation_pk: [u8; 32] = bytes[32..64].try_into().ok()?;
+        let mailbox_encryption_pk = bytes[64..].to_vec();
         Some(Self {
-            mailbox_pk: part(0),
-            conversation_pk: part(1),
-            mailbox_encryption_pk: part(2),
+            mailbox_pk,
+            conversation_pk,
+            mailbox_encryption_pk,
         })
     }
 }
@@ -138,7 +151,7 @@ fn encode_announcement(
     let content = Content {
         kt_head: None,
         content: Some(content::Content::KeyExchange(KeyExchange {
-            ephemeral_pk: announcement.encode(),
+            ephemeral_pk: announcement.encode()?,
             conversation_id,
             timestamp: TimestampNanos::now().as_u64(),
         })),
@@ -160,15 +173,15 @@ fn encode_announcement(
 pub struct BootstrapResponse {
     /// Our mailbox public key (for them to send to us).
     pub our_mailbox_public_key: [u8; 32],
-    /// Our mailbox's X25519 encryption key.
-    pub our_mailbox_encryption_key: [u8; 32],
+    /// Our mailbox's 1216-byte hybrid X25519 + ML-KEM-768 encryption public key.
+    pub our_mailbox_encryption_key: Vec<u8>,
     /// Our ephemeral conversation key.
     pub our_ephemeral_public: [u8; 32],
     /// Their mailbox public key (where to send response).
     pub peer_mailbox_public_key: [u8; 32],
-    /// Their mailbox's X25519 encryption key (what the response envelope is
-    /// sealed to).
-    pub peer_mailbox_encryption_key: [u8; 32],
+    /// Their mailbox's 1216-byte hybrid X25519 + ML-KEM-768 encryption public key
+    /// (what the response envelope is sealed to).
+    pub peer_mailbox_encryption_key: Vec<u8>,
     /// Peer user ID.
     pub peer_id: UserId,
 }
@@ -181,7 +194,7 @@ impl BootstrapResponse {
             &MailboxAnnouncement {
                 mailbox_pk: self.our_mailbox_public_key,
                 conversation_pk: self.our_ephemeral_public,
-                mailbox_encryption_pk: self.our_mailbox_encryption_key,
+                mailbox_encryption_pk: self.our_mailbox_encryption_key.clone(),
             },
             self.peer_id.to_string(),
         )
@@ -405,10 +418,11 @@ impl DmBootstrap {
         public_key.copy_from_slice(&token.public_key);
         private_key.copy_from_slice(&token.private_key);
 
-        // The envelope key is generated here, beside the token's signing key:
+        // The hybrid envelope key is generated here, beside the token's signing key:
         // the server never sees it, peers learn it from our announcement.
         let (encryption_private_key, _) =
-            crate::crypto::envelope_crypto::generate_mailbox_encryption_key();
+            crate::crypto::envelope_crypto::generate_mailbox_encryption_key()
+                .map_err(|e| MailboxError::KeyDerivationFailed(e.to_string()))?;
         Ok(DmMailbox {
             id: response.mailbox_id.clone(),
             public_key,
@@ -599,7 +613,7 @@ impl DmBootstrap {
             our_mailbox_encryption_key: mailbox.encryption_public_key()?,
             our_ephemeral_public: conversation_key.our_ephemeral_public,
             peer_mailbox_public_key: peer_mailbox_pk,
-            peer_mailbox_encryption_key: announcement.mailbox_encryption_pk,
+            peer_mailbox_encryption_key: announcement.mailbox_encryption_pk.clone(),
             peer_id: sender_id,
         }))
     }
@@ -642,7 +656,10 @@ mod tests {
                 id: "test-mailbox".to_string(),
                 public_key: [1u8; 32],
                 private_key: [2u8; 64],
-                encryption_private_key: [2u8; 32],
+                encryption_private_key: zeroize::Zeroizing::new(vec![
+                    2u8;
+                    crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+                ]),
                 signature: vec![3u8; 256],
                 token_id: "test-token".to_string(),
                 created_at: Utc::now(),
@@ -664,7 +681,10 @@ mod tests {
         MailboxAnnouncement {
             mailbox_pk: [1u8; 32],
             conversation_pk: [2u8; 32],
-            mailbox_encryption_pk: [3u8; 32],
+            mailbox_encryption_pk: vec![
+                3u8;
+                crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN
+            ],
         }
     }
 
@@ -678,6 +698,7 @@ mod tests {
             panic!("Expected KeyExchange content");
         };
         assert_eq!(ke.ephemeral_pk.len(), MailboxAnnouncement::LEN);
+        assert_eq!(MailboxAnnouncement::LEN, 1280);
         assert!(DmBootstrap::is_bootstrap_message(&ke.ephemeral_pk));
         assert_eq!(
             MailboxAnnouncement::parse(&ke.ephemeral_pk),
@@ -687,10 +708,10 @@ mod tests {
     }
 
     /// Every other length is a REQUEST, a regular key exchange, or garbage —
-    /// including the old 64-byte announcement that carried no encryption key.
+    /// including the old 64-byte and 96-byte announcements.
     #[test]
     fn only_full_announcements_parse() {
-        for len in [0usize, 32, 64, 95, 97, 128] {
+        for len in [0usize, 32, 64, 96, 1279, 1281] {
             assert!(
                 MailboxAnnouncement::parse(&vec![0u8; len]).is_none(),
                 "len {len}"
@@ -707,10 +728,16 @@ mod tests {
         let peer_id = UserId::new();
         let response = BootstrapResponse {
             our_mailbox_public_key: [1u8; 32],
-            our_mailbox_encryption_key: [3u8; 32],
+            our_mailbox_encryption_key: vec![
+                3u8;
+                crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN
+            ],
             our_ephemeral_public: [2u8; 32],
             peer_mailbox_public_key: [4u8; 32],
-            peer_mailbox_encryption_key: [5u8; 32],
+            peer_mailbox_encryption_key: vec![
+                5u8;
+                crate::crypto::envelope_crypto::MAILBOX_ENC_PUBLIC_LEN
+            ],
             peer_id,
         };
 

@@ -132,6 +132,7 @@ impl InboxEventProcessor {
                 peer_id,
                 call_id,
                 ephemeral_public_key,
+                pq_ciphertext,
                 timestamp: _,
             } => {
                 tracing::info!(
@@ -144,6 +145,7 @@ impl InboxEventProcessor {
                         call_id: call_id.clone(),
                         peer_id: *peer_id,
                         ephemeral_public_key: *ephemeral_public_key,
+                        pq_ciphertext: pq_ciphertext.clone(),
                     });
             }
 
@@ -151,6 +153,7 @@ impl InboxEventProcessor {
                 peer_id,
                 call_id,
                 ephemeral_public_key,
+                pq_encapsulation_key,
                 call_type,
                 timestamp,
             } => {
@@ -177,6 +180,7 @@ impl InboxEventProcessor {
                         call_id: call_id.clone(),
                         peer_id: *peer_id,
                         ephemeral_public_key: *ephemeral_public_key,
+                        pq_encapsulation_key: pq_encapsulation_key.clone(),
                         call_type: call_type.clone(),
                         is_identity_verified,
                         // No existing producer emits a warning string; a mismatch/

@@ -122,47 +122,52 @@ fn test_device_credentials_auth_format() {
 // Ephemeral Call Key Exchange (PFS)
 // ===========================================================================
 
-/// Ephemeral call key: ECDH produces identical shared secret on both sides.
-///
-/// Architecture ref (section 8): DM calls use ephemeral X25519 for PFS.
-///   Each call generates a fresh keypair, ensuring forward secrecy.
+/// Ephemeral call key: hybrid X25519 + ML-KEM-768 produces identical 64-byte
+/// shared secret on both sides.
 #[test]
 fn test_ephemeral_call_key_ecdh_agreement() {
-    let alice_key = EphemeralCallKey::generate();
-    let bob_key = EphemeralCallKey::generate();
+    use chatter_core::crypto::encapsulate_hybrid_for_offer;
 
-    // Alice computes shared secret with Bob's public key
-    let alice_shared = alice_key
-        .diffie_hellman(&bob_key.public_key_bytes())
-        .unwrap();
+    let caller = EphemeralCallKey::generate().unwrap();
+    let caller_x25519 = caller.public_key_bytes();
+    let caller_ek = caller.pq_encapsulation_key_bytes().unwrap();
 
-    // Bob computes shared secret with Alice's public key
-    let bob_shared = bob_key
-        .diffie_hellman(&alice_key.public_key_bytes())
+    // Callee encapsulates to caller's hybrid offer
+    let (callee_x25519, mlkem_ct, callee_shared) =
+        encapsulate_hybrid_for_offer(&caller_x25519, &caller_ek).unwrap();
+
+    // Caller decapsulates callee's hybrid answer
+    let caller_shared = caller
+        .decapsulate_hybrid(&callee_x25519, &mlkem_ct)
         .unwrap();
 
     assert_eq!(
-        alice_shared, bob_shared,
-        "Both parties must derive identical shared secret"
+        *caller_shared, *callee_shared,
+        "Both parties must derive identical hybrid shared secret"
     );
     assert_ne!(
-        alice_shared, [0u8; 32],
-        "Shared secret should not be all zeros"
+        *caller_shared, [0u8; 64],
+        "Hybrid shared secret should not be all zeros"
     );
 }
 
 /// Ephemeral call keys are unique per generation.
 ///
-/// Security property: Each call uses a fresh keypair (PFS).
+/// Security property: Each call uses a fresh hybrid keypair (PQ-PFS).
 #[test]
 fn test_ephemeral_call_key_unique() {
-    let key1 = EphemeralCallKey::generate();
-    let key2 = EphemeralCallKey::generate();
+    let key1 = EphemeralCallKey::generate().unwrap();
+    let key2 = EphemeralCallKey::generate().unwrap();
 
     assert_ne!(
         key1.public_key_bytes(),
         key2.public_key_bytes(),
-        "Each generation must produce a unique key"
+        "Each generation must produce a unique X25519 key"
+    );
+    assert_ne!(
+        key1.pq_encapsulation_key_bytes().unwrap(),
+        key2.pq_encapsulation_key_bytes().unwrap(),
+        "Each generation must produce a unique ML-KEM-768 key"
     );
 }
 

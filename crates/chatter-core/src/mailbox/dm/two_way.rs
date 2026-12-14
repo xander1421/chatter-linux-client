@@ -470,7 +470,10 @@ mod tests {
                 id: format!("box-{index:02}"),
                 public_key: [index; 32],
                 private_key: [7; 64],
-                encryption_private_key: [7; 32],
+                encryption_private_key: zeroize::Zeroizing::new(vec![
+                    7u8;
+                    crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+                ]),
                 signature: vec![],
                 token_id: "token".into(),
                 created_at: Utc::now(),

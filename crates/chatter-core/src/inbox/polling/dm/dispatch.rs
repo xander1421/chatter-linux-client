@@ -422,14 +422,15 @@ pub(crate) fn dispatch_dm_content(
         DmContent::CallKeyOffer {
             call_id,
             ephemeral_public_key,
+            pq_encapsulation_key,
             timestamp,
             call_type,
         } => {
-            // Call key offer received (ephemeral key for PFS)
+            // Call key offer received (hybrid X25519 + ML-KEM-768 for PQ-PFS)
             tracing::info!(
                 peer_id = %peer_id,
                 call_id = %call_id,
-                "Call key offer received (incoming call with ephemeral key)"
+                "Call key offer received (incoming call with hybrid ephemeral key)"
             );
 
             let resolved_call_type = if call_type.is_empty() {
@@ -442,6 +443,7 @@ pub(crate) fn dispatch_dm_content(
                 peer_id,
                 call_id,
                 ephemeral_public_key,
+                pq_encapsulation_key,
                 call_type: resolved_call_type,
                 timestamp: if server_timestamp > 0 {
                     server_timestamp
@@ -454,19 +456,21 @@ pub(crate) fn dispatch_dm_content(
         DmContent::CallKeyAnswer {
             call_id,
             ephemeral_public_key,
+            pq_ciphertext,
             timestamp,
         } => {
-            // Call key answer received (response to our offer)
+            // Call key answer received (response to our hybrid offer)
             tracing::info!(
                 peer_id = %peer_id,
                 call_id = %call_id,
-                "Call key answer received (peer's ephemeral key)"
+                "Call key answer received (peer's hybrid ephemeral key)"
             );
 
             let _ = event_tx.send(InboxEvent::CallKeyAnswerReceived {
                 peer_id,
                 call_id,
                 ephemeral_public_key,
+                pq_ciphertext,
                 timestamp,
             });
         }

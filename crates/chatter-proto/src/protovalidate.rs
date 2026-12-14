@@ -943,6 +943,7 @@ mod tests {
         "string.max_bytes",
         "string.uuid",
         "bytes.len",
+        "bytes.min_len",
         "bytes.max_len",
         "uint32.gte",
         "uint32.lte",

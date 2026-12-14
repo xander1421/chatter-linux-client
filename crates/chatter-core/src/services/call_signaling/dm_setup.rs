@@ -16,9 +16,13 @@ impl CallSignalingService {
         call_worker: &CallWorkerHandle,
         user_id: UserId,
     ) -> Result<CallId, CallSignalingError> {
-        // Generate ephemeral keypair for PFS
-        let ephemeral_key = EphemeralCallKey::generate();
+        // Generate ephemeral hybrid X25519 + ML-KEM-768 keypair for PQ-PFS
+        let ephemeral_key = EphemeralCallKey::generate()
+            .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))?;
         let ephemeral_public = ephemeral_key.public_key_bytes();
+        let pq_encapsulation_key = ephemeral_key
+            .pq_encapsulation_key_bytes()
+            .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))?;
 
         let is_video = matches!(call_type, CallType::Video);
         let call_type_str = match call_type {
@@ -68,7 +72,13 @@ impl CallSignalingService {
         let call_id_str = call.id.to_string();
         if let Err(e) = observe(
             Phase::DmOffer,
-            self.send_call_offer(peer_id, &call_id_str, ephemeral_public, call_type_str),
+            self.send_call_offer(
+                peer_id,
+                &call_id_str,
+                ephemeral_public,
+                pq_encapsulation_key,
+                call_type_str,
+            ),
         )
         .await
         {
@@ -136,32 +146,39 @@ impl CallSignalingService {
         Ok(call.id)
     }
 
-    /// Complete an outgoing DM call after receiving the peer's ephemeral key answer.
+    /// Complete an outgoing DM call after receiving the peer's hybrid key answer.
     ///
-    /// Consumes the pending call state, derives the shared secret via Signal service,
-    /// updates LiveKit encryption, and returns verification data for the UI.
+    /// Consumes the pending call state, decapsulates X25519 + ML-KEM-768,
+    /// binds both Signal identities via the Signal actor, updates LiveKit
+    /// encryption, and returns verification data for the UI.
     #[cfg(feature = "media")]
     pub async fn complete_dm_call(
         &self,
         peer_ephemeral_pk: [u8; 32],
+        peer_pq_ciphertext: Vec<u8>,
         call_id: &str,
         peer_id: &UserId,
         signal_service: &SignalService,
         call_worker: &CallWorkerHandle,
     ) -> Result<CallSetupResult, CallSignalingError> {
-        self.complete_dm_call_with_crypto(call_id, peer_id, call_worker, |priv_key| async move {
-            signal_service
-                .actor
-                .complete_call_key_exchange(
-                    priv_key,
-                    peer_ephemeral_pk,
-                    *peer_id,
-                    call_id.to_string(),
-                    true,
-                )
-                .await
-                .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))
-        })
+        self.complete_dm_call_with_crypto(
+            call_id,
+            peer_id,
+            call_worker,
+            |ephemeral_key| async move {
+                let hybrid_shared = ephemeral_key
+                    .decapsulate_hybrid(&peer_ephemeral_pk, &peer_pq_ciphertext)
+                    .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))?;
+                // Ephemeral X25519 + ML-KEM-768 private keys dropped (zeroized) immediately.
+                drop(ephemeral_key);
+                tracing::debug!("Ephemeral hybrid call private keys zeroized");
+                signal_service
+                    .actor
+                    .complete_call_key_exchange(hybrid_shared, *peer_id, call_id.to_string(), true)
+                    .await
+                    .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))
+            },
+        )
         .await
     }
 
@@ -174,7 +191,7 @@ impl CallSignalingService {
         derive: F,
     ) -> Result<CallSetupResult, CallSignalingError>
     where
-        F: FnOnce([u8; 32]) -> Fut,
+        F: FnOnce(EphemeralCallKey) -> Fut,
         Fut: std::future::Future<Output = Result<[u8; 32], CallSignalingError>>,
     {
         let _ownership = self.start_gate.lock().await;
@@ -216,20 +233,18 @@ impl CallSignalingService {
             "Received call answer, deriving call key"
         );
 
-        // Capture call view-data before `pending` is dropped (zeroizes the key).
-        let is_video = pending.is_video;
-
-        // Delegate all crypto to the Signal service (ECDH + identity lookup + HKDF)
-        let priv_key = pending.ephemeral_key.private_key_bytes();
-        let call_key = derive(priv_key).await?;
+        // Move ephemeral_key directly into derive (zeroized on drop right after decapsulation).
+        let PendingDmCall {
+            ephemeral_key,
+            is_video,
+            ..
+        } = pending;
+        let call_key = derive(ephemeral_key).await?;
 
         if cancelled() {
             call_worker.rollback_setup(CallHandle::from(call_id)).await;
             return Err(CallSignalingError::NoPendingCall);
         }
-        // Ephemeral key dropped here (zeroized)
-        drop(pending);
-        tracing::debug!("Ephemeral private key zeroized");
 
         tracing::info!(
             call_id = %call_id,
@@ -315,31 +330,35 @@ impl CallSignalingService {
         })
     }
 
-    /// Accept an incoming DM call: generate ephemeral key, derive shared secret, send answer, join call.
+    /// Accept an incoming DM call: run hybrid X25519 + ML-KEM-768 encapsulation,
+    /// derive identity-bound call key, send answer, join call.
     ///
-    /// Performs the callee's side of the ephemeral key exchange. Returns
+    /// Performs the callee's side of the hybrid key exchange. Returns
     /// verification data for the UI.
     #[cfg(feature = "media")]
     pub async fn accept_dm_call(
         &self,
         caller_ephemeral_pk: [u8; 32],
+        caller_pq_ek: Vec<u8>,
         call_id: &str,
         caller_id: &UserId,
         signal_service: &SignalService,
         call_worker: &CallWorkerHandle,
         user_id: UserId,
     ) -> Result<CallSetupResult, CallSignalingError> {
-        // Generate our ephemeral keypair
-        let our_ephemeral = EphemeralCallKey::generate();
-        let our_ephemeral_pk = our_ephemeral.public_key_bytes();
+        use crate::crypto::call_key_provider::encapsulate_hybrid_for_offer;
 
-        // Delegate all crypto to the Signal service (ECDH + identity lookup + HKDF)
-        let priv_key = our_ephemeral.private_key_bytes();
+        // Callee-side ephemeral X25519 + ML-KEM-768 encapsulation (ephemeral X25519
+        // secret is zeroized on drop inside encapsulate_hybrid_for_offer).
+        let (our_ephemeral_pk, pq_ciphertext, hybrid_shared) =
+            encapsulate_hybrid_for_offer(&caller_ephemeral_pk, &caller_pq_ek)
+                .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))?;
+
+        // Bind both Signal identities + HKDF via the Signal actor (zeroizes hybrid_shared on drop).
         let encryption_key = observe(
             Phase::DmCrypto,
             signal_service.actor.complete_call_key_exchange(
-                priv_key,
-                caller_ephemeral_pk,
+                hybrid_shared,
                 *caller_id,
                 call_id.to_string(),
                 false, // we_are_caller = false (we're the callee)
@@ -351,19 +370,15 @@ impl CallSignalingService {
         tracing::info!(
             call_id = %call_id,
             caller_id = %caller_id,
-            "Derived call key, sending answer"
+            "Derived hybrid call key, sending answer"
         );
 
-        // Send answer with our ephemeral public key
+        // Send answer with our ephemeral X25519 public key and ML-KEM-768 ciphertext
         observe(
             Phase::DmAnswer,
-            self.send_call_answer(caller_id, call_id, our_ephemeral_pk),
+            self.send_call_answer(caller_id, call_id, our_ephemeral_pk, pq_ciphertext),
         )
         .await?;
-
-        // Ephemeral key dropped here (zeroized)
-        drop(our_ephemeral);
-        tracing::debug!("Ephemeral private key zeroized");
 
         // Parse call ID
         let call_id_parsed = call_id
@@ -441,7 +456,7 @@ mod named_dm_completion_tests {
         service.set_pending_dm_call(PendingDmCall {
             call_id: call.id,
             channel_id: call.channel_id,
-            ephemeral_key: EphemeralCallKey::generate(),
+            ephemeral_key: EphemeralCallKey::generate().unwrap(),
             peer_id: call.initiator_id,
             call_type: "voice".into(),
             shield_confirmed: attempt.shield_confirmed,

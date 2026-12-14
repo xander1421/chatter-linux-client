@@ -80,18 +80,17 @@ fn test_anon_first_contact_tamper_detected() {
 }
 
 // ===========================================================================
-// Envelope crypto — NDSS'21 Mailbox Encryption (libsignal HPKE, RFC 9180)
+// Envelope crypto — NDSS'21 Mailbox Encryption (Hybrid X25519 + ML-KEM-768)
 // ===========================================================================
 
-/// Envelope encryption roundtrip to a mailbox's separate X25519 encryption key.
+/// Envelope encryption roundtrip to a mailbox's separate hybrid X25519 + ML-KEM-768 key.
 ///
-/// Security property: RFC 9180 HPKE (libsignal, X25519/HKDF-SHA256/AES-256-GCM) provides
-///   confidentiality and integrity per message. The sender half of the ECDH is a
-///   fresh per-envelope ephemeral key, so the envelope carries no long-term
-///   sender identifier.
+/// Security property: Hybrid X25519 + ML-KEM-768 + HKDF-SHA256 + AES-256-GCM (v3)
+///   provides post-quantum confidentiality and integrity per message. Both ephemeral
+///   X25519 and ML-KEM-768 ciphertext are fresh per envelope, carrying no sender ID.
 #[test]
 fn test_envelope_encrypt_decrypt_roundtrip() {
-    let (private, public) = envelope_crypto::generate_mailbox_encryption_key();
+    let (private, public) = envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let plaintext = b"Envelope encrypted message for NDSS'21 mailbox";
     let envelope = envelope_crypto::encrypt_envelope(plaintext, &public)
         .expect("Envelope encryption should succeed");
@@ -104,7 +103,7 @@ fn test_envelope_encrypt_decrypt_roundtrip() {
 #[test]
 fn test_envelope_signing_key_cannot_open() {
     let signing = ed25519_dalek::SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-    let (_, public) = envelope_crypto::generate_mailbox_encryption_key();
+    let (_, public) = envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let envelope = envelope_crypto::encrypt_envelope(b"secret", &public).unwrap();
     assert!(envelope_crypto::decrypt_envelope(&envelope, &signing.to_bytes()).is_err());
 }
@@ -112,8 +111,8 @@ fn test_envelope_signing_key_cannot_open() {
 /// Envelope: wrong recipient key cannot decrypt.
 #[test]
 fn test_envelope_wrong_recipient_fails() {
-    let (_, public) = envelope_crypto::generate_mailbox_encryption_key();
-    let (wrong_private, _) = envelope_crypto::generate_mailbox_encryption_key();
+    let (_, public) = envelope_crypto::generate_mailbox_encryption_key().unwrap();
+    let (wrong_private, _) = envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let envelope = envelope_crypto::encrypt_envelope(b"secret", &public).unwrap();
     let result = envelope_crypto::decrypt_envelope(&envelope, &wrong_private);
     assert!(result.is_err(), "Wrong recipient key must fail decryption");
@@ -122,7 +121,7 @@ fn test_envelope_wrong_recipient_fails() {
 /// Envelope: tampered ciphertext detected.
 #[test]
 fn test_envelope_tampered_ciphertext_detected() {
-    let (private, public) = envelope_crypto::generate_mailbox_encryption_key();
+    let (private, public) = envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let mut envelope = envelope_crypto::encrypt_envelope(b"tamper test", &public).unwrap();
     if let Some(byte) = envelope.last_mut() {
         *byte ^= 0xFF;

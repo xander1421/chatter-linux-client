@@ -90,7 +90,10 @@ fn test_dm_mailbox_expires_soon() {
         id: "test".to_string(),
         public_key: [0u8; 32],
         private_key: [0u8; 64],
-        encryption_private_key: [0u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            0u8;
+            crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![],
         token_id: "token".to_string(),
         created_at: Utc::now(),
@@ -109,7 +112,10 @@ fn test_dm_mailbox_is_expired() {
         id: "test".to_string(),
         public_key: [0u8; 32],
         private_key: [0u8; 64],
-        encryption_private_key: [0u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            0u8;
+            crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![],
         token_id: "token".to_string(),
         created_at: Utc::now() - Duration::days(8),
@@ -130,7 +136,10 @@ fn test_dm_conversation_ready_states() {
         id: "test".to_string(),
         public_key: [0u8; 32],
         private_key: [0u8; 64],
-        encryption_private_key: [0u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            0u8;
+            crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![],
         token_id: "token".to_string(),
         created_at: Utc::now(),
@@ -211,7 +220,10 @@ fn make_mailbox(id: &str, created_at: DateTime<Utc>, expires_at: DateTime<Utc>) 
         // Distinct public key per id so callers can assert which row won.
         public_key: [id.as_bytes()[0]; 32],
         private_key: [7u8; 64],
-        encryption_private_key: [7u8; 32],
+        encryption_private_key: zeroize::Zeroizing::new(vec![
+            7u8;
+            crate::crypto::envelope_crypto::MAILBOX_ENC_PRIVATE_LEN
+        ]),
         signature: vec![1, 2, 3],
         token_id: TEST_TOKEN_ID.to_string(),
         created_at,

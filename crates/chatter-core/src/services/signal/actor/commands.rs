@@ -151,13 +151,10 @@ pub(crate) enum SignalCommand {
         ciphertext: Vec<u8>,
         response: oneshot::Sender<Result<Vec<u8>, ServiceError>>,
     },
-    /// Derive an ephemeral call key with identity binding (for DM calls with PFS).
-    ///
-    /// Completes ephemeral call key exchange: ECDH + identity lookup + HKDF.
-    /// All crypto stays in the service — UI just passes raw key bytes.
+    /// Derive a DM call root key with identity binding from the hybrid
+    /// X25519 + ML-KEM-768 shared secret (`x25519_ss || mlkem768_ss`).
     CompleteCallKeyExchange {
-        our_ephemeral_private: [u8; 32],
-        peer_ephemeral_public: [u8; 32],
+        hybrid_shared: zeroize::Zeroizing<[u8; 64]>,
         peer_id: UserId,
         call_id: String,
         we_are_caller: bool,

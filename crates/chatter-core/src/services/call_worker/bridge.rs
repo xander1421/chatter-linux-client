@@ -132,6 +132,7 @@ pub(super) async fn handle_domain_event(
             call_id,
             peer_id,
             ephemeral_public_key,
+            pq_encapsulation_key,
             call_type,
             is_identity_verified,
             identity_warning,
@@ -159,7 +160,7 @@ pub(super) async fn handle_domain_event(
                 is_video,
                 is_identity_verified,
                 identity_warning,
-                Some(ephemeral_public_key),
+                Some((ephemeral_public_key, pq_encapsulation_key)),
                 // DM has no channel name — notification reads "X is calling".
                 None,
                 // DMs are channel-free: the conversation key IS the peer.

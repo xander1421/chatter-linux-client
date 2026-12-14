@@ -259,11 +259,13 @@ fn seed_half_open(
     key: &crate::mailbox::dm::ConversationKey,
     pk: u8,
 ) -> [u8; 32] {
+    let (encryption_private_key, _) =
+        crate::crypto::envelope_crypto::generate_mailbox_encryption_key().unwrap();
     let mailbox = crate::mailbox::dm::DmMailbox {
         id: format!("mb-{pk}"),
         public_key: [pk; 32],
         private_key: [pk; 64],
-        encryption_private_key: [pk; 32],
+        encryption_private_key,
         signature: vec![],
         token_id: format!("tok-{pk}"),
         created_at: chrono::Utc::now(),

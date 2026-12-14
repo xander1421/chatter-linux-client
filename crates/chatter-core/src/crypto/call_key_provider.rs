@@ -1,70 +1,86 @@
 //! Call encryption key derivation.
 //!
-//! Derives AES-256 keys for LiveKit E2EE from Signal Protocol sessions.
-//! This provides Signal-level key establishment with AES-GCM media encryption.
+//! Derives 32-byte post-quantum PFS root keys for LiveKit E2EE from hybrid
+//! X25519 + ML-KEM-768 key exchange bound to both peers' Signal identities.
+//! Note: upstream prebuilt `webrtc-51ef663` derives AES-128-GCM media frame
+//! keys from the 32-byte root key installed in LiveKit's KeyProvider.
 //!
 //! # Design
 //!
-//! ## DM Calls (Ephemeral Key Exchange)
+//! ## DM Calls (Hybrid X25519 + ML-KEM-768 Ephemeral Key Exchange)
 //!
-//! For 1:1 calls, we use ephemeral X25519 keys for Perfect Forward Secrecy (PFS):
-//! 1. Caller generates ephemeral keypair, sends public key in offer
-//! 2. Callee generates ephemeral keypair, sends public key in answer
-//! 3. Both sides compute: ECDH(our_ephemeral, peer_ephemeral)
-//! 4. Derive SRTP key: HKDF(shared || caller_identity || callee_identity)
-//! 5. Delete ephemeral private keys immediately after derivation
-//!
-//! This mirrors Signal's 1:1 call setup (per Signal Protocol spec).
+//! For 1:1 calls, we combine ephemeral X25519 with ephemeral ML-KEM-768
+//! (FIPS 203) for post-quantum Perfect Forward Secrecy (PQ-PFS):
+//! 1. Caller generates ephemeral X25519 + ML-KEM-768 keypairs and sends
+//!    `(x25519_pub (32B), mlkem768_ek (1184B))` in the offer.
+//! 2. Callee generates an ephemeral X25519 keypair, runs X25519 DH +
+//!    ML-KEM-768 encapsulation against the caller's offer keys, and sends
+//!    `(callee_x25519_pub (32B), mlkem768_ct (1088B))` in the answer.
+//! 3. Caller computes X25519 DH + ML-KEM-768 decapsulation to obtain the
+//!    identical 64-byte hybrid shared secret `x25519_ss || mlkem768_ss`.
+//! 4. Both sides derive the 32-byte root key:
+//!    `HKDF-SHA256(salt = "ChatterCallKey-v2", ikm = x25519_ss || mlkem768_ss,
+//!                 info = "Chatter_Calling_HybridMLKEM768_SRTPKey_KDF" || call_id || caller_identity || callee_identity)`.
+//! 5. Ephemeral private keys and hybrid shared secrets are zeroized on drop.
 //!
 //! ## Group Calls (Distributed Key)
 //!
 //! For group calls, the initiator generates a random symmetric key and
-//! distributes it to all participants via sender key encrypted messages.
+//! distributes it to all participants via pairwise sealed-sender messages.
 //! Key rotation occurs when members leave.
 //!
 //! # Usage
 //!
 //! ```ignore
-//! // DM call with ephemeral keys (PFS)
-//! let ephemeral = EphemeralCallKey::generate();
-//! let offer_bytes = ephemeral.public_key_bytes();
-//! // ... send offer, receive answer ...
-//! let shared = ephemeral.diffie_hellman(&peer_ephemeral_pk)?;
+//! // DM call with hybrid X25519 + ML-KEM-768 ephemeral keys (PQ-PFS)
+//! let ephemeral = EphemeralCallKey::generate()?;
+//! let offer_x25519 = ephemeral.public_key_bytes();
+//! let offer_mlkem_ek = ephemeral.pq_encapsulation_key_bytes()?;
+//! // ... send offer, receive answer (peer_x25519, peer_mlkem_ct) ...
+//! let shared = ephemeral.decapsulate_hybrid(&peer_x25519, &peer_mlkem_ct)?;
 //! let call_key = derive_call_key_ephemeral(&shared, &our_identity, &peer_identity, call_id, true)?;
-//! // ephemeral is automatically zeroized on drop
+//! // ephemeral and shared are automatically zeroized on drop
 //!
 //! // Group call key
 //! let group_key = generate_group_call_key();
-//! // ... distribute to members via sender key messages ...
+//! // ... distribute to members via pairwise sealed-sender messages ...
 //! ```
 
+use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
 use hkdf::Hkdf;
 use libsignal_protocol::{IdentityKey, IdentityKeyPair};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519PrivateKey};
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 
+/// ML-KEM-768 (FIPS 203) encapsulation key length in bytes (sent in call offers).
+pub const MLKEM768_EK_LEN: usize = 1184;
+
+/// ML-KEM-768 (FIPS 203) ciphertext length in bytes (sent in call answers).
+pub const MLKEM768_CT_LEN: usize = 1088;
+
 /// HKDF salt for call key derivation.
-const CALL_KEY_SALT: &[u8] = b"ChatterCallKey-v1";
+const CALL_KEY_SALT: &[u8] = b"ChatterCallKey-v2";
 
 /// Info prefix for call key derivation.
 const CALL_KEY_INFO_PREFIX: &[u8] = b"call-encryption:";
 
-/// Info string for ephemeral DH-based call key derivation (Signal-style).
-const EPHEMERAL_CALL_INFO: &[u8] = b"Chatter_Calling_EphemeralDH_SRTPKey_KDF";
+/// Info string for hybrid X25519 + ML-KEM-768 ephemeral DM call key derivation.
+const EPHEMERAL_CALL_INFO: &[u8] = b"Chatter_Calling_HybridMLKEM768_SRTPKey_KDF";
 
-/// Derives a 32-byte call encryption key from a shared secret.
+/// Derives a 32-byte call encryption root key from a shared secret.
 ///
-/// The root of a call's ratchet chain (`CallKeyState::new`).
+/// The root of a call's ratchet chain (`CallKeyState::new`). Upstream prebuilt
+/// `webrtc-51ef663` derives AES-128-GCM media frame keys from this 32-byte root.
 ///
 /// # Arguments
-/// * `shared_secret` - 32-byte ECDH shared secret or sender key
+/// * `shared_secret` - 32-byte shared secret or group call key
 /// * `call_id` - Unique call identifier (used as info)
 ///
 /// # Returns
-/// 32-byte AES-256 key suitable for LiveKit E2EE.
+/// 32-byte root key suitable for LiveKit E2EE KeyProvider.
 pub fn derive_call_key(shared_secret: &[u8; 32], call_id: &str) -> Result<[u8; 32], CryptoError> {
     let hkdf = Hkdf::<Sha256>::new(Some(CALL_KEY_SALT), shared_secret);
 
@@ -80,124 +96,221 @@ pub fn derive_call_key(shared_secret: &[u8; 32], call_id: &str) -> Result<[u8; 3
 }
 
 // =============================================================================
-// Ephemeral Key Exchange (Signal-style PFS for DM calls)
+// Ephemeral Hybrid Key Exchange (X25519 + ML-KEM-768 PQ-PFS for DM calls)
 // =============================================================================
 
-/// Ephemeral X25519 keypair for call key exchange.
+/// Ephemeral hybrid X25519 + ML-KEM-768 keypair held by the DM call initiator.
 ///
-/// This provides Perfect Forward Secrecy (PFS) for DM calls:
-/// - Private key is zeroized on drop
-/// - Generate fresh keypair for each call
-/// - Exchange public keys in offer/answer
-/// - Delete after deriving shared secret
-///
-/// Per Signal Protocol: ephemeral keys provide PFS - even if identity keys
-/// are later compromised, past call keys cannot be derived.
+/// Provides post-quantum Perfect Forward Secrecy (PQ-PFS) for DM calls:
+/// - Both X25519 (`StaticSecret`) and ML-KEM-768 (`DecapsulationKey`) private
+///   keys are zeroized on drop.
+/// - Fresh keypairs are generated per call from OS entropy.
+/// - Deleted immediately after decapsulating the callee's answer.
 #[derive(ZeroizeOnDrop)]
 pub struct EphemeralCallKey {
-    /// X25519 private key (32 bytes, zeroized on drop).
-    #[zeroize(skip)] // X25519PrivateKey handles its own zeroization
+    /// X25519 private key (32 bytes, StaticSecret zeroizes on drop).
+    #[zeroize(skip)]
     secret: X25519PrivateKey,
     /// X25519 public key (32 bytes).
     public: X25519PublicKey,
+    /// ML-KEM-768 decapsulation key (AWS-LC cleanses key bytes on drop).
+    #[zeroize(skip)]
+    pq_dk: DecapsulationKey,
 }
 
 impl EphemeralCallKey {
-    /// Generate a new ephemeral X25519 keypair.
+    /// Generate fresh ephemeral X25519 and ML-KEM-768 keypairs for a DM call offer.
     ///
-    /// The private key is automatically zeroized when this struct is dropped.
-    pub fn generate() -> Self {
-        // SECURITY: ephemeral private key must come from a draw that hits
-        // the OS entropy pool, not a userspace ChaCha PRG seeded once
-        // (`rand::rng()` returns ThreadRng, which is exactly that pattern).
-        // ringrtc uses `rand::rngs::OsRng` directly for the same reason.
-        // Memory disclosure of a single seed otherwise reproduces every
-        // ephemeral key generated by this thread - i.e. every PFS call key.
+    /// Both private keys are zeroized when this struct is dropped.
+    pub fn generate() -> Result<Self, CryptoError> {
+        // SECURITY: ephemeral private keys must come from OS entropy directly,
+        // never from a userspace ChaCha PRG seeded once (`rand::rng()`).
+        // Memory disclosure of a single PRG seed would otherwise reproduce every
+        // ephemeral key generated by this thread.
         use rand::TryRngCore;
-        let mut rng = rand::rngs::OsRng.unwrap_err();
+        let mut secret_bytes = Zeroizing::new([0u8; 32]);
+        rand::rngs::OsRng
+            .try_fill_bytes(&mut *secret_bytes)
+            .map_err(|e| CryptoError::KeyDerivationFailed(format!("OS RNG failed: {e}")))?;
 
-        let mut secret_bytes = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rng, &mut secret_bytes);
-
-        let secret = X25519PrivateKey::from(secret_bytes);
+        let secret = X25519PrivateKey::from(*secret_bytes);
         let public = X25519PublicKey::from(&secret);
-        Self { secret, public }
+        let pq_dk = DecapsulationKey::generate(&ML_KEM_768)
+            .map_err(|_| CryptoError::KeyDerivationFailed("ML-KEM-768 keygen failed".into()))?;
+
+        Ok(Self {
+            secret,
+            public,
+            pq_dk,
+        })
     }
 
-    /// Reconstruct from raw private key bytes (for service-layer use).
-    ///
-    /// The private key is automatically zeroized when this struct is dropped.
-    pub fn from_private_bytes(bytes: [u8; 32]) -> Self {
-        let secret = X25519PrivateKey::from(bytes);
-        let public = X25519PublicKey::from(&secret);
-        Self { secret, public }
-    }
-
-    /// Get the private key bytes for passing to the service layer.
-    ///
-    /// The caller is responsible for ensuring these bytes are handled securely.
-    pub fn private_key_bytes(&self) -> [u8; 32] {
-        self.secret.to_bytes()
-    }
-
-    /// Get the public key bytes to send in offer/answer.
+    /// Get the caller's ephemeral X25519 public key bytes (32 bytes) for the offer.
     pub fn public_key_bytes(&self) -> [u8; 32] {
         *self.public.as_bytes()
     }
 
-    /// Compute ECDH with peer's ephemeral public key.
+    /// Get the caller's ephemeral ML-KEM-768 encapsulation key bytes (1184 bytes) for the offer.
+    pub fn pq_encapsulation_key_bytes(&self) -> Result<Vec<u8>, CryptoError> {
+        let ek = self.pq_dk.encapsulation_key().map_err(|_| {
+            CryptoError::KeyDerivationFailed(
+                "ML-KEM-768 encapsulation key extraction failed".into(),
+            )
+        })?;
+        let key_bytes = ek.key_bytes().map_err(|_| {
+            CryptoError::KeyDerivationFailed("ML-KEM-768 encapsulation key encoding failed".into())
+        })?;
+        let out = key_bytes.as_ref().to_vec();
+        if out.len() != MLKEM768_EK_LEN {
+            return Err(CryptoError::KeyDerivationFailed(format!(
+                "unexpected ML-KEM-768 encapsulation key length: {} (expected {MLKEM768_EK_LEN})",
+                out.len()
+            )));
+        }
+        Ok(out)
+    }
+
+    /// Caller-side completion: combine X25519 ECDH with ML-KEM-768 decapsulation.
     ///
     /// # Arguments
-    /// * `peer_public` - Peer's ephemeral public key (32 bytes from offer/answer)
+    /// * `peer_x25519_pub` - Callee's ephemeral X25519 public key (32 bytes)
+    /// * `peer_mlkem_ct` - Callee's ML-KEM-768 ciphertext (must be 1088 bytes)
     ///
     /// # Returns
-    /// 32-byte ECDH shared secret, or [`CryptoError::KeyDerivationFailed`] if
-    /// the peer public key is low-order (non-contributory ECDH).
-    pub fn diffie_hellman(&self, peer_public: &[u8; 32]) -> Result<[u8; 32], CryptoError> {
-        let peer_pk = X25519PublicKey::from(*peer_public);
-        let shared = self.secret.diffie_hellman(&peer_pk);
+    /// Zeroizing 64-byte hybrid shared secret `x25519_ss (32) || mlkem768_ss (32)`.
+    pub fn decapsulate_hybrid(
+        &self,
+        peer_x25519_pub: &[u8; 32],
+        peer_mlkem_ct: &[u8],
+    ) -> Result<Zeroizing<[u8; 64]>, CryptoError> {
+        if peer_mlkem_ct.len() != MLKEM768_CT_LEN {
+            return Err(CryptoError::KeyDerivationFailed(format!(
+                "invalid ML-KEM-768 ciphertext length: {} (expected {MLKEM768_CT_LEN})",
+                peer_mlkem_ct.len()
+            )));
+        }
+
+        let peer_pk = X25519PublicKey::from(*peer_x25519_pub);
+        let x25519_ss = self.secret.diffie_hellman(&peer_pk);
 
         // RFC 7748 §6.1: reject low-order peer keys that collapse ECDH to a
-        // constant. Fail closed so a malicious offer/answer public key cannot
-        // force a predictable call key.
-        if !shared.was_contributory() {
+        // constant. Fail closed so a malicious answer public key cannot weaken
+        // the classical half of the hybrid shared secret.
+        if !x25519_ss.was_contributory() {
             return Err(CryptoError::KeyDerivationFailed(
                 "non-contributory ECDH (low-order public key)".into(),
             ));
         }
 
-        Ok(*shared.as_bytes())
+        let mlkem_ss = self
+            .pq_dk
+            .decapsulate(Ciphertext::from(peer_mlkem_ct))
+            .map_err(|_| {
+                CryptoError::KeyDerivationFailed("ML-KEM-768 decapsulation failed".into())
+            })?;
+        if mlkem_ss.as_ref().len() != 32 {
+            return Err(CryptoError::KeyDerivationFailed(format!(
+                "unexpected ML-KEM-768 shared secret length: {}",
+                mlkem_ss.as_ref().len()
+            )));
+        }
+
+        let mut hybrid = Zeroizing::new([0u8; 64]);
+        hybrid[..32].copy_from_slice(x25519_ss.as_bytes());
+        hybrid[32..].copy_from_slice(mlkem_ss.as_ref());
+        Ok(hybrid)
     }
 }
 
-/// Derive call encryption key using ephemeral ECDH + identity binding.
+/// Callee-side hybrid key exchange for an incoming DM call offer.
 ///
-/// Signal-style derivation that binds both identity keys into the KDF,
-/// providing MITM protection while using ephemeral keys for PFS.
+/// Validates `caller_mlkem_ek` (1184 bytes), generates a fresh ephemeral X25519
+/// keypair from OS entropy, rejects non-contributory ECDH, and encapsulates to
+/// the caller's ML-KEM-768 encapsulation key.
 ///
-/// Key = HKDF(
-///     salt: "ChatterCallKey-v1",
-///     ikm: ephemeral_shared_secret,
-///     info: "Chatter_Calling_EphemeralDH_SRTPKey_KDF" || call_id || caller_identity || callee_identity
+/// # Returns
+/// `(callee_x25519_pub (32B), mlkem768_ct (1088B), Zeroizing(x25519_ss || mlkem768_ss))`.
+pub fn encapsulate_hybrid_for_offer(
+    caller_x25519_pub: &[u8; 32],
+    caller_mlkem_ek: &[u8],
+) -> Result<([u8; 32], Vec<u8>, Zeroizing<[u8; 64]>), CryptoError> {
+    if caller_mlkem_ek.len() != MLKEM768_EK_LEN {
+        return Err(CryptoError::InvalidKey(format!(
+            "invalid ML-KEM-768 encapsulation key length: {} (expected {MLKEM768_EK_LEN})",
+            caller_mlkem_ek.len()
+        )));
+    }
+    let ek = EncapsulationKey::new(&ML_KEM_768, caller_mlkem_ek)
+        .map_err(|_| CryptoError::InvalidKey("invalid ML-KEM-768 encapsulation key".into()))?;
+
+    use rand::TryRngCore;
+    let mut secret_bytes = Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut *secret_bytes)
+        .map_err(|e| CryptoError::KeyDerivationFailed(format!("OS RNG failed: {e}")))?;
+
+    let callee_secret = X25519PrivateKey::from(*secret_bytes);
+    let callee_public = X25519PublicKey::from(&callee_secret);
+    let x25519_ss = callee_secret.diffie_hellman(&X25519PublicKey::from(*caller_x25519_pub));
+
+    if !x25519_ss.was_contributory() {
+        return Err(CryptoError::KeyDerivationFailed(
+            "non-contributory ECDH (low-order public key)".into(),
+        ));
+    }
+
+    let (mlkem_ct, mlkem_ss) = ek
+        .encapsulate()
+        .map_err(|_| CryptoError::KeyDerivationFailed("ML-KEM-768 encapsulation failed".into()))?;
+    let ct_bytes = mlkem_ct.as_ref().to_vec();
+    if ct_bytes.len() != MLKEM768_CT_LEN {
+        return Err(CryptoError::KeyDerivationFailed(format!(
+            "unexpected ML-KEM-768 ciphertext length: {} (expected {MLKEM768_CT_LEN})",
+            ct_bytes.len()
+        )));
+    }
+    if mlkem_ss.as_ref().len() != 32 {
+        return Err(CryptoError::KeyDerivationFailed(format!(
+            "unexpected ML-KEM-768 shared secret length: {}",
+            mlkem_ss.as_ref().len()
+        )));
+    }
+
+    let mut hybrid = Zeroizing::new([0u8; 64]);
+    hybrid[..32].copy_from_slice(x25519_ss.as_bytes());
+    hybrid[32..].copy_from_slice(mlkem_ss.as_ref());
+    Ok((*callee_public.as_bytes(), ct_bytes, hybrid))
+}
+
+/// Derive a 32-byte DM call root key from the 64-byte hybrid shared secret
+/// (`x25519_ss || mlkem768_ss`) and both Signal identities.
+///
+/// Key = HKDF-SHA256(
+///     salt: "ChatterCallKey-v2",
+///     ikm: x25519_ss || mlkem768_ss,
+///     info: "Chatter_Calling_HybridMLKEM768_SRTPKey_KDF" || call_id || caller_identity || callee_identity
 /// )
 ///
+/// Upstream prebuilt `webrtc-51ef663` derives AES-128-GCM media frame keys
+/// from this 32-byte root key.
+///
 /// # Arguments
-/// * `ephemeral_shared` - ECDH(our_ephemeral, peer_ephemeral)
+/// * `hybrid_shared` - 64-byte hybrid shared secret (`x25519_ss || mlkem768_ss`)
 /// * `our_identity` - Our Signal identity keypair
 /// * `peer_identity` - Peer's Signal identity public key
 /// * `call_id` - Unique call identifier
 /// * `we_are_caller` - True if we initiated the call (determines identity ordering)
 ///
 /// # Returns
-/// 32-byte AES-256 key suitable for LiveKit E2EE.
+/// 32-byte PQ-PFS root key suitable for LiveKit E2EE KeyProvider.
 pub fn derive_call_key_ephemeral(
-    ephemeral_shared: &[u8; 32],
+    hybrid_shared: &[u8; 64],
     our_identity: &IdentityKeyPair,
     peer_identity: &IdentityKey,
     call_id: &str,
     we_are_caller: bool,
 ) -> Result<[u8; 32], CryptoError> {
-    let hkdf = Hkdf::<Sha256>::new(Some(CALL_KEY_SALT), ephemeral_shared);
+    let hkdf = Hkdf::<Sha256>::new(Some(CALL_KEY_SALT), hybrid_shared);
 
     // Build info: prefix || call_id || caller_identity || callee_identity
     // Order is deterministic based on who initiated
@@ -451,10 +564,14 @@ mod tests {
     /// review — not pure runtime detection.
     #[test]
     fn ephemeral_call_keys_are_random() {
-        let k1 = EphemeralCallKey::generate();
-        let k2 = EphemeralCallKey::generate();
+        let k1 = EphemeralCallKey::generate().unwrap();
+        let k2 = EphemeralCallKey::generate().unwrap();
         assert_ne!(k1.public_key_bytes(), k2.public_key_bytes());
         assert_ne!(k1.public_key_bytes(), [0u8; 32]);
+        assert_ne!(
+            k1.pq_encapsulation_key_bytes().unwrap(),
+            k2.pq_encapsulation_key_bytes().unwrap()
+        );
     }
 
     #[test]
@@ -553,37 +670,44 @@ mod tests {
     }
 
     // =========================================================================
-    // Ephemeral Key Exchange Tests (Signal-style PFS)
+    // Ephemeral Hybrid Key Exchange Tests (X25519 + ML-KEM-768 PQ-PFS)
     // =========================================================================
 
     #[test]
     fn test_ephemeral_key_generation() {
-        let key1 = EphemeralCallKey::generate();
-        let key2 = EphemeralCallKey::generate();
+        let key1 = EphemeralCallKey::generate().unwrap();
+        let key2 = EphemeralCallKey::generate().unwrap();
 
-        // Each key should be unique
         assert_ne!(key1.public_key_bytes(), key2.public_key_bytes());
-
-        // Public key should be 32 bytes
         assert_eq!(key1.public_key_bytes().len(), 32);
+
+        let ek1 = key1.pq_encapsulation_key_bytes().unwrap();
+        let ek2 = key2.pq_encapsulation_key_bytes().unwrap();
+        assert_eq!(ek1.len(), MLKEM768_EK_LEN);
+        assert_eq!(ek2.len(), MLKEM768_EK_LEN);
+        assert_ne!(ek1, ek2);
     }
 
     #[test]
-    fn test_ephemeral_ecdh_symmetric() {
-        // Simulate offer/answer exchange
-        let caller_ephemeral = EphemeralCallKey::generate();
-        let callee_ephemeral = EphemeralCallKey::generate();
+    fn test_ephemeral_hybrid_kex_symmetric() {
+        let caller = EphemeralCallKey::generate().unwrap();
+        let caller_x25519 = caller.public_key_bytes();
+        let caller_ek = caller.pq_encapsulation_key_bytes().unwrap();
 
-        // Exchange public keys
-        let caller_pk = caller_ephemeral.public_key_bytes();
-        let callee_pk = callee_ephemeral.public_key_bytes();
+        let (callee_x25519, mlkem_ct, callee_shared) =
+            encapsulate_hybrid_for_offer(&caller_x25519, &caller_ek).unwrap();
+        assert_eq!(mlkem_ct.len(), MLKEM768_CT_LEN);
 
-        // Both sides compute ECDH
-        let caller_shared = caller_ephemeral.diffie_hellman(&callee_pk).unwrap();
-        let callee_shared = callee_ephemeral.diffie_hellman(&caller_pk).unwrap();
+        let caller_shared = caller
+            .decapsulate_hybrid(&callee_x25519, &mlkem_ct)
+            .unwrap();
 
-        // ECDH should produce same result on both sides
-        assert_eq!(caller_shared, callee_shared, "ECDH should be symmetric");
+        assert_eq!(
+            *caller_shared, *callee_shared,
+            "hybrid X25519 + ML-KEM-768 shared secrets must match"
+        );
+        assert_ne!(&caller_shared[..32], &[0u8; 32]);
+        assert_ne!(&caller_shared[32..], &[0u8; 32]);
     }
 
     #[test]
@@ -592,21 +716,18 @@ mod tests {
         let caller_identity = IdentityKeyPair::generate(&mut rng);
         let callee_identity = IdentityKeyPair::generate(&mut rng);
 
-        // Generate ephemeral keys
-        let caller_ephemeral = EphemeralCallKey::generate();
-        let callee_ephemeral = EphemeralCallKey::generate();
+        let caller = EphemeralCallKey::generate().unwrap();
+        let caller_x25519 = caller.public_key_bytes();
+        let caller_ek = caller.pq_encapsulation_key_bytes().unwrap();
 
-        // Exchange public keys
-        let caller_eph_pk = caller_ephemeral.public_key_bytes();
-        let callee_eph_pk = callee_ephemeral.public_key_bytes();
-
-        // Both compute ECDH
-        let caller_shared = caller_ephemeral.diffie_hellman(&callee_eph_pk).unwrap();
-        let callee_shared = callee_ephemeral.diffie_hellman(&caller_eph_pk).unwrap();
+        let (callee_x25519, mlkem_ct, callee_shared) =
+            encapsulate_hybrid_for_offer(&caller_x25519, &caller_ek).unwrap();
+        let caller_shared = caller
+            .decapsulate_hybrid(&callee_x25519, &mlkem_ct)
+            .unwrap();
 
         let call_id = "test-call-123";
 
-        // Caller derives key (we_are_caller = true)
         let caller_key = derive_call_key_ephemeral(
             &caller_shared,
             &caller_identity,
@@ -616,7 +737,6 @@ mod tests {
         )
         .unwrap();
 
-        // Callee derives key (we_are_caller = false)
         let callee_key = derive_call_key_ephemeral(
             &callee_shared,
             &callee_identity,
@@ -626,11 +746,114 @@ mod tests {
         )
         .unwrap();
 
-        // Both should derive the same call key
         assert_eq!(
             caller_key, callee_key,
-            "Both parties should derive same call key"
+            "Both parties must derive the identical 32-byte call key"
         );
+    }
+
+    /// Contrastive proof that BOTH halves (X25519 AND ML-KEM-768) contribute
+    /// to the derived call key: corrupting either half produces a mismatched
+    /// call key (or fails closed).
+    #[test]
+    fn test_hybrid_both_halves_contribute_contrastive() {
+        let mut rng = rand::rng();
+        let caller_identity = IdentityKeyPair::generate(&mut rng);
+        let callee_identity = IdentityKeyPair::generate(&mut rng);
+        let call_id = "contrastive-call";
+
+        let caller = EphemeralCallKey::generate().unwrap();
+        let caller_x25519 = caller.public_key_bytes();
+        let caller_ek = caller.pq_encapsulation_key_bytes().unwrap();
+
+        let (callee_x25519, mlkem_ct, callee_shared) =
+            encapsulate_hybrid_for_offer(&caller_x25519, &caller_ek).unwrap();
+        let callee_key = derive_call_key_ephemeral(
+            &callee_shared,
+            &callee_identity,
+            caller_identity.identity_key(),
+            call_id,
+            false,
+        )
+        .unwrap();
+
+        // 1. Corrupt ML-KEM-768 ciphertext (implicit rejection yields pseudorandom
+        //    mlkem_ss != callee's mlkem_ss, so caller derives a completely different key).
+        let mut bad_ct = mlkem_ct.clone();
+        bad_ct[0] ^= 0x01;
+        let bad_mlkem_shared = caller.decapsulate_hybrid(&callee_x25519, &bad_ct).unwrap();
+        assert_eq!(
+            &bad_mlkem_shared[..32],
+            &callee_shared[..32],
+            "X25519 half unchanged"
+        );
+        assert_ne!(
+            &bad_mlkem_shared[32..],
+            &callee_shared[32..],
+            "ML-KEM-768 implicit rejection must diverge"
+        );
+        let bad_mlkem_key = derive_call_key_ephemeral(
+            &bad_mlkem_shared,
+            &caller_identity,
+            callee_identity.identity_key(),
+            call_id,
+            true,
+        )
+        .unwrap();
+        assert_ne!(
+            bad_mlkem_key, callee_key,
+            "corrupted ML-KEM ciphertext must yield mismatched call key"
+        );
+
+        // 2. Replace X25519 public key with a different contributory key (leave
+        //    ML-KEM ciphertext intact) so the assertion unconditionally runs.
+        let wrong_x25519 = EphemeralCallKey::generate().unwrap().public_key_bytes();
+        let bad_x25519_shared = caller
+            .decapsulate_hybrid(&wrong_x25519, &mlkem_ct)
+            .expect("distinct valid X25519 key must decapsulate cleanly");
+        assert_eq!(
+            &bad_x25519_shared[32..],
+            &callee_shared[32..],
+            "ML-KEM half unchanged"
+        );
+        assert_ne!(
+            &bad_x25519_shared[..32],
+            &callee_shared[..32],
+            "X25519 half must diverge"
+        );
+        let bad_x25519_key = derive_call_key_ephemeral(
+            &bad_x25519_shared,
+            &caller_identity,
+            callee_identity.identity_key(),
+            call_id,
+            true,
+        )
+        .unwrap();
+        assert_ne!(
+            bad_x25519_key, callee_key,
+            "corrupted X25519 key must yield mismatched call key"
+        );
+
+        // 3. Low-order all-zero X25519 key fails closed on both sides.
+        assert!(caller.decapsulate_hybrid(&[0u8; 32], &mlkem_ct).is_err());
+        assert!(encapsulate_hybrid_for_offer(&[0u8; 32], &caller_ek).is_err());
+
+        // 4. Wrong ML-KEM lengths fail closed on both sides.
+        assert!(
+            caller
+                .decapsulate_hybrid(&callee_x25519, &mlkem_ct[..MLKEM768_CT_LEN - 1])
+                .is_err()
+        );
+        assert!(
+            caller
+                .decapsulate_hybrid(&callee_x25519, &vec![0u8; MLKEM768_EK_LEN])
+                .is_err()
+        );
+        assert!(
+            encapsulate_hybrid_for_offer(&caller_x25519, &caller_ek[..MLKEM768_EK_LEN - 1])
+                .is_err()
+        );
+        assert!(encapsulate_hybrid_for_offer(&caller_x25519, &vec![0u8; MLKEM768_CT_LEN]).is_err());
     }
 
     #[test]
@@ -640,11 +863,12 @@ mod tests {
         let callee_identity = IdentityKeyPair::generate(&mut rng);
 
         // Call 1
-        let caller_eph1 = EphemeralCallKey::generate();
-        let callee_eph1 = EphemeralCallKey::generate();
-        let shared1 = caller_eph1
-            .diffie_hellman(&callee_eph1.public_key_bytes())
-            .unwrap();
+        let caller1 = EphemeralCallKey::generate().unwrap();
+        let (_, _, shared1) = encapsulate_hybrid_for_offer(
+            &caller1.public_key_bytes(),
+            &caller1.pq_encapsulation_key_bytes().unwrap(),
+        )
+        .unwrap();
         let key1 = derive_call_key_ephemeral(
             &shared1,
             &caller_identity,
@@ -655,11 +879,12 @@ mod tests {
         .unwrap();
 
         // Call 2 (different ephemeral keys)
-        let caller_eph2 = EphemeralCallKey::generate();
-        let callee_eph2 = EphemeralCallKey::generate();
-        let shared2 = caller_eph2
-            .diffie_hellman(&callee_eph2.public_key_bytes())
-            .unwrap();
+        let caller2 = EphemeralCallKey::generate().unwrap();
+        let (_, _, shared2) = encapsulate_hybrid_for_offer(
+            &caller2.public_key_bytes(),
+            &caller2.pq_encapsulation_key_bytes().unwrap(),
+        )
+        .unwrap();
         let key2 = derive_call_key_ephemeral(
             &shared2,
             &caller_identity,
@@ -669,7 +894,6 @@ mod tests {
         )
         .unwrap();
 
-        // Different calls should have different keys (PFS)
         assert_ne!(key1, key2, "Different calls should have different keys");
     }
 

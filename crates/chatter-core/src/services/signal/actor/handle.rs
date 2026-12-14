@@ -347,24 +347,20 @@ impl SignalActorHandle {
         .await?
     }
 
-    /// Derive an ephemeral call key with identity binding (for DM calls with PFS).
+    /// Derive a DM call root key with identity binding from a 64-byte hybrid
+    /// X25519 + ML-KEM-768 shared secret (`x25519_ss || mlkem768_ss`).
     ///
-    /// Completes ephemeral call key exchange: ECDH + identity lookup + HKDF.
-    ///
-    /// Takes raw ephemeral key bytes so callers never perform crypto operations.
-    /// The actor handles ECDH(our_ephemeral, peer_ephemeral), looks up both
-    /// identity keys, and derives the final call encryption key via HKDF.
+    /// The actor looks up both Signal identity keys and derives the final
+    /// 32-byte root key via HKDF-SHA256, zeroizing `hybrid_shared` on drop.
     pub async fn complete_call_key_exchange(
         &self,
-        our_ephemeral_private: [u8; 32],
-        peer_ephemeral_public: [u8; 32],
+        hybrid_shared: zeroize::Zeroizing<[u8; 64]>,
         peer_id: UserId,
         call_id: String,
         we_are_caller: bool,
     ) -> Result<[u8; 32], ServiceError> {
         self.send(|tx| SignalCommand::CompleteCallKeyExchange {
-            our_ephemeral_private,
-            peer_ephemeral_public,
+            hybrid_shared,
             peer_id,
             call_id,
             we_are_caller,

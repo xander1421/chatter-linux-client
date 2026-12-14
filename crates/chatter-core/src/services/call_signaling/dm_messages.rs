@@ -18,18 +18,24 @@ impl CallSignalingService {
         self.pending_dm_call.lock().take()
     }
 
-    /// Send a call offer with our ephemeral public key.
+    /// Send a call offer with our ephemeral hybrid X25519 + ML-KEM-768 public keys.
     ///
-    /// The peer will respond with `send_call_answer` containing their
-    /// ephemeral key, completing the X25519 key exchange.
+    /// The peer will respond with `send_call_answer` containing their ephemeral
+    /// X25519 public key and ML-KEM-768 ciphertext.
     pub async fn send_call_offer(
         &self,
         peer_id: &UserId,
         call_id: &str,
         ephemeral_public_key: [u8; 32],
+        pq_encapsulation_key: Vec<u8>,
         call_type: &str,
     ) -> Result<(), CallSignalingError> {
-        let content = build_call_key_offer(call_id, ephemeral_public_key, call_type);
+        let content = build_call_key_offer(
+            call_id,
+            ephemeral_public_key,
+            pq_encapsulation_key,
+            call_type,
+        );
         match self
             .message_service
             .send_friend_dm_content(peer_id, content)
@@ -48,17 +54,18 @@ impl CallSignalingService {
         Ok(())
     }
 
-    /// Send a call answer with our ephemeral public key.
+    /// Send a call answer with our ephemeral X25519 public key and ML-KEM-768 ciphertext.
     ///
-    /// This completes the key exchange — both sides can now derive
-    /// the shared secret for media encryption.
+    /// This completes the hybrid key exchange — both sides can now derive
+    /// the shared root key for media encryption.
     pub async fn send_call_answer(
         &self,
         peer_id: &UserId,
         call_id: &str,
         ephemeral_public_key: [u8; 32],
+        pq_ciphertext: Vec<u8>,
     ) -> Result<(), CallSignalingError> {
-        let content = build_call_key_answer(call_id, ephemeral_public_key);
+        let content = build_call_key_answer(call_id, ephemeral_public_key, pq_ciphertext);
         self.message_service
             .send_friend_dm_content(peer_id, content)
             .await?;

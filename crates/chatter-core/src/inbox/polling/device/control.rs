@@ -495,12 +495,14 @@ pub fn dispatch_control_content(
                 Ok(DmContent::CallKeyOffer {
                     call_id,
                     ephemeral_public_key,
+                    pq_encapsulation_key,
                     timestamp,
                     call_type,
                 }) => InboxEvent::CallKeyOfferReceived {
                     peer_id: *sender_id,
                     call_id,
                     ephemeral_public_key,
+                    pq_encapsulation_key,
                     call_type: if call_type.is_empty() {
                         "Voice Call".to_string()
                     } else {
@@ -515,11 +517,13 @@ pub fn dispatch_control_content(
                 Ok(DmContent::CallKeyAnswer {
                     call_id,
                     ephemeral_public_key,
+                    pq_ciphertext,
                     timestamp,
                 }) => InboxEvent::CallKeyAnswerReceived {
                     peer_id: *sender_id,
                     call_id,
                     ephemeral_public_key,
+                    pq_ciphertext,
                     timestamp,
                 },
                 Ok(DmContent::CallHangup {
@@ -598,7 +602,9 @@ mod call_control_tests {
         let (event_tx, mut event_rx) = broadcast::channel(4);
         let stats = Arc::new(RwLock::new(InboxStats::default()));
         let caller = UserId::new();
-        let offer = crate::services::gateway::build_call_key_offer("call-1", [7u8; 32], "");
+        let pq_ek = vec![8u8; crate::crypto::call_key_provider::MLKEM768_EK_LEN];
+        let offer =
+            crate::services::gateway::build_call_key_offer("call-1", [7u8; 32], pq_ek.clone(), "");
 
         dispatch_control_content(
             offer.content.unwrap(),
@@ -615,6 +621,7 @@ mod call_control_tests {
                 peer_id,
                 call_id,
                 ephemeral_public_key,
+                pq_encapsulation_key,
                 call_type,
                 timestamp,
             } => {
@@ -623,6 +630,7 @@ mod call_control_tests {
                 assert_eq!(peer_id, caller);
                 assert_eq!(call_id, "call-1");
                 assert_eq!(ephemeral_public_key, [7u8; 32]);
+                assert_eq!(pq_encapsulation_key, pq_ek);
                 assert_eq!(call_type, "Voice Call");
             }
             other => panic!("expected CallKeyOfferReceived, got {other:?}"),

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::kdf::hkdf_sha256;
 use crate::domain::UserId;
@@ -38,10 +38,11 @@ pub struct DmMailbox {
     /// Ed25519 private key (64 bytes) - for signing challenges. Signing
     /// only: envelopes are sealed to `encryption_private_key`'s public half.
     pub private_key: [u8; 64],
-    /// X25519 encryption private key (32 bytes), generated alongside the
-    /// signing key. Opens the HPKE envelopes sealed to this mailbox
+    /// Hybrid X25519 + ML-KEM-768 encryption private key (2432 bytes:
+    /// `x25519_priv (32) || mlkem768_sk (2400)`), generated alongside the
+    /// signing key. Opens the v3 hybrid envelopes sealed to this mailbox
     /// (`crypto::envelope_crypto`); never sent to the server.
-    pub encryption_private_key: [u8; 32],
+    pub encryption_private_key: Zeroizing<Vec<u8>>,
     /// Unblinded RSA signature over the public key.
     pub signature: Vec<u8>,
     /// Token ID this mailbox was created from (for tracking).
@@ -196,8 +197,9 @@ impl DmMailbox {
         Ok(signature.to_bytes().to_vec())
     }
 
-    /// The X25519 encryption public key peers seal envelopes to.
-    pub fn encryption_public_key(&self) -> Result<[u8; 32], MailboxError> {
+    /// The 1216-byte hybrid X25519 + ML-KEM-768 encryption public key peers
+    /// seal envelopes to.
+    pub fn encryption_public_key(&self) -> Result<Vec<u8>, MailboxError> {
         crate::crypto::envelope_crypto::mailbox_encryption_public_key(&self.encryption_private_key)
             .map_err(|e| MailboxError::InvalidServerKey(format!("Invalid encryption key: {e}")))
     }
@@ -374,7 +376,7 @@ impl Default for ConversationKey {
 
 impl Drop for DmMailbox {
     fn drop(&mut self) {
-        // Zeroize the Ed25519 signing and X25519 encryption private keys
+        // Zeroize the Ed25519 signing and hybrid X25519 + ML-KEM-768 private keys
         self.private_key.zeroize();
         self.encryption_private_key.zeroize();
     }

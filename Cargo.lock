@@ -1931,6 +1931,7 @@ dependencies = [
  "argon2 0.6.0",
  "arti-client",
  "async-trait",
+ "aws-lc-rs",
  "base32",
  "base64 0.23.1",
  "bincode 2.0.1",
