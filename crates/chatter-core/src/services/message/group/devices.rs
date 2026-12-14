@@ -5,15 +5,14 @@ impl MessageService {
     /// (`PEER_DEVICES_CHANGED`, server `peerfanout.go`: `change_type` is
     /// `added`, `revoked`, or `reregistered` for a whole account).
     ///
-    /// As Signal-Desktop `sendToGroup`: a device change of a member who stays
-    /// needs no sender-key reset — an added device only needs our SKDM, and a
-    /// removed one is just dropped (`removedFromMemberDevices` without a
-    /// reset). So `added` opens a session with that one device, which makes
-    /// the next group send's top-up ([`Self::members_lacking_sender_key`])
-    /// hand it our current key; `revoked` archives that one device's session
-    /// so nothing is encrypted to it again, and leaves the peer's other
-    /// sessions alone. `reregistered` deletes the account: like a removed
-    /// member, every shared channel's key is reset and its sessions archived.
+    /// `added` opens a session with that one device, which makes the next
+    /// group send's top-up ([`Self::members_lacking_sender_key`]) hand it our
+    /// current key. `revoked` marks rotation for every channel where that
+    /// device holds our sender key (so it cannot read future posts) and
+    /// archives that one device's session so nothing is encrypted to it again,
+    /// leaving the peer's other sessions alone. `reregistered` resets the
+    /// account: every shared channel excludes the peer, marks rotation, and
+    /// archives all of the peer's sessions.
     pub async fn handle_peer_device_change(&self, peer: UserId, device_id: u32, change_type: &str) {
         let peer_str = peer.to_string();
         match change_type {
@@ -50,6 +49,13 @@ impl MessageService {
                     .remove(&(peer_str.clone(), device_id));
                 if let Err(e) = self
                     .signal_service
+                    .rotate_after_device_removal(&peer_str, &[device_id])
+                {
+                    tracing::warn!(peer = %peer_str, device_id, error = %e,
+                        "Failed to mark sender-key rotation for a peer's revoked device");
+                }
+                if let Err(e) = self
+                    .signal_service
                     .actor
                     .archive_session_for_resend(peer_str.clone(), device_id, None)
                     .await
@@ -63,6 +69,27 @@ impl MessageService {
                     tracing::warn!(peer = %peer_str, change_type = other,
                         "Unknown peer device change; treating it as an account reset");
                 }
+                // Prevent new key deposits before awaiting session archival.
+                // Only a signed removal and re-addition can readmit the peer.
+                let repo = VerifiedMembershipRepository::new(self.database.clone());
+                let channels = match repo.channels_distributing_to(&peer_str) {
+                    Ok(channels) => channels,
+                    Err(e) => {
+                        tracing::warn!(peer = %peer_str, error = %e,
+                            "Could not list the peer's channels for exclusion");
+                        Vec::new()
+                    }
+                };
+                let mut marked = 0;
+                for channel_id in &channels {
+                    match repo.exclude(channel_id, &peer_str) {
+                        Ok(excluded) => marked += usize::from(excluded),
+                        Err(e) => tracing::warn!(%channel_id, peer = %peer_str, error = %e,
+                            "Failed to exclude a re-registered peer during account reset"),
+                    }
+                }
+                tracing::info!(peer = %peer_str, channels_marked = marked,
+                    "Peer account re-registered: shared channels marked for sender-key rotation");
                 if let Err(e) = self
                     .signal_service
                     .actor
@@ -71,31 +98,6 @@ impl MessageService {
                 {
                     tracing::warn!(peer = %peer_str, error = %e, "Failed to archive peer sessions");
                 }
-                // The verified channels that hand them our key. A server-only
-                // removal is applied to the distribution set as fail-safe and
-                // stays "pending signature" in the verified state (Design B):
-                // only a signed RemoveMember + AddMember re-admits them.
-                let repo = VerifiedMembershipRepository::new(self.database.clone());
-                let channels = match repo.channels_distributing_to(&peer_str) {
-                    Ok(channels) => channels,
-                    Err(e) => {
-                        tracing::warn!(peer = %peer_str, error = %e,
-                            "Could not list the peer's channels; no sender-key rotation marked");
-                        return;
-                    }
-                };
-                for channel_id in &channels {
-                    if let Err(e) = repo.exclude(channel_id, &peer_str) {
-                        tracing::warn!(%channel_id, peer = %peer_str, error = %e,
-                            "Failed to exclude a re-registered peer from distribution");
-                    }
-                    if let Err(e) = self.signal_service.mark_channel_for_rotation(channel_id) {
-                        tracing::warn!(%channel_id, peer = %peer_str, error = %e,
-                            "Failed to mark channel for sender-key rotation");
-                    }
-                }
-                tracing::info!(peer = %peer_str, channels_marked = channels.len(),
-                    "Peer account re-registered: shared channels marked for sender-key rotation");
             }
         }
     }

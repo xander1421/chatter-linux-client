@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::gateway::inbound::PairwiseChannelContent;
 use crate::services::gateway::inbound::content_channel;
+use crate::storage::device_receive_pending::DeviceReceiveKey;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -10,37 +11,110 @@ enum PendingDeviceContent {
     Pairwise(PairwiseChannelContent),
 }
 
+/// In-memory content the inbox holds for a retained envelope, by server GUID.
+pub(super) type BoundCache<V> = parking_lot::Mutex<HashMap<String, (DeviceReceiveKey, V)>>;
+
 // The sender-key receive state can advance before the message reaches its table.
 // Retry the authenticated plaintext on redelivery.
-static PENDING_DEVICE_CONTENT: LazyLock<parking_lot::Mutex<HashMap<String, PendingDeviceContent>>> =
+static PENDING_DEVICE_CONTENT: LazyLock<BoundCache<PendingDeviceContent>> =
     LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
 
-pub(crate) async fn retry_pairwise_channel(
-    envelope_id: &str,
+/// What `cache` holds for exactly this delivery.
+///
+/// The GUID is chosen by the sender, so it is not enough on its own. An
+/// entry is handed back only to a delivery with the same account, device,
+/// server timestamp and envelope bytes. An entry under the GUID bound to
+/// anything else is dropped, never used: the server queues one envelope per
+/// GUID for a device (`device_queue.go`, `ON CONFLICT ... DO NOTHING`), so it
+/// can no longer come back, and another account's content must not outlive
+/// the switch.
+pub(super) fn bound_entry<V: Clone>(cache: &BoundCache<V>, key: &DeviceReceiveKey) -> Option<V> {
+    let mut cache = cache.lock();
+    match cache.get(&key.message_guid) {
+        Some((bound, value)) if bound == key => Some(value.clone()),
+        Some(_) => {
+            cache.remove(&key.message_guid);
+            None
+        }
+        None => None,
+    }
+}
+
+/// [`bound_entry`] for a path that has no key yet: the envelope is hashed
+/// only when something is held under its GUID.
+fn bound_entry_for<V: Clone>(
+    cache: &BoundCache<V>,
+    msg: &DeviceMessage,
     gateway: &MessageGateway,
-) -> Option<Result<SealedSenderResult, ServiceError>> {
-    let cached = PENDING_DEVICE_CONTENT.lock().get(envelope_id).cloned();
-    let Some(PendingDeviceContent::Pairwise(pending)) = cached else {
+) -> Option<V> {
+    if !cache.lock().contains_key(&msg.message_guid) {
         return None;
-    };
+    }
+    let key = super::sealed::delivery_key(&gateway.settings_repo, msg).ok()?;
+    bound_entry(cache, &key)
+}
+
+/// Hold `value` for this delivery. Nothing is held when no key can be bound
+/// to it (signed out, or an unreadable setting).
+fn hold<V>(cache: &BoundCache<V>, msg: &DeviceMessage, gateway: &MessageGateway, value: V) {
+    match super::sealed::delivery_key(&gateway.settings_repo, msg) {
+        Ok(key) => {
+            cache.lock().insert(msg.message_guid.clone(), (key, value));
+        }
+        Err(_) => tracing::warn!(
+            message_guid = %msg.message_guid,
+            "[INBOX] Retained content not held: no signed-in account to bind it to"
+        ),
+    }
+}
+
+async fn finish_pairwise_retry(
+    message_guid: &str,
+    pending: PairwiseChannelContent,
+    gateway: &MessageGateway,
+) -> Result<SealedSenderResult, ServiceError> {
     let result = gateway.route_pairwise_channel(pending).await;
     if matches!(&result, Ok(outcome) if !matches!(outcome, SealedSenderResult::AwaitingChannelMembership(_)))
     {
-        PENDING_DEVICE_CONTENT.lock().remove(envelope_id);
+        PENDING_DEVICE_CONTENT.lock().remove(message_guid);
     }
-    Some(result)
+    result
+}
+
+pub(crate) async fn retry_pairwise_channel(
+    msg: &DeviceMessage,
+    gateway: &MessageGateway,
+) -> Option<Result<SealedSenderResult, ServiceError>> {
+    let Some(PendingDeviceContent::Pairwise(pending)) =
+        bound_entry_for(&PENDING_DEVICE_CONTENT, msg, gateway)
+    else {
+        return None;
+    };
+    Some(finish_pairwise_retry(&msg.message_guid, pending, gateway).await)
+}
+
+pub(super) async fn retry_pairwise_channel_with_key(
+    key: &DeviceReceiveKey,
+    gateway: &MessageGateway,
+) -> Option<Result<SealedSenderResult, ServiceError>> {
+    let Some(PendingDeviceContent::Pairwise(pending)) = bound_entry(&PENDING_DEVICE_CONTENT, key)
+    else {
+        return None;
+    };
+    Some(finish_pairwise_retry(&key.message_guid, pending, gateway).await)
 }
 
 pub(super) fn clear_pending_device_content(envelope_id: &str) {
     PENDING_DEVICE_CONTENT.lock().remove(envelope_id);
 }
 
-pub(crate) fn retain_pairwise_channel(
+fn finish_pairwise_retain(
     msg: &DeviceMessage,
     pending: PairwiseChannelContent,
     gateway: &MessageGateway,
     domain_tx: Option<&broadcast::Sender<DomainEvent>>,
     budget: &crate::inbox::ack_policy::RetryBudget,
+    key: Option<&DeviceReceiveKey>,
 ) -> crate::inbox::ack_policy::AckDecision {
     let decision = sender_key_nonmember_decision(
         pending.channel_id,
@@ -52,16 +126,43 @@ pub(crate) fn retain_pairwise_channel(
         &msg.message_guid,
         budget,
     );
-    let mut cache = PENDING_DEVICE_CONTENT.lock();
     if decision.should_ack() {
-        cache.remove(&msg.message_guid);
+        PENDING_DEVICE_CONTENT.lock().remove(&msg.message_guid);
+    } else if let Some(key) = key {
+        PENDING_DEVICE_CONTENT.lock().insert(
+            key.message_guid.clone(),
+            (key.clone(), PendingDeviceContent::Pairwise(pending)),
+        );
     } else {
-        cache.insert(
-            msg.message_guid.clone(),
+        hold(
+            &PENDING_DEVICE_CONTENT,
+            msg,
+            gateway,
             PendingDeviceContent::Pairwise(pending),
         );
     }
     decision
+}
+
+pub(crate) fn retain_pairwise_channel(
+    msg: &DeviceMessage,
+    pending: PairwiseChannelContent,
+    gateway: &MessageGateway,
+    domain_tx: Option<&broadcast::Sender<DomainEvent>>,
+    budget: &crate::inbox::ack_policy::RetryBudget,
+) -> crate::inbox::ack_policy::AckDecision {
+    finish_pairwise_retain(msg, pending, gateway, domain_tx, budget, None)
+}
+
+pub(super) fn retain_pairwise_channel_with_key(
+    key: &DeviceReceiveKey,
+    msg: &DeviceMessage,
+    pending: PairwiseChannelContent,
+    gateway: &MessageGateway,
+    domain_tx: Option<&broadcast::Sender<DomainEvent>>,
+    budget: &crate::inbox::ack_policy::RetryBudget,
+) -> crate::inbox::ack_policy::AckDecision {
+    finish_pairwise_retain(msg, pending, gateway, domain_tx, budget, Some(key))
 }
 
 /// Process a sender key encrypted message.
@@ -95,10 +196,7 @@ pub(super) async fn process_sender_key_message(
             .ok()
             .and_then(|ge| ge.channel_id.parse().ok());
 
-    let cached = PENDING_DEVICE_CONTENT
-        .lock()
-        .get(&msg.message_guid)
-        .cloned();
+    let cached = bound_entry_for(&PENDING_DEVICE_CONTENT, msg, message_gateway);
     let routed = if let Some(PendingDeviceContent::Data(plaintext)) = cached {
         Ok(RouteResult::Decrypted(plaintext))
     } else {
@@ -134,8 +232,10 @@ pub(super) async fn process_sender_key_message(
             ) {
                 DataOutcome::Handled => {}
                 DataOutcome::StoreFailed => {
-                    PENDING_DEVICE_CONTENT.lock().insert(
-                        msg.message_guid.clone(),
+                    hold(
+                        &PENDING_DEVICE_CONTENT,
+                        msg,
+                        message_gateway,
                         PendingDeviceContent::Data(plaintext),
                     );
                     return AckDecision::Retain;

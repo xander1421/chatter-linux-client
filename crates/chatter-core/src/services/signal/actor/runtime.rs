@@ -1,4 +1,61 @@
+use super::super::SignalService;
 use super::*;
+
+/// Inspect the live chain without ever giving libsignal's create-if-missing
+/// operation a writable reference to the persistent store.
+async fn inspect_own_sender_key(
+    store: &mut SignalStore,
+    sender: &ProtocolAddress,
+    channel_id: ChannelId,
+) -> Result<Option<OwnSenderKeyInfo>, ServiceError> {
+    use libsignal_protocol::{
+        InMemSenderKeyStore, SenderKeyStore, create_sender_key_distribution_message,
+    };
+
+    let protocol_error =
+        |e: libsignal_protocol::SignalProtocolError| CryptoError::Protocol(e.to_string());
+    let Some(record) = store
+        .load_sender_key(sender, channel_id.0)
+        .await
+        .map_err(protocol_error)?
+    else {
+        return Ok(None);
+    };
+    let mut snapshot = InMemSenderKeyStore::new();
+    snapshot
+        .store_sender_key(sender, channel_id.0, &record)
+        .await
+        .map_err(protocol_error)?;
+    let live = create_sender_key_distribution_message(
+        sender,
+        channel_id.0,
+        &mut snapshot,
+        &mut rand::rng(),
+    )
+    .await
+    .map_err(protocol_error)?;
+    Ok(Some(OwnSenderKeyInfo {
+        distribution_id: live.distribution_id().map_err(protocol_error)?,
+        chain_id: live.chain_id().map_err(protocol_error)?,
+        iteration: live.iteration().map_err(protocol_error)?,
+        signing_key: *live.signing_key().map_err(protocol_error)?,
+    }))
+}
+
+async fn current_sender_key(
+    store: &mut SignalStore,
+    sender: &ProtocolAddress,
+    channel_id: ChannelId,
+    chain_id: u32,
+    signing_key: PublicKey,
+) -> Result<bool, ServiceError> {
+    let Some(live) = inspect_own_sender_key(store, sender, channel_id).await? else {
+        return Ok(false);
+    };
+    Ok(live.distribution_id == channel_id.0
+        && live.chain_id == chain_id
+        && live.signing_key == signing_key)
+}
 
 impl SignalActorHandle {
     pub fn spawn(key_store: Arc<KeyStore>, settings_repo: Arc<SettingsRepository>) -> Self {
@@ -294,6 +351,21 @@ impl SignalActorHandle {
                             let _ = response.send(res);
                         }
 
+                        SignalCommand::DecryptDeviceSealed {ciphertext,trust_root,key,response} => {
+                            let res = crate::crypto::signal::store::receive::decrypt_device(
+                                store.clone(), &ciphertext, &trust_root, key,
+                                |message| receive_kt_route(route, message),
+                            ).await;
+                            // As DecryptSealed: once per decrypt. A replayed head
+                            // could overwrite a newer one recorded since.
+                            if let Ok(received) = &res
+                                && !received.replayed
+                            {
+                                record_kt_head(&store, received.address.name(), &received.content);
+                            }
+                            let _ = response.send(res);
+                        }
+
                         SignalCommand::DecryptReactionDurable {ciphertext,trust_root,key,response} => {
                             let res=crate::crypto::signal::store::receive::decrypt_durable(store.clone(),&ciphertext,&trust_root,key).await;
                             if let Ok(received) = &res {
@@ -359,10 +431,45 @@ impl SignalActorHandle {
                         }
 
                         SignalCommand::EncryptForGroup { channel_id, our_address, plaintext, response } => {
-                            let distribution_id = Uuid::parse_str(&channel_id.to_string()).unwrap();
-                            let res = SenderKeyManager::encrypt(&our_address, distribution_id, &plaintext, &mut store).await
-                                .map(|c| c.serialized().to_vec())
-                                .map_err(ServiceError::Crypto);
+                            let distribution_id = channel_id.0;
+                            let res = async {
+                                let sender_str =
+                                    format!("{}:{}", our_address.name(), our_address.device_id());
+                                let is_new = store
+                                    .key_store()
+                                    .load_sender_key(&sender_str, &distribution_id.to_string())
+                                    .map_err(ServiceError::Storage)?
+                                    .is_none();
+                                let skdm = SenderKeyManager::create_distribution_message(
+                                    &our_address,
+                                    distribution_id,
+                                    &mut store,
+                                )
+                                .await
+                                .map_err(ServiceError::Crypto)?;
+                                if is_new {
+                                    if let Err(e) = store
+                                        .key_store()
+                                        .init_sender_key_metadata(&channel_id.to_string())
+                                    {
+                                        tracing::warn!(
+                                            channel_id = %channel_id,
+                                            error = %e,
+                                            "Failed to initialize sender key metadata"
+                                        );
+                                    }
+                                }
+                                let ciphertext = SenderKeyManager::encrypt(
+                                    &our_address,
+                                    distribution_id,
+                                    &plaintext,
+                                    &mut store,
+                                )
+                                .await
+                                .map_err(ServiceError::Crypto)?;
+                                Ok((ciphertext.serialized().to_vec(), skdm.serialized().to_vec()))
+                            }
+                            .await;
                             let _ = response.send(res);
                         }
 
@@ -415,16 +522,45 @@ impl SignalActorHandle {
                             let _ = response.send(res);
                         }
 
+                        SignalCommand::InspectOwnSenderKey { channel_id, our_address, response } => {
+                            let res = inspect_own_sender_key(&mut store, &our_address, channel_id).await;
+                            let _ = response.send(res);
+                        }
+
+                        SignalCommand::DropOwnSenderKey { channel_id, our_address, response } => {
+                            // Finish any earlier EncryptForGroup upsert before deleting the
+                            // chain. Also retire its holder list if the caller was cancelled.
+                            let sender = format!("{}:{}", our_address.name(), our_address.device_id());
+                            let holders = SignalService::sender_key_holders_key(&channel_id);
+                            let res = store.key_store().delete_sender_key(&sender, &channel_id.to_string())
+                                .and_then(|()| settings_repo.delete(&holders).map(|_| ()))
+                                .map_err(ServiceError::Storage);
+                            let _ = response.send(res);
+                        }
+
+                        SignalCommand::MarkSenderKeyHeldIfCurrent { channel_id, our_address, chain_id, signing_key, user_id, devices, response } => {
+                            let res = async {
+                                if !current_sender_key(&mut store, &our_address, channel_id, chain_id, signing_key).await? {
+                                    return Ok(false);
+                                }
+                                SignalService::merge_sender_key_holders(&settings_repo, &channel_id, &user_id, &devices)?;
+                                Ok(true)
+                            }.await;
+                            let _ = response.send(res);
+                        }
+
                         SignalCommand::ClearChannelSenderKeys { channel_id, response } => {
-                            let distribution_id = Uuid::parse_str(&channel_id.to_string()).unwrap();
-                            let res = store.key_store().delete_sender_keys_for_distribution(&distribution_id.to_string())
+                            let holders = SignalService::sender_key_holders_key(&channel_id);
+                            let res = store
+                                .key_store()
+                                .delete_sender_keys_for_distribution(&channel_id.to_string())
+                                .and_then(|()| settings_repo.delete(&holders).map(|_| ()))
                                 .map_err(ServiceError::Storage);
                             let _ = response.send(res);
                         }
 
                         SignalCommand::MarkChannelForRotation { channel_id, response } => {
-                            let key = format!("sender_key_rotation_needed:{}", channel_id);
-                            let res = settings_repo.set_string(&key, "1").map_err(ServiceError::Storage);
+                            let res = settings_repo.mark_sender_key_rotation(&channel_id).map_err(ServiceError::Storage);
                             let _ = response.send(res);
                         }
 

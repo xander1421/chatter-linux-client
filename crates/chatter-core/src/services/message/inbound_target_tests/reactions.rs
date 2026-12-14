@@ -157,7 +157,11 @@ async fn channel_reaction_connected_membership_hydration_diagnosis() {
     member.user_id = f.bob;
     roster.push(member);
     svc.channel_repo
-        .replace_memberships(&f.channel, &roster)
+        .replace_memberships(
+            &f.channel,
+            &roster,
+            svc.channel_repo.roster_revision(&f.channel).unwrap(),
+        )
         .unwrap();
     assert_eq!(
         stored_reactors(),

@@ -557,7 +557,6 @@ impl SolicitedResends {
         found
     }
 
-    #[cfg(test)]
     pub(crate) fn contains(&self, entry: &SolicitedResend) -> bool {
         self.set.lock().contains(entry)
     }

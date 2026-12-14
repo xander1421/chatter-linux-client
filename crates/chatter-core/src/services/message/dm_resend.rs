@@ -243,7 +243,7 @@ impl MessageService {
                 }));
             }
         } else {
-            self.deposit_sealed_to_device(peer_id, peer_device_id, sealed_body)
+            self.deposit_sealed_to_device(peer_id, peer_device_id, sealed_body, None)
                 .await?;
         }
         Ok(Some(resend))

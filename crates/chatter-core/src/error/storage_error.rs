@@ -34,4 +34,10 @@ pub enum StorageError {
     /// SQLCipher encryption/decryption failure.
     #[error("Encryption error: {0}")]
     Encryption(String),
+
+    /// The device receive journal is full. Nothing was decrypted, so the
+    /// envelope stays on the server; it is held back, never drained
+    /// (`storage::device_receive_pending`).
+    #[error("device receive journal is full; envelope kept on the server")]
+    ReceiveJournalFull,
 }

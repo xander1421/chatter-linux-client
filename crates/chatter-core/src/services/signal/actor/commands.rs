@@ -119,6 +119,14 @@ pub(crate) enum SignalCommand {
             Result<(ProtocolAddress, Vec<u8>, CiphertextMessageType), ServiceError>,
         >,
     },
+    /// `DecryptSealed` for the primary device inbox, staged and committed
+    /// with the kept content in one transaction (`receive::decrypt_device`).
+    DecryptDeviceSealed {
+        ciphertext: Vec<u8>,
+        trust_root: PublicKey,
+        key: crate::storage::device_receive_pending::DeviceReceiveKey,
+        response: oneshot::Sender<Result<DeviceReceive, ServiceError>>,
+    },
     DecryptReactionDurable {
         ciphertext: Vec<u8>,
         trust_root: PublicKey,
@@ -144,7 +152,7 @@ pub(crate) enum SignalCommand {
         channel_id: ChannelId,
         our_address: ProtocolAddress,
         plaintext: Vec<u8>,
-        response: oneshot::Sender<Result<Vec<u8>, ServiceError>>,
+        response: oneshot::Sender<Result<(Vec<u8>, Vec<u8>), ServiceError>>,
     },
     DecryptFromGroup {
         sender_address: ProtocolAddress,
@@ -163,6 +171,26 @@ pub(crate) enum SignalCommand {
     HasSenderKey {
         channel_id: ChannelId,
         our_address: ProtocolAddress,
+        response: oneshot::Sender<Result<bool, ServiceError>>,
+    },
+    /// Read-only inspection of our own live sender key without mutating the store.
+    InspectOwnSenderKey {
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+        response: oneshot::Sender<Result<Option<OwnSenderKeyInfo>, ServiceError>>,
+    },
+    DropOwnSenderKey {
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+        response: oneshot::Sender<Result<(), ServiceError>>,
+    },
+    MarkSenderKeyHeldIfCurrent {
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+        chain_id: u32,
+        signing_key: PublicKey,
+        user_id: String,
+        devices: Vec<(u32, u32)>,
         response: oneshot::Sender<Result<bool, ServiceError>>,
     },
     SessionDevices {

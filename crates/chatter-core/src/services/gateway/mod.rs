@@ -274,19 +274,18 @@ impl MessageGateway {
         // A sender-key resend (`rebuild_group_content`) carries the server id
         // the other members hold, so thread replies and later references by
         // id reach the recovered message. The id is honoured only for a resend
-        // this device asked THIS sender for, at this sent_at (the request is
-        // consumed): otherwise any member could squat another member's id
-        // before its real copy lands. Everything else gets a local id. A
-        // claimed id already in use fails the insert below rather than
-        // replacing that row.
-        let solicited = conversation_type != ConversationType::ServerDm
-            && sender_id.is_some_and(|sid| {
-                self.solicited_resends
-                    .take(&(channel_id, sid, data_message.timestamp / 1_000_000))
-            });
-        let message_id = solicited
-            .then(|| data_message.message_id.parse().ok())
+        // this device asked THIS sender for, at this sent_at (consumed only
+        // once persistence settles, so a transient write failure and replay
+        // keeps the canonical server id): otherwise any member could squat
+        // another member's id before its real copy lands. Everything else gets
+        // a local id. A claimed id already in use fails the insert below rather
+        // than replacing that row.
+        let solicited_key = (conversation_type != ConversationType::ServerDm)
+            .then(|| sender_id.map(|sid| (channel_id, sid, data_message.timestamp / 1_000_000)))
             .flatten()
+            .filter(|key| self.solicited_resends.contains(key));
+        let message_id = solicited_key
+            .and_then(|_| data_message.message_id.parse().ok())
             .unwrap_or_else(MessageId::new);
 
         // Convert timestamp to datetime (nanoseconds since epoch)
@@ -360,16 +359,21 @@ impl MessageGateway {
 
         // Already held (a sender-key resend answering a second DecryptionError,
         // e.g. after a restart, or a re-delivery): the unique
-        // (conversation, sender, sent_at) row exists, so the insert would fail
-        // and surface as a delivery issue. Nothing new to show.
+        // (conversation_type, conversation, sender, sent_at) row exists, so the
+        // insert would fail and surface as a delivery issue. Nothing new to show.
         if let Some(sid) = sender_id {
-            if let Ok(Some(existing)) = self
-                .message_repo
-                .get_by_sender_timestamp(&sid, message.sent_at)
+            if message.sent_at > 0
+                && self.message_repo.is_sender_timestamp_held(
+                    &message.conversation_type,
+                    &message.conversation_id,
+                    &sid,
+                    message.sent_at,
+                )?
             {
-                if existing.conversation_id == message.conversation_id {
-                    return Ok(SealedSenderResult::MessageStored);
+                if let Some(key) = solicited_key {
+                    self.solicited_resends.take(&key);
                 }
+                return Ok(SealedSenderResult::MessageStored);
             }
             // Held once and deleted here since (for me, expiry, the chat, or
             // for everyone): a second copy of it stays deleted. A storage
@@ -379,6 +383,9 @@ impl MessageGateway {
                 &sid,
                 message.sent_at,
             )? {
+                if let Some(key) = solicited_key {
+                    self.solicited_resends.take(&key);
+                }
                 return Ok(SealedSenderResult::MessageStored);
             }
         }
@@ -387,9 +394,15 @@ impl MessageGateway {
         // that arrived first is already applied, and a message its author
         // deleted for everyone before it got here is not stored at all.
         let Some(stored) = self.message_repo.insert_received(&message)? else {
+            if let Some(key) = solicited_key {
+                self.solicited_resends.take(&key);
+            }
             tracing::info!(message_id = %message.id, "Inbound message was deleted for everyone before it arrived");
             return Ok(SealedSenderResult::MessageStored);
         };
+        if let Some(key) = solicited_key {
+            self.solicited_resends.take(&key);
+        }
 
         // Disappearing messages — RECIPIENT local half. When the inbound
         // DataMessage carries an armed ephemeral marker (V29 wire fields set by
@@ -664,15 +677,18 @@ impl MessageGateway {
         );
 
         // Already held: a resend after our DecryptionErrorMessage, or a sync a
-        // device-set retry queued twice. The unique (conversation, sender,
-        // sent_at) row exists, so the insert would fail into a delivery issue.
-        if let Ok(Some(existing)) = self
-            .message_repo
-            .get_by_sender_timestamp(&current_user, message.sent_at)
+        // device-set retry queued twice. The unique (conversation_type,
+        // conversation, sender, sent_at) row exists, so the insert would fail
+        // into a delivery issue.
+        if message.sent_at > 0
+            && self.message_repo.is_sender_timestamp_held(
+                &message.conversation_type,
+                &message.conversation_id,
+                &current_user,
+                message.sent_at,
+            )?
         {
-            if existing.conversation_id == message.conversation_id {
-                return Ok(SealedSenderResult::MessageStored);
-            }
+            return Ok(SealedSenderResult::MessageStored);
         }
         // Our own copy, deleted here since: a second sync of it stays deleted.
         if self.message_repo.is_dm_receipt_tombstoned(

@@ -424,18 +424,26 @@ pub(crate) fn require_current_binding(
     key: &ReceiveKey,
 ) -> Result<(), StorageError> {
     key.validate()?;
-    let account: String = conn.query_row(
+    require_binding(conn, &key.local_account, key.local_device)
+}
+/// The signed-in account and device are exactly `account` and `device`.
+pub(crate) fn require_binding(
+    conn: &Connection,
+    account: &str,
+    device: u32,
+) -> Result<(), StorageError> {
+    let current: String = conn.query_row(
         "SELECT value FROM settings WHERE key=?1",
         [crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID],
         |r| r.get(0),
     )?;
-    let device: String = conn.query_row(
+    let current_device: String = conn.query_row(
         "SELECT value FROM settings WHERE key=?1",
         [crate::storage::repositories::settings_repo::keys::CURRENT_DEVICE_ID],
         |r| r.get(0),
     )?;
-    if serde_json::from_str::<String>(&account).ok().as_deref() != Some(key.local_account.as_str())
-        || serde_json::from_str::<u32>(&device).ok() != Some(key.local_device)
+    if serde_json::from_str::<String>(&current).ok().as_deref() != Some(account)
+        || serde_json::from_str::<u32>(&current_device).ok() != Some(device)
     {
         return Err(StorageError::InvalidData(
             "receive account/device changed".into(),
@@ -483,6 +491,9 @@ pub(crate) struct ReceiveChanges {
     pub prekey_identity: Option<(String, Vec<u8>)>,
     pub group_scope: Option<Vec<u8>>,
     pub archived_identities: Vec<(String, Vec<u8>, Vec<u8>)>,
+    /// Archived-session receives under the pinned key: (address, key). Only
+    /// the primary device inbox re-queues these, as its `SignalStore` did.
+    pub archived_current: Vec<(String, Vec<u8>)>,
     pub prekeys: Vec<(u32, Option<Vec<u8>>)>,
     pub signed: Vec<(u32, Vec<u8>)>,
     pub kyber: Vec<(u32, Vec<u8>)>,

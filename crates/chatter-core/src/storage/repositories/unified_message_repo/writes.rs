@@ -735,6 +735,54 @@ impl UnifiedMessageRepository {
         }
     }
 
+    /// Whether a message from `sender_id` at `sent_at` in
+    /// `(conversation_type, conversation_id)` is held, matching the unique
+    /// index `idx_messages_sender_sent_at`.
+    pub(crate) fn is_sender_timestamp_held(
+        &self,
+        conversation_type: &ConversationType,
+        conversation_id: &ChannelId,
+        sender_id: &UserId,
+        sent_at: u64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.db.read_connection()?;
+        Self::sender_timestamp_held_in(
+            &conn,
+            conversation_type,
+            conversation_id,
+            sender_id,
+            sent_at,
+        )
+    }
+
+    /// Whether a message from `sender_id` at `sent_at` in
+    /// `(conversation_type, conversation_id)` is held, on the caller's
+    /// connection inside its transaction (`idx_messages_sender_sent_at`).
+    pub(crate) fn sender_timestamp_held_in(
+        conn: &rusqlite::Connection,
+        conversation_type: &ConversationType,
+        conversation_id: &ChannelId,
+        sender_id: &UserId,
+        sent_at: u64,
+    ) -> Result<bool, StorageError> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM messages
+                 WHERE conversation_type = ?1
+                   AND conversation_id = ?2
+                   AND sender_id = ?3
+                   AND sent_at = ?4
+             )",
+            params![
+                conversation_type.as_str(),
+                conversation_id.to_string(),
+                sender_id.to_string(),
+                sent_at as i64
+            ],
+            |r| r.get(0),
+        )?)
+    }
+
     /// List messages for a conversation with cursor pagination (newest first).
     ///
     /// Pass `before_sent_at` for cursor-based paging.

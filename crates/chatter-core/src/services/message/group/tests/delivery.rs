@@ -477,20 +477,35 @@ async fn pairwise_channel_admission_requires_a_member() {
         retain_pairwise_channel(&envelope, pending, &gateway, None, &RetryBudget::default()),
         AckDecision::Retain,
     );
+    // The GUID is the sender's choice: a delivery of other bytes under it is
+    // never handed the held content, and drops it.
+    let stale = DeviceMessage {
+        envelope: b"other bytes".to_vec(),
+        ..envelope.clone()
+    };
+    assert!(retry_pairwise_channel(&stale, &gateway).await.is_none());
+    assert!(retry_pairwise_channel(&envelope, &gateway).await.is_none());
+    let SealedSenderResult::AwaitingChannelMembership(pending) = gateway
+        .route_pairwise_channel(content.clone())
+        .await
+        .unwrap()
+    else {
+        panic!("an absent sender must still wait for membership")
+    };
+    assert_eq!(
+        retain_pairwise_channel(&envelope, pending, &gateway, None, &RetryBudget::default()),
+        AckDecision::Retain,
+    );
     seed_verified(&t.bob, t.channel_id, 3, &[t.bob_id, t.alice_id]);
     assert!(matches!(
-        retry_pairwise_channel(&envelope.message_guid, &gateway)
+        retry_pairwise_channel(&envelope, &gateway)
             .await
             .unwrap()
             .unwrap(),
         SealedSenderResult::DataMessageReceived { .. }
     ));
     assert!(stored().is_some());
-    assert!(
-        retry_pairwise_channel(&envelope.message_guid, &gateway)
-            .await
-            .is_none()
-    );
+    assert!(retry_pairwise_channel(&envelope, &gateway).await.is_none());
 
     seed_verified_with_mute(
         &t.bob,

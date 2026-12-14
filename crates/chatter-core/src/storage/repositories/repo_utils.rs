@@ -176,6 +176,7 @@ pub(super) fn log_invalid_row(row: &rusqlite::Row<'_>, entity: &'static str, err
         StorageError::Migration(_) => "migration",
         StorageError::NotFound(_) => "not_found",
         StorageError::Encryption(_) => "encryption",
+        StorageError::ReceiveJournalFull => "receive_journal_full",
     };
     tracing::warn!(
         entity,

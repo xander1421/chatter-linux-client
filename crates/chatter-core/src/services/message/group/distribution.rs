@@ -49,6 +49,10 @@ impl MessageService {
         let mut failure = None;
 
         for member_id in &fanout_user_ids {
+            // Read again: every deposit before this one awaited the network.
+            if !self.may_hand_key(channel_id, &verified.state_hash, member_id)? {
+                continue;
+            }
             let is_self = member_id == &our_user_id;
             let plaintext = self.skdm_plaintext(channel_id, &verified, skdm, member_id);
 
@@ -67,7 +71,8 @@ impl MessageService {
             if !is_self {
                 remote_success += outcome.delivered;
             }
-            self.record_sender_key_holders(channel_id, member_id, &outcome);
+            self.record_sender_key_holders(channel_id, skdm, member_id, &outcome)
+                .await;
             if outcome.delivered == 0 && !is_self {
                 error_count += 1;
                 if let Some(error) = outcome.error {
@@ -185,12 +190,16 @@ impl MessageService {
     /// of the session it was encrypted with (`registration_ids`). A device
     /// without one is recorded under 0, which no session has: it still counts
     /// as lacking our key, but it holds it, so its removal rotates the key.
-    pub(in crate::services::message) fn record_sender_key_holders(
+    pub(in crate::services::message) async fn record_sender_key_holders(
         &self,
         channel_id: &ChannelId,
+        distribution: &chatter_proto::content_v1::SenderKeyDistribution,
         member_id: &str,
         outcome: &super::super::server_dm::DepositOutcome,
     ) {
+        if outcome.deposits.is_empty() {
+            return;
+        }
         let devices: Vec<(u32, u32)> = outcome
             .deposits
             .iter()
@@ -202,17 +211,21 @@ impl MessageService {
                 (device, registration_id.unwrap_or(0))
             })
             .collect();
-        {
-            let mut unreached = self.unreached_peer_devices.lock();
-            for &(device, _) in &devices {
-                unreached.remove(&(member_id.to_string(), device));
-            }
-        }
-        if let Err(e) = self
+        match self
             .signal_service
-            .mark_sender_key_held(channel_id, member_id, &devices)
+            .mark_sender_key_held_if_current(channel_id, distribution, member_id, &devices)
+            .await
         {
-            tracing::warn!(%channel_id, member_id, error = %e, "Failed to record SKDM delivery");
+            Ok(true) => {
+                let mut unreached = self.unreached_peer_devices.lock();
+                for &(device, _) in &devices {
+                    unreached.remove(&(member_id.to_string(), device));
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(%channel_id, member_id, error = %e, "Failed to record SKDM delivery")
+            }
         }
     }
 
@@ -453,7 +466,8 @@ impl MessageService {
                 "SKDM delivery to new member failed on every device".into(),
             ));
         }
-        self.record_sender_key_holders(channel_id, &member_id_str, &outcome);
+        self.record_sender_key_holders(channel_id, skdm, &member_id_str, &outcome)
+            .await;
         self.signal_service
             .skdm_retry
             .lock()

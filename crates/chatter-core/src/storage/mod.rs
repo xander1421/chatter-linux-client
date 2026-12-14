@@ -4,6 +4,7 @@
 
 pub mod backup_data;
 pub mod database;
+pub(crate) mod device_receive_pending;
 pub mod key_store;
 pub(crate) mod local_wipe;
 #[cfg(feature = "mesh")]

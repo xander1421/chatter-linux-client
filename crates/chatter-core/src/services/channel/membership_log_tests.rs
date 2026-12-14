@@ -120,7 +120,7 @@ async fn authored_changes_verify_on_every_device() {
     let people = [&owner, &bob, &carol];
     let server = Arc::new(FakeServer::default());
     let ch = channel_id();
-    let (o_log, o_backend, _) = device(&owner, &server, &people);
+    let (o_log, _, o_db) = device(&owner, &server, &people);
     let (b_log, _, _) = device(&bob, &server, &people);
 
     assert_eq!(
@@ -191,13 +191,14 @@ async fn authored_changes_verify_on_every_device() {
     .unwrap();
 
     // Owner catches up: Carol is out, and Owner must rotate (she held our key).
-    let rotations_before = o_backend.rotations.lock().len();
+    let o_settings = crate::storage::repositories::SettingsRepository::new(o_db.clone());
+    assert_eq!(o_settings.sender_key_rotation(&ch).unwrap(), None);
     o_log.catch_up(&ch).await.unwrap();
     let o_state = o_log.load(&ch).unwrap().unwrap();
     assert!(!o_state.state.members.contains_key(&carol.id));
     assert!(
-        o_backend.rotations.lock().len() > rotations_before,
-        "a verified removal marks rotation"
+        o_settings.sender_key_rotation(&ch).unwrap().is_some(),
+        "a verified removal atomically persists a rotation mark"
     );
 
     // Transfer, then the former owner leaves.
@@ -509,7 +510,7 @@ async fn unsigned_roster_facts_follow_the_asymmetric_rule() {
     let people = [&owner, &bob];
     let server = Arc::new(FakeServer::default());
     let ch = channel_id();
-    let (o_log, _, _) = device(&owner, &server, &people);
+    let (o_log, _, o_db) = device(&owner, &server, &people);
     let (b_log, _, _) = device(&bob, &server, &people);
     let seen = observe(&o_log);
     author(&o_log, &server, &ch, AuthorBase::Genesis, |_| genesis())
@@ -544,7 +545,14 @@ async fn unsigned_roster_facts_follow_the_asymmetric_rule() {
     assert!(!v.contains(&ghost.id));
     assert!(!v.members().contains(&ghost.id));
 
-    // The server says Bob left, unsigned: out of the distribution set now.
+    // The server says Bob left, unsigned: out of the distribution set now,
+    // and the key he may hold is marked for rotation in the same write.
+    let rotation = || {
+        crate::storage::repositories::SettingsRepository::new(o_db.clone())
+            .sender_key_rotation(&ch)
+            .unwrap()
+    };
+    assert_eq!(rotation(), None);
     o_log
         .apply_unsigned(
             &ch,
@@ -559,6 +567,7 @@ async fn unsigned_roster_facts_follow_the_asymmetric_rule() {
         v.state.members.contains_key(&bob.id),
         "still in the verified state, pending a signature"
     );
+    assert!(rotation().is_some());
     assert_eq!(
         *seen.notices.lock(),
         vec![

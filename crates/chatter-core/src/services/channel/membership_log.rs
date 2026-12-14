@@ -162,8 +162,6 @@ pub trait LogBackend: Send + Sync {
         revision: u64,
         proof: Option<pb::InviteHeadProof>,
     ) -> Result<pb::MembershipState, NetworkError>;
-    /// A verified change took someone out of the distribution set.
-    async fn mark_for_rotation(&self, channel_id: &ChannelId);
     /// The identity key the server claims for `user_id` (KT-checked by the
     /// caller before it is vouched for in an `AddMember`).
     async fn claimed_identity_key(&self, user_id: &str) -> Result<KeyBytes, LogError>;
@@ -292,6 +290,23 @@ impl MembershipLog {
         }
     }
 
+    /// The full roster transaction has already excluded these members and
+    /// marked the key for rotation. Never reapply its diff to a later roster.
+    pub(crate) fn notify_exclusions(
+        &self,
+        channel_id: &ChannelId,
+        excluded: &[crate::domain::ids::UserId],
+    ) {
+        for user in excluded {
+            self.notify(
+                channel_id,
+                MembershipNotice::RemovedByServer {
+                    user_id: user.to_string(),
+                },
+            );
+        }
+    }
+
     fn lock_for(&self, channel_id: &ChannelId) -> Arc<tokio::sync::Mutex<()>> {
         self.locks.lock().entry(*channel_id).or_default().clone()
     }
@@ -315,6 +330,31 @@ impl MembershipLog {
             self.catch_up_locked(channel_id).await?;
         }
         Ok(())
+    }
+
+    /// Catch up signed departures before fetching a display roster, then
+    /// capture the verified revision so a signed change during the fetch
+    /// cannot make an older roster exclude a newly added member.
+    pub(crate) async fn begin_roster_refresh(
+        &self,
+        channel_repo: &crate::storage::repositories::channel_repo::ChannelRepository,
+        channel_id: &ChannelId,
+        channel_type: Option<crate::domain::channel::ChannelType>,
+    ) -> Result<Option<i64>, StorageError> {
+        use crate::domain::channel::ChannelType;
+        let resolved = match channel_type {
+            Some(kind) => Some(kind),
+            None => channel_repo.get(channel_id)?.map(|c| c.channel_type),
+        };
+        // Saved Messages has no signed membership log (the server never
+        // stores a genesis for it); asking for one only earned a NotFound
+        // warning on every sync.
+        if resolved != Some(ChannelType::SavedMessages)
+            && let Err(e) = self.catch_up(channel_id).await
+        {
+            tracing::warn!(%channel_id, error = %e, "Membership log catch-up failed; roster changes shown without reasons");
+        }
+        channel_repo.roster_revision(channel_id)
     }
 
     /// Fetch and verify every change past our revision (from genesis if we
@@ -468,17 +508,20 @@ impl MembershipLog {
         actions: pb::channel_change::Actions,
         backfill: bool,
     ) -> Result<(), LogError> {
+        let (me, _) = self.backend.me().await?;
         let private_changed = verified.0.new_state.channel_type == pb::ChannelType::ChannelPrivate
             && prev
                 .as_ref()
                 .is_none_or(|state| state.hash() != verified.0.new_state_hash);
-        if self.repo.commit(channel_id, change, &verified)? {
+        if self
+            .repo
+            .commit_for(channel_id, change, &verified, Some(&me))?
+        {
             self.notify(channel_id, MembershipNotice::Verified);
         }
         if private_changed {
             self.private_membership_changed.notify_one();
         }
-        let (me, _) = self.backend.me().await?;
         let left: Vec<String> = verified
             .left_active(prev.as_ref())
             .into_iter()
@@ -492,7 +535,6 @@ impl MembershipLog {
             .is_some_and(|m| m.status == MemberStatus::Active);
         if !left.is_empty() && still_in {
             tracing::info!(%channel_id, revision = verified.revision(), ?left, "Verified removal: sender key rotation required");
-            self.backend.mark_for_rotation(channel_id).await;
         }
         if let Some(o) = self.observer() {
             o.applied(&Applied {
@@ -665,8 +707,9 @@ impl MembershipLog {
                 self.notify(channel_id, MembershipNotice::UnverifiedMember { user_id });
             }
             (UnsignedDisposition::ExcludeFromDistribution, UnsignedEvent::Removed { user_id }) => {
-                if !v.excluded.contains(&user_id) {
-                    self.repo.exclude(channel_id, &user_id)?;
+                // Stores the exclusion and our key's pending rotation, or
+                // neither: an error leaves the removal for the caller to retry.
+                if !v.excluded.contains(&user_id) && self.repo.exclude(channel_id, &user_id)? {
                     self.notify(channel_id, MembershipNotice::RemovedByServer { user_id });
                 }
             }
@@ -947,12 +990,6 @@ impl LogBackend for SignalLogBackend {
             .channel_client()
             .get_channel_state(channel_id, revision, proof)
             .await
-    }
-
-    async fn mark_for_rotation(&self, channel_id: &ChannelId) {
-        if let Err(e) = self.signal_service.mark_channel_for_rotation(channel_id) {
-            tracing::error!(%channel_id, error = %e, "Failed to mark channel for rotation after a verified removal");
-        }
     }
 
     async fn claimed_identity_key(&self, user_id: &str) -> Result<KeyBytes, LogError> {

@@ -85,7 +85,6 @@ pub(crate) struct FakeBackend {
     pub kp: IdentityKeyPair,
     pub server: Arc<FakeServer>,
     pub directory: HashMap<String, KeyBytes>,
-    pub rotations: parking_lot::Mutex<Vec<ChannelId>>,
     /// When set, every `changes` call waits here first.
     pub changes_gate: parking_lot::Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
@@ -135,10 +134,6 @@ impl LogBackend for FakeBackend {
         };
         s.map(MembershipState::to_proto)
             .ok_or_else(|| NetworkError::NotFound("state".into()))
-    }
-
-    async fn mark_for_rotation(&self, channel_id: &ChannelId) {
-        self.rotations.lock().push(*channel_id);
     }
 
     async fn claimed_identity_key(&self, user_id: &str) -> Result<KeyBytes, LogError> {
@@ -197,7 +192,6 @@ pub(crate) fn device_on(
         kp: me.kp,
         server: server.clone(),
         directory: directory(people),
-        rotations: Default::default(),
         changes_gate: Default::default(),
     });
     let log = Arc::new(MembershipLog::new(

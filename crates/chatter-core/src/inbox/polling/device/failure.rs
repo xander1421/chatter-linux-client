@@ -71,6 +71,16 @@ pub(crate) fn device_failure_decision(
     budget: &crate::inbox::ack_policy::RetryBudget,
 ) -> crate::inbox::ack_policy::AckDecision {
     use crate::inbox::ack_policy::{self, AckDecision};
+    // A full receive journal refused this receive before its ratchet step:
+    // nothing was decrypted, so a later delivery still can be once the
+    // journal drains. Held without spending the retry budget, which ends in
+    // a marker and an ack; the server keeps it until its queue TTL.
+    if matches!(
+        err,
+        ServiceError::Storage(crate::error::StorageError::ReceiveJournalFull)
+    ) {
+        return AckDecision::Retain;
+    }
     let Some(peer) = peer_id else {
         return match ack_policy::classify_service(err) {
             ack_policy::Durability::Transient => ack_policy::retain_within_budget(

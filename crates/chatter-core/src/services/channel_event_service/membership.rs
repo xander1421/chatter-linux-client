@@ -1,22 +1,14 @@
 use super::*;
 
 impl ChannelEventService {
-    /// Handle a member joining a channel.
-    ///
-    /// Creates a system message and syncs membership to local storage.
-    /// Returns (message, display_name) for UI updates, or `None` when this
-    /// event's notice is already filed (see [`member_notice_id`]).
-    pub fn handle_member_joined(
+    /// File the notice once. A roster refresh already wrote the membership.
+    fn join_notice(
         &self,
         channel_id: &ChannelId,
         user_id: &UserId,
-        membership: &Membership,
         added_by: Option<UserId>,
         event_ts: u64,
     ) -> Result<Option<(Message, String)>, ChannelEventError> {
-        // Sync membership (insert or ignore if already exists)
-        self.channel_repo.insert_or_ignore_membership(membership)?;
-
         // Our own join is filed twice over — by the join RPC (`record_own_join`,
         // keyed on joined_at) and by the verified log change (keyed on its own
         // time) — with no shared id: keep the first, as for our own leave.
@@ -58,8 +50,23 @@ impl ChannelEventService {
         Ok(Some((message, self.get_display_name(user_id))))
     }
 
-    /// [`Self::handle_member_joined`], then tell the UI.
+    /// A live join writes the roster before publishing the notice.
     pub(super) fn publish_member_joined(
+        &self,
+        membership: &Membership,
+        added_by: Option<UserId>,
+        event_ts: u64,
+    ) {
+        if self
+            .channel_repo
+            .insert_or_ignore_membership(membership)
+            .is_ok()
+        {
+            self.publish_join_notice(membership, added_by, event_ts);
+        }
+    }
+
+    fn publish_join_notice(
         &self,
         membership: &Membership,
         added_by: Option<UserId>,
@@ -67,7 +74,7 @@ impl ChannelEventService {
     ) {
         let (channel_id, user_id) = (membership.channel_id, membership.user_id);
         let Ok(Some((message, display_name))) =
-            self.handle_member_joined(&channel_id, &user_id, membership, added_by, event_ts)
+            self.join_notice(&channel_id, &user_id, added_by, event_ts)
         else {
             return;
         };
@@ -88,26 +95,19 @@ impl ChannelEventService {
     /// state has them ACTIVE they are an unsigned add — ignored for keys and
     /// surfaced (`MembershipLog::apply_unsigned`). The notice is keyed on the
     /// server's `joined_at`, so every sync that sees this join files it once.
-    pub fn record_synced_join(&self, membership: &Membership) {
-        self.classify_unsigned(&membership.channel_id, &membership.user_id, true);
-        self.publish_member_joined(membership, None, membership_ts(membership));
-    }
-
-    fn classify_unsigned(&self, channel_id: &ChannelId, user_id: &UserId, added: bool) {
+    pub(super) fn record_synced_join(&self, membership: &Membership) {
         use crate::domain::verified_state::UnsignedEvent;
-        let user_id = user_id.to_string();
-        let event = if added {
-            UnsignedEvent::Added { user_id }
-        } else {
-            UnsignedEvent::Removed { user_id }
+        let event = UnsignedEvent::Added {
+            user_id: membership.user_id.to_string(),
         };
         if self
             .membership_log
-            .apply_unsigned(channel_id, event)
+            .apply_unsigned(&membership.channel_id, event)
             .is_err()
         {
             tracing::warn!("Could not apply an unsigned roster change");
         }
+        self.publish_join_notice(membership, None, membership_ts(membership));
     }
 
     /// A sync found `membership` gone from the server and no signed change
@@ -117,8 +117,7 @@ impl ChannelEventService {
     /// pending a signed change, and the notice states no reason — the server's
     /// word is not one. Keyed on the membership that ended, so every sync that
     /// sees it files it once.
-    pub fn record_synced_departure(&self, membership: &Membership) {
-        self.classify_unsigned(&membership.channel_id, &membership.user_id, false);
+    pub(super) fn record_synced_departure(&self, membership: &Membership) {
         // The event time becomes the notice's `sent_at`. The join notice for
         // this same membership already sits at `joined_at` from the same
         // sender, so reusing it collides on idx_messages_sender_sent_at and
@@ -131,7 +130,7 @@ impl ChannelEventService {
         } else {
             joined.saturating_add(1)
         };
-        self.publish_member_removed(
+        self.publish_departure_notice(
             &membership.channel_id,
             &membership.user_id,
             MemberRemoval::Unexplained,
@@ -139,29 +138,28 @@ impl ChannelEventService {
         );
     }
 
-    /// A roster sync's member list for `channel_id`, reconciled with the
-    /// local roster. A change found here is one whose live event we missed.
-    /// The signed log is caught up FIRST: a verified removal files its own
-    /// notice with the signed reason ("Y removed X", "Y banned X", "X left")
-    /// and drops the row, so the diff is left with only what no signed change
-    /// explains (F79). A failed catch-up falls back to the unsigned diff.
-    /// Returns (added_or_updated, removed).
-    pub async fn reconcile_roster(
+    /// Catch up signed departures before fetching the display roster. They
+    /// file their own notices with the signed reason (F79). Capture the head
+    /// afterwards so even the first fetch can apply against a new log.
+    pub(crate) async fn begin_roster_refresh(
         &self,
         channel_id: &ChannelId,
         channel_type: crate::domain::channel::ChannelType,
+    ) -> Result<Option<i64>, StorageError> {
+        self.membership_log
+            .begin_roster_refresh(&self.channel_repo, channel_id, Some(channel_type))
+            .await
+    }
+
+    /// File only the notices for the committed diff. Rewriting the rows here
+    /// could undo a signed change that arrived after the transaction.
+    pub(crate) fn reconcile_roster(
+        &self,
+        channel_id: &ChannelId,
+        revision: Option<i64>,
         memberships: &[Membership],
         last_sync: Option<chrono::DateTime<Utc>>,
     ) -> Result<(usize, usize), StorageError> {
-        use crate::domain::channel::ChannelType;
-        // Saved Messages has no signed membership log (the server never
-        // stores a genesis for it); asking for one only earned a NotFound
-        // warning on every sync.
-        if matches!(channel_type, ChannelType::Public | ChannelType::Private)
-            && self.membership_log.catch_up(channel_id).await.is_err()
-        {
-            tracing::warn!("Membership log catch-up failed; roster changes shown without reasons");
-        }
         let me = self.settings_repo.current_user_id().ok();
         let own_joined = memberships
             .iter()
@@ -169,7 +167,9 @@ impl ChannelEventService {
             .map(|m| m.joined_at);
         let refresh = self
             .channel_repo
-            .replace_memberships(channel_id, memberships)?;
+            .replace_memberships(channel_id, memberships, revision)?;
+        self.membership_log
+            .notify_exclusions(channel_id, &refresh.excluded);
         for member in &refresh.removed {
             if Some(member.user_id) != me {
                 self.record_synced_departure(member);
@@ -418,12 +418,8 @@ impl ChannelEventService {
         }
     }
 
-    /// Handle a member leaving/being removed from a channel.
-    ///
-    /// Creates a system message and removes membership from local storage.
-    /// Returns (message, display_name) for UI updates, or `None` when this
-    /// event's notice is already filed (see [`member_notice_id`]).
-    pub fn handle_member_removed(
+    /// File the notice once, without touching the roster.
+    fn departure_notice(
         &self,
         channel_id: &ChannelId,
         user_id: &UserId,
@@ -461,18 +457,6 @@ impl ChannelEventService {
         let id = member_notice_id(channel_id, user_id, "removed", event_ts);
         let message = self.create_system_message(id, channel_id, content, Some(subject), event_ts);
 
-        // Remove membership from local storage. Already gone is fine: our own
-        // leave deletes it first, and a roster never fetched has no row.
-        match self.channel_repo.delete_membership(channel_id, user_id) {
-            Ok(()) | Err(StorageError::NotFound(_)) => {}
-            Err(e) => return Err(e.into()),
-        }
-        // Ours: the channel stays listed, read-only, as Signal keeps a group
-        // you left or were removed from.
-        if is_self {
-            self.channel_repo.mark_former(channel_id, false)?;
-        }
-
         // Our own leave reaches us twice with unrelated timestamps: the leave
         // RPC (`record_own_leave`) and the server's broadcast on the channel
         // stream we are still subscribed to. Neither can key off the other.
@@ -490,8 +474,8 @@ impl ChannelEventService {
         Ok(Some((message, display_name)))
     }
 
-    /// [`Self::handle_member_removed`], then tell the UI, which appends the
-    /// notice to the open chat.
+    /// A live departure updates the roster. Our own leave may already have
+    /// deleted the row, and a roster never fetched has no row.
     pub(super) fn publish_member_removed(
         &self,
         channel_id: &ChannelId,
@@ -499,8 +483,27 @@ impl ChannelEventService {
         reason: MemberRemoval,
         event_ts: u64,
     ) {
+        match self.channel_repo.delete_membership(channel_id, user_id) {
+            Ok(()) | Err(StorageError::NotFound(_)) => {}
+            Err(_) => return,
+        }
+        if self.settings_repo.current_user_id().ok() == Some(*user_id)
+            && self.channel_repo.mark_former(channel_id, false).is_err()
+        {
+            return;
+        }
+        self.publish_departure_notice(channel_id, user_id, reason, event_ts);
+    }
+
+    fn publish_departure_notice(
+        &self,
+        channel_id: &ChannelId,
+        user_id: &UserId,
+        reason: MemberRemoval,
+        event_ts: u64,
+    ) {
         let Ok(Some((message, display_name))) =
-            self.handle_member_removed(channel_id, user_id, reason, event_ts)
+            self.departure_notice(channel_id, user_id, reason, event_ts)
         else {
             return;
         };

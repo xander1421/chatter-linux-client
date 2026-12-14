@@ -73,9 +73,9 @@ impl MessageService {
             peer_uak.as_ref(),
             true,
             &uuid::Uuid::new_v4().to_string(),
+            None,
         )
-        .await
-        .map_err(MessageError::Network)?;
+        .await?;
 
         tracing::info!(
             peer_id = %peer_id,

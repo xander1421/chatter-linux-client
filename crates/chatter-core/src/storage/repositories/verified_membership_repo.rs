@@ -14,6 +14,7 @@ use crate::domain::verified_state::{
 };
 use crate::error::StorageError;
 use crate::storage::Database;
+use crate::storage::repositories::SettingsRepository;
 use chatter_proto::chat_v1 as pb;
 
 pub struct VerifiedMembershipRepository {
@@ -49,11 +50,25 @@ impl VerifiedMembershipRepository {
     /// concurrent apply cannot interleave. A `VerificationFailed` status is
     /// cleared — returns `true` when it was, so the caller can say so; `Fork`
     /// is kept until acknowledged.
+    ///
+    /// When a signed change removes an active peer while the current user
+    /// remains active, the pending sender-key rotation mark is persisted in
+    /// the same transaction.
     pub fn commit(
         &self,
         channel_id: &ChannelId,
         change: &pb::ChannelChange,
         verified: &VerifiedChange,
+    ) -> Result<bool, StorageError> {
+        self.commit_for(channel_id, change, verified, None)
+    }
+
+    pub(crate) fn commit_for(
+        &self,
+        channel_id: &ChannelId,
+        change: &pb::ChannelChange,
+        verified: &VerifiedChange,
+        me: Option<&str>,
     ) -> Result<bool, StorageError> {
         let cid = channel_id.to_string();
         let st = &verified.0.new_state;
@@ -78,6 +93,42 @@ impl VerifiedMembershipRepository {
             Some((_, s)) if s == VerificationStatus::Fork as u8 => VerificationStatus::Fork,
             _ => VerificationStatus::Ok,
         };
+        // Read previous ACTIVE members before replacing them so any signed
+        // removal of an active peer while we remain active marks sender-key
+        // rotation atomically in this same transaction.
+        let prev_active: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT user_id FROM verified_channel_members
+                 WHERE channel_id = ?1 AND status = ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![cid, MemberStatus::Active as i32], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        let me_owned: Option<String> = match me {
+            Some(user_id) => Some(user_id.to_owned()),
+            None => SettingsRepository::get_with_connection::<String>(
+                &tx,
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+            )?,
+        };
+        let peer_removed_while_active = me_owned.as_deref().is_some_and(|me_id| {
+            let still_in = st
+                .members
+                .get(me_id)
+                .is_some_and(|m| m.status == MemberStatus::Active);
+            still_in
+                && prev_active.iter().any(|u| {
+                    u != me_id
+                        && !st
+                            .members
+                            .get(u)
+                            .is_some_and(|m| m.status == MemberStatus::Active)
+                })
+        });
         let p = &st.policy;
         tx.execute(
             "INSERT INTO verified_channel_state (channel_id, revision, state_hash, policy_add_member,
@@ -160,6 +211,9 @@ impl VerifiedMembershipRepository {
                 verified.0.new_state_hash.as_slice()
             ],
         )?;
+        if peer_removed_while_active {
+            SettingsRepository::mark_sender_key_rotation_with_connection(&tx, channel_id)?;
+        }
         tx.commit()?;
         Ok(cleared_failure)
     }
@@ -320,6 +374,44 @@ impl VerifiedMembershipRepository {
             .is_some())
     }
 
+    /// Recheck the signed snapshot and both endpoints just before sending.
+    /// The caller already verified the full state hash. Rebuilding the entire
+    /// roster per recipient would make fanout quadratic. Returns `None` when
+    /// the snapshot changed, failed verification, or is absent; otherwise
+    /// `Some((sender_eligible, target_eligible))`.
+    pub(crate) fn distribution_target(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+        sender: &str,
+        target: &str,
+    ) -> Result<Option<(bool, bool)>, StorageError> {
+        let conn = self.db.connection()?;
+        Ok(conn
+            .query_row(
+                "WITH eligible AS (
+                 SELECT m.user_id FROM verified_channel_members m
+                 WHERE m.channel_id = ?1 AND m.status = ?2 AND m.user_id IN (?3, ?4)
+                   AND NOT EXISTS (SELECT 1 FROM verified_channel_exclusions e
+                                   WHERE e.channel_id = m.channel_id AND e.user_id = m.user_id)
+             )
+             SELECT EXISTS (SELECT 1 FROM eligible WHERE user_id = ?3),
+                    EXISTS (SELECT 1 FROM eligible WHERE user_id = ?4)
+             FROM verified_channel_state
+             WHERE channel_id = ?1 AND state_hash = ?5 AND status = ?6",
+                params![
+                    channel_id.to_string(),
+                    MemberStatus::Active as i32,
+                    sender,
+                    target,
+                    state_hash.as_slice(),
+                    VerificationStatus::Ok as u8
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Read the signed membership and exclusion together. Absence is
     /// unresolved, while an exclusion or inactive entry is a known refusal.
     pub(crate) fn content_admission(
@@ -386,15 +478,36 @@ impl VerifiedMembershipRepository {
     }
 
     /// Apply an unsigned server removal (`UnsignedDisposition::ExcludeFromDistribution`).
-    /// A no-op for a user not in the verified state.
-    pub fn exclude(&self, channel_id: &ChannelId, user_id: &str) -> Result<(), StorageError> {
+    /// A no-op for a user outside the active distribution set.
+    /// Returns whether this call excluded them.
+    ///
+    /// The exclusion and the pending rotation of our sender key, which they
+    /// may hold, commit together or not at all: a send that sees one sees
+    /// the other (`MessageService::check_post_key`), no rotation can consume
+    /// the mark before the exclusion exists.
+    pub fn exclude(&self, channel_id: &ChannelId, user_id: &str) -> Result<bool, StorageError> {
         let conn = self.db.connection()?;
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let excluded = Self::exclude_in(&tx, channel_id, user_id)?;
+        tx.commit()?;
+        Ok(excluded)
+    }
+
+    pub(crate) fn exclude_in(
+        tx: &rusqlite::Transaction<'_>,
+        channel_id: &ChannelId,
+        user_id: &str,
+    ) -> Result<bool, StorageError> {
+        let excluded = tx.execute(
             "INSERT OR IGNORE INTO verified_channel_exclusions (channel_id, user_id)
-             SELECT channel_id, user_id FROM verified_channel_members WHERE channel_id = ?1 AND user_id = ?2",
-            params![channel_id.to_string(), user_id],
-        )?;
-        Ok(())
+             SELECT channel_id, user_id FROM verified_channel_members
+             WHERE channel_id = ?1 AND user_id = ?2 AND status = ?3",
+            params![channel_id.to_string(), user_id, MemberStatus::Active as i32],
+        )? == 1;
+        if excluded {
+            SettingsRepository::mark_sender_key_rotation_with_connection(tx, channel_id)?;
+        }
+        Ok(excluded)
     }
 
     /// Set the local status (a failed verification, a detected fork, or the
@@ -673,6 +786,113 @@ mod tests {
         );
     }
 
+    /// An unsigned removal stores the exclusion and our sender key's pending
+    /// rotation in one transaction: a refused mark leaves no exclusion for a
+    /// rotation to run ahead of, a retry stores both, a send-blocked channel
+    /// still takes the removal, and a rotation clears only the mark it read.
+    #[test]
+    fn an_exclusion_commits_with_its_rotation_mark_or_not_at_all() {
+        let (_dir, repo) = repo();
+        let settings = SettingsRepository::new(repo.db.clone());
+        let channel = ChannelId::new();
+        let cid = channel.to_string();
+        let owner = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        let bob = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        let (c1, v1) = change(
+            &cid,
+            None,
+            (&owner.0, &owner.1),
+            vec![
+                Action::Genesis(pb::Genesis {
+                    policy: Some(Policy::defaults(false).to_proto()),
+                    disappearing_seconds: 0,
+                    channel_type: pb::ChannelType::ChannelPrivate as i32,
+                }),
+                Action::AddMember(pb::AddMember {
+                    user_id: bob.0.clone(),
+                    role: ChannelRole::Member as i32,
+                    identity_key: key(&bob.1),
+                    pending: false,
+                }),
+            ],
+        );
+        repo.commit(&channel, &c1, &v1).unwrap();
+        repo.set_status(&channel, VerificationStatus::VerificationFailed)
+            .unwrap();
+
+        repo.db
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_mark BEFORE INSERT ON settings
+                 WHEN NEW.key LIKE 'sender_key_rotation_needed:%'
+                 BEGIN SELECT RAISE(ABORT, 'mark refused'); END;",
+            )
+            .unwrap();
+        assert!(repo.exclude(&channel, &bob.0).is_err());
+        assert!(repo.load(&channel).unwrap().unwrap().excluded.is_empty());
+        assert!(repo.is_distribution_member(&channel, &bob.0).unwrap());
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
+
+        repo.db
+            .connection()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_mark;")
+            .unwrap();
+        assert!(repo.exclude(&channel, &bob.0).unwrap());
+        assert!(!repo.is_distribution_member(&channel, &bob.0).unwrap());
+        let mark = settings
+            .sender_key_rotation(&channel)
+            .unwrap()
+            .expect("marked with the exclusion");
+        let after = repo.load(&channel).unwrap().unwrap();
+        assert_eq!(after.status, VerificationStatus::VerificationFailed);
+        assert!(after.state.members.contains_key(&bob.0));
+        assert!(!repo.exclude(&channel, &bob.0).unwrap(), "already excluded");
+        assert!(
+            !repo
+                .exclude(&channel, "00000000-0000-4000-8000-000000000000")
+                .unwrap()
+        );
+        assert_eq!(
+            settings.sender_key_rotation(&channel).unwrap(),
+            Some(mark.clone()),
+            "a no-op marks nothing"
+        );
+
+        // A mark set after a rotation read `mark` outlives that rotation.
+        settings.mark_sender_key_rotation(&channel).unwrap();
+        let later = settings.sender_key_rotation(&channel).unwrap().unwrap();
+        assert_ne!(later, mark);
+        assert!(!settings.clear_sender_key_rotation(&channel, &mark).unwrap());
+        assert_eq!(
+            settings.sender_key_rotation(&channel).unwrap(),
+            Some(later.clone())
+        );
+        assert!(
+            settings
+                .clear_sender_key_rotation(&channel, &later)
+                .unwrap()
+        );
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
+
+        // A mark from before marks were tokens is still a pending rotation.
+        settings
+            .set_string(&format!("sender_key_rotation_needed:{channel}"), "1")
+            .unwrap();
+        assert_eq!(
+            settings.sender_key_rotation(&channel).unwrap().as_deref(),
+            Some("1")
+        );
+        assert!(settings.clear_sender_key_rotation(&channel, "1").unwrap());
+    }
+
     #[test]
     fn commit_load_roundtrip_and_ordering() {
         let (_dir, repo) = repo();
@@ -802,5 +1022,125 @@ mod tests {
         repo.delete(&channel).unwrap();
         assert!(repo.load(&channel).unwrap().is_none());
         assert!(repo.state_hash_at(&channel, 1).unwrap().is_none());
+    }
+
+    /// A signed removal of an active peer while we remain active persists the
+    /// sender-key rotation mark atomically inside `commit`'s transaction: a
+    /// refused mark rolls back the verified state update too, and removing
+    /// ourselves does not mark rotation.
+    #[test]
+    fn signed_removal_commits_with_rotation_mark_atomically() {
+        let (_dir, repo) = repo();
+        let settings = SettingsRepository::new(repo.db.clone());
+        let channel = ChannelId::new();
+        let cid = channel.to_string();
+        let owner = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        let bob = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        let carol = (
+            uuid::Uuid::new_v4().to_string(),
+            KeyPair::generate(&mut rand::rng()),
+        );
+        settings
+            .set_string(
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                &owner.0,
+            )
+            .unwrap();
+
+        let (c1, v1) = change(
+            &cid,
+            None,
+            (&owner.0, &owner.1),
+            vec![
+                Action::Genesis(pb::Genesis {
+                    policy: Some(Policy::defaults(false).to_proto()),
+                    disappearing_seconds: 0,
+                    channel_type: pb::ChannelType::ChannelPrivate as i32,
+                }),
+                Action::AddMember(pb::AddMember {
+                    user_id: bob.0.clone(),
+                    role: ChannelRole::Member as i32,
+                    identity_key: key(&bob.1),
+                    pending: false,
+                }),
+                Action::AddMember(pb::AddMember {
+                    user_id: carol.0.clone(),
+                    role: ChannelRole::Admin as i32,
+                    identity_key: key(&carol.1),
+                    pending: false,
+                }),
+            ],
+        );
+        repo.commit(&channel, &c1, &v1).unwrap();
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
+
+        let (c2, v2) = change(
+            &cid,
+            Some(&v1.0.new_state),
+            (&owner.0, &owner.1),
+            vec![Action::RemoveMember(pb::RemoveMember {
+                user_id: bob.0.clone(),
+                reason: pb::remove_member::Reason::Kicked as i32,
+            })],
+        );
+        repo.db
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_mark BEFORE INSERT ON settings
+                 WHEN NEW.key LIKE 'sender_key_rotation_needed:%'
+                 BEGIN SELECT RAISE(ABORT, 'mark refused'); END;",
+            )
+            .unwrap();
+        assert!(repo.commit(&channel, &c2, &v2).is_err());
+        let rolled_back = repo.load(&channel).unwrap().unwrap();
+        assert_eq!(rolled_back.state.revision, 1);
+        assert!(rolled_back.state.members.contains_key(&bob.0));
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
+
+        repo.db
+            .connection()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_mark;")
+            .unwrap();
+        repo.commit(&channel, &c2, &v2).unwrap();
+        let committed = repo.load(&channel).unwrap().unwrap();
+        assert_eq!(committed.state.revision, 2);
+        assert!(!committed.state.members.contains_key(&bob.0));
+        let mark = settings
+            .sender_key_rotation(&channel)
+            .unwrap()
+            .expect("signed peer removal atomically marks rotation");
+        assert!(settings.clear_sender_key_rotation(&channel, &mark).unwrap());
+
+        // Removing ourselves (after transferring ownership) leaves us inactive
+        // and does not mark rotation.
+        let (c3, v3) = change(
+            &cid,
+            Some(&committed.state),
+            (&owner.0, &owner.1),
+            vec![Action::TransferOwnership(pb::TransferOwnershipAction {
+                new_owner_user_id: carol.0.clone(),
+            })],
+        );
+        repo.commit(&channel, &c3, &v3).unwrap();
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
+        let (c4, v4) = change(
+            &cid,
+            Some(&v3.0.new_state),
+            (&owner.0, &owner.1),
+            vec![Action::RemoveMember(pb::RemoveMember {
+                user_id: owner.0.clone(),
+                reason: pb::remove_member::Reason::Left as i32,
+            })],
+        );
+        repo.commit(&channel, &c4, &v4).unwrap();
+        assert_eq!(settings.sender_key_rotation(&channel).unwrap(), None);
     }
 }

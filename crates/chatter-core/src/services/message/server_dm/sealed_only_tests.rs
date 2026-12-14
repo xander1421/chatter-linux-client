@@ -175,7 +175,7 @@ mod loopback {
             &self,
             uak: Option<[u8; 32]>,
             sealed_only: bool,
-        ) -> Result<SendSealedMessageResponse, NetworkError> {
+        ) -> Result<SendSealedMessageResponse, MessageError> {
             let messages = self.client.messages();
             messages
                 .send_sealed_batch(
@@ -194,6 +194,7 @@ mod loopback {
                     uak.map(|key| crate::crypto::derive_uak(&key)).as_ref(),
                     sealed_only,
                     &uuid::Uuid::new_v4().to_string(),
+                    None,
                 )
                 .await
         }
@@ -213,7 +214,10 @@ mod loopback {
             f.store_peer_key([1; 32]);
             let error = f.send(Some([1; 32]), sealed_only).await.unwrap_err();
             assert!(
-                matches!(error, NetworkError::SealedAccessUnavailable),
+                matches!(
+                    error,
+                    MessageError::Network(NetworkError::SealedAccessUnavailable)
+                ),
                 "{error:?}"
             );
             assert_eq!(f.sends(), vec![Auth::AccessKey(uak_header(&[1; 32]))]);
@@ -248,7 +252,10 @@ mod loopback {
         let f = fixture(None).await;
         let error = f.send(None, true).await.unwrap_err();
         assert!(
-            matches!(error, NetworkError::SealedAccessUnavailable),
+            matches!(
+                error,
+                MessageError::Network(NetworkError::SealedAccessUnavailable)
+            ),
             "{error:?}"
         );
         assert!(
@@ -267,7 +274,10 @@ mod loopback {
         // No credential in the pool: waits (retryable), never identified.
         let error = f.send(None, false).await.unwrap_err();
         assert!(
-            matches!(error, NetworkError::AnonymousCredentialsUnavailable),
+            matches!(
+                error,
+                MessageError::Network(NetworkError::AnonymousCredentialsUnavailable)
+            ),
             "{error:?}"
         );
         assert!(
@@ -285,6 +295,108 @@ mod loopback {
         shield(false);
         f.send(None, false).await.expect("identified degradation");
         assert_eq!(f.sends().last(), Some(&Auth::Basic));
+    }
+
+    /// `send_sealed_batch` must preserve typed `ChannelSendEpochChanged` and
+    /// `NotAuthor` errors from `check_group_target` rather than collapsing them
+    /// to `NetworkError::Unavailable`, and must never transmit a byte.
+    #[tokio::test]
+    async fn send_sealed_batch_preserves_group_epoch_and_author_errors() {
+        use crate::domain::verified_state::{
+            ChannelRole, Member, MemberStatus, MembershipState, PendingChange, Policy,
+            VerifiedChange,
+        };
+        use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
+        use chatter_proto::chat_v1 as pb;
+
+        let f = fixture(Some([3; 32])).await;
+        let messages = f.client.messages();
+        let channel = ChannelId::new();
+        let state = MembershipState {
+            channel_id: channel.to_string(),
+            revision: 1,
+            members: [f.me, f.peer]
+                .into_iter()
+                .map(|u| {
+                    (
+                        u.to_string(),
+                        Member {
+                            role: ChannelRole::Member,
+                            status: MemberStatus::Active,
+                            identity_key: [5; 33],
+                            muted_until: 0,
+                        },
+                    )
+                })
+                .collect(),
+            policy: Policy::defaults(false),
+            invites: Default::default(),
+            disappearing_seconds: 0,
+            channel_type: pb::ChannelType::ChannelPrivate,
+        };
+        let hash = state.hash();
+        let repo = VerifiedMembershipRepository::new(messages.database.clone());
+        repo.commit(
+            &channel,
+            &pb::ChannelChange {
+                actions: vec![1],
+                ..Default::default()
+            },
+            &VerifiedChange(PendingChange {
+                author_user_id: f.me.to_string(),
+                author_identity_key: [5; 33],
+                timestamp: 1,
+                new_state: state,
+                new_state_hash: hash,
+            }),
+        )
+        .unwrap();
+
+        let send_group = |group_hash| async move {
+            messages
+                .send_sealed_batch(
+                    &mut messages.message_client(),
+                    &f.peer.to_string(),
+                    vec![SealedDeviceMessage {
+                        device_id: 1,
+                        registration_id: 1,
+                        sealed_message: Some(SealedSenderMessage {
+                            sealed_body: vec![7; 32],
+                            server_key_id: 1,
+                            timestamp: 1,
+                        }),
+                    }],
+                    SealedDelivery::NamedDevices,
+                    Some(&crate::crypto::derive_uak(&[3; 32])),
+                    true,
+                    &uuid::Uuid::new_v4().to_string(),
+                    Some((channel, group_hash)),
+                )
+                .await
+        };
+
+        // Stale epoch hash -> ChannelSendEpochChanged, no RPC.
+        assert!(matches!(
+            send_group([9; 32]).await,
+            Err(MessageError::ChannelSendEpochChanged)
+        ));
+        assert!(f.sends().is_empty());
+
+        // Excluded recipient -> ChannelSendEpochChanged, no RPC.
+        repo.exclude(&channel, &f.peer.to_string()).unwrap();
+        assert!(matches!(
+            send_group(hash).await,
+            Err(MessageError::ChannelSendEpochChanged)
+        ));
+        assert!(f.sends().is_empty());
+
+        // Excluded sender -> NotAuthor, no RPC.
+        repo.exclude(&channel, &f.me.to_string()).unwrap();
+        assert!(matches!(
+            send_group(hash).await,
+            Err(MessageError::NotAuthor)
+        ));
+        assert!(f.sends().is_empty());
     }
 }
 

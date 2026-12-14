@@ -550,14 +550,13 @@ async fn offline_kick_leave_and_ban_read_with_their_signed_reasons() {
     w.by_owner(vec![removal(&w.other, RmReason::Banned)]).await;
 
     // Back online: the roster sync for the channel.
-    w.service
-        .reconcile_roster(
-            &w.ch,
-            crate::domain::channel::ChannelType::Private,
-            &server_roster(&w),
-            None,
-        )
+    let revision = w
+        .service
+        .begin_roster_refresh(&w.ch, crate::domain::channel::ChannelType::Private)
         .await
+        .unwrap();
+    w.service
+        .reconcile_roster(&w.ch, revision, &server_roster(&w), None)
         .unwrap();
 
     let (owner, other) = (World::uid(&w.owner), World::uid(&w.other));
@@ -603,6 +602,139 @@ async fn offline_kick_leave_and_ban_read_with_their_signed_reasons() {
             .unwrap()
             .is_none()
     );
+}
+
+/// A failed rotation mark rolls the roster deletion back with the exclusion.
+/// Only the successful retry publishes the departure.
+#[tokio::test]
+async fn an_unstored_unsigned_removal_is_retried_by_the_next_sync() {
+    use crate::domain::channel::ChannelType;
+    use crate::domain::verified_state::VerifiedMembership;
+    let w = World::new().await;
+    let people = [&w.owner, &w.me, &w.other];
+    let (x_log, _, _) = crate::services::channel::membership_log::test_support::device(
+        &w.other, &w.server, &people,
+    );
+    w.by_owner(vec![w.add(&w.other)]).await;
+    w.author(&x_log, vec![act(Action::AcceptInvite(pb::AcceptInvite {}))])
+        .await;
+    w.my_log.catch_up(&w.ch).await.unwrap();
+    let other = World::uid(&w.other);
+    let mut with_other = server_roster(&w);
+    with_other.push(Membership {
+        user_id: other,
+        ..with_other[0].clone()
+    });
+    let revision = w
+        .service
+        .begin_roster_refresh(&w.ch, ChannelType::Private)
+        .await
+        .unwrap();
+    w.service
+        .reconcile_roster(&w.ch, revision, &with_other, None)
+        .unwrap();
+    let listed = || {
+        w.channel_repo
+            .get_membership(&w.ch, &other)
+            .unwrap()
+            .is_some()
+    };
+    let distributing = || w.my_log.load(&w.ch).unwrap().unwrap().contains(&w.other.id);
+    let rotation = || {
+        w.service
+            .settings_repo
+            .get_string(&format!("sender_key_rotation_needed:{}", w.ch))
+            .unwrap()
+    };
+    assert!(listed() && distributing());
+    assert_eq!(rotation(), None);
+
+    let db = w.service.settings_repo.database().clone();
+    db.connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_mark BEFORE INSERT ON settings
+             WHEN NEW.key LIKE 'sender_key_rotation_needed:%'
+             BEGIN SELECT RAISE(ABORT, 'mark refused'); END;",
+        )
+        .unwrap();
+    // The server drops Other with no signed change.
+    let mut events = w.bus.domain_sender().subscribe();
+    let refresh = || {
+        w.service
+            .reconcile_roster(&w.ch, revision, &server_roster(&w), None)
+    };
+    assert!(refresh().unwrap_err().to_string().contains("mark refused"));
+    assert!(events.try_recv().is_err(), "no notice before commit");
+    assert!(distributing(), "nothing was stored");
+    assert_eq!(rotation(), None);
+    assert!(listed(), "the row is kept for the next sync");
+
+    db.connection()
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_mark;")
+        .unwrap();
+    assert_eq!(refresh().unwrap(), (0, 1));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(DomainEvent::ChannelMembershipNotice {
+            notice: MembershipNotice::RemovedByServer { user_id },
+            ..
+        }) if user_id == w.other.id
+    ));
+    assert!(
+        matches!(events.try_recv(), Ok(DomainEvent::ChannelMemberLeft { user_id, .. }) if user_id == other)
+    );
+    assert_eq!(refresh().unwrap(), (0, 0));
+    assert!(events.try_recv().is_err(), "one notice per change");
+    let v = w.my_log.load(&w.ch).unwrap().unwrap();
+    assert!(!v.contains(&w.other.id), "excluded by the retry");
+    assert!(v.state.members.contains_key(&w.other.id));
+    assert!(rotation().is_some(), "with its rotation");
+    assert!(!listed());
+}
+
+#[tokio::test]
+async fn an_old_roster_cannot_exclude_a_newly_accepted_invite() {
+    use crate::domain::verified_state::VerifiedMembership;
+    let w = World::new().await;
+    let people = [&w.owner, &w.me, &w.other];
+    let (x_log, _, _) = crate::services::channel::membership_log::test_support::device(
+        &w.other, &w.server, &people,
+    );
+    w.by_owner(vec![w.add(&w.other)]).await;
+    w.my_log.catch_up(&w.ch).await.unwrap();
+    let revision = w.channel_repo.roster_revision(&w.ch).unwrap();
+    let old_roster = server_roster(&w);
+    let other = World::uid(&w.other);
+    // A stale display row alone does not put a pending invite in distribution.
+    w.channel_repo
+        .insert_membership(&Membership {
+            user_id: other,
+            ..old_roster[0].clone()
+        })
+        .unwrap();
+    let diff = w
+        .channel_repo
+        .replace_memberships(&w.ch, &old_roster, revision)
+        .unwrap();
+    assert_eq!(diff.removed.len(), 1);
+    assert!(diff.excluded.is_empty());
+    w.author(&x_log, vec![act(Action::AcceptInvite(pb::AcceptInvite {}))])
+        .await;
+    w.my_log.catch_up(&w.ch).await.unwrap();
+    assert!(
+        w.service
+            .reconcile_roster(&w.ch, revision, &old_roster, None)
+            .is_err()
+    );
+    assert!(
+        w.channel_repo
+            .get_membership(&w.ch, &other)
+            .unwrap()
+            .is_some()
+    );
+    assert!(w.my_log.load(&w.ch).unwrap().unwrap().contains(&w.other.id));
 }
 
 /// `GetDeparture` for us after `change` (revision N) removed us: the
@@ -1001,6 +1133,7 @@ async fn synced_roster_changes_file_one_notice_each() {
         muted_until: None,
     };
 
+    channel_repo.insert_membership(&member).unwrap();
     service.record_synced_join(&member);
     service.record_synced_join(&member);
     assert_eq!(count(), 1);
@@ -1010,7 +1143,12 @@ async fn synced_roster_changes_file_one_notice_each() {
     ));
     assert!(rx.try_recv().is_err());
 
+    channel_repo
+        .delete_membership(&channel_id, &member.user_id)
+        .unwrap();
     service.record_synced_departure(&member);
+    // A delayed notice must not delete a later rejoin.
+    channel_repo.insert_membership(&member).unwrap();
     service.record_synced_departure(&member);
     assert_eq!(count(), 2);
     match rx.try_recv() {
@@ -1030,7 +1168,7 @@ async fn synced_roster_changes_file_one_notice_each() {
         channel_repo
             .get_membership(&channel_id, &member.user_id)
             .unwrap()
-            .is_none()
+            .is_some()
     );
 }
 

@@ -199,7 +199,8 @@ impl MessageService {
         peer_device_id: u32,
         timestamp_ms: u64,
     ) -> Result<bool, MessageError> {
-        let Some(plaintext) = self.group_resend_content(peer_id, peer_device_id, timestamp_ms)?
+        let Some((channel, hash, plaintext)) =
+            self.group_resend_content(peer_id, peer_device_id, timestamp_ms)?
         else {
             return Ok(false);
         };
@@ -217,7 +218,7 @@ impl MessageService {
                 crate::error::ServiceError::Network(e) => MessageError::Network(e),
                 e => MessageError::EncryptionFailed(e.to_string()),
             })?;
-        self.deposit_sealed_to_device(peer_id, peer_device_id, sealed_body)
+        self.deposit_sealed_to_device(peer_id, peer_device_id, sealed_body, Some((channel, hash)))
             .await?;
         Ok(true)
     }
@@ -230,7 +231,8 @@ impl MessageService {
         peer_id: &UserId,
         peer_device_id: u32,
         timestamp_ms: u64,
-    ) -> Result<Option<Vec<u8>>, MessageError> {
+    ) -> Result<Option<(ChannelId, crate::domain::verified_state::StateHash, Vec<u8>)>, MessageError>
+    {
         use crate::domain::ids::DeviceId;
         use crate::domain::message::ConversationType;
         const RETENTION_NS: u64 = 24 * 60 * 60 * 1_000_000_000;
@@ -294,7 +296,9 @@ impl MessageService {
         if !allowed {
             return Ok(None);
         }
-        Ok(self.rebuild_group_content(&message, &verified))
+        Ok(self
+            .rebuild_group_content(&message, &verified)
+            .map(|bytes| (message.conversation_id, verified.state_hash, bytes)))
     }
 
     /// User-initiated retry of a stored private channel message: the same
@@ -329,7 +333,13 @@ impl MessageService {
             .rebuild_group_content(message, &verified)
             .ok_or_else(|| MessageError::InvalidContent("message cannot be resent".into()))?;
         crate::services::gateway::submission::mark_submission_started()?;
-        self.deliver_group_resend_to(&plaintext, &targets).await
+        self.deliver_group_resend_to(
+            &message.conversation_id,
+            &verified.state_hash,
+            &plaintext,
+            &targets,
+        )
+        .await
     }
 
     /// Encrypt `plaintext` for each `(user, device)` and deposit that one
@@ -337,6 +347,8 @@ impl MessageService {
     /// only when none were reached.
     async fn deliver_group_resend_to(
         &self,
+        channel_id: &ChannelId,
+        state_hash: &crate::domain::verified_state::StateHash,
         plaintext: &[u8],
         targets: &[(UserId, crate::domain::ids::DeviceId)],
     ) -> Result<usize, MessageError> {
@@ -362,7 +374,10 @@ impl MessageService {
                     continue;
                 }
             };
-            match self.deposit_sealed_to_device(user, device.0, sealed).await {
+            match self
+                .deposit_sealed_to_device(user, device.0, sealed, Some((*channel_id, *state_hash)))
+                .await
+            {
                 Ok(()) => delivered += 1,
                 Err(e) => super::super::server_dm::record_deposit_error(&mut error, e),
             }
@@ -466,6 +481,7 @@ impl MessageService {
         peer_id: &UserId,
         device_id: u32,
         sealed_body: Vec<u8>,
+        group: Option<(ChannelId, crate::domain::verified_state::StateHash)>,
     ) -> Result<(), MessageError> {
         let message = chatter_proto::chat_v1::SealedDeviceMessage {
             device_id,
@@ -486,6 +502,7 @@ impl MessageService {
             uak.as_ref(),
             true,
             &uuid::Uuid::new_v4().to_string(),
+            group,
         )
         .await?;
         Ok(())

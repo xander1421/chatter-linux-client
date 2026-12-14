@@ -20,7 +20,7 @@ use chatter_proto::chat_v1;
 
 use crate::crypto::group_send;
 use crate::domain::ids::ChannelId;
-use crate::domain::verified_state::{StateHash, VerifiedChannel};
+use crate::domain::verified_state::{StateHash, VerifiedChannel, VerifiedMembership};
 use crate::error::NetworkError;
 use crate::mailbox::token_manager::{MailboxToken, TokenManager};
 use crate::services::signal::{AnonymousPreKeyRoute, PreKeySource};
@@ -308,20 +308,126 @@ impl MessageService {
         Ok(current)
     }
 
+    /// Whether our key may still go to `member` for a post prepared at
+    /// `state_hash`, read again after every await. The server requires every
+    /// signed ACTIVE member as a recipient, but the key goes only to the
+    /// distribution set. A signed change since then fails the post, which is
+    /// prepared again at the new state; an unsigned removal since then
+    /// leaves the member without the key.
+    pub(super) fn may_hand_key(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+        member: &str,
+    ) -> Result<bool, MessageError> {
+        let Some((sender_eligible, target_eligible)) =
+            VerifiedMembershipRepository::new(self.database.clone()).distribution_target(
+                channel_id,
+                state_hash,
+                &self.current_user_id()?.to_string(),
+                member,
+            )?
+        else {
+            return Err(MessageError::ChannelSendEpochChanged);
+        };
+        if !sender_eligible {
+            return Err(MessageError::NotAuthor);
+        }
+        Ok(target_eligible)
+    }
+
+    pub(super) fn check_group_target(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+        member: &str,
+    ) -> Result<(), MessageError> {
+        if self.may_hand_key(channel_id, state_hash, member)? {
+            Ok(())
+        } else {
+            Err(MessageError::ChannelSendEpochChanged)
+        }
+    }
+
+    /// A post leaves only under our live sender-key chain with no rotation
+    /// pending and no send block active: an unsigned exclusion, device
+    /// revocation, own-device unlink, or identity change all set a rotation
+    /// mark (`VerifiedMembershipRepository::exclude`, `rotate_after_device_removal`,
+    /// `mark_channel_for_rotation`), and a mark is cleared only by the rotation
+    /// that read it before dropping the key, so the live chain postdates every
+    /// removal read here.
+    /// Anything else fails with `ChannelSendEpochChanged`: an unsubmitted
+    /// post is prepared again under the live key, a possibly submitted one
+    /// retries until its replay horizon. Membership, rotation mark, and send
+    /// block are checked both before and after the one read-only actor await.
+    pub(super) async fn check_post_key(
+        &self,
+        channel_id: &ChannelId,
+        state_hash: &StateHash,
+        me: &str,
+        distribution: &chatter_proto::content_v1::SenderKeyDistribution,
+    ) -> Result<VerifiedChannel, MessageError> {
+        let before = self.group_gate().for_distribution(channel_id)?;
+        if !before.contains(me) {
+            return Err(MessageError::NotAuthor);
+        }
+        if before.state_hash != *state_hash {
+            return Err(MessageError::ChannelSendEpochChanged);
+        }
+        let rotation_pending_or_blocked = || -> Result<bool, MessageError> {
+            let pending = self
+                .signal_service
+                .is_rotation_needed(channel_id)
+                .map_err(|error| MessageError::from_signal_send(error, "sender key rotation"))?;
+            let blocked = self
+                .signal_service
+                .is_channel_send_blocked(channel_id)
+                .map_err(|error| MessageError::from_signal_send(error, "sender key rotation"))?;
+            Ok(pending || blocked)
+        };
+        if rotation_pending_or_blocked()? {
+            return Err(MessageError::ChannelSendEpochChanged);
+        }
+        let Some(live) = self
+            .signal_service
+            .inspect_own_sender_key(channel_id)
+            .await
+            .map_err(|error| MessageError::from_signal_send(error, "sender key inspection"))?
+        else {
+            return Err(MessageError::ChannelSendEpochChanged);
+        };
+        let current = self.group_gate().for_distribution(channel_id)?;
+        if !current.contains(me) {
+            return Err(MessageError::NotAuthor);
+        }
+        if current.state_hash != *state_hash
+            || current.excluded != before.excluded
+            || rotation_pending_or_blocked()?
+        {
+            return Err(MessageError::ChannelSendEpochChanged);
+        }
+        // A numeric chain ID can recur after rotation. The chain must also
+        // belong to this channel and have the live signing key.
+        if !matches_live_chain(channel_id, distribution, &live) {
+            return Err(MessageError::ChannelSendEpochChanged);
+        }
+        Ok(current)
+    }
+
     /// Before encrypting: a device that holds our current key but is no
     /// longer one we address (removed, or replaced under its reused id with a
     /// new registration) rotates the key first, so that post is already
     /// under the new key. The check after an accepted post (the server's own
-    /// device list) catches what our sessions do not show yet.
+    /// device list) catches what our sessions do not show yet. A member the
+    /// server alone removed is still addressed but out of the distribution
+    /// set, so a key they hold is retired too.
     pub(super) async fn rotate_if_holders_left(
         &self,
         channel_id: &ChannelId,
         verified: &VerifiedChannel,
     ) -> Result<(), MessageError> {
         let me = self.current_user_id()?.to_string();
-        let current = self
-            .addressed_devices(&active_members(verified), &me)
-            .await?;
+        let current = self.addressed_devices(&verified.members(), &me).await?;
         self.signal_service
             .rotate_if_holders_gone(channel_id, &current)
             .map(|_| ())
@@ -509,11 +615,19 @@ impl MessageService {
             ));
         }
         let verified = self.group_gate().for_distribution(channel_id)?;
+        if self
+            .signal_service
+            .is_channel_send_blocked(channel_id)
+            .map_err(|e| MessageError::EncryptionFailed(e.to_string()))?
+        {
+            return Err(MessageError::EncryptionFailed(
+                "channel key rotation pending".into(),
+            ));
+        }
         self.rotate_if_holders_left(channel_id, &verified).await?;
-        let distribution = self.create_sender_key_for_channel(channel_id).await?;
         let sent_at = crate::util::time::TimestampNanos::now().as_u64();
         Self::pad_content_to_bucket(&mut content);
-        let (content, rotated) = self
+        let (content, distribution) = self
             .prepare_encrypted_content(
                 channel_id,
                 &content.encode_to_vec(),
@@ -522,13 +636,16 @@ impl MessageService {
                 sent_at,
             )
             .await?;
+        let distribution = distribution.ok_or_else(|| {
+            invalid("private-channel encryption did not return its sender key distribution")
+        })?;
         let request = chat_v1::SendMessageRequest {
             channel_id: channel_id.to_string(),
             content: Some(content),
             client_request_id: uuid::Uuid::new_v4().to_string(),
             ..Default::default()
         };
-        self.submit_private_group(&request, rotated.as_ref().unwrap_or(&distribution), false)
+        self.submit_private_group(&request, &distribution, false)
             .await?;
         Ok(())
     }
@@ -554,6 +671,9 @@ impl MessageService {
         let channel_id: ChannelId = request.channel_id.parse().map_err(invalid)?;
         let verified = self.group_gate().for_distribution(&channel_id)?;
         let me = self.current_user_id()?.to_string();
+        if !verified.contains(&me) {
+            return Err(MessageError::NotAuthor);
+        }
         if verified
             .state
             .members
@@ -570,11 +690,8 @@ impl MessageService {
                 ));
             }
         };
-        check_distribution(distribution, &contents)?;
+        check_distribution(&channel_id, distribution, &contents)?;
         let members = active_members(&verified);
-        if !members.contains(&me) {
-            return Err(MessageError::NotAuthor);
-        }
         super::channel_send::check_prepared_channel_epoch(&verified.state_hash)?;
         let token = self
             .group_send_tokens
@@ -634,8 +751,15 @@ impl MessageService {
         channel_id: &ChannelId,
         distribution: &chatter_proto::content_v1::SenderKeyDistribution,
     ) -> Result<Option<HashSet<(String, u32, u32)>>, MessageError> {
-        let current = self.create_sender_key_for_channel(channel_id).await?;
-        if !sender_key_precedes(distribution, &current) {
+        let Some(live) = self
+            .signal_service
+            .inspect_own_sender_key(channel_id)
+            .await
+            .map_err(|error| MessageError::from_signal_send(error, "sender key inspection"))?
+        else {
+            return Ok(None);
+        };
+        if !matches_live_chain(channel_id, distribution, &live) {
             return Ok(None);
         }
         self.signal_service
@@ -657,12 +781,16 @@ impl MessageService {
         token: Vec<u8>,
         retain_resend_targets: bool,
     ) -> Result<chat_v1::Message, MessageError> {
+        // Fail fast, before any lookup or deposit, if the key is retired or
+        // rotation is pending/blocked. The same check runs last, before the post.
+        self.check_post_key(&channel_id, &verified.state_hash, &me, distribution)
+            .await?;
         // Do not send a subset of lookups. A cold roster scan covers
         // every member, including accounts whose sessions are already warm.
         let holders = self
             .private_post_holders(&channel_id, distribution)
             .await?
-            .unwrap_or_default();
+            .ok_or(MessageError::ChannelSendEpochChanged)?;
         let now = now_secs();
         let mut omitted: HashSet<String> = members
             .iter()
@@ -769,15 +897,23 @@ impl MessageService {
             self.subset_token(&channel_id, &verified, &recipients, now)?
         };
         let mut auth_client = self.auth_client();
-        // Discovery can await the network while the local sender key advances.
-        let holders = self.private_post_holders(&channel_id, distribution).await?;
-        let same_next = holders.is_some();
-        let holders = holders.unwrap_or_default();
+        // Discovery can await the network while the local sender key rotates.
+        if !discovered.is_empty() {
+            self.check_post_key(&channel_id, &verified.state_hash, &me, distribution)
+                .await?;
+        }
+        let holders = self
+            .private_post_holders(&channel_id, distribution)
+            .await?
+            .ok_or(MessageError::ChannelSendEpochChanged)?;
         let mut message_client = self.message_client();
         let mut distributed = HashSet::new();
         for round in 0..=MAX_RECONCILE_ROUNDS {
             let mut fanout = Vec::new();
             for member in &recipients {
+                if !self.may_hand_key(&channel_id, &verified.state_hash, member)? {
+                    continue;
+                }
                 let devices = self.private_post_devices(member, &me).await?;
                 if devices.into_iter().any(|(device, registration)| {
                     !distributed.contains(&(member.clone(), device))
@@ -791,6 +927,10 @@ impl MessageService {
                 PRIVATE_POST_BUDGET.with(|post| MAX_REPAIRS_PER_POST - post.repairs.get());
             self.require_private_post_balance(fanout.len(), repairs_left)?;
             for member in fanout {
+                // Again per deposit: each one before it awaited the network.
+                if !self.may_hand_key(&channel_id, &verified.state_hash, member)? {
+                    continue;
+                }
                 let plaintext = self.skdm_plaintext(&channel_id, &verified, distribution, member);
                 let outcome = self
                     .deposit_private_channel_key(
@@ -804,9 +944,12 @@ impl MessageService {
                 if let Some(error) = outcome.error {
                     return Err(error);
                 }
-                if same_next {
-                    self.record_sender_key_holders(&channel_id, member, &outcome);
-                }
+                // `mark_sender_key_held_if_current` atomically verifies that
+                // `(distribution_id, chain_id, signing_key)` is still our live
+                // chain inside the Signal actor, so queued posts on the same
+                // chain always record new device holders.
+                self.record_sender_key_holders(&channel_id, distribution, member, &outcome)
+                    .await;
                 for (device, _) in outcome.deposits {
                     distributed.insert((member.clone(), device));
                 }
@@ -819,22 +962,15 @@ impl MessageService {
                     return Err(MessageError::Network(NetworkError::Unavailable));
                 }
             }
-            let (sealed, destinations) = self
+            let (sealed, mut destinations) = self
                 .signal_service
                 .seal_group_message(&channel_id, contents.clone(), &recipients)
                 .await
                 .map_err(|e| MessageError::from_signal_send(e, "group seal"))?;
-            let current = self.group_gate().for_distribution(&channel_id)?;
-            if !current
-                .state
-                .active_members()
-                .any(|(member, _)| member == &me)
-            {
-                return Err(MessageError::NotAuthor);
-            }
-            if current.state_hash != verified.state_hash {
-                return Err(MessageError::ChannelSendEpochChanged);
-            }
+            // Last: nothing awaits between this check and the post.
+            let eligible = self
+                .check_post_key(&channel_id, &verified.state_hash, &me, distribution)
+                .await?;
             crate::services::gateway::submission::mark_submission_started()?;
             super::channel_send::mark_channel_deposit_started()?;
             let resp = self
@@ -866,6 +1002,10 @@ impl MessageService {
                 }
                 if retain_resend_targets {
                     use prost::Message as _;
+                    // The wire format addresses all signed members. Never give
+                    // a ciphertext-only recipient a later pairwise resend, even
+                    // if they rejoin while the post is in flight.
+                    destinations.retain(|address| eligible.contains(address.name()));
                     let original =
                         chatter_proto::content_v1::GroupEncrypted::decode(contents.as_slice())
                             .map_err(invalid)?;
@@ -1072,30 +1212,35 @@ pub(crate) fn spawn_private_channel_maintenance<C: super::SendRecoveryClient>(
 
 fn distribution_position(
     distribution: &chatter_proto::content_v1::SenderKeyDistribution,
-) -> Option<(u32, u32)> {
+) -> Option<(u32, u32, libsignal_protocol::PublicKey)> {
     let key = libsignal_protocol::SenderKeyDistributionMessage::try_from(
         distribution.distribution_message.as_slice(),
     )
     .ok()?;
-    Some((key.chain_id().ok()?, key.iteration().ok()?))
+    if key.distribution_id().ok()?.to_string() != distribution.channel_id {
+        return None;
+    }
+    Some((
+        key.chain_id().ok()?,
+        key.iteration().ok()?,
+        *key.signing_key().ok()?,
+    ))
 }
 
-fn sender_key_precedes(
+fn matches_live_chain(
+    channel_id: &ChannelId,
     distribution: &chatter_proto::content_v1::SenderKeyDistribution,
-    current: &chatter_proto::content_v1::SenderKeyDistribution,
+    live: &crate::services::signal::OwnSenderKeyInfo,
 ) -> bool {
-    match (
-        distribution_position(distribution),
-        distribution_position(current),
-    ) {
-        (Some((id, before)), Some((next_id, after))) => {
-            id == next_id && before.checked_add(1) == Some(after)
-        }
-        _ => false,
-    }
+    live.distribution_id == channel_id.0
+        && distribution.channel_id == channel_id.to_string()
+        && distribution_position(distribution).is_some_and(|(chain, iteration, key)| {
+            chain == live.chain_id && key == live.signing_key && iteration <= live.iteration
+        })
 }
 
 fn check_distribution(
+    channel: &ChannelId,
     distribution: &chatter_proto::content_v1::SenderKeyDistribution,
     contents: &[u8],
 ) -> Result<(), MessageError> {
@@ -1103,14 +1248,18 @@ fn check_distribution(
     let envelope = chatter_proto::content_v1::GroupEncrypted::decode(contents).map_err(invalid)?;
     let post = libsignal_protocol::SenderKeyMessage::try_from(envelope.ciphertext.as_slice())
         .map_err(invalid)?;
-    if distribution_position(distribution)
-        .is_some_and(|(chain, iteration)| chain == post.chain_id() && iteration <= post.iteration())
+    if post.distribution_id().as_bytes() == channel.as_bytes()
+        && distribution.channel_id == channel.to_string()
+        && envelope.channel_id == distribution.channel_id
+        && distribution_position(distribution).is_some_and(|(chain, iteration, key)| {
+            chain == post.chain_id()
+                && iteration <= post.iteration()
+                && post.verify_signature(&key).unwrap_or(false)
+        })
     {
         Ok(())
     } else {
-        Err(MessageError::InvalidContent(
-            "Private post sender key changed during preparation".into(),
-        ))
+        Err(MessageError::ChannelSendEpochChanged)
     }
 }
 

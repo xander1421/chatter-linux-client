@@ -30,6 +30,36 @@ fn test_derive_uak_deterministic() {
     assert_ne!(uak, derive_uak(&different_key));
 }
 
+/// Our own store failing mid-decrypt is not the peer's ciphertext: no desync
+/// report, and a transient error, so the envelope stays on the server.
+#[test]
+fn a_store_failure_inside_decrypt_is_transient_not_a_desync() {
+    use crate::inbox::ack_policy::{Durability, classify_crypto};
+    let failed = crate::crypto::signal::store::storage_to_signal_error(
+        crate::error::StorageError::ConnectionPool("database is locked".into()),
+    );
+    let classified = classify_inner_failure(
+        failed,
+        "caa49e97-690f-407d-ab9a-74bf772dbd3d",
+        DeviceId::new(1).expect("device id"),
+        CiphertextMessageType::Whisper,
+        &[0xAAu8; 8],
+        None,
+    );
+    assert!(
+        matches!(classified, CryptoError::Storage(_)),
+        "a local store failure was classified as {classified:?}"
+    );
+    assert_eq!(classify_crypto(&classified), Durability::Transient);
+    assert!(
+        crate::crypto::signal::storage_callback_error(&SignalProtocolError::InvalidMessage(
+            CiphertextMessageType::Whisper,
+            "bad mac".to_string(),
+        ))
+        .is_none()
+    );
+}
+
 /// A re-delivery must not be reported as a desync.
 ///
 /// The whole cost of getting this wrong is off-box and invisible from here:

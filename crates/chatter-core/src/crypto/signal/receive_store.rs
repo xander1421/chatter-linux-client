@@ -159,6 +159,11 @@ impl IdentityKeyStore for ReceiveStore {
                     pinned.serialize().to_vec(),
                     identity.serialize().to_vec(),
                 ));
+            } else {
+                self.changes
+                    .borrow_mut()
+                    .archived_current
+                    .push((address.name().to_owned(), identity.serialize().to_vec()));
             }
         }
         Ok(())
@@ -561,6 +566,120 @@ async fn decrypt_durable_inner(
         msg_type,
         artifact: None,
     }))
+}
+
+/// The primary device inbox's sealed receive (H14).
+///
+/// The same decrypt as the actor's `DecryptSealed`, staged through
+/// [`ReceiveStore`]. Every ratchet, identity, prekey and verification write
+/// commits in one transaction, together with a copy of kept content
+/// ([`DevicePending::for_content`]). That transaction compares everything the
+/// decrypt read, and requires `key`'s account and device to be signed in.
+///
+/// A redelivery of an envelope whose content was kept returns that content
+/// without decrypting. Only a delivery that matches the GUID, account,
+/// device, server timestamp and envelope bytes gets it
+/// ([`crate::storage::device_receive_pending::load`]).
+///
+/// `prekey_route`: where the key a PreKey message introduced is verified,
+/// from the decrypted content.
+pub(crate) async fn decrypt_device(
+    base: SignalStore,
+    ciphertext: &[u8],
+    root: &PublicKey,
+    key: crate::storage::device_receive_pending::DeviceReceiveKey,
+    prekey_route: impl FnOnce(&[u8]) -> KtRoute,
+) -> std::result::Result<crate::services::signal::actor::DeviceReceive, crate::error::ServiceError>
+{
+    use crate::error::{ServiceError, StorageError};
+    use crate::services::signal::actor::DeviceReceive;
+    use crate::storage::device_receive_pending::DevicePending;
+    key.validate()?;
+    // The key's digest binds the kept row and the inbox's caches to these
+    // bytes. Hashed again here, in the actor and outside the writer lock.
+    if key.envelope_digest != crate::storage::receive_artifact::envelope_digest(ciphertext) {
+        return Err(ServiceError::Validation(
+            "device receive key is not for this envelope".into(),
+        ));
+    }
+    if let Some(mut kept) = base.key_store.device_receive(&key)? {
+        let invalid =
+            || ServiceError::Storage(StorageError::InvalidData("invalid kept receive".into()));
+        let device = DeviceId::try_from(kept.sender_device).map_err(|_| invalid())?;
+        let msg_type = match kept.message_type {
+            2 => CiphertextMessageType::PreKey,
+            3 => CiphertextMessageType::Whisper,
+            _ => return Err(invalid()),
+        };
+        return Ok(DeviceReceive {
+            address: ProtocolAddress::new(std::mem::take(&mut kept.sender), device),
+            content: std::mem::take(&mut *kept.content),
+            msg_type,
+            replayed: true,
+            kept: true,
+            profile_key_changed: false,
+        });
+    }
+    let local_device = DeviceId::try_from(key.local_device)
+        .map_err(|_| ServiceError::Validation("invalid receive local device".into()))?;
+    let mut identities = ReceiveStore::new(base.clone());
+    let mut sessions = identities.clone();
+    let mut prekeys = identities.clone();
+    let signed = identities.clone();
+    let mut kyber = identities.clone();
+    let (result, msg_type) = crate::crypto::signal::SealedSenderManager::decrypt(
+        ciphertext,
+        root,
+        libsignal_protocol::Timestamp::from_epoch_millis(key.server_timestamp_ns / 1_000_000),
+        None,
+        key.local_account.clone(),
+        local_device,
+        &mut identities,
+        &mut sessions,
+        &mut prekeys,
+        &signed,
+        &mut kyber,
+        |store, message_type, _| {
+            if message_type == CiphertextMessageType::Whisper {
+                store.allow_archived_whisper_receive();
+            }
+        },
+    )
+    .await
+    .map_err(ServiceError::Crypto)?;
+    let message_type = match msg_type {
+        CiphertextMessageType::PreKey => Some(2),
+        CiphertextMessageType::Whisper => Some(3),
+        // SenderKey and Plaintext/DEM contents took no ratchet step.
+        _ => None,
+    };
+    let pending = message_type.and_then(|message_type| {
+        DevicePending::for_content(
+            &result.sender_uuid,
+            u32::from(result.device_id),
+            message_type,
+            &result.message,
+        )
+    });
+    let mut changes = identities.changes();
+    changes.group_scope = result.group_id.clone();
+    changes.prekey_identity = result
+        .prekey_identity
+        .map(|identity| (result.sender_uuid.clone(), identity.serialize().to_vec()));
+    let outcome = base.key_store.commit_device_receive(
+        &key,
+        &changes,
+        prekey_route(&result.message),
+        pending.as_ref(),
+    )?;
+    Ok(DeviceReceive {
+        address: ProtocolAddress::new(result.sender_uuid, result.device_id),
+        content: result.message,
+        msg_type,
+        replayed: false,
+        kept: outcome.kept,
+        profile_key_changed: outcome.profile_key_changed,
+    })
 }
 
 #[cfg(test)]
@@ -1434,5 +1553,442 @@ mod tests {
                 .unwrap(),
             retained
         );
+    }
+
+    // ===== Primary device inbox (H14) =====
+
+    fn data_body(ttl_seconds: u32) -> Vec<u8> {
+        chatter_proto::content_v1::Content {
+            content: Some(chatter_proto::content_v1::content::Content::DataMessage(
+                chatter_proto::content_v1::DataMessage {
+                    body: "kept until acknowledged".into(),
+                    timestamp: 11,
+                    ephemeral: ttl_seconds > 0,
+                    ephemeral_ttl_seconds: ttl_seconds,
+                    ..Default::default()
+                },
+            )),
+            timestamp: 11,
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+    fn device_key(
+        f: &Fixture,
+        guid: &str,
+        envelope: &[u8],
+    ) -> crate::storage::device_receive_pending::DeviceReceiveKey {
+        crate::storage::device_receive_pending::DeviceReceiveKey {
+            local_account: f.key.local_account.clone(),
+            local_device: 1,
+            message_guid: guid.into(),
+            server_timestamp_ns: f.key.server_timestamp_ns,
+            envelope_digest: envelope_digest(envelope),
+        }
+    }
+    fn anon(_: &[u8]) -> KtRoute {
+        KtRoute::AnonymousTor
+    }
+    /// `snapshot` plus the kept content (index 8) and verification jobs (9).
+    fn device_snapshot(db: &Database) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
+        let mut all = snapshot(db);
+        let conn = db.connection().unwrap();
+        for table in ["device_receive_pending", "peer_kt_jobs"] {
+            let mut stmt = conn
+                .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+                .unwrap();
+            let n = stmt.column_count();
+            let rows = stmt
+                .query_map([], |r| {
+                    (0..n)
+                        .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            all.push(rows);
+        }
+        all
+    }
+    fn set_account(db: &Database, account: Option<&str>) {
+        let conn = db.connection().unwrap();
+        let key = crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID;
+        match account {
+            Some(account) => conn
+                .execute(
+                    "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES(?1,?2,'now')",
+                    rusqlite::params![key, serde_json::to_string(account).unwrap()],
+                )
+                .unwrap(),
+            None => conn
+                .execute("DELETE FROM settings WHERE key=?1", [key])
+                .unwrap(),
+        };
+    }
+
+    #[tokio::test]
+    async fn device_receive_each_commit_failure_rolls_back_then_replays_kept_content() {
+        for (table, operation) in [
+            ("remote_identities", "INSERT"),
+            ("kyber_prekey_usage", "INSERT"),
+            ("prekeys", "DELETE"),
+            ("sessions", "INSERT"),
+            ("device_receive_pending", "INSERT"),
+        ] {
+            let mut f = fixture().await;
+            f.body = data_body(0);
+            let ciphertext = encrypt(&mut f).await;
+            let key = device_key(&f, "guid-1", &ciphertext);
+            let before = device_snapshot(&f.db);
+            fail(&f.db, table, operation);
+            assert!(
+                decrypt_device(f.store.clone(), &ciphertext, &f.root, key.clone(), anon)
+                    .await
+                    .is_err(),
+                "failure at {table}"
+            );
+            assert_eq!(
+                device_snapshot(&f.db),
+                before,
+                "partial device receive at {table}"
+            );
+            assert!(f.store.key_store.get_prekey(1).unwrap().is_some());
+            f.db.connection()
+                .unwrap()
+                .execute_batch("DROP TRIGGER receive_fail")
+                .unwrap();
+
+            let received = decrypt_device(f.store.clone(), &ciphertext, &f.root, key.clone(), anon)
+                .await
+                .unwrap();
+            assert!(!received.replayed);
+            assert_eq!(received.content, f.body);
+            assert_eq!(received.msg_type, CiphertextMessageType::PreKey);
+            assert_eq!(received.address, f.sender_address);
+            assert!(f.store.key_store.get_prekey(1).unwrap().is_none());
+            let committed = device_snapshot(&f.db);
+            assert_eq!(committed[8].len(), 1, "content kept with its ratchet step");
+
+            // A lost response or a restart: the redelivery gets the kept content,
+            // and nothing moves.
+            let reopened = Arc::new(Database::open(&f.path, "fixture-receive-passphrase").unwrap());
+            let replay = decrypt_device(
+                SignalStore::new(Arc::new(KeyStore::new(reopened.clone()))),
+                &ciphertext,
+                &f.root,
+                key.clone(),
+                anon,
+            )
+            .await
+            .unwrap();
+            assert!(replay.replayed);
+            assert_eq!(replay.content, f.body);
+            assert_eq!(replay.msg_type, CiphertextMessageType::PreKey);
+            assert_eq!(replay.address, f.sender_address);
+            assert_eq!(device_snapshot(&reopened), committed);
+
+            // A key for other bytes is refused before anything is read.
+            let mut altered = ciphertext.clone();
+            altered[0] ^= 1;
+            assert!(matches!(
+                decrypt_device(f.store.clone(), &altered, &f.root, key.clone(), anon).await,
+                Err(crate::error::ServiceError::Validation(_))
+            ));
+            assert_eq!(device_snapshot(&f.db), committed);
+
+            // The same GUID with another server timestamp is never handed the
+            // kept content. The server queues one envelope per GUID, so the
+            // kept row can no longer be claimed: it is dropped, and these
+            // bytes decrypt as the duplicate they are.
+            let mut later = key.clone();
+            later.server_timestamp_ns += 1;
+            assert!(matches!(
+                decrypt_device(f.store.clone(), &ciphertext, &f.root, later, anon).await,
+                Err(crate::error::ServiceError::Crypto(
+                    crate::error::CryptoError::DuplicateMessage { .. }
+                ))
+            ));
+            let mut dropped = committed.clone();
+            dropped[8].clear();
+            assert_eq!(device_snapshot(&f.db), dropped);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_read_failure_during_device_decrypt_is_transient_and_commits_nothing() {
+        use crate::inbox::ack_policy::{Durability, classify_service};
+        let mut f = fixture().await;
+        establish(&mut f).await;
+        f.body = data_body(0);
+        let ciphertext = encrypt(&mut f).await;
+        let key = device_key(&f, "guid-1", &ciphertext);
+        let before = device_snapshot(&f.db);
+        f.db.connection()
+            .unwrap()
+            .execute_batch("ALTER TABLE sessions RENAME TO sessions_unreadable")
+            .unwrap();
+        let error = decrypt_device(f.store.clone(), &ciphertext, &f.root, key.clone(), anon)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::error::ServiceError::Crypto(crate::error::CryptoError::Storage(_))
+            ),
+            "a failed session read was classified as {error:?}"
+        );
+        assert_eq!(classify_service(&error), Durability::Transient);
+        f.db.connection()
+            .unwrap()
+            .execute_batch("ALTER TABLE sessions_unreadable RENAME TO sessions")
+            .unwrap();
+        assert_eq!(device_snapshot(&f.db), before);
+
+        let received = decrypt_device(f.store.clone(), &ciphertext, &f.root, key, anon)
+            .await
+            .unwrap();
+        assert!(!received.replayed);
+        assert_eq!(received.content, f.body);
+    }
+
+    #[tokio::test]
+    async fn device_receive_is_refused_for_another_owner_or_when_signed_out() {
+        let mut f = fixture().await;
+        f.body = data_body(0);
+        let first = encrypt(&mut f).await;
+        let key = device_key(&f, "guid-1", &first);
+        decrypt_device(f.store.clone(), &first, &f.root, key.clone(), anon)
+            .await
+            .unwrap();
+        let second = encrypt(&mut f).await;
+        let committed = device_snapshot(&f.db);
+
+        let other = uuid::Uuid::new_v4().to_string();
+        set_account(&f.db, Some(&other));
+        let theirs = crate::storage::device_receive_pending::DeviceReceiveKey {
+            local_account: other.clone(),
+            ..key.clone()
+        };
+        for (ciphertext, key) in [
+            (&first, key.clone()),
+            (&first, theirs.clone()),
+            (&second, device_key(&f, "guid-2", &second)),
+        ] {
+            assert!(
+                decrypt_device(f.store.clone(), ciphertext, &f.root, key, anon)
+                    .await
+                    .is_err()
+            );
+        }
+        set_account(&f.db, None);
+        assert!(
+            decrypt_device(f.store.clone(), &first, &f.root, key.clone(), anon)
+                .await
+                .is_err()
+        );
+        assert_eq!(device_snapshot(&f.db), committed);
+
+        set_account(&f.db, Some(&key.local_account));
+        let replay = decrypt_device(f.store.clone(), &first, &f.root, key, anon)
+            .await
+            .unwrap();
+        assert!(replay.replayed);
+    }
+
+    #[tokio::test]
+    async fn device_receive_keeps_only_non_disappearing_data_messages() {
+        for (ttl, kept) in [(None, false), (Some(60), false), (Some(0), true)] {
+            let mut f = fixture().await;
+            if let Some(ttl) = ttl {
+                f.body = data_body(ttl);
+            }
+            let ciphertext = encrypt(&mut f).await;
+            let key = device_key(&f, "guid-1", &ciphertext);
+            let received = decrypt_device(f.store.clone(), &ciphertext, &f.root, key.clone(), anon)
+                .await
+                .unwrap();
+            assert!(!received.replayed);
+            assert_eq!(received.content, f.body);
+            // The ratchet step commits either way.
+            assert!(f.store.key_store.get_prekey(1).unwrap().is_none());
+            let committed = device_snapshot(&f.db);
+            assert_eq!(committed[8].len(), usize::from(kept), "ttl {ttl:?}");
+
+            let again = decrypt_device(f.store.clone(), &ciphertext, &f.root, key, anon).await;
+            if kept {
+                assert!(again.unwrap().replayed);
+            } else {
+                // As before this table: a redelivery is a duplicate.
+                assert!(matches!(
+                    again,
+                    Err(crate::error::ServiceError::Crypto(
+                        crate::error::CryptoError::DuplicateMessage { .. }
+                    ))
+                ));
+            }
+            assert_eq!(device_snapshot(&f.db), committed);
+        }
+    }
+
+    #[tokio::test]
+    async fn full_device_journal_refuses_kept_content_before_its_ratchet_step() {
+        let mut f = fixture().await;
+        let now = chrono::Utc::now().timestamp_millis();
+        f.db.connection()
+            .unwrap()
+            .execute(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?4)
+                 INSERT INTO device_receive_pending
+                 SELECT 'full-'||x,?1,1,1,zeroblob(32),?2,1,3,X'01',?3 FROM n",
+                rusqlite::params![
+                    f.key.local_account,
+                    f.sender_address.name(),
+                    now,
+                    crate::storage::device_receive_pending::MAX_PENDING
+                ],
+            )
+            .unwrap();
+        let reaction = f.body.clone();
+        f.body = data_body(0);
+        let data = encrypt(&mut f).await;
+        let before = device_snapshot(&f.db);
+        assert!(matches!(
+            decrypt_device(
+                f.store.clone(),
+                &data,
+                &f.root,
+                device_key(&f, "guid-1", &data),
+                anon
+            )
+            .await,
+            Err(crate::error::ServiceError::Storage(
+                crate::error::StorageError::ReceiveJournalFull
+            ))
+        ));
+        assert_eq!(device_snapshot(&f.db), before);
+        assert!(f.store.key_store.get_prekey(1).unwrap().is_some());
+
+        // Content that is not kept still commits.
+        f.body = reaction;
+        let reaction = encrypt(&mut f).await;
+        decrypt_device(
+            f.store.clone(),
+            &reaction,
+            &f.root,
+            device_key(&f, "guid-2", &reaction),
+            anon,
+        )
+        .await
+        .unwrap();
+        assert!(f.store.key_store.get_prekey(1).unwrap().is_none());
+        assert_eq!(
+            device_snapshot(&f.db)[8].len(),
+            crate::storage::device_receive_pending::MAX_PENDING as usize
+        );
+    }
+
+    #[tokio::test]
+    async fn device_prekey_verification_uses_the_route_the_content_selects() {
+        let mut f = fixture().await;
+        f.body = data_body(0);
+        let ciphertext = encrypt(&mut f).await;
+        let mut seen = None;
+        decrypt_device(
+            f.store.clone(),
+            &ciphertext,
+            &f.root,
+            device_key(&f, "guid-1", &ciphertext),
+            |message| {
+                seen = Some(message.to_vec());
+                KtRoute::Normal
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(seen.as_deref(), Some(f.body.as_slice()));
+        let sender_key = f
+            .sender
+            .identity_store
+            .get_identity_key_pair()
+            .await
+            .unwrap()
+            .identity_key()
+            .serialize();
+        let normal = f
+            .store
+            .key_store
+            .due_kt_jobs(KtRoute::Normal, i64::MAX)
+            .unwrap();
+        assert_eq!(normal.len(), 1);
+        assert_eq!(normal[0].key, sender_key.as_ref());
+        assert!(
+            f.store
+                .key_store
+                .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn archived_receive_under_the_pinned_key_requeues_verification_on_the_device_path_only() {
+        for device in [false, true] {
+            let mut f = fixture().await;
+            establish(&mut f).await;
+            let ciphertext = encrypt(&mut f).await;
+            let peer = f.sender_address.name().to_owned();
+            let pinned = f.store.key_store.get_identity(&peer).unwrap().unwrap();
+            let address = address_to_string(&f.sender_address);
+            let record = f.store.key_store.load_session(&address).unwrap().unwrap();
+            let mut archived = SessionRecord::deserialize(&record).unwrap();
+            archived.archive_current_state().unwrap();
+            f.store
+                .key_store
+                .store_session(&address, &archived.serialize().unwrap())
+                .unwrap();
+            f.db.connection()
+                .unwrap()
+                .execute_batch("DELETE FROM peer_kt_jobs; DELETE FROM peer_key_transparency;")
+                .unwrap();
+
+            let content = if device {
+                let received = decrypt_device(
+                    f.store.clone(),
+                    &ciphertext,
+                    &f.root,
+                    device_key(&f, "guid-archived", &ciphertext),
+                    anon,
+                )
+                .await
+                .unwrap();
+                assert_eq!(received.msg_type, CiphertextMessageType::Whisper);
+                received.content
+            } else {
+                decrypt_durable(f.store.clone(), &ciphertext, &f.root, f.key.clone())
+                    .await
+                    .unwrap()
+                    .content
+            };
+            assert_eq!(content, f.body);
+            assert_eq!(
+                f.store.key_store.get_identity(&peer).unwrap().unwrap(),
+                pinned
+            );
+            let jobs = f
+                .store
+                .key_store
+                .due_kt_jobs(KtRoute::AnonymousTor, i64::MAX)
+                .unwrap();
+            if device {
+                // As the actor's `SignalStore::record_received_identity`.
+                assert_eq!(jobs.len(), 1);
+                assert!(!jobs[0].archived);
+                assert_eq!(jobs[0].key, pinned);
+            } else {
+                // The anonymous path is unchanged.
+                assert!(jobs.is_empty());
+            }
+        }
     }
 }

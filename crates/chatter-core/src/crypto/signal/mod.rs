@@ -42,4 +42,4 @@ pub(crate) fn untrusted_identity(
     }
 }
 
-pub(crate) use store::outbound_identity_error;
+pub(crate) use store::{outbound_identity_error, storage_callback_error};

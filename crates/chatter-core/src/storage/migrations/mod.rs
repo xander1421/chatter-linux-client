@@ -142,6 +142,8 @@ mod v149_dm_outbox_refusals;
 mod v150_peer_kt_heads;
 mod v151_mesh_identity_upgrade;
 mod v152_message_order_indexes;
+mod v153_exclusion_rotation_marks;
+mod v154_device_receive_pending;
 
 use crate::error::StorageError;
 use chrono::Utc;
@@ -415,7 +417,7 @@ impl Default for MigrationRunner {
 ///
 /// This is the standard way to get a runner with all migrations.
 pub fn default_migrations() -> MigrationRunner {
-    MigrationRunner::new()
+    let runner = MigrationRunner::new()
         .register(V001Initial)
         .register(V002Users)
         .register(V003Channels)
@@ -461,7 +463,8 @@ pub fn default_migrations() -> MigrationRunner {
         .register(V046ReplyQuotePersistence)
         .register(V047FixSearchFts)
         .register(V048CustomSections)
-        .register(V049VectorEmbeddings)
+        .register(V049VectorEmbeddings);
+    let runner = runner
         .register(V050PendingAnonGroupMessages)
         .register(V051FixSearchJsonPath)
         .register(V052ReplyThumbnail)
@@ -509,7 +512,8 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v096_saved_delete_outbox::V096SavedDeleteOutbox)
         .register(v097_dm_outbox::V097DmOutbox)
         .register(v098_dm_outbox_sealed_at::V098DmOutboxSealedAt)
-        .register(v099_dm_receive_tombstones::V099DmReceiveTombstones)
+        .register(v099_dm_receive_tombstones::V099DmReceiveTombstones);
+    runner
         .register(v100_drop_message_deletion_token::V100DropMessageDeletionToken)
         .register(v101_attachment_secret_chat::V101AttachmentSecretChat)
         .register(v102_drop_call_room_tokens::V102DropCallRoomTokens)
@@ -555,4 +559,6 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v150_peer_kt_heads::V150PeerKtHeads)
         .register(v151_mesh_identity_upgrade::V151MeshIdentityUpgrade)
         .register(v152_message_order_indexes::V152MessageOrderIndexes)
+        .register(v153_exclusion_rotation_marks::V153ExclusionRotationMarks)
+        .register(v154_device_receive_pending::V154DeviceReceivePending)
 }

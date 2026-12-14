@@ -108,6 +108,9 @@ impl SealedSenderManager {
                 error = %e,
                 "decryption failure"
             );
+            if let Some(storage) = super::super::storage_callback_error(&e) {
+                return storage;
+            }
             // Match on typed enum variants instead of fragile string matching
             match e {
                 SignalProtocolError::SealedSenderSelfSend => CryptoError::SealedSenderSelfSend,
@@ -298,6 +301,18 @@ pub(super) fn classify_inner_failure(
     contents: &[u8],
     group_id: Option<Vec<u8>>,
 ) -> CryptoError {
+    // Our own store failed, not their ciphertext: no desync report, and the
+    // envelope stays on the server for a later delivery.
+    if let Some(storage) = super::super::storage_callback_error(&error) {
+        tracing::warn!(
+            target: "chatter::crypto::decrypt_failure",
+            kind = "sealed_sender_store",
+            sender = %sender_uuid,
+            error = %error,
+            "inner decryption hit a local store failure"
+        );
+        return storage;
+    }
     // The peer's identity key changed (reinstall, device wipe — or a MITM).
     // NOT a desync: no session-layer action changes which key is pinned, so a
     // DecryptionErrorMessage would only make the peer resend the same new key

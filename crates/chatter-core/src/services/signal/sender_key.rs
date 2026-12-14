@@ -7,6 +7,7 @@
 use super::SignalService;
 use crate::domain::ids::{ChannelId, UserId};
 use crate::error::ServiceError;
+use crate::storage::repositories::SettingsRepository;
 use crate::util::time::TimestampNanos;
 use chatter_proto::content_v1::{GroupEncrypted, SenderKeyDistribution};
 use libsignal_protocol::{DeviceId, ProtocolAddress};
@@ -130,12 +131,20 @@ impl SignalService {
         let channel_id_str = channel_id.to_string();
 
         // Check if rotation was manually requested
-        if self.is_rotation_needed(channel_id)? {
+        if let Some(mark) = self
+            .settings_repo
+            .sender_key_rotation(channel_id)
+            .map_err(ServiceError::Storage)?
+        {
             tracing::info!(channel_id = %channel_id, "Manual sender key rotation requested");
-            self.drop_own_sender_key(channel_id)?;
+            self.drop_own_sender_key(channel_id).await?;
             // Keep the flag until the old record is gone. If deletion fails,
-            // the next attempt must still rotate before encrypting.
-            self.check_and_clear_rotation_needed(channel_id)?;
+            // the next attempt must still rotate before encrypting. Clear
+            // only the mark read above: one set since then may name a key
+            // created before this drop, and stays for the next send.
+            self.settings_repo
+                .clear_sender_key_rotation(channel_id, &mark)
+                .map_err(ServiceError::Storage)?;
         }
 
         // A failed metadata read cannot establish that the current key is
@@ -154,21 +163,31 @@ impl SignalService {
                 reason = reason,
                 "Automatic sender key rotation triggered"
             );
-            self.drop_own_sender_key(channel_id)?;
+            self.drop_own_sender_key(channel_id).await?;
         }
 
-        // Check if we need to create a sender key
-        let has_key = self.has_sender_key(channel_id).await?;
-        let skdm_to_distribute = if !has_key {
-            Some(self.create_sender_key(channel_id).await?)
-        } else {
-            None
-        };
+        // Re-check send block after any rotation await before creating or using a key.
+        if self.is_channel_send_blocked(channel_id)? {
+            return Err(ServiceError::Validation(
+                "sender key rotation in progress — message sending blocked until new key is distributed".into(),
+            ));
+        }
 
-        let ciphertext = self
+        // Capture the pre-encryption SKDM and encrypt in one Signal actor turn
+        // so the returned distribution always matches the ciphertext's exact
+        // chain and iteration.
+        let (ciphertext, skdm_bytes) = self
             .actor
             .encrypt_for_group(*channel_id, our_address, plaintext.to_vec())
             .await?;
+        let skdm_to_distribute = Some(SenderKeyDistribution {
+            channel_id: channel_id.to_string(),
+            distribution_message: skdm_bytes,
+            timestamp: TimestampNanos::now().as_u64(),
+            profile_key: None,
+            state_revision: 0,
+            state_hash: Vec::new(),
+        });
 
         // Increment message count for rotation tracking. Encryption has already
         // advanced the sender chain, so schedule a new key for the next send
@@ -185,7 +204,7 @@ impl SignalService {
             if let Err(mark_error) = self.mark_channel_for_rotation(channel_id) {
                 // If the flag cannot be persisted, remove the old key now.
                 // The caller must retry after this encrypted result is lost.
-                self.drop_own_sender_key(channel_id)?;
+                self.drop_own_sender_key(channel_id).await?;
                 return Err(mark_error);
             }
         }
@@ -257,12 +276,24 @@ impl SignalService {
         self.actor.has_sender_key(*channel_id, our_address).await
     }
 
+    /// Read-only inspection of our own live sender key for a channel.
+    /// Returns `Ok(None)` without creating or persisting any key if absent.
+    pub(crate) async fn inspect_own_sender_key(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Result<Option<super::OwnSenderKeyInfo>, ServiceError> {
+        let our_address = self.get_our_address()?;
+        self.actor
+            .inspect_own_sender_key(*channel_id, our_address)
+            .await
+    }
+
     /// Rotate our sender key for a channel.
     pub async fn rotate_sender_key(
         &self,
         channel_id: &ChannelId,
     ) -> Result<SenderKeyDistribution, ServiceError> {
-        self.drop_own_sender_key(channel_id)?;
+        self.drop_own_sender_key(channel_id).await?;
         self.create_sender_key(channel_id).await
     }
 
@@ -272,15 +303,12 @@ impl SignalService {
     /// via `clear_channel_sender_keys`) made every peer's next message land on
     /// "missing sender key", and the SKDM they answer with starts at their
     /// CURRENT iteration, so everything they sent in between was lost for good.
-    fn drop_own_sender_key(&self, channel_id: &ChannelId) -> Result<(), ServiceError> {
+    async fn drop_own_sender_key(&self, channel_id: &ChannelId) -> Result<(), ServiceError> {
         let our_address = self.get_our_address()?;
-        self.key_store
-            .delete_sender_key(
-                &format!("{}:{}", our_address.name(), our_address.device_id()),
-                &channel_id.to_string(),
-            )
-            .map_err(ServiceError::Storage)?;
-        self.reset_sender_key_holders(channel_id)
+        self.clear_skdm_retry(channel_id);
+        self.actor
+            .drop_own_sender_key(*channel_id, our_address)
+            .await
     }
 
     /// Clear all sender keys for a channel — ours and every member's. Only for
@@ -289,8 +317,8 @@ impl SignalService {
         &self,
         channel_id: &ChannelId,
     ) -> Result<(), ServiceError> {
-        self.actor.clear_channel_sender_keys(*channel_id).await?;
-        self.reset_sender_key_holders(channel_id)
+        self.clear_skdm_retry(channel_id);
+        self.actor.clear_channel_sender_keys(*channel_id).await
     }
 
     // =========================================================================
@@ -313,7 +341,7 @@ impl SignalService {
 
     const HOLDERS_PREFIX: &str = "sender_key_delivered:";
 
-    fn sender_key_holders_key(channel_id: &ChannelId) -> String {
+    pub(super) fn sender_key_holders_key(channel_id: &ChannelId) -> String {
         format!("{}{channel_id}", Self::HOLDERS_PREFIX)
     }
 
@@ -322,19 +350,67 @@ impl SignalService {
         &self,
         channel_id: &ChannelId,
     ) -> Result<std::collections::HashSet<SenderKeyHolder>, ServiceError> {
-        Ok(self
-            .settings_repo
+        Self::load_sender_key_holders(&self.settings_repo, channel_id)
+    }
+
+    fn load_sender_key_holders(
+        settings: &SettingsRepository,
+        channel_id: &ChannelId,
+    ) -> Result<std::collections::HashSet<SenderKeyHolder>, ServiceError> {
+        Ok(settings
             .get_string(&Self::sender_key_holders_key(channel_id))
             .map_err(ServiceError::Storage)?
             .map(|v| v.split(',').filter_map(parse_holder).collect())
             .unwrap_or_default())
     }
 
-    /// Record that these `(device, registration id)`s of `user_id` now hold
-    /// our current sender key. Replaces any entry for the same device under
-    /// another registration id: that install is gone.
+    /// A deposit can complete after rotation. Queue only the public identity
+    /// of the chain, and check it in the same actor command as the write.
+    /// Advancing the iteration alone leaves the delivery valid.
+    pub async fn mark_sender_key_held_if_current(
+        &self,
+        channel_id: &ChannelId,
+        distribution: &SenderKeyDistribution,
+        user_id: &str,
+        devices: &[(u32, u32)],
+    ) -> Result<bool, ServiceError> {
+        if devices.is_empty() || distribution.channel_id != channel_id.to_string() {
+            return Ok(false);
+        }
+        let key = libsignal_protocol::SenderKeyDistributionMessage::try_from(
+            distribution.distribution_message.as_slice(),
+        )
+        .map_err(invalid_distribution)?;
+        if key.distribution_id().map_err(invalid_distribution)? != channel_id.0 {
+            return Ok(false);
+        }
+        let our_address = self.get_our_address()?;
+        self.actor
+            .mark_sender_key_held_if_current(
+                *channel_id,
+                our_address,
+                key.chain_id().map_err(invalid_distribution)?,
+                *key.signing_key().map_err(invalid_distribution)?,
+                user_id,
+                devices,
+            )
+            .await
+    }
+
+    /// Seed the holder set directly in fixtures.
+    #[cfg(any(test, feature = "testing"))]
     pub fn mark_sender_key_held(
         &self,
+        channel_id: &ChannelId,
+        user_id: &str,
+        devices: &[(u32, u32)],
+    ) -> Result<(), ServiceError> {
+        Self::merge_sender_key_holders(&self.settings_repo, channel_id, user_id, devices)
+    }
+
+    /// Replace any entry for the same device under an old registration.
+    pub(super) fn merge_sender_key_holders(
+        settings: &SettingsRepository,
         channel_id: &ChannelId,
         user_id: &str,
         devices: &[(u32, u32)],
@@ -342,7 +418,7 @@ impl SignalService {
         if devices.is_empty() {
             return Ok(());
         }
-        let mut holders = self.sender_key_holders(channel_id)?;
+        let mut holders = Self::load_sender_key_holders(settings, channel_id)?;
         holders.retain(|(u, d, _)| u != user_id || !devices.iter().any(|(device, _)| device == d));
         holders.extend(devices.iter().map(|&(d, r)| (user_id.to_string(), d, r)));
         let joined = holders
@@ -350,20 +426,16 @@ impl SignalService {
             .map(|(u, d, r)| format!("{u}.{d}.{r}"))
             .collect::<Vec<_>>()
             .join(",");
-        self.settings_repo
+        settings
             .set_string(&Self::sender_key_holders_key(channel_id), &joined)
             .map_err(ServiceError::Storage)
     }
 
-    fn reset_sender_key_holders(&self, channel_id: &ChannelId) -> Result<(), ServiceError> {
+    fn clear_skdm_retry(&self, channel_id: &ChannelId) {
         self.skdm_retry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(channel, _), _| channel != channel_id);
-        self.settings_repo
-            .delete(&Self::sender_key_holders_key(channel_id))
-            .map_err(ServiceError::Storage)?;
-        Ok(())
     }
 
     /// `removed` devices of `user_id` are gone from the server (revoked or
@@ -442,37 +514,36 @@ impl SignalService {
 
     /// Mark a channel as needing sender key rotation.
     pub fn mark_channel_for_rotation(&self, channel_id: &ChannelId) -> Result<(), ServiceError> {
-        let key = format!("sender_key_rotation_needed:{}", channel_id);
         self.settings_repo
-            .set_string(&key, "1")
+            .mark_sender_key_rotation(channel_id)
             .map_err(ServiceError::Storage)
     }
 
     /// Check if a channel needs sender key rotation and clear the flag.
+    #[cfg(test)]
     pub(crate) fn check_and_clear_rotation_needed(
         &self,
         channel_id: &ChannelId,
     ) -> Result<bool, ServiceError> {
-        let needs_rotation = self.is_rotation_needed(channel_id)?;
-        if needs_rotation {
-            let key = format!("sender_key_rotation_needed:{}", channel_id);
-            self.settings_repo
-                .delete(&key)
-                .map_err(ServiceError::Storage)?;
-        }
-
-        Ok(needs_rotation)
+        let Some(mark) = self
+            .settings_repo
+            .sender_key_rotation(channel_id)
+            .map_err(ServiceError::Storage)?
+        else {
+            return Ok(false);
+        };
+        self.settings_repo
+            .clear_sender_key_rotation(channel_id, &mark)
+            .map_err(ServiceError::Storage)?;
+        Ok(true)
     }
 
-    fn is_rotation_needed(&self, channel_id: &ChannelId) -> Result<bool, ServiceError> {
-        let key = format!("sender_key_rotation_needed:{}", channel_id);
-        let needs_rotation = self
+    pub(crate) fn is_rotation_needed(&self, channel_id: &ChannelId) -> Result<bool, ServiceError> {
+        Ok(self
             .settings_repo
-            .get_string(&key)
+            .sender_key_rotation(channel_id)
             .map_err(ServiceError::Storage)?
-            .map(|v| v == "1")
-            .unwrap_or(false);
-        Ok(needs_rotation)
+            .is_some())
     }
 
     /// Block message sending on a channel during sender key rotation.
@@ -560,16 +631,18 @@ pub(crate) fn sender_key_message_bound(
     distribution_mismatch(message.distribution_id(), channel_id)
 }
 
+fn invalid_distribution(error: libsignal_protocol::SignalProtocolError) -> ServiceError {
+    ServiceError::Validation(format!("malformed sender-key distribution: {error}"))
+}
+
 /// Refuse an SKDM whose embedded distribution id is not `channel_id`.
 pub(crate) fn skdm_distribution_bound(
     skdm_bytes: &[u8],
     channel_id: &ChannelId,
 ) -> Result<(), ServiceError> {
     let skdm = libsignal_protocol::SenderKeyDistributionMessage::try_from(skdm_bytes)
-        .map_err(|e| ServiceError::Validation(format!("malformed sender-key distribution: {e}")))?;
-    let found = skdm
-        .distribution_id()
-        .map_err(|e| ServiceError::Validation(format!("malformed sender-key distribution: {e}")))?;
+        .map_err(invalid_distribution)?;
+    let found = skdm.distribution_id().map_err(invalid_distribution)?;
     distribution_mismatch(found, channel_id)
 }
 

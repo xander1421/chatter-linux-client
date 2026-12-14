@@ -134,6 +134,48 @@ fn device_inbox_transient_failure_is_not_acked() {
     );
 }
 
+/// A full receive journal refused the receive before its ratchet step, so
+/// the envelope still decrypts later. It is held without spending the retry
+/// budget, whose end is a marker and an ack.
+#[test]
+fn device_inbox_full_receive_journal_is_never_drained() {
+    use crate::inbox::ack_policy::{MAX_RETAIN_ATTEMPTS, RetryBudget, now_ns};
+    let (_d, repo) = repo();
+    let peer = UserId::new();
+    let budget = RetryBudget::new();
+    for _ in 0..MAX_RETAIN_ATTEMPTS {
+        budget.record_attempt("envelope-dev-full", now_ns());
+    }
+    let decide = |error: &ServiceError| {
+        super::device::device_failure_decision(
+            Some(peer),
+            1_777_000_000_000_000_000,
+            error,
+            &repo,
+            None,
+            "envelope-dev-full",
+            &budget,
+        )
+    };
+
+    assert_eq!(
+        decide(&ServiceError::Storage(StorageError::ReceiveJournalFull)),
+        AckDecision::Retain
+    );
+    assert!(markers(&repo, &peer.into(), ConversationType::ServerDm).is_empty());
+    // Any other local failure with the budget spent is marked and drained.
+    assert_eq!(
+        decide(&ServiceError::Storage(StorageError::ConnectionPool(
+            "database is locked".into()
+        ))),
+        AckDecision::Ack
+    );
+    assert_eq!(
+        markers(&repo, &peer.into(), ConversationType::ServerDm),
+        vec![SystemMessage::DeliveryIssue]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // LOOP 1b — the three device-inbox paths that never consulted the policy
 //

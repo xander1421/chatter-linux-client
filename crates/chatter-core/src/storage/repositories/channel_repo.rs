@@ -20,6 +20,8 @@ use std::sync::Arc;
 pub struct MembershipRefresh {
     pub added: Vec<Membership>,
     pub removed: Vec<Membership>,
+    /// Newly excluded from key distribution. Publish notices only after commit.
+    pub excluded: Vec<UserId>,
 }
 
 /// Channel data repository.
@@ -125,11 +127,30 @@ impl ChannelRepository {
     /// Get only the stored kind without loading channel metadata or aggregates.
     pub fn get_channel_type(&self, id: &ChannelId) -> Result<Option<ChannelType>, StorageError> {
         let conn = self.db.connection()?;
+        Self::channel_type_in(&conn, id)
+    }
+
+    pub(crate) fn channel_type_in(
+        conn: &rusqlite::Connection,
+        id: &ChannelId,
+    ) -> Result<Option<ChannelType>, StorageError> {
         Ok(conn
             .query_row(CHANNEL_TYPE_SELECT, params![id.to_string()], |row| {
                 Ok(channel_type_from_i32(row.get(0)?))
             })
             .optional()?)
+    }
+
+    /// Derive the `ConversationType` for `id` on an existing SQLite connection,
+    /// matching [`conversation_type_for_channel`].
+    pub(crate) fn conversation_type_in(
+        conn: &rusqlite::Connection,
+        id: &ChannelId,
+    ) -> crate::domain::message::ConversationType {
+        match Self::channel_type_in(conn, id) {
+            Ok(Some(kind)) => kind.conversation_type(),
+            _ => crate::domain::message::ConversationType::Channel,
+        }
     }
 
     /// Public and private routes require creator intent or a verified
@@ -608,6 +629,29 @@ impl ChannelRepository {
         Ok(())
     }
 
+    /// Capture before fetching the first page. A signed join or rejoin while
+    /// fetching must not look like a departure from the older server list.
+    pub(crate) fn roster_revision(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Result<Option<i64>, StorageError> {
+        let conn = self.db.connection()?;
+        Self::roster_revision_in(&conn, channel_id)
+    }
+
+    fn roster_revision_in(
+        conn: &rusqlite::Connection,
+        channel_id: &ChannelId,
+    ) -> Result<Option<i64>, StorageError> {
+        Ok(conn
+            .query_row(
+                "SELECT revision FROM verified_channel_state WHERE channel_id = ?1",
+                params![channel_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Replace the local roster with `members`, the server's full list.
     ///
     /// Inserts anyone new, refreshes server-owned columns on anyone still
@@ -617,10 +661,11 @@ impl ChannelRepository {
     /// stored. An empty `members` deletes nothing: a successful empty read
     /// is not a roster, and wiping it would also make departed-mailbox
     /// cleanup skip every address.
-    pub fn replace_memberships(
+    pub(crate) fn replace_memberships(
         &self,
         channel_id: &ChannelId,
         members: &[Membership],
+        revision: Option<i64>,
     ) -> Result<MembershipRefresh, StorageError> {
         if members.is_empty() {
             tracing::warn!(%channel_id, "membership refresh was empty; local roster left unchanged");
@@ -629,6 +674,11 @@ impl ChannelRepository {
         let keep: HashSet<UserId> = members.iter().map(|m| m.user_id).collect();
         let mut conn = self.db.connection()?;
         let tx = conn.transaction()?;
+        if Self::roster_revision_in(&tx, channel_id)? != revision {
+            return Err(StorageError::InvalidData(
+                "Signed membership changed during roster fetch".into(),
+            ));
+        }
         let local = {
             let mut stmt = tx.prepare(
                 "SELECT channel_id, user_id, role, joined_at, last_read_message_id,
@@ -640,59 +690,114 @@ impl ChannelRepository {
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         };
+        let keep_ids: HashSet<String> = keep.iter().map(ToString::to_string).collect();
         let mut removed = Vec::new();
+        let mut excluded = Vec::new();
+        let mut checked_exclusions: HashSet<String> = HashSet::new();
         for member in local {
             if keep.contains(&member.user_id) {
                 continue;
             }
+            let uid = member.user_id.to_string();
             tx.execute(
                 "DELETE FROM memberships WHERE channel_id = ?1 AND user_id = ?2",
-                params![channel_id.to_string(), member.user_id.to_string()],
+                params![channel_id.to_string(), uid],
             )?;
+            // The local row is the evidence for retry. Keep it on any failure
+            // to exclude an active member or mark their key for rotation.
+            if checked_exclusions.insert(uid.clone())
+                && super::verified_membership_repo::VerifiedMembershipRepository::exclude_in(
+                    &tx, channel_id, &uid,
+                )?
+            {
+                excluded.push(member.user_id);
+            }
             removed.push(member);
         }
-        let mut added = Vec::new();
-        for member in members {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM memberships WHERE channel_id = ?1 AND user_id = ?2)",
-                params![channel_id.to_string(), member.user_id.to_string()],
-                |row| row.get(0),
+        // Union with ACTIVE verified members so a member missing a local
+        // `memberships` row (e.g. first sync or absent `channels` FK row) is
+        // still excluded and rotation-marked atomically.
+        let verified_active: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT user_id FROM verified_channel_members
+                 WHERE channel_id = ?1 AND status = ?2
+                 ORDER BY user_id",
             )?;
-            if exists {
-                tx.execute(
-                    "UPDATE memberships SET role = ?1, joined_at = ?2, is_muted = ?3, muted_until = ?4
-                     WHERE channel_id = ?5 AND user_id = ?6",
-                    params![
-                        role_to_i32(member.role),
-                        member.joined_at.to_rfc3339(),
-                        member.is_muted as i32,
-                        member.muted_until.map(|dt| dt.to_rfc3339()),
-                        channel_id.to_string(),
-                        member.user_id.to_string(),
-                    ],
-                )?;
-            } else {
-                tx.execute(
-                    "INSERT INTO memberships (
-                        channel_id, user_id, role, joined_at, last_read_message_id,
-                        is_muted, muted_until, notification_preference
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            let rows = stmt
+                .query_map(
                     params![
                         channel_id.to_string(),
-                        member.user_id.to_string(),
-                        role_to_i32(member.role),
-                        member.joined_at.to_rfc3339(),
-                        member.last_read_message_id.map(|id| id.to_string()),
-                        member.is_muted as i32,
-                        member.muted_until.map(|dt| dt.to_rfc3339()),
-                        notification_pref_to_i32(member.notification_preference),
+                        crate::domain::verified_state::MemberStatus::Active as i32,
                     ],
+                    |row| row.get::<_, String>(0),
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        for uid in verified_active {
+            if keep_ids.contains(&uid) || !checked_exclusions.insert(uid.clone()) {
+                continue;
+            }
+            if super::verified_membership_repo::VerifiedMembershipRepository::exclude_in(
+                &tx, channel_id, &uid,
+            )? && let Ok(user_id) = uid.parse::<UserId>()
+            {
+                excluded.push(user_id);
+            }
+        }
+        let has_channel_row: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?1)",
+            params![channel_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let mut added = Vec::new();
+        if has_channel_row {
+            for member in members {
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memberships WHERE channel_id = ?1 AND user_id = ?2)",
+                    params![channel_id.to_string(), member.user_id.to_string()],
+                    |row| row.get(0),
                 )?;
-                added.push(member.clone());
+                if exists {
+                    tx.execute(
+                        "UPDATE memberships SET role = ?1, joined_at = ?2, is_muted = ?3, muted_until = ?4
+                         WHERE channel_id = ?5 AND user_id = ?6",
+                        params![
+                            role_to_i32(member.role),
+                            member.joined_at.to_rfc3339(),
+                            member.is_muted as i32,
+                            member.muted_until.map(|dt| dt.to_rfc3339()),
+                            channel_id.to_string(),
+                            member.user_id.to_string(),
+                        ],
+                    )?;
+                } else {
+                    tx.execute(
+                        "INSERT INTO memberships (
+                            channel_id, user_id, role, joined_at, last_read_message_id,
+                            is_muted, muted_until, notification_preference
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        params![
+                            channel_id.to_string(),
+                            member.user_id.to_string(),
+                            role_to_i32(member.role),
+                            member.joined_at.to_rfc3339(),
+                            member.last_read_message_id.map(|id| id.to_string()),
+                            member.is_muted as i32,
+                            member.muted_until.map(|dt| dt.to_rfc3339()),
+                            notification_pref_to_i32(member.notification_preference),
+                        ],
+                    )?;
+                    added.push(member.clone());
+                }
             }
         }
         tx.commit()?;
-        Ok(MembershipRefresh { added, removed })
+        Ok(MembershipRefresh {
+            added,
+            removed,
+            excluded,
+        })
     }
 
     /// Delete a membership.
@@ -1250,6 +1355,7 @@ mod tests {
                     make_membership(channel, bob),
                     make_membership(channel, dave),
                 ],
+                None,
             )
             .unwrap();
         let ids = |rows: &[Membership]| {
@@ -1275,13 +1381,126 @@ mod tests {
         );
         assert!(repo.get_membership(&channel, &carol).unwrap().is_none());
 
-        let untouched = repo.replace_memberships(&channel, &[]).unwrap();
+        let untouched = repo.replace_memberships(&channel, &[], None).unwrap();
         assert!(untouched.removed.is_empty());
         assert_eq!(
             repo.list_members(&channel).unwrap().len(),
             3,
             "an empty refresh must not wipe the roster"
         );
+    }
+
+    /// Active verified members omitted by a server roster must still be
+    /// excluded and rotation-marked even when no local `memberships` row or
+    /// `channels` FK row exists.
+    #[test]
+    fn replace_memberships_excludes_missing_active_verified_members_without_local_rows_or_channel_fk()
+     {
+        use crate::domain::verified_state::{
+            ChannelRole, Member, MemberStatus, MembershipState, PendingChange, Policy,
+            VerifiedChange,
+        };
+        use crate::storage::repositories::SettingsRepository;
+        use crate::storage::repositories::verified_membership_repo::VerifiedMembershipRepository;
+        use chatter_proto::chat_v1 as pb;
+
+        let (repo, _dir) = create_test_repo();
+        let verified_repo = VerifiedMembershipRepository::new(repo.db.clone());
+        let settings = SettingsRepository::new(repo.db.clone());
+        let channel = ChannelId::new();
+        let (alice, bob, carol) = (UserId::new(), UserId::new(), UserId::new());
+
+        let commit_state = |rev: u64, members: &[UserId]| {
+            let state = MembershipState {
+                channel_id: channel.to_string(),
+                revision: rev,
+                members: members
+                    .iter()
+                    .map(|u| {
+                        (
+                            u.to_string(),
+                            Member {
+                                role: ChannelRole::Member,
+                                status: MemberStatus::Active,
+                                identity_key: [7; 33],
+                                muted_until: 0,
+                            },
+                        )
+                    })
+                    .collect(),
+                policy: Policy::defaults(false),
+                invites: Default::default(),
+                disappearing_seconds: 0,
+                channel_type: pb::ChannelType::ChannelPrivate,
+            };
+            let hash = state.hash();
+            verified_repo
+                .commit(
+                    &channel,
+                    &pb::ChannelChange {
+                        actions: vec![rev as u8],
+                        ..Default::default()
+                    },
+                    &VerifiedChange(PendingChange {
+                        author_user_id: alice.to_string(),
+                        author_identity_key: [7; 33],
+                        timestamp: rev,
+                        new_state: state,
+                        new_state_hash: hash,
+                    }),
+                )
+                .unwrap();
+        };
+
+        // Case 1: NO `channels` row and NO `memberships` rows at all.
+        commit_state(1, &[alice, bob]);
+        assert!(repo.get(&channel).unwrap().is_none());
+        let rev = repo.roster_revision(&channel).unwrap();
+        let refresh = repo
+            .replace_memberships(&channel, &[make_membership(channel, alice)], rev)
+            .unwrap();
+        assert_eq!(refresh.excluded, vec![bob]);
+        assert!(
+            !verified_repo
+                .is_distribution_member(&channel, &bob.to_string())
+                .unwrap()
+        );
+        assert!(
+            verified_repo
+                .is_distribution_member(&channel, &alice.to_string())
+                .unwrap()
+        );
+        let mark1 = settings
+            .sender_key_rotation(&channel)
+            .unwrap()
+            .expect("missing verified member without channels FK still marks rotation");
+        assert!(
+            settings
+                .clear_sender_key_rotation(&channel, &mark1)
+                .unwrap()
+        );
+
+        // Case 2: `channels` row exists, but Carol has NO local `memberships` row (first sync).
+        repo.insert(&Channel::new(
+            channel,
+            "priv".into(),
+            ChannelType::Private,
+            alice,
+        ))
+        .unwrap();
+        commit_state(2, &[alice, carol]);
+        assert!(repo.get_membership(&channel, &carol).unwrap().is_none());
+        let rev2 = repo.roster_revision(&channel).unwrap();
+        let refresh2 = repo
+            .replace_memberships(&channel, &[make_membership(channel, alice)], rev2)
+            .unwrap();
+        assert_eq!(refresh2.excluded, vec![carol]);
+        assert!(
+            !verified_repo
+                .is_distribution_member(&channel, &carol.to_string())
+                .unwrap()
+        );
+        assert!(settings.sender_key_rotation(&channel).unwrap().is_some());
     }
 
     fn make_membership(channel_id: ChannelId, user_id: UserId) -> Membership {

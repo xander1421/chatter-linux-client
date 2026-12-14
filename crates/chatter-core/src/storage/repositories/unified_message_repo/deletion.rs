@@ -449,9 +449,37 @@ impl UnifiedMessageRepository {
         sender: &UserId,
         sent_at: u64,
     ) -> Result<bool, StorageError> {
-        Ok(self.db.read_connection()?.query_row(
+        let conn = self.db.read_connection()?;
+        Self::dm_receipt_tombstoned_in(&conn, conversation, sender, sent_at)
+    }
+
+    /// [`Self::is_dm_receipt_tombstoned`] on the caller's connection, inside
+    /// its transaction.
+    pub(crate) fn dm_receipt_tombstoned_in(
+        conn: &rusqlite::Connection,
+        conversation: &ChannelId,
+        sender: &UserId,
+        sent_at: u64,
+    ) -> Result<bool, StorageError> {
+        Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM dm_receive_tombstones WHERE owner_id = (SELECT json_extract(value, '$') FROM settings WHERE key = ?1) AND conversation_id = ?2 AND sender_id = ?3 AND sent_at = ?4)",
             params![CURRENT_USER_KEY, conversation.to_string(), sender.to_string(), sent_at as i64],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Whether `owner` deleted their copy of the server DM `sender` sent at
+    /// `sent_at` in `conversation`, on the caller's connection.
+    pub(crate) fn dm_receipt_tombstoned_for_owner_in(
+        conn: &rusqlite::Connection,
+        owner: &UserId,
+        conversation: &ChannelId,
+        sender: &UserId,
+        sent_at: u64,
+    ) -> Result<bool, StorageError> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dm_receive_tombstones WHERE owner_id = ?1 AND conversation_id = ?2 AND sender_id = ?3 AND sent_at = ?4)",
+            params![owner.to_string(), conversation.to_string(), sender.to_string(), sent_at as i64],
             |r| r.get(0),
         )?)
     }

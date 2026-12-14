@@ -275,16 +275,25 @@ impl MessageService {
         };
 
         // Only a private channel encrypts (`channel_send_requires_encryption`).
-        let previous_distribution = if require_encryption {
+        if require_encryption {
+            if self
+                .signal_service
+                .is_channel_send_blocked(channel_id)
+                .map_err(|e| MessageError::EncryptionFailed(e.to_string()))?
+            {
+                return Err(MessageError::EncryptionFailed(
+                    "channel key rotation pending".into(),
+                ));
+            }
             if let Some(state) = &group_state {
                 self.rotate_if_holders_left(channel_id, state).await?;
             }
-            Some(self.create_sender_key_for_channel(channel_id).await?)
-        } else {
-            None
-        };
+        }
 
-        let (content_to_send, skdm_opt) = self
+        // `prepare_encrypted_content` returns the pre-encryption SKDM captured
+        // atomically alongside the ciphertext inside the Signal actor;
+        // plaintext preparation returns `None`.
+        let (content_to_send, private_distribution) = self
             .prepare_encrypted_content(
                 channel_id,
                 &plaintext_bytes,
@@ -293,10 +302,6 @@ impl MessageService {
                 sent_at,
             )
             .await?;
-
-        // A rotated sender key rides with the anonymous post (group_send.rs);
-        // plaintext preparation never returns one.
-        let private_distribution = skdm_opt.or(previous_distribution);
 
         // Call server
         tracing::debug!(
@@ -934,8 +939,24 @@ impl MessageService {
     /// member who never opened the channel — which previously made control
     /// content like reactions/pins/edits vanish, since fanout keyed off the
     /// empty cache). The server list is the source of truth for recipients.
-    async fn refresh_channel_members(&self, channel_id: &ChannelId) -> Vec<crate::domain::UserId> {
+    pub(crate) async fn refresh_channel_members(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Vec<crate::domain::UserId> {
         let mut channel_client = self.grpc_pool.channel_client();
+        let is_saved = self
+            .channel_repo
+            .get(channel_id)
+            .ok()
+            .flatten()
+            .is_some_and(|c| c.channel_type == crate::domain::channel::ChannelType::SavedMessages);
+        if !is_saved {
+            let sync = self.channel_state_sync.read().clone();
+            if let Some(sync) = sync {
+                sync.fetch_channel_changes(*channel_id, 0).await;
+            }
+        }
+        let revision = self.channel_repo.roster_revision(channel_id);
         // Full membership, paginated: this list is the fan-out recipient set,
         // so a single-page fetch meant members past the server's page size
         // received no channel content at all (OPEN-ITEMS §16).
@@ -970,11 +991,26 @@ impl MessageService {
         // Full list: drop departed members. A missing local channel row fails
         // the insert (FK) and rolls the replace back; fan-out still uses the
         // server ids below.
-        if let Err(e) = self
-            .channel_repo
-            .replace_memberships(channel_id, &memberships)
-        {
-            tracing::debug!(channel_id = %channel_id, error = %e, "Member refresh did not update local roster");
+        match revision.and_then(|rev| {
+            self.channel_repo
+                .replace_memberships(channel_id, &memberships, rev)
+        }) {
+            Ok(refresh) => {
+                use crate::services::channel::membership_log::MembershipNotice;
+                for user_id in refresh.excluded {
+                    let _ = self.event_bus.domain_sender().send(
+                        crate::inbox::DomainEvent::ChannelMembershipNotice {
+                            channel_id: *channel_id,
+                            notice: MembershipNotice::RemovedByServer {
+                                user_id: user_id.to_string(),
+                            },
+                        },
+                    );
+                }
+            }
+            Err(e) => {
+                tracing::debug!(channel_id = %channel_id, error = %e, "Member refresh did not update local roster")
+            }
         }
         memberships.into_iter().map(|m| m.user_id).collect()
     }

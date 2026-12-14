@@ -256,6 +256,11 @@ impl ChannelSync {
     ) -> Result<(usize, usize), SyncError> {
         let channel_id = &channel.id;
         let mut client = self.grpc_pool.channel_client();
+        let revision = self
+            .channel_events
+            .begin_roster_refresh(channel_id, channel.channel_type)
+            .await
+            .map_err(|e| SyncError::Storage(e.to_string()))?;
         // The one paginated fetch, shared with every other "everyone" caller.
         // This function used to carry its own page loop — correct, but a local
         // exception that let the truncating single-page pattern survive
@@ -291,8 +296,7 @@ impl ChannelSync {
             }
         }
         self.channel_events
-            .reconcile_roster(channel_id, channel.channel_type, &memberships, last_sync)
-            .await
+            .reconcile_roster(channel_id, revision, &memberships, last_sync)
             .map_err(|e| SyncError::Storage(e.to_string()))
     }
 

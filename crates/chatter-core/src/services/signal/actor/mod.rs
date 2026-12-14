@@ -30,6 +30,33 @@ pub struct DurableReceive {
     pub artifact: Option<crate::storage::receive_artifact::ReceiveArtifact>,
 }
 
+/// Public identity of our own live sender key chain for a channel (no chain key).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnSenderKeyInfo {
+    pub distribution_id: Uuid,
+    pub chain_id: u32,
+    pub iteration: u32,
+    pub signing_key: PublicKey,
+}
+
+/// A primary device-inbox sealed receive, returned only after its receive
+/// state is durably committed.
+#[derive(Debug)]
+pub struct DeviceReceive {
+    pub address: ProtocolAddress,
+    pub content: Vec<u8>,
+    pub msg_type: CiphertextMessageType,
+    /// The content was kept by an earlier delivery of this envelope; nothing
+    /// was decrypted this time.
+    pub replayed: bool,
+    /// A row exists in `device_receive_pending` for this envelope (either
+    /// freshly kept or replayed) and should be retired on ACK.
+    pub kept: bool,
+    /// A DM's 32-byte profile key updated `peer_profile_keys` inside the
+    /// receive commit transaction.
+    pub profile_key_changed: bool,
+}
+
 /// Typed rejection prevents callers guessing crypto commit safety from text.
 #[derive(Debug, thiserror::Error)]
 pub enum DurableReceiveError {

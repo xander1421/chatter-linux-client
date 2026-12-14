@@ -43,6 +43,12 @@ impl AuthService {
     }
 
     pub(super) fn finish_logout(&self) -> Result<(), AuthError> {
+        let account = self.settings_repo.get_string(keys::CURRENT_USER_ID)?;
+        let device = self.settings_repo.get::<u32>(keys::CURRENT_DEVICE_ID)?;
+        if let Some((account, device)) = account.zip(device) {
+            let conn = self.settings_repo.database().connection()?;
+            crate::storage::device_receive_pending::clear_for_device(&conn, &account, device)?;
+        }
         self.end_session()?;
         self.settings_repo.delete(keys::CURRENT_USER_ID)?;
         self.settings_repo.delete(keys::CURRENT_DEVICE_ID)?;

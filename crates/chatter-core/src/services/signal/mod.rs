@@ -10,6 +10,7 @@
 //! - `identity` - Identity and key management
 
 pub mod actor;
+pub(crate) use actor::OwnSenderKeyInfo;
 mod identity;
 pub mod kt_anchor;
 mod sender_key;
@@ -148,6 +149,222 @@ mod tests {
 
         let service = SignalService::new(key_store.clone(), settings_repo.clone());
         (service, key_store, settings_repo)
+    }
+
+    #[tokio::test]
+    async fn rotation_retires_the_chain_after_queued_encryption_even_if_cancelled() {
+        use chatter_proto::protovalidate::test_plaintext;
+        use tokio::sync::oneshot;
+
+        let file = NamedTempFile::new().unwrap();
+        let (service, _, _) = setup_service(file.path()).await;
+        let channel = ChannelId::new();
+        service.create_sender_key(&channel).await.unwrap();
+        service
+            .mark_sender_key_held(&channel, "peer", &[(1, 42)])
+            .unwrap();
+
+        // Queue an old-chain encryption and then a rotation in that order.
+        // Deleting directly in the caller would race the actor's key write.
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        service.actor.test_pause(entered_tx, resume_rx).await;
+        entered_rx.await.unwrap();
+        let mut earlier = Box::pin(service.actor.encrypt_for_group(
+            channel,
+            service.get_our_address().unwrap(),
+            test_plaintext("before rotation"),
+        ));
+        assert!(futures::poll!(&mut earlier).is_pending());
+        service.mark_channel_for_rotation(&channel).unwrap();
+        let body = test_plaintext("after rotation");
+        let mut rotation = Box::pin(service.encrypt_for_group(&channel, &body));
+        assert!(futures::poll!(&mut rotation).is_pending());
+        assert!(service.is_rotation_needed(&channel).unwrap());
+        drop(rotation);
+        resume_tx.send(()).unwrap();
+
+        earlier.await.unwrap();
+        assert!(!service.has_sender_key(&channel).await.unwrap());
+        assert!(service.sender_key_holders(&channel).unwrap().is_empty());
+        assert!(service.is_rotation_needed(&channel).unwrap());
+        let (_, fresh) = service.encrypt_for_group(&channel, &body).await.unwrap();
+        assert!(fresh.is_some());
+        assert!(!service.is_rotation_needed(&channel).unwrap());
+    }
+
+    #[tokio::test]
+    async fn delayed_sender_key_delivery_cannot_replace_holders_or_recreate_a_key() {
+        use chatter_proto::protovalidate::test_plaintext;
+        use libsignal_protocol::SenderKeyDistributionMessage as Key;
+
+        let file = NamedTempFile::new().unwrap();
+        let (service, _, _) = setup_service(file.path()).await;
+        let channel = ChannelId::new();
+        let retired = service.create_sender_key(&channel).await.unwrap();
+        let current = service.rotate_sender_key(&channel).await.unwrap();
+
+        // The same chain advances while the deposit is in flight.
+        service
+            .encrypt_for_group(&channel, &test_plaintext("advance"))
+            .await
+            .unwrap();
+        assert!(
+            service
+                .mark_sender_key_held_if_current(&channel, &current, "peer", &[(1, 42)])
+                .await
+                .unwrap()
+        );
+
+        let old = Key::try_from(retired.distribution_message.as_slice()).unwrap();
+        let live = Key::try_from(current.distribution_message.as_slice()).unwrap();
+        let changed = |distribution_id, chain_id, signing_key| {
+            let mut key = current.clone();
+            key.distribution_message = Key::new(
+                live.message_version(),
+                distribution_id,
+                chain_id,
+                live.iteration().unwrap(),
+                live.chain_key().unwrap().to_vec(),
+                signing_key,
+            )
+            .unwrap()
+            .serialized()
+            .to_vec();
+            key
+        };
+        let chain = live.chain_id().unwrap();
+        let signing = *live.signing_key().unwrap();
+        for stale in [
+            retired,
+            changed(ChannelId::new().0, chain, signing),
+            changed(channel.0, chain ^ 1, signing),
+            changed(channel.0, chain, *old.signing_key().unwrap()),
+        ] {
+            assert!(
+                !service
+                    .mark_sender_key_held_if_current(&channel, &stale, "peer", &[(1, 7)])
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(
+            service.sender_key_holders(&channel).unwrap(),
+            [("peer".to_owned(), 1, 42)].into()
+        );
+
+        service.clear_channel_sender_keys(&channel).await.unwrap();
+        assert!(
+            !service
+                .mark_sender_key_held_if_current(&channel, &current, "peer", &[(1, 42)])
+                .await
+                .unwrap()
+        );
+        assert!(!service.has_sender_key(&channel).await.unwrap());
+        assert!(service.sender_key_holders(&channel).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn inspect_own_sender_key_is_read_only_and_encrypt_returns_matching_skdm() {
+        use chatter_proto::protovalidate::test_plaintext;
+        use libsignal_protocol::{SenderKeyDistributionMessage as Skdm, SenderKeyMessage};
+        use tokio::sync::oneshot;
+
+        let file = NamedTempFile::new().unwrap();
+        let (service, key_store, settings_repo) = setup_service(file.path()).await;
+        let channel = ChannelId::new();
+
+        // Inspecting an absent key must not create a key or metadata row.
+        assert_eq!(
+            service.inspect_own_sender_key(&channel).await.unwrap(),
+            None
+        );
+        assert!(!service.has_sender_key(&channel).await.unwrap());
+        assert!(
+            key_store
+                .get_sender_key_metadata(&channel.to_string())
+                .unwrap()
+                .is_none()
+        );
+
+        // Blocked channel refuses encrypt_for_group before creating any key.
+        service.block_channel_send(&channel).unwrap();
+        assert!(
+            service
+                .encrypt_for_group(&channel, &test_plaintext("blocked"))
+                .await
+                .is_err()
+        );
+        assert!(!service.has_sender_key(&channel).await.unwrap());
+        service.unblock_channel_send(&channel).unwrap();
+
+        // Each encrypt_for_group atomically returns the pre-encryption SKDM matching
+        // the exact ciphertext chain, iteration, and signing key.
+        let mut expected_chain = None;
+        for expected_iter in 0..3u32 {
+            let (ge, dist) = service
+                .encrypt_for_group(&channel, &test_plaintext("msg"))
+                .await
+                .unwrap();
+            let dist = dist.expect("encrypt_for_group always returns pre-encrypt SKDM");
+            let skdm = Skdm::try_from(dist.distribution_message.as_slice()).unwrap();
+            let msg = SenderKeyMessage::try_from(ge.ciphertext.as_slice()).unwrap();
+            assert_eq!(skdm.distribution_id().unwrap(), channel.0);
+            assert_eq!(skdm.chain_id().unwrap(), msg.chain_id());
+            assert_eq!(skdm.iteration().unwrap(), expected_iter);
+            assert_eq!(msg.iteration(), expected_iter);
+            assert!(msg.verify_signature(skdm.signing_key().unwrap()).unwrap());
+
+            let live = service
+                .inspect_own_sender_key(&channel)
+                .await
+                .unwrap()
+                .expect("live key after encrypt");
+            assert_eq!(live.distribution_id, channel.0);
+            assert_eq!(live.chain_id, msg.chain_id());
+            assert_eq!(live.iteration, expected_iter + 1);
+            assert_eq!(live.signing_key, *skdm.signing_key().unwrap());
+            if let Some(prev) = expected_chain {
+                assert_eq!(live.chain_id, prev);
+            } else {
+                expected_chain = Some(live.chain_id);
+            }
+        }
+
+        // Consistent address resolution: mark_sender_key_held_if_current uses
+        // get_our_address() (default device 1) even if CURRENT_DEVICE_ID is absent.
+        settings_repo
+            .delete(settings_keys::CURRENT_DEVICE_ID)
+            .unwrap();
+        let current = service.create_sender_key(&channel).await.unwrap();
+        assert!(
+            service
+                .mark_sender_key_held_if_current(&channel, &current, "peer", &[(1, 77)])
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            service.sender_key_holders(&channel).unwrap(),
+            [("peer".to_owned(), 1, 77)].into()
+        );
+
+        // ClearChannelSenderKeys removes sender_key_holders inside the actor even if
+        // the caller future is cancelled right after queuing.
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        service.actor.test_pause(entered_tx, resume_rx).await;
+        entered_rx.await.unwrap();
+        let mut clear = Box::pin(service.clear_channel_sender_keys(&channel));
+        assert!(futures::poll!(&mut clear).is_pending());
+        drop(clear);
+        resume_tx.send(()).unwrap();
+        service.actor.drain_submitted().await.unwrap();
+        assert_eq!(
+            service.inspect_own_sender_key(&channel).await.unwrap(),
+            None
+        );
+        assert!(!service.has_sender_key(&channel).await.unwrap());
+        assert!(service.sender_key_holders(&channel).unwrap().is_empty());
     }
 
     #[tokio::test]

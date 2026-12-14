@@ -566,6 +566,16 @@ fn braces(line: &str) -> (i32, i32) {
 /// vacuously green — which is precisely the illusion this file exists to break.
 fn strip_cfg_test(src: &str) -> Vec<String> {
     let lines: Vec<&str> = src.lines().collect();
+    if lines
+        .iter()
+        .take_while(|l| {
+            let t = l.trim();
+            t.is_empty() || t.starts_with("//") || t.starts_with("#![")
+        })
+        .any(|l| l.trim() == "#![cfg(test)]")
+    {
+        return Vec::new();
+    }
     let mut kept = Vec::with_capacity(lines.len());
     let mut i = 0;
     while i < lines.len() {

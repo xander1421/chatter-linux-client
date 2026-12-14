@@ -71,6 +71,21 @@ fn reached(devices: &[(u32, u32)]) -> super::super::server_dm::DepositOutcome {
     }
 }
 
+async fn record_current_holders(
+    service: &MessageService,
+    channel: &ChannelId,
+    member: &str,
+    outcome: &super::super::server_dm::DepositOutcome,
+) {
+    let key = service
+        .create_sender_key_for_channel(channel)
+        .await
+        .unwrap();
+    service
+        .record_sender_key_holders(channel, &key, member, outcome)
+        .await;
+}
+
 mod private_wire_fixture {
     use crate::domain::UserId;
     use chatter_proto::chat_v1 as pb;
@@ -174,6 +189,15 @@ mod private_wire_fixture {
 
 #[tokio::test]
 async fn private_submit_fetches_bundles_anonymously_only_when_needed() {
+    private_submit_with_repair(false).await;
+}
+
+#[tokio::test]
+async fn exclusion_during_device_repair_stops_the_sender_key_retry() {
+    private_submit_with_repair(true).await;
+}
+
+async fn private_submit_with_repair(exclude_during_repair: bool) {
     use crate::services::message::dm_bootstrap::tests::{
         cache_device, cache_fixture_sender_certificate, open_fixture_sealed, seed_tokens,
     };
@@ -199,6 +223,7 @@ async fn private_submit_fetches_bundles_anonymously_only_when_needed() {
         deposits: Arc<Mutex<Vec<pb::SendSealedMessageRequest>>>,
         repair: Arc<Mutex<HashMap<String, pb::SignalPreKeyBundle>>>,
         stale_deposits: Arc<Mutex<HashMap<String, Vec<u32>>>>,
+        on_repair: Arc<Mutex<Option<Box<dyn Fn(&str) + Send>>>>,
         group_success: Arc<Mutex<bool>>,
     }
 
@@ -279,6 +304,9 @@ async fn private_submit_fetches_bundles_anonymously_only_when_needed() {
                 if path.ends_with("/GetPreKeyBundle") {
                     let lookup: pb::GetPreKeyBundleRequest =
                         read_grpc_request(request.into_body()).await;
+                    if let Some(on_repair) = probe.on_repair.lock().unwrap().as_ref() {
+                        on_repair(&lookup.user_id);
+                    }
                     if let Some(bundle) = probe.repair.lock().unwrap().get(&lookup.user_id) {
                         if lookup.device_id == bundle.device_id.to_string() {
                             return Ok(grpc_reply(pb::GetPreKeyBundleResponse {
@@ -520,6 +548,39 @@ async fn private_submit_fetches_bundles_anonymously_only_when_needed() {
             .unwrap()
             .insert(member.to_string(), vec![1]);
     }
+    if exclude_during_repair {
+        let repo = VerifiedMembershipRepository::new(alice.database.clone());
+        let channel = t.channel_id;
+        let target = t.bob_id.to_string();
+        *probe.on_repair.lock().unwrap() = Some(Box::new(move |peer| {
+            if peer == target {
+                assert!(repo.exclude(&channel, peer).unwrap());
+            }
+        }));
+        let result = alice.submit_group_request(&request, &distribution).await;
+        assert!(
+            matches!(result, Err(MessageError::ChannelSendEpochChanged)),
+            "{result:?}"
+        );
+        assert!(alice.signal_service.is_rotation_needed(&channel).unwrap());
+        let sent = probe.deposits.lock().unwrap();
+        assert_eq!(
+            sent.iter()
+                .filter(|d| d.destination_user_id == t.bob_id.to_string())
+                .count(),
+            1
+        );
+        assert!(
+            !probe
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(path, _, _)| path.ends_with("/SendGroupMessage"))
+        );
+        server.abort();
+        return;
+    }
     *probe.group_success.lock().unwrap() = true;
     alice
         .submit_group_request(&request, &distribution)
@@ -747,6 +808,139 @@ async fn private_submit_fetches_bundles_anonymously_only_when_needed() {
             false
         )]
     );
+
+    // The server removes Bob without a signed change, stored as
+    // `MembershipLog::apply_unsigned` does: the exclusion and the rotation
+    // mark in one transaction. Posts still address him (the server requires
+    // every signed ACTIVE member), but the key he holds is retired and the
+    // new one is not deposited to him.
+    assert!(
+        VerifiedMembershipRepository::new(alice.database.clone())
+            .exclude(&t.channel_id, &bob)
+            .unwrap()
+    );
+    assert!(
+        alice
+            .signal_service
+            .is_rotation_needed(&t.channel_id)
+            .unwrap()
+    );
+    let (content, rotated) = alice
+        .prepare_encrypted_content(
+            &t.channel_id,
+            &chatter_proto::protovalidate::test_plaintext("post after an unsigned removal"),
+            pb::message::Content::default(),
+            true,
+            5,
+        )
+        .await
+        .unwrap();
+    let rotated = rotated.expect("the key Bob holds is retired");
+    // The retained post under that key never leaves: Bob could read it.
+    assert!(matches!(
+        alice.submit_group_request(&request, &distribution).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(probe.calls.lock().unwrap().is_empty());
+    let request = pb::SendMessageRequest {
+        content: Some(content),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..request
+    };
+    let deposit_then_post = [
+        (
+            "/chat.v1.MessageService/SendSealedMessage".to_owned(),
+            false,
+            true,
+        ),
+        (
+            "/chat.v1.MessageService/SendGroupMessage".to_owned(),
+            false,
+            false,
+        ),
+    ];
+    let key_recipients = |deposits: Vec<pb::SendSealedMessageRequest>| {
+        deposits
+            .into_iter()
+            .map(|deposit| deposit.destination_user_id)
+            .collect::<Vec<_>>()
+    };
+    *probe.group_success.lock().unwrap() = true;
+    alice
+        .submit_group_request(&request, &rotated)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::mem::take(&mut *probe.calls.lock().unwrap()),
+        deposit_then_post
+    );
+    assert_eq!(
+        key_recipients(std::mem::take(&mut *probe.deposits.lock().unwrap())),
+        [t.alice_id.to_string()],
+        "the new key reaches our own devices and not Bob's"
+    );
+    let receipts =
+        crate::storage::repositories::message_receipt_repo::MessageReceiptRepository::new(
+            alice.database.clone(),
+        );
+    let snapshot = |sent_at| {
+        receipts
+            .targets_for_send(channel, kind.clone(), t.alice_id, sent_at)
+            .unwrap()
+    };
+    assert!(
+        snapshot(5).is_empty(),
+        "no pairwise retry for a ciphertext-only recipient"
+    );
+
+    // Re-admitted (directly here; the protocol needs a signed RemoveMember
+    // then AddMember), Bob gets the new key with the next post.
+    alice
+        .database
+        .connection()
+        .unwrap()
+        .execute("DELETE FROM verified_channel_exclusions", [])
+        .unwrap();
+    let distribution = alice
+        .create_sender_key_for_channel(&t.channel_id)
+        .await
+        .unwrap();
+    let (content, _) = alice
+        .prepare_encrypted_content(
+            &t.channel_id,
+            &chatter_proto::protovalidate::test_plaintext("post after re-admission"),
+            pb::message::Content::default(),
+            true,
+            6,
+        )
+        .await
+        .unwrap();
+    let request = pb::SendMessageRequest {
+        content: Some(content),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..request
+    };
+    alice
+        .submit_group_request(&request, &distribution)
+        .await
+        .unwrap();
+    *probe.group_success.lock().unwrap() = false;
+    assert_eq!(
+        std::mem::take(&mut *probe.calls.lock().unwrap()),
+        deposit_then_post
+    );
+    assert_eq!(
+        key_recipients(std::mem::take(&mut *probe.deposits.lock().unwrap())),
+        [bob.clone()]
+    );
+    assert!(
+        snapshot(5).is_empty(),
+        "rejoining does not make an earlier post eligible"
+    );
+    assert_eq!(
+        snapshot(6),
+        vec![(t.bob_id, crate::domain::ids::DeviceId(1))]
+    );
     *probe.mismatch.lock().unwrap() = Some((bob.clone(), vec![7]));
     assert!(
         alice
@@ -856,7 +1050,7 @@ async fn session_registration_id_is_the_sessions_and_absent_without_one() {
 }
 
 /// A device whose registration id is unknown lacks our key, and an
-/// SKDM deposit without one is not recorded as held.
+/// SKDM deposit without one is recorded under registration zero.
 #[tokio::test]
 async fn device_without_registration_id_still_lacks_the_key_but_is_recorded() {
     let t = two_members();
@@ -868,7 +1062,7 @@ async fn device_without_registration_id_still_lacks_the_key_but_is_recorded() {
 
     let mut outcome = reached(&[(1, 101)]);
     outcome.registration_ids.clear();
-    alice.record_sender_key_holders(&channel, &bob, &outcome);
+    record_current_holders(alice, &channel, &bob, &outcome).await;
     let held = alice.signal_service.sender_key_holders(&channel).unwrap();
     // Recorded for removal checks under 0, which matches no session.
     assert_eq!(held, [(bob.clone(), 1, 0)].into());
@@ -907,7 +1101,7 @@ async fn member_device_without_our_key_gets_the_skdm_and_holders_do_not() {
     store_session(&t.alice, t.bob_id, 1, 101).await;
     store_session(&t.alice, t.bob_id, 2, 202).await;
     // The SKDM reached device 1 only: device 2 still lacks the key.
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(1, 101)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 101)])).await;
     assert_eq!(
         alice.signal_service.sender_key_holders(&channel).unwrap(),
         [(bob.clone(), 1, 101)].into()
@@ -917,7 +1111,7 @@ async fn member_device_without_our_key_gets_the_skdm_and_holders_do_not() {
         vec![t.bob_id],
         "Bob's device 2 gets the SKDM on the next send"
     );
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(2, 202)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(2, 202)])).await;
     assert!(
         lacking().await.is_empty(),
         "every device of Bob's holds it: no SKDM"
@@ -928,7 +1122,7 @@ async fn member_device_without_our_key_gets_the_skdm_and_holders_do_not() {
     alice.unreached_peer_devices.lock().insert((bob.clone(), 4));
     assert_eq!(lacking().await, vec![t.bob_id]);
     store_session(&t.alice, t.bob_id, 4, 404).await;
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(4, 404)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(4, 404)])).await;
     assert!(alice.unreached_peer_devices.lock().is_empty());
     assert!(lacking().await.is_empty());
 
@@ -936,7 +1130,7 @@ async fn member_device_without_our_key_gets_the_skdm_and_holders_do_not() {
     set_own_devices(&t.alice, &[1, 3]).await;
     assert_eq!(lacking().await, vec![t.alice_id]);
     store_session(&t.alice, t.alice_id, 3, 303).await;
-    alice.record_sender_key_holders(&channel, &me, &reached(&[(3, 303)]));
+    record_current_holders(alice, &channel, &me, &reached(&[(3, 303)])).await;
     assert!(lacking().await.is_empty());
 }
 
@@ -951,7 +1145,7 @@ async fn re_registered_device_counts_as_new() {
     let me = t.alice_id.to_string();
     set_own_devices(&t.alice, &[1]).await;
     store_session(&t.alice, t.bob_id, 1, 101).await;
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(1, 101)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 101)])).await;
     assert!(
         alice
             .members_lacking_sender_key(&channel, &me, 1)
@@ -968,7 +1162,7 @@ async fn re_registered_device_counts_as_new() {
             .unwrap(),
         vec![t.bob_id]
     );
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(1, 909)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 909)])).await;
     assert_eq!(
         alice.signal_service.sender_key_holders(&channel).unwrap(),
         [(bob, 1, 909)].into()
@@ -991,8 +1185,8 @@ async fn a_removed_holder_device_rotates_the_channel_key() {
     let (channel, bob) = (t.channel_id, t.bob_id.to_string());
     let other = ChannelId::new();
     store_session(&t.alice, t.bob_id, 2, 202).await;
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(2, 202)]));
-    alice.record_sender_key_holders(&other, &bob, &reached(&[(1, 101)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(2, 202)])).await;
+    record_current_holders(alice, &other, &bob, &reached(&[(1, 101)])).await;
 
     // Identified (DM) and private-post reconciliation both route here.
     let mut auth = alice.auth_client();
@@ -1043,7 +1237,7 @@ async fn a_holder_that_is_no_longer_addressed_rotates_the_key() {
     let t = two_members();
     let alice = t.alice.messages();
     let (channel, bob) = (t.channel_id, t.bob_id.to_string());
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(1, 101), (2, 202)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 101), (2, 202)])).await;
     let me = alice.signal_service.get_our_address().unwrap();
     let current = |devices: &[(u32, u32)]| -> std::collections::HashSet<(String, u32, u32)> {
         devices
@@ -1075,7 +1269,7 @@ async fn a_holder_that_is_no_longer_addressed_rotates_the_key() {
 
     let mut unknown = reached(&[(3, 0)]);
     unknown.registration_ids.clear();
-    alice.record_sender_key_holders(&channel, &bob, &unknown);
+    record_current_holders(alice, &channel, &bob, &unknown).await;
     assert!(
         !rotates(&[(1, 101), (2, 202), (3, 555)]),
         "an unknown registration matches by device"
@@ -1094,7 +1288,7 @@ async fn rotation_clears_the_holder_set() {
     set_own_devices(&t.alice, &[1]).await;
     store_session(&t.alice, t.bob_id, 1, 101).await;
     t.alice.signal().create_sender_key(&channel).await.unwrap();
-    alice.record_sender_key_holders(&channel, &bob, &reached(&[(1, 101)]));
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 101)])).await;
     assert!(
         alice
             .members_lacking_sender_key(&channel, &me, 1)
@@ -1133,6 +1327,647 @@ async fn rotation_clears_the_holder_set() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn peer_reregistration_excludes_and_marks_every_shared_channel_once() {
+    let t = two_members();
+    let alice = t.alice.messages();
+    let bob = t.bob_id.to_string();
+    let other = ChannelId::new();
+    seed_verified(&t.alice, other, 1, &[t.alice_id, t.bob_id]);
+    let marks =
+        || [t.channel_id, other].map(|ch| alice.settings_repo.sender_key_rotation(&ch).unwrap());
+    assert_eq!(marks(), [None, None]);
+    alice
+        .handle_peer_device_change(t.bob_id, 0, "reregistered")
+        .await;
+    let rotated = marks();
+    assert!(rotated.iter().all(Option::is_some));
+    for ch in [t.channel_id, other] {
+        let v = alice.group_gate().for_distribution(&ch).unwrap();
+        assert!(v.state.members.contains_key(&bob));
+        assert!(!alice.may_hand_key(&ch, &v.state_hash, &bob).unwrap());
+    }
+    alice
+        .handle_peer_device_change(t.bob_id, 0, "reregistered")
+        .await;
+    assert_eq!(marks(), rotated);
+}
+
+/// An unsigned server removal keeps the member in the signed state, so
+/// posts still address them, but takes them out of the distribution set: a
+/// key they hold is retired before the next post. Once it is us, we post
+/// nothing, as `admits` already refuses us as the author of a new post.
+#[tokio::test]
+async fn an_unsigned_removal_retires_the_key_and_stops_our_posts() {
+    use chatter_proto::chat_v1 as pb;
+    use rand::SeedableRng;
+    let t = two_members();
+    let alice = t.alice.messages();
+    let (channel, bob, me) = (t.channel_id, t.bob_id.to_string(), t.alice_id.to_string());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+    let identity = libsignal_protocol::IdentityKeyPair::generate(&mut rng);
+    alice
+        .signal_service
+        .key_store
+        .set_local_identity(42, &identity.serialize())
+        .unwrap();
+    store_session(&t.alice, t.bob_id, 1, 101).await;
+    record_current_holders(alice, &channel, &bob, &reached(&[(1, 101)])).await;
+
+    let verified = alice.group_gate().for_distribution(&channel).unwrap();
+    alice
+        .rotate_if_holders_left(&channel, &verified)
+        .await
+        .unwrap();
+    assert!(
+        !alice
+            .signal_service
+            .check_and_clear_rotation_needed(&channel)
+            .unwrap(),
+        "Bob holds the key and may"
+    );
+
+    let exclusions = VerifiedMembershipRepository::new(alice.database.clone());
+    assert!(exclusions.exclude(&channel, &bob).unwrap());
+    assert!(
+        alice
+            .signal_service
+            .check_and_clear_rotation_needed(&channel)
+            .unwrap(),
+        "the exclusion marks the rotation itself"
+    );
+    let verified = alice.group_gate().for_distribution(&channel).unwrap();
+    assert!(verified.state.members.contains_key(&bob));
+    alice
+        .rotate_if_holders_left(&channel, &verified)
+        .await
+        .unwrap();
+    assert!(
+        alice
+            .signal_service
+            .check_and_clear_rotation_needed(&channel)
+            .unwrap(),
+        "the server alone removed Bob"
+    );
+
+    exclusions.exclude(&channel, &me).unwrap();
+    let (content, rotated) = alice
+        .prepare_encrypted_content(
+            &channel,
+            &chatter_proto::protovalidate::test_plaintext("post"),
+            pb::message::Content::default(),
+            true,
+            1,
+        )
+        .await
+        .unwrap();
+    let distribution = rotated.expect("our own exclusion also rotates before encryption");
+    let request = pb::SendMessageRequest {
+        channel_id: channel.to_string(),
+        content: Some(content),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        alice.submit_group_request(&request, &distribution).await,
+        Err(MessageError::NotAuthor)
+    ));
+}
+
+/// The checks around every private post's await points. A signed change
+/// since preparation fails the post; an unsigned removal leaves the member
+/// without our key, and the post leaves only under a chain created after the
+/// removal, at any iteration of that chain.
+#[tokio::test]
+async fn a_post_leaves_only_under_a_key_no_excluded_member_holds() {
+    use rand::SeedableRng;
+    let t = two_members();
+    let alice = t.alice.messages();
+    let (channel, bob, me) = (t.channel_id, t.bob_id.to_string(), t.alice_id.to_string());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(8);
+    let identity = libsignal_protocol::IdentityKeyPair::generate(&mut rng);
+    alice
+        .signal_service
+        .key_store
+        .set_local_identity(42, &identity.serialize())
+        .unwrap();
+    let hash = alice
+        .group_gate()
+        .for_distribution(&channel)
+        .unwrap()
+        .state_hash;
+    let old = alice.create_sender_key_for_channel(&channel).await.unwrap();
+    alice
+        .check_post_key(&channel, &hash, &me, &old)
+        .await
+        .unwrap();
+    assert!(alice.may_hand_key(&channel, &hash, &bob).unwrap());
+    alice.signal_service.block_channel_send(&channel).unwrap();
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &old).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    alice.signal_service.unblock_channel_send(&channel).unwrap();
+
+    // As `MembershipLog::apply_unsigned` stores it: the row and the mark.
+    VerifiedMembershipRepository::new(alice.database.clone())
+        .exclude(&channel, &bob)
+        .unwrap();
+    assert!(!alice.may_hand_key(&channel, &hash, &bob).unwrap());
+    assert!(alice.may_hand_key(&channel, &hash, &me).unwrap());
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &old).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+
+    let plaintext = chatter_proto::protovalidate::test_plaintext("post");
+    let (_, rotated) = alice
+        .prepare_encrypted_content(&channel, &plaintext, Default::default(), true, 1)
+        .await
+        .unwrap();
+    let fresh = rotated.expect("the pending rotation makes a new chain");
+    // Force an ID collision while keeping the retired chain's signing key.
+    use libsignal_protocol::SenderKeyDistributionMessage as Key;
+    let retired = Key::try_from(old.distribution_message.as_slice()).unwrap();
+    let live = Key::try_from(fresh.distribution_message.as_slice()).unwrap();
+    let mut collision = old.clone();
+    collision.distribution_message = Key::new(
+        retired.message_version(),
+        retired.distribution_id().unwrap(),
+        live.chain_id().unwrap(),
+        retired.iteration().unwrap(),
+        retired.chain_key().unwrap().to_vec(),
+        *retired.signing_key().unwrap(),
+    )
+    .unwrap()
+    .serialized()
+    .to_vec();
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &collision).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    alice
+        .check_post_key(&channel, &hash, &me, &fresh)
+        .await
+        .unwrap();
+    alice
+        .prepare_encrypted_content(&channel, &plaintext, Default::default(), true, 2)
+        .await
+        .unwrap();
+    alice
+        .check_post_key(&channel, &hash, &me, &fresh)
+        .await
+        .expect("an older iteration of the new chain is still unreadable to Bob");
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &old).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+
+    seed_verified(&t.alice, channel, 2, &[t.alice_id, t.bob_id]);
+    assert!(matches!(
+        alice.may_hand_key(&channel, &hash, &me),
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &fresh).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+
+    let hash = alice
+        .group_gate()
+        .for_distribution(&channel)
+        .unwrap()
+        .state_hash;
+    VerifiedMembershipRepository::new(alice.database.clone())
+        .exclude(&channel, &me)
+        .unwrap();
+    assert!(matches!(
+        alice.may_hand_key(&channel, &hash, &bob),
+        Err(MessageError::NotAuthor)
+    ));
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &fresh).await,
+        Err(MessageError::NotAuthor)
+    ));
+}
+
+/// A rotation clears only the mark it read before dropping the key. Here a
+/// key Bob may hold is made after that read, and Bob's removal is stored
+/// after both: its own mark survives the rotation's clear, so that key is
+/// never taken for one made after the removal.
+#[tokio::test]
+async fn a_removal_during_a_rotation_keeps_its_own_mark() {
+    use rand::SeedableRng;
+    let t = two_members();
+    let alice = t.alice.messages();
+    let (channel, bob, me) = (t.channel_id, t.bob_id.to_string(), t.alice_id.to_string());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(9);
+    let identity = libsignal_protocol::IdentityKeyPair::generate(&mut rng);
+    alice
+        .signal_service
+        .key_store
+        .set_local_identity(42, &identity.serialize())
+        .unwrap();
+    let hash = alice
+        .group_gate()
+        .for_distribution(&channel)
+        .unwrap()
+        .state_hash;
+
+    alice
+        .signal_service
+        .mark_channel_for_rotation(&channel)
+        .unwrap();
+    // What a rotation reads before it drops the key.
+    let read = alice
+        .settings_repo
+        .sender_key_rotation(&channel)
+        .unwrap()
+        .unwrap();
+    let held = alice.create_sender_key_for_channel(&channel).await.unwrap();
+    assert!(
+        VerifiedMembershipRepository::new(alice.database.clone())
+            .exclude(&channel, &bob)
+            .unwrap()
+    );
+    assert!(
+        !alice
+            .settings_repo
+            .clear_sender_key_rotation(&channel, &read)
+            .unwrap(),
+        "the removal replaced the mark that was read"
+    );
+    assert!(alice.signal_service.is_rotation_needed(&channel).unwrap());
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &held).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+
+    let plaintext = chatter_proto::protovalidate::test_plaintext("post");
+    let (_, rotated) = alice
+        .prepare_encrypted_content(&channel, &plaintext, Default::default(), true, 1)
+        .await
+        .unwrap();
+    let fresh = rotated.expect("the surviving mark rotates the next send");
+    assert!(!alice.signal_service.is_rotation_needed(&channel).unwrap());
+    alice
+        .check_post_key(&channel, &hash, &me, &fresh)
+        .await
+        .unwrap();
+    assert!(matches!(
+        alice.check_post_key(&channel, &hash, &me, &held).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+}
+
+/// #5 + #20a: After a peer device revocation (empty `excluded` set), a queued
+/// post prepared under the old chain is rejected by `check_post_key` and
+/// `submit_group_request` with `ChannelSendEpochChanged` without ever
+/// re-depositing the retired SKDM — both while the rotation mark is pending
+/// AND after a newer post rotates the live chain and clears the mark.
+#[tokio::test]
+async fn queued_post_after_device_revocation_with_empty_exclusions_is_rejected_without_redepositing()
+ {
+    use crate::services::message::dm_bootstrap::tests::{
+        cache_device, cache_fixture_sender_certificate, seed_tokens,
+    };
+    use chatter_proto::chat_v1 as pb;
+    use rand::{SeedableRng, rngs::StdRng};
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+    use tonic::body::Body;
+
+    let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_srv = calls.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let incoming = futures::stream::unfold(listener, |listener| async {
+        Some((listener.accept().await.map(|(s, _)| s), listener))
+    });
+    let svc = tower::service_fn(move |request: http::Request<Body>| {
+        let calls = calls_srv.clone();
+        async move {
+            calls.lock().unwrap().push(request.uri().path().to_owned());
+            Ok::<_, Infallible>(tonic::Status::aborted("must not be called").into_http::<Body>())
+        }
+    });
+    let server =
+        tokio::spawn(tonic::transport::Server::builder().serve_with_incoming(svc, incoming));
+
+    let t = two_members_at(&url);
+    let alice = t.alice.messages();
+    let (channel, bob, me) = (t.channel_id, t.bob_id.to_string(), t.alice_id.to_string());
+    let unrelated = ChannelId::new();
+    seed_verified(&t.alice, unrelated, 1, &[t.alice_id, t.bob_id]);
+
+    let mut rng = StdRng::seed_from_u64(505);
+    let mut own_rng = StdRng::seed_from_u64(t.alice_id.as_uuid().as_u128() as u64);
+    let identity = libsignal_protocol::IdentityKeyPair::generate(&mut own_rng);
+    alice
+        .signal_service
+        .key_store
+        .set_local_identity(42, &identity.serialize())
+        .unwrap();
+    alice
+        .signal_service
+        .actor
+        .rotate_signed_prekey()
+        .await
+        .unwrap();
+    cache_device(alice, &t.bob_id, 1, &mut rng).await;
+    cache_fixture_sender_certificate(&t.alice, t.alice_id);
+    seed_tokens(alice, 40);
+
+    let gate = alice.group_gate().for_distribution(&channel).unwrap();
+    assert!(gate.excluded.is_empty());
+    alice
+        .group_send_tokens
+        .put(&channel, gate.state_hash, u64::MAX, vec![1]);
+
+    // Prepare queued post P1 under chain K1 and record Bob's device 1 as holding K1.
+    let (content1, dist1) = alice
+        .prepare_encrypted_content(
+            &channel,
+            &chatter_proto::protovalidate::test_plaintext("queued before revoke"),
+            pb::message::Content::default(),
+            true,
+            1,
+        )
+        .await
+        .unwrap();
+    let dist1 = dist1.expect("pre-encryption SKDM");
+    let bob_reg = alice
+        .signal_service
+        .session_registration_id(&bob, 1)
+        .unwrap();
+    alice
+        .record_sender_key_holders(&channel, &dist1, &bob, &reached(&[(1, bob_reg)]))
+        .await;
+    // Unrelated channel only held by Bob's device 2, not device 1.
+    record_current_holders(alice, &unrelated, &bob, &reached(&[(2, 202)])).await;
+    let req1 = pb::SendMessageRequest {
+        channel_id: channel.to_string(),
+        content: Some(content1),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+
+    // Bob revokes device 1: PEER_DEVICES_CHANGED("revoked") must mark rotation
+    // for `channel` (not `unrelated`) and archive device 1's session.
+    alice
+        .handle_peer_device_change(t.bob_id, 1, "revoked")
+        .await;
+    assert!(alice.signal_service.is_rotation_needed(&channel).unwrap());
+    assert!(!alice.signal_service.is_rotation_needed(&unrelated).unwrap());
+    assert!(
+        alice
+            .signal_service
+            .session_registration_id(&bob, 1)
+            .is_none()
+            || !alice
+                .signal_service
+                .session_device_registrations(&bob)
+                .await
+                .unwrap()
+                .iter()
+                .any(|(d, _)| *d == 1),
+        "revoked device session must be archived"
+    );
+    assert!(
+        alice
+            .group_gate()
+            .for_distribution(&channel)
+            .unwrap()
+            .excluded
+            .is_empty(),
+        "excluded set stays empty after single-device revocation"
+    );
+
+    // Phase 1: rotation mark is pending -> P1 rejected with zero RPCs.
+    assert!(matches!(
+        alice
+            .check_post_key(&channel, &gate.state_hash, &me, &dist1)
+            .await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(matches!(
+        alice.submit_group_request(&req1, &dist1).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "must not re-deposit retired SKDM or submit post: {:?}",
+        *calls.lock().unwrap()
+    );
+
+    // Phase 2: a newer post rotates the key to K2 and clears the rotation mark.
+    // Even with `is_rotation_needed == false` and `excluded.is_empty()`, queued
+    // P1 under retired K1 must STILL be rejected with zero RPCs.
+    let (_content2, dist2) = alice
+        .prepare_encrypted_content(
+            &channel,
+            &chatter_proto::protovalidate::test_plaintext("fresh after revoke"),
+            pb::message::Content::default(),
+            true,
+            2,
+        )
+        .await
+        .unwrap();
+    let dist2 = dist2.expect("fresh chain K2");
+    assert!(!alice.signal_service.is_rotation_needed(&channel).unwrap());
+    assert!(matches!(
+        alice
+            .check_post_key(&channel, &gate.state_hash, &me, &dist1)
+            .await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(matches!(
+        alice.submit_group_request(&req1, &dist1).await,
+        Err(MessageError::ChannelSendEpochChanged)
+    ));
+    assert!(calls.lock().unwrap().is_empty());
+
+    // Meanwhile P2 under live K2 passes `check_post_key`.
+    alice
+        .check_post_key(&channel, &gate.state_hash, &me, &dist2)
+        .await
+        .unwrap();
+
+    // Also verify #20a: mismatched distribution vs ciphertext returns retryable
+    // `ChannelSendEpochChanged` (not permanent `InvalidContent`).
+    let mismatch_err = alice.submit_group_request(&req1, &dist2).await.unwrap_err();
+    assert!(matches!(
+        mismatch_err,
+        MessageError::ChannelSendEpochChanged
+    ));
+    assert_eq!(mismatch_err.permanent_send_failure_reason(), None);
+
+    server.abort();
+}
+
+/// #6: Two posts queued under the same live chain (`K1@0` and `K1@1` while the
+/// live chain is `K1@2`) must still record `sender_key_holders` when P1
+/// deposits `K1` to a new device so later revoking that device rotates `K1`,
+/// and P2 must reuse those recorded holders without re-depositing.
+#[tokio::test]
+async fn queued_posts_on_same_live_chain_record_new_device_holders_and_rotate_on_revocation() {
+    use crate::services::message::dm_bootstrap::tests::{
+        cache_device, cache_fixture_sender_certificate, seed_tokens,
+    };
+    use chatter_proto::chat_v1 as pb;
+    use private_wire_fixture::{grpc_reply, read_grpc_request};
+    use rand::{SeedableRng, rngs::StdRng};
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+    use tonic::body::Body;
+
+    let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_srv = calls.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let incoming = futures::stream::unfold(listener, |listener| async {
+        Some((listener.accept().await.map(|(s, _)| s), listener))
+    });
+    let svc = tower::service_fn(move |request: http::Request<Body>| {
+        let calls = calls_srv.clone();
+        async move {
+            let path = request.uri().path().to_owned();
+            calls.lock().unwrap().push(path.clone());
+            if path.ends_with("/SendSealedMessage") {
+                let deposit: pb::SendSealedMessageRequest =
+                    read_grpc_request(request.into_body()).await;
+                let delivered = deposit.messages.iter().map(|m| m.device_id).collect();
+                return Ok::<_, Infallible>(grpc_reply(pb::SendSealedMessageResponse {
+                    success: true,
+                    delivered_to_devices: delivered,
+                    ..Default::default()
+                }));
+            }
+            if path.ends_with("/SendGroupMessage") {
+                return Ok(grpc_reply(pb::SendGroupMessageResponse {
+                    success: true,
+                    server_timestamp: crate::util::time::TimestampNanos::now().as_u64(),
+                    ..Default::default()
+                }));
+            }
+            Ok(tonic::Status::unimplemented("unexpected rpc").into_http())
+        }
+    });
+    let server =
+        tokio::spawn(tonic::transport::Server::builder().serve_with_incoming(svc, incoming));
+
+    let t = two_members_at(&url);
+    let alice = t.alice.messages();
+    let (channel, bob) = (t.channel_id, t.bob_id.to_string());
+    let mut rng = StdRng::seed_from_u64(606);
+    let mut own_rng = StdRng::seed_from_u64(t.alice_id.as_uuid().as_u128() as u64);
+    let identity = libsignal_protocol::IdentityKeyPair::generate(&mut own_rng);
+    alice
+        .signal_service
+        .key_store
+        .set_local_identity(42, &identity.serialize())
+        .unwrap();
+    alice
+        .signal_service
+        .actor
+        .rotate_signed_prekey()
+        .await
+        .unwrap();
+    cache_device(alice, &t.alice_id, 2, &mut rng).await;
+    cache_device(alice, &t.bob_id, 1, &mut rng).await;
+    cache_fixture_sender_certificate(&t.alice, t.alice_id);
+    seed_tokens(alice, 60);
+    let gate = alice.group_gate().for_distribution(&channel).unwrap();
+    alice
+        .group_send_tokens
+        .put(&channel, gate.state_hash, u64::MAX, vec![1]);
+
+    // Queue TWO posts on the same live chain BEFORE submitting either:
+    // P1 is K1@0, P2 is K1@1, live chain becomes K1@2 (0 + 1 != 2).
+    let (content1, dist1) = alice
+        .prepare_encrypted_content(
+            &channel,
+            &chatter_proto::protovalidate::test_plaintext("queued post 1"),
+            pb::message::Content::default(),
+            true,
+            10,
+        )
+        .await
+        .unwrap();
+    let dist1 = dist1.expect("P1 SKDM at iter 0");
+    let (content2, dist2) = alice
+        .prepare_encrypted_content(
+            &channel,
+            &chatter_proto::protovalidate::test_plaintext("queued post 2"),
+            pb::message::Content::default(),
+            true,
+            11,
+        )
+        .await
+        .unwrap();
+    let dist2 = dist2.expect("P2 SKDM at iter 1");
+    assert_eq!(
+        alice
+            .signal_service
+            .inspect_own_sender_key(&channel)
+            .await
+            .unwrap()
+            .unwrap()
+            .iteration,
+        2
+    );
+
+    // Bob adds a new device D2 before P1 submits.
+    cache_device(alice, &t.bob_id, 2, &mut rng).await;
+    let bob_d2_reg = alice
+        .signal_service
+        .session_registration_id(&bob, 2)
+        .unwrap();
+
+    let req1 = pb::SendMessageRequest {
+        channel_id: channel.to_string(),
+        content: Some(content1),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    let req2 = pb::SendMessageRequest {
+        channel_id: channel.to_string(),
+        content: Some(content2),
+        client_request_id: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+
+    // P1 submits: deposits K1@0 to Alice & Bob (D1, D2) AND records holders.
+    alice.submit_group_request(&req1, &dist1).await.unwrap();
+    let holders = alice.signal_service.sender_key_holders(&channel).unwrap();
+    assert!(
+        holders.contains(&(bob.clone(), 2, bob_d2_reg)),
+        "P1 must record Bob's new device D2 in sender_key_holders even when live iteration is 2: {holders:?}"
+    );
+    calls.lock().unwrap().clear();
+
+    // P2 submits on the SAME live chain: reuses recorded holders -> zero SKDM deposits.
+    alice.submit_group_request(&req2, &dist2).await.unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec!["/chat.v1.MessageService/SendGroupMessage".to_owned()],
+        "P2 on the same live chain must reuse recorded holders without re-depositing"
+    );
+
+    // Revoking Bob's D2 now rotates K1 because D2 was recorded as a holder.
+    alice
+        .handle_peer_device_change(t.bob_id, 2, "revoked")
+        .await;
+    assert!(
+        alice.signal_service.is_rotation_needed(&channel).unwrap(),
+        "revoking Bob's D2 must mark K1 for rotation"
+    );
+
+    server.abort();
 }
 
 // ---------------------------------------------------- verified key gating

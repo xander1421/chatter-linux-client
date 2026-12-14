@@ -130,7 +130,7 @@ async fn pre_skdm_group_message_is_recovered_by_dem_and_resend() {
             .is_none(),
         "a device that was not in the original send gets nothing"
     );
-    let resent = alice
+    let (_, _, resent) = alice
         .messages()
         .group_resend_content(&bob_id, 1, ts_ms)
         .unwrap()

@@ -264,6 +264,21 @@ impl SignalActorHandle {
         .await?
     }
 
+    pub(crate) async fn decrypt_device_sealed(
+        &self,
+        ciphertext: Vec<u8>,
+        trust_root: PublicKey,
+        key: crate::storage::device_receive_pending::DeviceReceiveKey,
+    ) -> Result<DeviceReceive, ServiceError> {
+        self.send(|response| SignalCommand::DecryptDeviceSealed {
+            ciphertext,
+            trust_root,
+            key,
+            response,
+        })
+        .await?
+    }
+
     pub async fn decrypt_reaction_durable(
         &self,
         ciphertext: Vec<u8>,
@@ -323,7 +338,7 @@ impl SignalActorHandle {
         channel_id: ChannelId,
         our_address: ProtocolAddress,
         plaintext: Vec<u8>,
-    ) -> Result<Vec<u8>, ServiceError> {
+    ) -> Result<(Vec<u8>, Vec<u8>), ServiceError> {
         admit_outgoing_content(&plaintext)?;
         self.send(|tx| SignalCommand::EncryptForGroup {
             channel_id,
@@ -378,6 +393,53 @@ impl SignalActorHandle {
             channel_id,
             our_address,
             response: tx,
+        })
+        .await?
+    }
+
+    pub(crate) async fn inspect_own_sender_key(
+        &self,
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+    ) -> Result<Option<OwnSenderKeyInfo>, ServiceError> {
+        self.send(|response| SignalCommand::InspectOwnSenderKey {
+            channel_id,
+            our_address,
+            response,
+        })
+        .await?
+    }
+
+    pub(in crate::services::signal) async fn drop_own_sender_key(
+        &self,
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+    ) -> Result<(), ServiceError> {
+        self.send(|response| SignalCommand::DropOwnSenderKey {
+            channel_id,
+            our_address,
+            response,
+        })
+        .await?
+    }
+
+    pub(in crate::services::signal) async fn mark_sender_key_held_if_current(
+        &self,
+        channel_id: ChannelId,
+        our_address: ProtocolAddress,
+        chain_id: u32,
+        signing_key: PublicKey,
+        user_id: &str,
+        devices: &[(u32, u32)],
+    ) -> Result<bool, ServiceError> {
+        self.send(|response| SignalCommand::MarkSenderKeyHeldIfCurrent {
+            channel_id,
+            our_address,
+            chain_id,
+            signing_key,
+            user_id: user_id.to_owned(),
+            devices: devices.to_vec(),
+            response,
         })
         .await?
     }

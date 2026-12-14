@@ -320,7 +320,7 @@ fn address_to_string(address: &ProtocolAddress) -> String {
 }
 
 /// Convert a StorageError to a SignalProtocolError.
-fn storage_to_signal_error(e: StorageError) -> SignalProtocolError {
+pub(crate) fn storage_to_signal_error(e: StorageError) -> SignalProtocolError {
     SignalProtocolError::ApplicationCallbackError(
         "storage",
         Box::new(StorageCallbackError(e.to_string())),
@@ -367,6 +367,21 @@ fn outbound_callback_error(error: CryptoError) -> SignalProtocolError {
         error => return SignalProtocolError::InvalidState("outbound identity", error.to_string()),
     };
     SignalProtocolError::ApplicationCallbackError("is_trusted_identity", Box::new(cause))
+}
+
+/// A failed read or write of our own store inside a libsignal callback
+/// ([`storage_to_signal_error`]), as the transient storage error it is.
+/// `None` for every other error. Without this a locked or failing database
+/// during decrypt read as a bad envelope or a session desync, and the inbox
+/// dropped a message a later delivery could have decrypted.
+pub(crate) fn storage_callback_error(error: &SignalProtocolError) -> Option<CryptoError> {
+    let SignalProtocolError::ApplicationCallbackError(_, cause) = error else {
+        return None;
+    };
+    let cause: &dyn std::error::Error = cause.as_ref();
+    cause.downcast_ref::<StorageCallbackError>().map(|cause| {
+        CryptoError::Storage(StorageError::InvalidData(format!("signal store: {cause}")))
+    })
 }
 
 pub(crate) fn outbound_identity_error(error: &SignalProtocolError) -> Option<CryptoError> {

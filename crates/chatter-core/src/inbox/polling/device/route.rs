@@ -160,7 +160,7 @@ pub async fn process_device_message(
         message_guid = %msg.message_guid,
         "[INBOX] Processing as sealed sender message"
     );
-    let decision = process_sealed_sender_message(
+    process_sealed_sender_message(
         msg,
         pipeline,
         event_tx,
@@ -174,9 +174,5 @@ pub async fn process_device_message(
         domain_tx,
         retry_budget,
     )
-    .await;
-    if decision.should_ack() {
-        super::sender_key::clear_pending_device_content(&msg.message_guid);
-    }
-    decision
+    .await
 }

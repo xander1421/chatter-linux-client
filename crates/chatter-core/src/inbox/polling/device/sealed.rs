@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage::device_receive_pending::DeviceReceiveKey;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -9,17 +10,28 @@ type PendingAnnouncement = (
 );
 
 // Sealed sender decryption can advance the ratchet before the mailbox save.
-static PENDING_ANNOUNCEMENTS: LazyLock<parking_lot::Mutex<HashMap<String, PendingAnnouncement>>> =
+static PENDING_ANNOUNCEMENTS: LazyLock<super::sender_key::BoundCache<PendingAnnouncement>> =
     LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
 
-// A sealed envelope can contain a bootstrap reply. Wait for its owner
-// before decryption advances the ratchet.
-fn sealed_receive_owner(
+/// This delivery for the signed-in account and device, or `Retain`.
+///
+/// A sealed envelope can contain a bootstrap reply, so it waits for its owner
+/// before decryption advances the ratchet. The key binds the delivery to that
+/// owner and device, the server timestamp and the envelope bytes, hashed here
+/// once and outside any lock. Everything the inbox keeps or holds for the
+/// envelope is bound to it.
+pub(super) fn delivery_key(
     settings: &crate::storage::SettingsRepository,
-) -> Result<String, crate::inbox::ack_policy::AckDecision> {
+    msg: &DeviceMessage,
+) -> Result<DeviceReceiveKey, crate::inbox::ack_policy::AckDecision> {
     use crate::inbox::ack_policy::AckDecision;
-    match settings.get_string(crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID) {
-        Ok(Some(owner)) => Ok(owner),
+    match DeviceReceiveKey::for_delivery(
+        settings,
+        &msg.message_guid,
+        msg.server_timestamp,
+        &msg.envelope,
+    ) {
+        Ok(Some(key)) => Ok(key),
         Ok(None) => Err(AckDecision::Retain),
         Err(error) => {
             tracing::warn!(%error, "Could not read the sealed receive owner");
@@ -30,22 +42,120 @@ fn sealed_receive_owner(
 
 #[test]
 fn sealed_receive_waits_for_owner_before_decrypting() {
+    use crate::storage::repositories::settings_repo::keys;
     let dir = tempfile::tempdir().unwrap();
     let db = crate::storage::Database::open(&dir.path().join("sealed.db"), "test").unwrap();
     db.run_migrations().unwrap();
     let settings = crate::storage::SettingsRepository::new(Arc::new(db));
+    let msg = DeviceMessage {
+        message_guid: "guid-a".into(),
+        server_timestamp: 7_000,
+        envelope: b"envelope-a".to_vec(),
+        ..Default::default()
+    };
     assert_eq!(
-        sealed_receive_owner(&settings),
+        delivery_key(&settings, &msg),
         Err(crate::inbox::ack_policy::AckDecision::Retain)
     );
     let owner = UserId::new().to_string();
-    settings
-        .set_string(
-            crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
-            &owner,
-        )
-        .unwrap();
-    assert_eq!(sealed_receive_owner(&settings), Ok(owner));
+    settings.set_string(keys::CURRENT_USER_ID, &owner).unwrap();
+    settings.set(keys::CURRENT_DEVICE_ID, &1u32).unwrap();
+    let key = delivery_key(&settings, &msg).unwrap();
+    assert_eq!(
+        (
+            key.local_account.as_str(),
+            key.local_device,
+            key.message_guid.as_str()
+        ),
+        (owner.as_str(), 1, "guid-a")
+    );
+    assert_eq!(
+        key.envelope_digest,
+        crate::storage::receive_artifact::envelope_digest(b"envelope-a")
+    );
+}
+
+/// A retained announcement is replayed only for its exact delivery. A stale
+/// entry under the same GUID (another owner, server timestamp or envelope)
+/// is dropped, never replayed.
+#[test]
+fn a_held_announcement_is_bound_to_its_delivery() {
+    use super::sender_key::bound_entry;
+    let key = DeviceReceiveKey {
+        local_account: UserId::new().to_string(),
+        local_device: 1,
+        message_guid: "guid-a".into(),
+        server_timestamp_ns: 7_000,
+        envelope_digest: crate::storage::receive_artifact::envelope_digest(b"envelope-a"),
+    };
+    let cache: super::sender_key::BoundCache<u8> = parking_lot::Mutex::new(HashMap::new());
+    let hold = |bound: &DeviceReceiveKey| {
+        cache
+            .lock()
+            .insert(bound.message_guid.clone(), (bound.clone(), 1));
+    };
+    hold(&key);
+    assert_eq!(bound_entry(&cache, &key), Some(1));
+    assert_eq!(bound_entry(&cache, &key), Some(1), "used, not consumed");
+    for other in [
+        DeviceReceiveKey {
+            local_account: UserId::new().to_string(),
+            ..key.clone()
+        },
+        DeviceReceiveKey {
+            local_device: 2,
+            ..key.clone()
+        },
+        DeviceReceiveKey {
+            server_timestamp_ns: 7_001,
+            ..key.clone()
+        },
+        DeviceReceiveKey {
+            envelope_digest: crate::storage::receive_artifact::envelope_digest(b"envelope-b"),
+            ..key.clone()
+        },
+    ] {
+        hold(&key);
+        assert_eq!(bound_entry(&cache, &other), None);
+        assert!(cache.lock().is_empty(), "a stale entry was left behind");
+    }
+    assert_eq!(
+        bound_entry(
+            &cache,
+            &DeviceReceiveKey {
+                message_guid: "guid-b".into(),
+                ..key.clone()
+            }
+        ),
+        None
+    );
+}
+
+/// The envelope is being acknowledged: drop the content its receive kept, if
+/// any, and one batch of expired rows. Only called with an already-computed
+/// `key` when a row was actually kept (and `server_timestamp_ns > 0`), so
+/// non-kept / control / timestamp-0 messages never re-hash the envelope or
+/// acquire the SQLite writer lock. A failure leaves the row until a later
+/// receive, retire, self-healing prune or expiry (47 days) drops it.
+pub(super) fn retire_kept_receive(
+    key: &DeviceReceiveKey,
+    settings: &crate::storage::SettingsRepository,
+) {
+    if key.server_timestamp_ns == 0 {
+        return;
+    }
+    use crate::storage::device_receive_pending::retire;
+    if let Err(error) = retire(
+        settings.database(),
+        key,
+        chrono::Utc::now().timestamp_millis(),
+    ) {
+        tracing::warn!(
+            message_guid = %key.message_guid,
+            error = %error,
+            "[INBOX] Kept device receive not retired"
+        );
+    }
 }
 
 /// Process a sealed sender message.
@@ -64,6 +174,51 @@ pub(super) async fn process_sealed_sender_message(
     domain_tx: Option<&broadcast::Sender<DomainEvent>>,
     retry_budget: &crate::inbox::ack_policy::RetryBudget,
 ) -> crate::inbox::ack_policy::AckDecision {
+    let key = match delivery_key(&message_gateway.settings_repo, msg) {
+        Ok(key) => key,
+        Err(decision) => return decision,
+    };
+    let (decision, needs_retire) = process_sealed_with_key(
+        &key,
+        msg,
+        pipeline,
+        event_tx,
+        stats,
+        message_gateway,
+        message_repo,
+        channel_repo,
+        anon_group_repo,
+        ephemeral_repo,
+        group_coordinator,
+        domain_tx,
+        retry_budget,
+    )
+    .await;
+    if decision.should_ack() {
+        super::sender_key::clear_pending_device_content(&msg.message_guid);
+        if needs_retire && key.server_timestamp_ns > 0 {
+            retire_kept_receive(&key, &message_gateway.settings_repo);
+        }
+    }
+    decision
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn process_sealed_with_key(
+    key: &DeviceReceiveKey,
+    msg: &DeviceMessage,
+    pipeline: &MessageValidationPipeline,
+    event_tx: &broadcast::Sender<InboxEvent>,
+    stats: &Arc<RwLock<InboxStats>>,
+    message_gateway: &Arc<MessageGateway>,
+    message_repo: &Arc<MessageRepository>,
+    channel_repo: &Arc<ChannelRepository>,
+    anon_group_repo: &crate::storage::repositories::AnonGroupRepository,
+    ephemeral_repo: &Arc<EphemeralRepository>,
+    group_coordinator: &Arc<GroupCoordinator>,
+    domain_tx: Option<&broadcast::Sender<DomainEvent>>,
+    retry_budget: &crate::inbox::ack_policy::RetryBudget,
+) -> (crate::inbox::ack_policy::AckDecision, bool) {
     use crate::inbox::ack_policy::{self, AckDecision};
     let sealed_sender_msg = SealedSenderMessage {
         sealed_body: msg.envelope.clone(),
@@ -71,24 +226,25 @@ pub(super) async fn process_sealed_sender_message(
         timestamp: msg.server_timestamp,
     };
 
-    let owner = match sealed_receive_owner(&message_gateway.settings_repo) {
-        Ok(owner) => owner,
-        Err(decision) => return decision,
-    };
-    let pending = PENDING_ANNOUNCEMENTS.lock().get(&msg.message_guid).cloned();
-    let result = if let Some((sender_id, channel_id, announcement)) = pending {
-        Ok(SealedSenderResult::MailboxAnnouncement {
-            sender_id,
-            channel_id,
-            announcement,
-        })
+    let pending = super::sender_key::bound_entry(&PENDING_ANNOUNCEMENTS, key);
+    let (result, needs_retire) = if let Some((sender_id, channel_id, announcement)) = pending {
+        (
+            Ok(SealedSenderResult::MailboxAnnouncement {
+                sender_id,
+                channel_id,
+                announcement,
+            }),
+            false,
+        )
     } else if let Some(result) =
-        super::sender_key::retry_pairwise_channel(&msg.message_guid, message_gateway).await
+        super::sender_key::retry_pairwise_channel_with_key(key, message_gateway).await
     {
-        result
+        // A prior delivery of this pairwise channel message may have kept a row
+        // in `device_receive_pending` before awaiting membership.
+        (result, true)
     } else {
         message_gateway
-            .process_incoming_message(sealed_sender_msg)
+            .process_device_sealed_message(key.clone(), sealed_sender_msg)
             .await
     };
 
@@ -104,36 +260,46 @@ pub(super) async fn process_sealed_sender_message(
             let mut identified = msg.clone();
             identified.source_user_id = sender_id.to_string();
             identified.source_device_id = sender_device_id;
-            return Box::pin(super::sender_key::process_sender_key_message(
-                &identified,
-                &encrypted,
-                &sender_id,
-                event_tx,
-                stats,
-                message_gateway,
-                message_repo,
-                channel_repo,
-                ephemeral_repo,
-                group_coordinator,
-                domain_tx,
-                retry_budget,
-            ))
-            .await;
+            return (
+                Box::pin(super::sender_key::process_sender_key_message(
+                    &identified,
+                    &encrypted,
+                    &sender_id,
+                    event_tx,
+                    stats,
+                    message_gateway,
+                    message_repo,
+                    channel_repo,
+                    ephemeral_repo,
+                    group_coordinator,
+                    domain_tx,
+                    retry_budget,
+                ))
+                .await,
+                needs_retire,
+            );
         }
         Ok(SealedSenderResult::AwaitingChannelMembership(pending)) => {
-            return super::sender_key::retain_pairwise_channel(
-                msg,
-                pending,
-                message_gateway,
-                domain_tx,
-                retry_budget,
+            return (
+                super::sender_key::retain_pairwise_channel_with_key(
+                    key,
+                    msg,
+                    pending,
+                    message_gateway,
+                    domain_tx,
+                    retry_budget,
+                ),
+                needs_retire,
             );
         }
         Ok(SealedSenderResult::DroppedChannelContent) => {
-            return crate::inbox::ack_policy::drop_and_ack(
-                "pairwise channel sender not admitted",
-                &msg.message_guid,
-                retry_budget,
+            return (
+                crate::inbox::ack_policy::drop_and_ack(
+                    "pairwise channel sender not admitted",
+                    &msg.message_guid,
+                    retry_budget,
+                ),
+                needs_retire,
             );
         }
         // Blocked. This is the arm that matters most: on the sealed path the
@@ -142,7 +308,10 @@ pub(super) async fn process_sealed_sender_message(
         // have filtered this envelope even in principle. Drain it, emit
         // nothing, store nothing.
         Ok(SealedSenderResult::DroppedBlockedSender { sender_id }) => {
-            return blocked_sender_decision(sender_id, &msg.message_guid, retry_budget);
+            return (
+                blocked_sender_decision(sender_id, &msg.message_guid, retry_budget),
+                needs_retire,
+            );
         }
         Ok(SealedSenderResult::KeyExchange {
             sender_id,
@@ -153,7 +322,7 @@ pub(super) async fn process_sealed_sender_message(
         }) => {
             match crate::inbox::streaming::dm_bootstrap_handler::retain_bootstrap_reply(
                 &message_gateway.settings_repo,
-                &owner,
+                &key.local_account,
                 &msg.message_guid,
                 sender_id,
                 sender_device_id,
@@ -164,12 +333,12 @@ pub(super) async fn process_sealed_sender_message(
                         message_id: msg.message_guid.clone(),
                     });
                     stats.write().messages_processed += 1;
-                    return AckDecision::Ack;
+                    return (AckDecision::Ack, needs_retire);
                 }
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%error, "Could not retain the mailbox bootstrap reply");
-                    return AckDecision::Retain;
+                    return (AckDecision::Retain, needs_retire);
                 }
             }
             // Events without a durable mailbox reply keep normal routing.
@@ -242,15 +411,16 @@ pub(super) async fn process_sealed_sender_message(
                 }
                 Err(crate::error::MailboxError::InvalidServerKey(error)) => {
                     tracing::warn!(%error, "Invalid group mailbox announcement");
-                    return AckDecision::Ack;
+                    PENDING_ANNOUNCEMENTS.lock().remove(&msg.message_guid);
+                    return (AckDecision::Ack, needs_retire);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "Group mailbox announcement awaits persistence");
                     PENDING_ANNOUNCEMENTS.lock().insert(
                         msg.message_guid.clone(),
-                        (sender_id, channel_id, announcement),
+                        (key.clone(), (sender_id, channel_id, announcement)),
                     );
-                    return AckDecision::Retain;
+                    return (AckDecision::Retain, needs_retire);
                 }
             }
             tracing::info!(
@@ -338,7 +508,7 @@ pub(super) async fn process_sealed_sender_message(
                     anon_group_repo,
                 ) {
                     tracing::error!(%error, "Failed to retain device inbox group invitation");
-                    return AckDecision::Retain;
+                    return (AckDecision::Retain, needs_retire);
                 }
             }
             stats.write().messages_processed += 1;
@@ -356,7 +526,7 @@ pub(super) async fn process_sealed_sender_message(
                     event_tx,
                     stats,
                 ) {
-                    return decision;
+                    return (decision, needs_retire);
                 }
                 if let content::Content::SavedMessageSync(sync) = &inner {
                     match crate::services::message::persist_saved_device_snapshot(
@@ -371,17 +541,20 @@ pub(super) async fn process_sealed_sender_message(
                             });
                             stats.write().messages_processed += 1;
                             retry_budget.forget(&msg.message_guid);
-                            return AckDecision::Ack;
+                            return (AckDecision::Ack, needs_retire);
                         }
                         Err(error) => {
-                            return device_failure_decision(
-                                Some(actual_sender),
-                                msg.server_timestamp,
-                                &error,
-                                message_repo,
-                                domain_tx,
-                                &msg.message_guid,
-                                retry_budget,
+                            return (
+                                device_failure_decision(
+                                    Some(actual_sender),
+                                    msg.server_timestamp,
+                                    &error,
+                                    message_repo,
+                                    domain_tx,
+                                    &msg.message_guid,
+                                    retry_budget,
+                                ),
+                                needs_retire,
                             );
                         }
                     }
@@ -435,11 +608,14 @@ pub(super) async fn process_sealed_sender_message(
             // durably written. If that write fails we RETAIN instead: deleting
             // the server's copy of a message we can neither show nor explain
             // loses the message and the evidence at once.
-            return ack_policy::record_marker_then_ack(
-                message_repo,
-                domain_tx,
-                desync_marker_target(channel_repo, channel_id, sender_id, msg.server_timestamp),
-                ack_policy::FailureMarker::DeliveryIssue,
+            return (
+                ack_policy::record_marker_then_ack(
+                    message_repo,
+                    domain_tx,
+                    desync_marker_target(channel_repo, channel_id, sender_id, msg.server_timestamp),
+                    ack_policy::FailureMarker::DeliveryIssue,
+                ),
+                needs_retire,
             );
         }
         // SENDER half of the 1:1 self-heal: a peer's DecryptionErrorMessage
@@ -663,7 +839,7 @@ pub(super) async fn process_sealed_sender_message(
                      written, but the envelope is still drained: a resend re-presents \
                      the same key, so retaining it replays forever"
                 );
-                return AckDecision::Ack;
+                return (AckDecision::Ack, needs_retire);
             };
             if let Some(tx) = domain_tx {
                 let _ = tx.send(DomainEvent::PeerIdentityChanged {
@@ -674,11 +850,14 @@ pub(super) async fn process_sealed_sender_message(
             // `IdentityChanged`, never `DeliveryIssue`: no DecryptionErrorMessage
             // was sent, a resend re-presents the same key and fails identically,
             // and only a human accepting it clears the wedge.
-            return ack_policy::record_marker_then_ack(
-                message_repo,
-                domain_tx,
-                ack_policy::dm_target(peer, msg.server_timestamp),
-                ack_policy::FailureMarker::IdentityChanged { attributed },
+            return (
+                ack_policy::record_marker_then_ack(
+                    message_repo,
+                    domain_tx,
+                    ack_policy::dm_target(peer, msg.server_timestamp),
+                    ack_policy::FailureMarker::IdentityChanged { attributed },
+                ),
+                needs_retire,
             );
         }
         Err(e) => {
@@ -706,19 +885,22 @@ pub(super) async fn process_sealed_sender_message(
                 }
                 _ => msg.source_user_id.parse::<UserId>().ok(),
             };
-            return device_failure_decision(
-                peer,
-                msg.server_timestamp,
-                &e,
-                message_repo,
-                domain_tx,
-                &msg.message_guid,
-                retry_budget,
+            return (
+                device_failure_decision(
+                    peer,
+                    msg.server_timestamp,
+                    &e,
+                    message_repo,
+                    domain_tx,
+                    &msg.message_guid,
+                    retry_budget,
+                ),
+                needs_retire,
             );
         }
     }
 
     // Every other arm handled the message.
     retry_budget.forget(&msg.message_guid);
-    AckDecision::Ack
+    (AckDecision::Ack, needs_retire)
 }

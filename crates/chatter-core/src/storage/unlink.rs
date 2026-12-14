@@ -37,6 +37,7 @@ const LOCAL_IDENTITY_TABLES: &[&str] = &[
     "pending_channel_messages",
     "pending_anon_group_messages",
     "pending_anon_group_invites",
+    "device_receive_pending",
     "kyber_prekey_usage",
     "sender_keys",
     "sender_key_metadata",

@@ -2,6 +2,7 @@
 //!
 //! Data access for application settings with typed key-value storage.
 
+use crate::domain::ids::ChannelId;
 use crate::error::StorageError;
 use crate::storage::Database;
 use chrono::Utc;
@@ -171,6 +172,11 @@ pub mod keys {
     pub const LOCAL_AI_QUANTIZED_FILE: &str = "local_ai.quantized_file";
 }
 
+/// The setting that holds a channel's pending sender-key rotation mark.
+fn sender_key_rotation_key(channel_id: &ChannelId) -> String {
+    format!("sender_key_rotation_needed:{channel_id}")
+}
+
 /// Settings data repository.
 ///
 /// Provides typed access to application settings stored as key-value pairs.
@@ -297,6 +303,58 @@ impl SettingsRepository {
         let conn = self.db.connection()?;
         let rows = conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(rows > 0)
+    }
+
+    // ========================================================================
+    // Pending sender-key rotation
+    // ========================================================================
+
+    /// Mark our sender key in `channel_id` for rotation. Every mark is a new
+    /// token, so a rotation clears only the mark it read before retiring the
+    /// key ([`Self::clear_sender_key_rotation`]); one set meanwhile stays.
+    pub(crate) fn mark_sender_key_rotation(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Result<(), StorageError> {
+        let conn = self.db.connection()?;
+        Self::mark_sender_key_rotation_with_connection(&conn, channel_id)
+    }
+
+    /// [`Self::mark_sender_key_rotation`] inside the caller's transaction.
+    pub(crate) fn mark_sender_key_rotation_with_connection(
+        conn: &rusqlite::Connection,
+        channel_id: &ChannelId,
+    ) -> Result<(), StorageError> {
+        Self::set_with_connection(
+            conn,
+            &sender_key_rotation_key(channel_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+    }
+
+    /// The pending rotation's token, if one is pending.
+    pub(crate) fn sender_key_rotation(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Result<Option<String>, StorageError> {
+        self.get_string(&sender_key_rotation_key(channel_id))
+    }
+
+    /// Clear the mark `token` names. False when it is no longer the pending
+    /// one: cleared already, or replaced by a later mark.
+    pub(crate) fn clear_sender_key_rotation(
+        &self,
+        channel_id: &ChannelId,
+        token: &str,
+    ) -> Result<bool, StorageError> {
+        let value = serde_json::to_string(token)
+            .map_err(|e| StorageError::InvalidData(format!("rotation mark: {e}")))?;
+        let conn = self.db.connection()?;
+        let rows = conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+            params![sender_key_rotation_key(channel_id), value],
+        )?;
+        Ok(rows == 1)
     }
 
     // ========================================================================

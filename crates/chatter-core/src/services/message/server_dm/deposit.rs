@@ -1,9 +1,32 @@
 use super::*;
+use crate::domain::verified_state::StateHash;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessPolicy {
     FetchIfNeeded,
     AnonymousGroup,
+}
+
+fn sender_key_group_snapshot(
+    content: Option<&chatter_proto::content_v1::Content>,
+    group_id: Option<&[u8]>,
+    policy: AccessPolicy,
+) -> Result<Option<(ChannelId, StateHash)>, MessageError> {
+    match content.and_then(|c| c.content.as_ref()) {
+        Some(chatter_proto::content_v1::content::Content::SenderKey(key)) => {
+            let snapshot = key
+                .channel_id
+                .parse::<ChannelId>()
+                .ok()
+                .zip(StateHash::try_from(key.state_hash.as_slice()).ok())
+                .filter(|(channel, _)| Some(channel.as_bytes().as_slice()) == group_id);
+            snapshot
+                .map(Some)
+                .ok_or(MessageError::ChannelSendEpochChanged)
+        }
+        _ if policy == AccessPolicy::AnonymousGroup => Err(MessageError::ChannelSendEpochChanged),
+        _ => Ok(None),
+    }
 }
 
 impl MessageService {
@@ -79,6 +102,16 @@ impl MessageService {
         group_id: Option<&[u8]>,
         policy: AccessPolicy,
     ) -> DepositOutcome {
+        let content = chatter_proto::content_v1::Content::decode(plaintext).ok();
+        let group = match sender_key_group_snapshot(content.as_ref(), group_id, policy) {
+            Ok(group) => group,
+            Err(error) => {
+                return DepositOutcome {
+                    error: Some(error),
+                    ..Default::default()
+                };
+            }
+        };
         let client_request_id = super::super::dm_outbox::request_id()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let mismatch = match self
@@ -87,7 +120,9 @@ impl MessageService {
                 message_client,
                 recipient_id,
                 plaintext,
+                content.as_ref(),
                 group_id,
+                group,
                 &client_request_id,
                 policy,
             )
@@ -112,6 +147,15 @@ impl MessageService {
                 ..Default::default()
             };
         };
+        // Check eligibility before spending repair budget or fetching prekeys.
+        if let Some((channel, hash)) = group
+            && let Err(error) = self.check_group_target(&channel, &hash, recipient_id)
+        {
+            return DepositOutcome {
+                error: Some(error),
+                ..Default::default()
+            };
+        }
         let reconciled = match policy {
             AccessPolicy::FetchIfNeeded => {
                 self.signal_service
@@ -161,7 +205,9 @@ impl MessageService {
                 message_client,
                 recipient_id,
                 plaintext,
+                content.as_ref(),
                 group_id,
+                group,
                 &client_request_id,
                 policy,
             )
@@ -184,16 +230,28 @@ impl MessageService {
 
     /// One attempt of [`Self::deposit_sealed_to_all_devices`]. `Err` is the
     /// server's `NetworkError::MismatchedDevices`: nothing was queued.
+    #[allow(clippy::too_many_arguments)]
     async fn deposit_sealed_to_session_devices(
         &self,
         auth_client: &mut AuthClient,
         message_client: &mut MessageClient,
         recipient_id: &str,
         plaintext: &[u8],
+        content: Option<&chatter_proto::content_v1::Content>,
         group_id: Option<&[u8]>,
+        group: Option<(ChannelId, StateHash)>,
         client_request_id: &str,
         policy: AccessPolicy,
     ) -> Result<DepositOutcome, crate::error::NetworkError> {
+        // Validate eligibility before fetching prekeys or advancing ratchets.
+        if let Some((channel, hash)) = group
+            && let Err(error) = self.check_group_target(&channel, &hash, recipient_id)
+        {
+            return Ok(DepositOutcome {
+                error: Some(error),
+                ..Default::default()
+            });
+        }
         // Ordinary self-sync uses the account path. Private sender-key
         // fanout applies the same anonymous policy to the whole roster.
         let is_self = self
@@ -250,9 +308,8 @@ impl MessageService {
                 });
             }
         };
-        let content = chatter_proto::content_v1::Content::decode(plaintext).ok();
-        let sealed_only = content.as_ref().is_some_and(super::is_sealed_only_content);
-        if let (Ok(peer), Some(content)) = (recipient_id.parse::<UserId>(), content.as_ref()) {
+        let sealed_only = content.is_some_and(super::is_sealed_only_content);
+        if let (Ok(peer), Some(content)) = (recipient_id.parse::<UserId>(), content) {
             self.snapshot_dm_content_targets(
                 peer,
                 content,
@@ -321,21 +378,40 @@ impl MessageService {
                     recipient_uak.as_ref(),
                     sealed_only,
                     client_request_id,
+                    group,
                 )
                 .await
             }
             AccessPolicy::AnonymousGroup => {
+                let Some((channel, hash)) = group else {
+                    return Ok(DepositOutcome {
+                        error: Some(MessageError::ChannelSendEpochChanged),
+                        ..Default::default()
+                    });
+                };
+                // Recheck after encrypting immediately before the RPC.
+                if let Err(error) = self.check_group_target(&channel, &hash, recipient_id) {
+                    return Ok(DepositOutcome {
+                        error: Some(error),
+                        ..Default::default()
+                    });
+                }
                 self.send_private_distribution(recipient_id, messages, client_request_id)
                     .await
+                    .map_err(MessageError::Network)
             }
         };
         let response = match sent {
             Ok(r) => r,
-            Err(e @ crate::error::NetworkError::MismatchedDevices { .. }) => return Err(e),
-            Err(e) => {
-                tracing::warn!(recipient = recipient_id, error = %e, "Sealed send: deposit failed, no device reached");
+            Err(MessageError::Network(
+                e @ crate::error::NetworkError::MismatchedDevices { .. },
+            )) => {
+                return Err(e);
+            }
+            Err(error) => {
+                tracing::warn!(recipient = recipient_id, %error, "Sealed send: deposit failed, no device reached");
                 return Ok(DepositOutcome {
-                    error: Some(MessageError::Network(e)),
+                    error: Some(error),
                     ..Default::default()
                 });
             }
@@ -425,6 +501,7 @@ impl MessageService {
                     uak,
                     sealed_only,
                     &client_request_id,
+                    None,
                 )
                 .await
             {
@@ -439,7 +516,7 @@ impl MessageService {
                 // The server no longer knows these devices (retired by Log
                 // Out / unlink). Signal's 410 handling: archive the session
                 // so we stop encrypting to it, and send to the rest.
-                Err(e) if e.is_unknown_destination_device() => {
+                Err(MessageError::Network(e)) if e.is_unknown_destination_device() => {
                     let crate::error::NetworkError::MismatchedDevices { extra, .. } = &e else {
                         unreachable!()
                     };
@@ -472,7 +549,7 @@ impl MessageService {
                         error = %e,
                         "Sealed send: deposit to the named devices failed"
                     );
-                    record_deposit_error(&mut error, MessageError::Network(e));
+                    record_deposit_error(&mut error, e);
                     break;
                 }
             }
@@ -551,7 +628,8 @@ impl MessageService {
         uak: Option<&[u8; 16]>,
         sealed_only: bool,
         client_request_id: &str,
-    ) -> Result<SendSealedMessageResponse, crate::error::NetworkError> {
+        group: Option<(ChannelId, StateHash)>,
+    ) -> Result<SendSealedMessageResponse, MessageError> {
         use crate::error::NetworkError;
 
         crate::state::send_session::check_send_session()
@@ -567,15 +645,18 @@ impl MessageService {
         .map_err(|error| NetworkError::ServerError(error.to_string()))?;
         // Shield turned on during a queued DM's attempt: this transport names
         // the recipient, so the stored envelope waits instead.
-        let shield_fence = || {
+        let check_delivery = || -> Result<(), MessageError> {
+            if let Some((channel, hash)) = &group {
+                self.check_group_target(channel, hash, recipient_id)?;
+            }
             if super::super::dm_outbox::request_id().is_some()
                 && self.shield_mode.load(std::sync::atomic::Ordering::Acquire)
             {
-                return Err(NetworkError::Unavailable);
+                return Err(NetworkError::Unavailable.into());
             }
             Ok(())
         };
-        shield_fence()?;
+        check_delivery()?;
         let Some(&first) = uak else {
             let is_self = self
                 .current_user_id()
@@ -589,7 +670,7 @@ impl MessageService {
                     super::super::group_send::RESERVED_MAILBOX_CREDENTIALS,
                     |_| Ok(()),
                 )?;
-                return self
+                return Ok(self
                     .grpc_pool
                     .anonymous_message_client()
                     .send_with_anonymous_credential(
@@ -601,18 +682,18 @@ impl MessageService {
                         &token.public_key,
                         &token.signature,
                     )
-                    .await;
+                    .await?);
             }
             if !is_self && sealed_only {
                 tracing::info!(
                     recipient = recipient_id,
                     "Sealed send: no UAK for the recipient; identified delivery refused"
                 );
-                return Err(NetworkError::SealedAccessUnavailable);
+                return Err(NetworkError::SealedAccessUnavailable.into());
             }
-            return message_client
+            return Ok(message_client
                 .send_sealed_messages(recipient_id, messages, delivery, client_request_id)
-                .await;
+                .await?);
         };
         let mut uak = first;
         loop {
@@ -637,7 +718,7 @@ impl MessageService {
                         uak = fresh;
                         crate::state::send_session::check_send_session()
                             .map_err(|error| NetworkError::InvalidRequest(error.to_string()))?;
-                        shield_fence()?;
+                        check_delivery()?;
                     }
                     _ => {
                         tracing::warn!(
@@ -645,10 +726,10 @@ impl MessageService {
                             "Sealed send: UAK from our stored profile key rejected; \
                                  not delivered (identified fallback refused)"
                         );
-                        return Err(NetworkError::SealedAccessUnavailable);
+                        return Err(NetworkError::SealedAccessUnavailable.into());
                     }
                 },
-                other => return other,
+                other => return Ok(other?),
             }
         }
     }

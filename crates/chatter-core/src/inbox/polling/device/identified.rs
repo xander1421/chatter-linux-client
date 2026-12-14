@@ -60,7 +60,7 @@ pub(super) async fn process_identified_sender_message(
 
     // Decrypt using regular Signal Protocol (not sealed sender)
     let result = if let Some(result) =
-        super::sender_key::retry_pairwise_channel(&msg.message_guid, message_gateway).await
+        super::sender_key::retry_pairwise_channel(msg, message_gateway).await
     {
         result
     } else {

@@ -58,3 +58,6 @@ use sender_key::process_sender_key_message;
 
 #[cfg(test)]
 pub(crate) use sender_key::{retain_pairwise_channel, retry_pairwise_channel};
+
+#[cfg(test)]
+mod retained_redelivery_tests;

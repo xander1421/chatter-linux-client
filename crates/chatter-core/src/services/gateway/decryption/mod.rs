@@ -59,78 +59,138 @@ impl MessageGateway {
         &self,
         envelope: chatter_proto::chat_v1::SealedSenderMessage,
     ) -> Result<SealedSenderResult, ServiceError> {
+        self.process_sealed(envelope, None).await.0
+    }
+
+    /// The primary device inbox's sealed receive: as
+    /// [`Self::process_incoming_message`], but decrypted with
+    /// `SignalService::decrypt_device_message` for this delivery's `key`.
+    /// Returns `(result, kept)`, where `kept` is true iff a row exists in
+    /// `device_receive_pending` for `key` and must be retired on ACK.
+    pub(crate) async fn process_device_sealed_message(
+        &self,
+        key: crate::storage::device_receive_pending::DeviceReceiveKey,
+        envelope: chatter_proto::chat_v1::SealedSenderMessage,
+    ) -> (Result<SealedSenderResult, ServiceError>, bool) {
+        self.process_sealed(envelope, Some(key)).await
+    }
+
+    async fn process_sealed(
+        &self,
+        envelope: chatter_proto::chat_v1::SealedSenderMessage,
+        device_key: Option<crate::storage::device_receive_pending::DeviceReceiveKey>,
+    ) -> (Result<SealedSenderResult, ServiceError>, bool) {
+        let decrypted = match device_key {
+            Some(key) => self
+                .signal_service
+                .decrypt_device_message(&envelope.sealed_body, key)
+                .await
+                .map(|r| {
+                    (
+                        r.address,
+                        r.content,
+                        r.msg_type,
+                        r.kept,
+                        r.profile_key_changed,
+                    )
+                }),
+            None => self
+                .signal_service
+                .decrypt_message(&envelope.sealed_body, envelope.timestamp)
+                .await
+                .map(|(address, content, msg_type)| (address, content, msg_type, false, false)),
+        };
         // Decrypt the sealed sender envelope. An INNER (ratchet) failure with
         // an authenticated sender is the desynced-1:1-session wedge: turn it
         // into a DecryptionErrorMessage report instead of a dead error, so the
         // sender can archive its broken session and re-establish (Signal's
         // 1:1 self-heal).
-        let (sender_address, mut plaintext, msg_type) = match self
-            .signal_service
-            .decrypt_message(&envelope.sealed_body, envelope.timestamp)
-            .await
-        {
-            Ok(v) => v,
-            Err(ServiceError::Crypto(CryptoError::SessionDesync {
-                sender_uuid,
-                sender_device_id,
-                msg_type,
-                ciphertext,
-                reason,
-                group_id,
-            })) => {
-                return self.build_decryption_error_report(
-                    &sender_uuid,
+        let (sender_address, mut plaintext, msg_type, kept, device_profile_key_changed) =
+            match decrypted {
+                Ok(v) => v,
+                Err(ServiceError::Crypto(CryptoError::SessionDesync {
+                    sender_uuid,
                     sender_device_id,
                     msg_type,
-                    &ciphertext,
-                    &reason,
+                    ciphertext,
+                    reason,
                     group_id,
-                    envelope.timestamp,
-                );
-            }
-            // Already decrypted once. Nothing to store, nothing to report, and
-            // nothing lost — `MessageStored` is this file's existing "handled,
-            // caller need do no more" answer.
-            Err(ServiceError::Crypto(CryptoError::DuplicateMessage {
-                sender_uuid,
-                sender_device_id,
-            })) => {
-                tracing::debug!(
-                    sender_uuid = %sender_uuid,
+                })) => {
+                    return (
+                        self.build_decryption_error_report(
+                            &sender_uuid,
+                            sender_device_id,
+                            msg_type,
+                            &ciphertext,
+                            &reason,
+                            group_id,
+                            envelope.timestamp,
+                        ),
+                        false,
+                    );
+                }
+                // Already decrypted once. Nothing to store, nothing to report, and
+                // nothing lost — `MessageStored` is this file's existing "handled,
+                // caller need do no more" answer.
+                Err(ServiceError::Crypto(CryptoError::DuplicateMessage {
+                    sender_uuid,
                     sender_device_id,
-                    "GATEWAY: duplicate inner message dropped (re-delivery, not a desync)"
-                );
-                return Ok(SealedSenderResult::MessageStored);
-            }
-            // Our own private-channel send, echoed to this device.
-            Err(ServiceError::Crypto(CryptoError::SealedSenderSelfSend)) => {
-                return Ok(SealedSenderResult::MessageStored);
-            }
-            Err(e) => return Err(e),
-        };
+                })) => {
+                    tracing::debug!(
+                        sender_uuid = %sender_uuid,
+                        sender_device_id,
+                        "GATEWAY: duplicate inner message dropped (re-delivery, not a desync)"
+                    );
+                    return (Ok(SealedSenderResult::MessageStored), false);
+                }
+                // Our own private-channel send, echoed to this device.
+                Err(ServiceError::Crypto(CryptoError::SealedSenderSelfSend)) => {
+                    return (Ok(SealedSenderResult::MessageStored), false);
+                }
+                Err(e) => return (Err(e), false),
+            };
 
         // An anonymous private-channel message: the sender-key ciphertext,
         // for the group path to decrypt as the certificate's sender.
         if msg_type == CiphertextMessageType::SenderKey {
-            let sender_id: UserId = sender_address
-                .name()
-                .parse()
-                .map_err(|_| ServiceError::Validation("sender is not a user id".into()))?;
+            let sender_id: UserId = match sender_address.name().parse() {
+                Ok(id) => id,
+                Err(_) => {
+                    plaintext.zeroize();
+                    return (
+                        Err(ServiceError::Validation("sender is not a user id".into())),
+                        kept,
+                    );
+                }
+            };
             // The server no longer filters channel messages from blocked
             // users (it does not know who sent them): drop them here.
-            if sender_is_blocked(&self.user_repo, &self.settings_repo, &sender_id)? {
-                plaintext.zeroize();
-                return Ok(SealedSenderResult::DroppedBlockedSender { sender_id });
+            match sender_is_blocked(&self.user_repo, &self.settings_repo, &sender_id) {
+                Ok(true) => {
+                    plaintext.zeroize();
+                    return (
+                        Ok(SealedSenderResult::DroppedBlockedSender { sender_id }),
+                        kept,
+                    );
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    plaintext.zeroize();
+                    return (Err(e), kept);
+                }
             }
-            return Ok(SealedSenderResult::SealedGroupMessage {
-                sender_id,
-                sender_device_id: sender_address.device_id().into(),
-                encrypted: chatter_proto::chat_v1::EncryptedData {
-                    version: chatter_proto::chat_v1::CryptoVersion::SignalProtocol as i32,
-                    ciphertext: std::mem::take(&mut plaintext),
-                    associated_data: b"sender_key".to_vec(),
-                },
-            });
+            return (
+                Ok(SealedSenderResult::SealedGroupMessage {
+                    sender_id,
+                    sender_device_id: sender_address.device_id().into(),
+                    encrypted: chatter_proto::chat_v1::EncryptedData {
+                        version: chatter_proto::chat_v1::CryptoVersion::SignalProtocol as i32,
+                        ciphertext: std::mem::take(&mut plaintext),
+                        associated_data: b"sender_key".to_vec(),
+                    },
+                }),
+                kept,
+            );
         }
 
         // A `Plaintext` USMC skipped the ratchet: no is_trusted_identity, no
@@ -149,18 +209,27 @@ impl MessageGateway {
                 ))
             };
             plaintext.zeroize();
-            return result;
+            return (result, kept);
         }
 
         // Use a scope guard to ensure plaintext is always zeroized
-        let result = self
+        let mut result = self
             .process_incoming_message_inner(&sender_address, &plaintext)
             .await;
 
         // Zeroize decrypted plaintext before returning (security: prevent heap residue)
         plaintext.zeroize();
 
-        result
+        if device_profile_key_changed
+            && let Ok(SealedSenderResult::DataMessageReceived {
+                ref mut profile_key_changed,
+                ..
+            }) = result
+        {
+            *profile_key_changed = true;
+        }
+
+        (result, kept)
     }
 
     /// Anonymous mailbox receive: journal validated plaintext before routing.

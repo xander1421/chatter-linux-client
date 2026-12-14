@@ -500,6 +500,15 @@ impl UserRepository {
     /// never blocked.
     pub fn is_blocked(&self, user_id: &UserId, peer_id: &UserId) -> Result<bool, StorageError> {
         let conn = self.db.read_connection()?;
+        Self::blocked_in(&conn, user_id, peer_id)
+    }
+
+    /// [`Self::is_blocked`] on the caller's connection, inside its transaction.
+    pub(crate) fn blocked_in(
+        conn: &rusqlite::Connection,
+        user_id: &UserId,
+        peer_id: &UserId,
+    ) -> Result<bool, StorageError> {
         let status: Option<i32> = conn
             .query_row(
                 "SELECT status FROM friendships WHERE user_id = ?1 AND friend_id = ?2",
@@ -737,6 +746,21 @@ impl UserRepository {
         self.set_friend_profile_key_admitted(user_id, friend_id, key, None)
     }
 
+    pub(crate) fn set_friend_profile_key_in(
+        conn: &rusqlite::Connection,
+        user_id: &UserId,
+        friend_id: &UserId,
+        key: &[u8; 32],
+    ) -> Result<bool, StorageError> {
+        let changed = conn.execute(
+            "INSERT INTO peer_profile_keys (user_id, peer_id, profile_key) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (user_id, peer_id) DO UPDATE SET profile_key = excluded.profile_key \
+             WHERE profile_key IS NOT excluded.profile_key",
+            params![user_id.to_string(), friend_id.to_string(), key.as_slice()],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub(crate) fn set_friend_profile_key_admitted(
         &self,
         user_id: &UserId,
@@ -749,17 +773,12 @@ impl UserRepository {
         if let Some(session) = session {
             session.check_owner(&tx)?;
         }
-        let changed = tx.execute(
-            "INSERT INTO peer_profile_keys (user_id, peer_id, profile_key) VALUES (?1, ?2, ?3) \
-             ON CONFLICT (user_id, peer_id) DO UPDATE SET profile_key = excluded.profile_key \
-             WHERE profile_key IS NOT excluded.profile_key",
-            params![user_id.to_string(), friend_id.to_string(), key.as_slice()],
-        )?;
+        let changed = Self::set_friend_profile_key_in(&tx, user_id, friend_id, key)?;
         if let Some(session) = session {
             session.check()?;
         }
         tx.commit()?;
-        Ok(changed > 0)
+        Ok(changed)
     }
 
     /// Check if profile sharing is enabled for a friendship.

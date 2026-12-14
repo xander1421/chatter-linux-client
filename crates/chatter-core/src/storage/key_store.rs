@@ -1342,8 +1342,40 @@ impl KeyStore {
             receive_artifact::check_capacity(&tx)?;
             receive_artifact::reclaim_acknowledged(&tx)?;
         }
+        let queued_kt = Self::apply_receive_changes(
+            &tx,
+            &key.local_account,
+            changes,
+            KtRoute::AnonymousTor,
+            false,
+        )?;
+        if let Some(a) = artifact {
+            receive_artifact::insert(&tx, a)?;
+        }
+        tx.commit()?;
+        if queued_kt {
+            self.kt_work.notify_one();
+        }
+        Ok(artifact.cloned())
+    }
+    /// Every staged libsignal receive write, in the caller's transaction, after
+    /// the compare-and-swap check of everything the staged decrypt read.
+    ///
+    /// `prekey_route`: where the key a PreKey message introduced is verified.
+    /// `requeue_archived_current`: whether an archived-session receive under
+    /// the pinned key queues that key for verification again, as the actor's
+    /// `SignalStore::record_received_identity` does.
+    ///
+    /// Returns whether verification work was queued.
+    fn apply_receive_changes(
+        tx: &rusqlite::Transaction<'_>,
+        local_account: &str,
+        changes: &crate::storage::receive_artifact::ReceiveChanges,
+        prekey_route: KtRoute,
+        requeue_archived_current: bool,
+    ) -> Result<bool, StorageError> {
         for observed in &changes.observed {
-            if Self::receive_read_with_conn(&tx, observed.table, &observed.key, observed.column)?
+            if Self::receive_read_with_conn(tx, observed.table, &observed.key, observed.column)?
                 != observed.value
             {
                 return Err(StorageError::InvalidData(
@@ -1359,33 +1391,41 @@ impl KeyStore {
         let kt_due_at = super::peer_verification::receive_key_due_at(
             changes.group_scope.as_deref(),
             |channel| {
-                super::repositories::ChannelRepository::routing_type_in(&tx, channel)
+                super::repositories::ChannelRepository::routing_type_in(tx, channel)
                     .ok()
                     .flatten()
                     == Some(crate::domain::ChannelType::Public)
             },
         );
         if let Some((address, identity)) = &changes.prekey_identity {
-            if address != &key.local_account {
-                queued_kt |= Self::enqueue_inbound_kt_in(
-                    &tx,
-                    address,
-                    identity,
-                    KtRoute::AnonymousTor,
-                    kt_due_at,
-                )?;
+            if address != local_account {
+                queued_kt |=
+                    Self::enqueue_inbound_kt_in(tx, address, identity, prekey_route, kt_due_at)?;
             }
         }
         for (address, pinned, archived) in &changes.archived_identities {
-            if address != &key.local_account {
+            if address != local_account {
                 queued_kt |= Self::enqueue_archived_kt_in(
-                    &tx,
+                    tx,
                     address,
                     pinned,
                     archived,
                     KtRoute::AnonymousTor,
                     kt_due_at,
                 )?;
+            }
+        }
+        if requeue_archived_current {
+            for (address, identity) in &changes.archived_current {
+                if address != local_account {
+                    queued_kt |= Self::enqueue_inbound_kt_in(
+                        tx,
+                        address,
+                        identity,
+                        KtRoute::AnonymousTor,
+                        kt_due_at,
+                    )?;
+                }
             }
         }
         for (id, record) in &changes.signed {
@@ -1408,14 +1448,58 @@ impl KeyStore {
         for (address, record) in &changes.sessions {
             tx.execute("INSERT INTO sessions(address,record,updated_at) VALUES(?1,?2,?3) ON CONFLICT(address) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at",params![address,record,now])?;
         }
-        if let Some(a) = artifact {
-            receive_artifact::insert(&tx, a)?;
-        }
+        Ok(queued_kt)
+    }
+    /// The primary device inbox's sealed receive: the staged ratchet writes and,
+    /// when `pending` is given, the decrypted content kept until this envelope is
+    /// acknowledged, in one transaction bound to the signed-in account and device.
+    ///
+    /// Nothing is written unless all of it is.
+    pub(crate) fn commit_device_receive(
+        &self,
+        key: &crate::storage::device_receive_pending::DeviceReceiveKey,
+        changes: &crate::storage::receive_artifact::ReceiveChanges,
+        prekey_route: KtRoute,
+        pending: Option<&crate::storage::device_receive_pending::DevicePending>,
+    ) -> Result<crate::storage::device_receive_pending::KeepOutcome, StorageError> {
+        use crate::storage::device_receive_pending;
+        key.validate()?;
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        crate::storage::receive_artifact::require_binding(
+            &tx,
+            &key.local_account,
+            key.local_device,
+        )?;
+        let now_ms = Utc::now().timestamp_millis();
+        device_receive_pending::purge_expired(&tx, &key.local_account, key.local_device, now_ms)?;
+        let outcome = if let Some(pending) = pending {
+            device_receive_pending::keep(&tx, key, pending, now_ms)?
+        } else {
+            device_receive_pending::KeepOutcome::default()
+        };
+        let queued_kt =
+            Self::apply_receive_changes(&tx, &key.local_account, changes, prekey_route, true)?;
         tx.commit()?;
         if queued_kt {
             self.kt_work.notify_one();
         }
-        Ok(artifact.cloned())
+        Ok(outcome)
+    }
+    /// What an earlier delivery of this exact envelope kept, for the
+    /// signed-in account and device only.
+    pub(crate) fn device_receive(
+        &self,
+        key: &crate::storage::device_receive_pending::DeviceReceiveKey,
+    ) -> Result<Option<crate::storage::device_receive_pending::KeptReceive>, StorageError> {
+        key.validate()?;
+        let conn = self.db.connection()?;
+        crate::storage::receive_artifact::require_binding(
+            &conn,
+            &key.local_account,
+            key.local_device,
+        )?;
+        crate::storage::device_receive_pending::load(&conn, key, Utc::now().timestamp_millis())
     }
 }
 
