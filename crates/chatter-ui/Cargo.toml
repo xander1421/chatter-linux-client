@@ -172,9 +172,9 @@ i-slint-backend-testing = { version = "=1.18.1", default-features = false, featu
 webrtc-sys-build = "=0.3.18"
 
 [features]
-# `onion` is default: secret chats (anonymous DMs/groups) ride Tor only, and a
-# build without it would have none (owner decision 2026-10-10).
-default = ["desktop", "onion", "quic"]
+# `mesh` and `onion` are opt-in (off in default/release builds to keep compile
+# time and binary footprint lean; enable with `--features mesh,onion`).
+default = ["desktop", "quic"]
 # Emit Slint element metadata for the headless UI query suites.
 ui-test-debug = ["chatter-ui-slint/ui-test-debug"]
 # Honour CHATTER_NO_KEYRING / the no-keyring marker (dev and headless rigs only;

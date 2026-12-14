@@ -144,11 +144,21 @@ export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
 
 # ── 1. Build the cdylib ─────────────────────────────────────────────────────
 echo ">> cargo-ndk: building libchatter_ui.so (arm64-v8a)…"
-# Mesh is included by default; MESH=0 omits the Bluetooth transport.
+# Mesh is off by default on RELEASE=1 (opt in via MESH=1) and on by default for
+# local debug builds (MESH=0 to omit the Bluetooth transport).
+if [ "${RELEASE:-0}" = "1" ]; then
+    MESH_DEFAULT=0
+else
+    MESH_DEFAULT=1
+fi
+MESH_VALUE="${MESH:-$MESH_DEFAULT}"
+[[ "$MESH_VALUE" =~ ^[01]$ ]] || { echo "FATAL: MESH must be 0 or 1"; exit 1; }
 MESH_FEATURE=""
-if [ "${MESH:-1}" = "1" ]; then
+if [ "$MESH_VALUE" = "1" ]; then
     MESH_FEATURE=",mesh"
     echo ">> mesh enabled (BLE radio + Kotlin bridge)"
+else
+    echo ">> mesh disabled (pass MESH=1 to enable)"
 fi
 
 # Pinned keys. This script targets the local docker-compose stack, whose Vault
@@ -211,17 +221,28 @@ fi
 # transport, not an opt-in layered on top of one.
 QUIC_FEATURE=",quic"
 
-# Tor v3 onion transport for anon mode (Shield). CHATTER_ONION_ADDR is the
-# server's .onion, pinned into the build (config.rs PINNED_ONION_ADDR) — read
-# it from the server's ONION_DATA_DIR/hs/hostname after starting it with
-# ONION_ENABLED=true. Without it Shield cannot hide the network location and
-# says so.
-ONION_FEATURE=""
-if [ -n "${CHATTER_ONION_ADDR:-}" ]; then
-    ONION_FEATURE=",onion"
-    echo ">> onion transport pinned: $CHATTER_ONION_ADDR"
+# Tor v3 onion transport for anon mode (Shield). Off by default on RELEASE=1
+# (opt in via ONION=1 with CHATTER_ONION_ADDR set). On local debug builds,
+# enabled automatically whenever CHATTER_ONION_ADDR is set (ONION=0 to omit).
+if [ "${RELEASE:-0}" = "1" ]; then
+    ONION_DEFAULT=0
+elif [ -n "${CHATTER_ONION_ADDR:-}" ]; then
+    ONION_DEFAULT=1
 else
-    echo ">> no CHATTER_ONION_ADDR: Shield will not hide the network location"
+    ONION_DEFAULT=0
+fi
+ONION_VALUE="${ONION:-$ONION_DEFAULT}"
+[[ "$ONION_VALUE" =~ ^[01]$ ]] || { echo "FATAL: ONION must be 0 or 1"; exit 1; }
+ONION_FEATURE=""
+if [ "$ONION_VALUE" = "1" ]; then
+    ONION_FEATURE=",onion"
+    if [ -n "${CHATTER_ONION_ADDR:-}" ]; then
+        echo ">> onion transport pinned: $CHATTER_ONION_ADDR"
+    else
+        echo ">> onion enabled without CHATTER_ONION_ADDR: Shield will not hide the network location"
+    fi
+else
+    echo ">> onion disabled (pass ONION=1 to enable)"
 fi
 
 # Auto-register a throwaway dev account on first launch, with fixed credentials
