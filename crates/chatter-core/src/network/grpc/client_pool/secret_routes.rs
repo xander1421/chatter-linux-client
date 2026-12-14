@@ -26,6 +26,7 @@ impl GrpcClientPool {
         super::super::onion_transport::OnionConnector::new_isolated(
             self.onion_tor.clone(),
             self.secret_onion_tor.clone(),
+            self.direct_url.clone(),
         )
     }
 
@@ -61,6 +62,7 @@ impl GrpcClientPool {
             ))?;
         #[cfg(feature = "onion")]
         {
+            self.validate_onion_tls()?;
             let endpoint = Self::create_endpoint(&onion, self.timeout)?;
             let ch = GrpcTransport::from_onion(
                 endpoint.connect_with_connector_lazy(self.secret_onion_connector()),
@@ -92,6 +94,7 @@ impl GrpcClientPool {
             .ok_or(NetworkError::SecretChatNeedsTor(
                 "no server .onion address is pinned",
             ))?;
+        self.validate_onion_tls()?;
         let endpoint = Self::create_endpoint(&onion, self.timeout)?;
         let channel = endpoint
             .connect_with_connector(self.secret_onion_connector())

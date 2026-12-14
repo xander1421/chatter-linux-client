@@ -369,6 +369,23 @@ impl GrpcClientPool {
         }
     }
 
+    /// Validate that inner PQ-TLS over `.onion` has a pinned TLS domain and
+    /// usable CA before entering onion mode (fail closed).
+    #[cfg(feature = "onion")]
+    pub(super) fn validate_onion_tls(&self) -> Result<(), NetworkError> {
+        let direct = self.direct_url.read().clone();
+        match crate::network::pq_tls::resolve_onion_tls_policy(Some(&direct))
+            .map_err(NetworkError::ConnectionFailed)?
+        {
+            crate::network::pq_tls::OnionTlsPolicy::PqTls(_) => {
+                crate::network::pq_tls::pinned_roots().map_err(NetworkError::ConnectionFailed)?;
+                Ok(())
+            }
+            #[cfg(any(test, feature = "dev-trust-root"))]
+            crate::network::pq_tls::OnionTlsPolicy::DevCleartext => Ok(()),
+        }
+    }
+
     /// Switch the network transport. `Direct` rebuilds a normal endpoint from the
     /// remembered server URL; `Onion` routes the whole pool over Tor to the pinned
     /// `.onion` (requires the `onion` feature). Rebuilding disconnects the current
@@ -391,9 +408,10 @@ impl GrpcClientPool {
                 })?;
                 #[cfg(feature = "onion")]
                 {
-                    // Build an h2c endpoint straight at the `.onion` (no TLS — the
-                    // onion address self-authenticates). The real dial goes through
-                    // the Arti connector on the next `channel()`/`connect()`.
+                    // Validate inner PQ-TLS policy & pinned CA before switching.
+                    // The real dial goes through the Arti + inner PQ-TLS 1.3
+                    // connector on the next `channel()`/`connect()`.
+                    self.validate_onion_tls()?;
                     let ep = Self::create_endpoint(&_onion, self.timeout)?;
                     self.swap_endpoint(ep, TransportMode::Onion)?;
                     tracing::info!("transport: onion");

@@ -448,7 +448,11 @@ impl ChatterClient {
                     config.reconnect.jitter_ratio = 0.2;
                     let listener = crate::network::streaming::PushListener::new(config);
                     #[cfg(feature = "onion")]
-                    let listener = listener.with_tor(tor.clone());
+                    let listener = {
+                        let Some(owner) = client.upgrade() else { break };
+                        let origin = owner.services.grpc_pool.update_origin();
+                        listener.with_tor(tor.clone()).with_onion_tls_origin(origin)
+                    };
                     let listener = Arc::new(listener);
                     let mut wakes = listener.subscribe();
                     let owner = client.clone();

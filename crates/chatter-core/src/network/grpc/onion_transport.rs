@@ -23,10 +23,18 @@ use std::time::{Duration, Instant};
 use arti_client::{DataStream, HasKind, TorClient, TorClientConfig};
 use http::Uri;
 use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::OnceCell;
 use tor_netdir::Timeliness;
 use tor_rtcompat::PreferredRuntime;
 use tower::Service;
+
+use crate::network::pq_tls::{
+    OnionTlsPolicy, connect_inner_tls, pinned_client_config_with_alpn, resolve_onion_tls_policy,
+};
+
+/// Bound for the inner PQ-TLS 1.3 handshake over an established Tor circuit.
+pub(crate) const INNER_TLS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Phase budgets: 120s bootstrap (including shared-initializer wait), then
 /// 90s hidden-service dial. The total cap also bounds OnceCell contention.
@@ -388,7 +396,87 @@ pub(crate) async fn shared_bootstrap(
     base_result.map_err(|_| io_err("onion transport: shared Tor bootstrap timed out after 120s"))?
 }
 
-/// A `tower::Service<Uri>` that dials the pinned `.onion` over Tor.
+/// Stream yielded by [`OnionConnector`] to tonic/hyper.
+///
+/// Always carries inner PQ-only TLS 1.3 (`X25519MLKEM768`, ALPN `h2`) over the
+/// Tor stream in production builds. `DevCleartext` compiles ONLY in `test` or
+/// `dev-trust-root` builds for cleartext loopback dev servers.
+pub enum OnionStream<S = DataStream> {
+    Tls(Box<tokio_rustls::client::TlsStream<S>>),
+    #[cfg(any(test, feature = "dev-trust-root"))]
+    DevCleartext(S),
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for OnionStream<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tls(tls) => Pin::new(&mut **tls).poll_read(cx, buf),
+            #[cfg(any(test, feature = "dev-trust-root"))]
+            Self::DevCleartext(raw) => Pin::new(raw).poll_read(cx, buf),
+        }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OnionStream<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tls(tls) => Pin::new(&mut **tls).poll_write(cx, buf),
+            #[cfg(any(test, feature = "dev-trust-root"))]
+            Self::DevCleartext(raw) => Pin::new(raw).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tls(tls) => Pin::new(&mut **tls).poll_flush(cx),
+            #[cfg(any(test, feature = "dev-trust-root"))]
+            Self::DevCleartext(raw) => Pin::new(raw).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tls(tls) => Pin::new(&mut **tls).poll_shutdown(cx),
+            #[cfg(any(test, feature = "dev-trust-root"))]
+            Self::DevCleartext(raw) => Pin::new(raw).poll_shutdown(cx),
+        }
+    }
+}
+
+/// Layer inner PQ-only TLS 1.3 (`X25519MLKEM768`, ALPN `h2`) over a connected
+/// onion stream using the pinned server domain as SNI.
+pub(crate) async fn wrap_onion_grpc_stream<S>(
+    stream: S,
+    policy: OnionTlsPolicy,
+    tls_config: Option<Arc<rustls::ClientConfig>>,
+) -> Result<OnionStream<S>, std::io::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match policy {
+        OnionTlsPolicy::PqTls(server_name) => {
+            let config =
+                tls_config.ok_or_else(|| io_err("onion inner PQ-TLS config unavailable"))?;
+            let tls =
+                connect_inner_tls(stream, config, server_name, Some(b"h2"), INNER_TLS_TIMEOUT)
+                    .await?;
+            Ok(OnionStream::Tls(Box::new(tls)))
+        }
+        #[cfg(any(test, feature = "dev-trust-root"))]
+        OnionTlsPolicy::DevCleartext => Ok(OnionStream::DevCleartext(stream)),
+    }
+}
+
+/// A `tower::Service<Uri>` that dials the pinned `.onion` over Tor and layers
+/// inner PQ-only TLS 1.3 (`X25519MLKEM768`, ALPN `h2`) over the circuit.
 ///
 /// Cheaply cloneable — tonic clones the connector internally. All clones share
 /// the same lazily-bootstrapped [`TorClient`] via the inner [`OnceCell`].
@@ -401,24 +489,33 @@ pub struct OnionConnector {
     /// mailbox channel so the server can't link anon ops to the account by
     /// circuit. Cached so all anon ops reuse one isolated circuit-group.
     isolated: Option<SharedTorClient>,
+    /// Shared direct server URL from the pool, used to derive the pinned TLS
+    /// SNI domain for the inner PQ-TLS 1.3 handshake.
+    direct_url: Arc<parking_lot::RwLock<String>>,
 }
 
 impl OnionConnector {
     /// Build a connector over the shared (authenticated) Tor client.
-    pub fn new(tor: SharedTorClient) -> Self {
+    pub fn new(tor: SharedTorClient, direct_url: Arc<parking_lot::RwLock<String>>) -> Self {
         Self {
             tor,
             isolated: None,
+            direct_url,
         }
     }
 
     /// Build a connector that dials over a SEPARATE, isolated circuit — for the
     /// anonymous mailbox channel. `iso` caches the isolated client so every anon
     /// dial reuses the same isolated circuit-group (distinct from auth).
-    pub fn new_isolated(tor: SharedTorClient, iso: SharedTorClient) -> Self {
+    pub fn new_isolated(
+        tor: SharedTorClient,
+        iso: SharedTorClient,
+        direct_url: Arc<parking_lot::RwLock<String>>,
+    ) -> Self {
         Self {
             tor,
             isolated: Some(iso),
+            direct_url,
         }
     }
 }
@@ -428,9 +525,9 @@ fn io_err(msg: impl Into<String>) -> std::io::Error {
 }
 
 impl Service<Uri> for OnionConnector {
-    /// tonic needs a hyper IO handle; `TokioIo` adapts arti's tokio-flavoured
-    /// `DataStream` into hyper's `Read`/`Write`.
-    type Response = TokioIo<DataStream>;
+    /// tonic needs a hyper IO handle; `TokioIo` adapts our PQ-TLS-wrapped
+    /// `OnionStream` into hyper's `Read`/`Write`.
+    type Response = TokioIo<OnionStream<DataStream>>;
     type Error = std::io::Error;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
@@ -441,6 +538,7 @@ impl Service<Uri> for OnionConnector {
     fn call(&mut self, uri: Uri) -> Self::Future {
         let tor = self.tor.clone();
         let isolated = self.isolated.clone();
+        let direct_url = self.direct_url.clone();
         Box::pin(async move {
             let _active_dial = ActiveDial::new();
             let mut trace = PhaseTrace::new("connector");
@@ -461,6 +559,19 @@ impl Service<Uri> for OnionConnector {
                     )));
                 }
                 let port = uri.port_u16().unwrap_or(443);
+
+                // Resolve inner PQ-TLS policy and pinned CA before dialing Tor so
+                // misconfiguration fails closed without touching the network.
+                let direct_origin = direct_url.read().clone();
+                let tls_policy =
+                    resolve_onion_tls_policy(Some(&direct_origin)).map_err(io_err)?;
+                let tls_config = match &tls_policy {
+                    OnionTlsPolicy::PqTls(_) => Some(Arc::new(
+                        pinned_client_config_with_alpn(&[b"h2"]).map_err(io_err)?,
+                    )),
+                    #[cfg(any(test, feature = "dev-trust-root"))]
+                    OnionTlsPolicy::DevCleartext => None,
+                };
 
                 // Reuse launch warmup, or initialize here if it failed/was not run.
                 let mut bootstrap_trace = PhaseTrace::new("bootstrap_wait");
@@ -545,7 +656,17 @@ impl Service<Uri> for OnionConnector {
                 });
                 let stream = await_tor_task(jh, DIAL_TIMEOUT, "dial").await?;
 
-                Ok(TokioIo::new(stream))
+                let mut tls_trace = PhaseTrace::new("inner_pq_tls");
+                let wrapped = wrap_onion_grpc_stream(stream, tls_policy, tls_config).await;
+                tls_trace.outcome = if wrapped.is_ok() {
+                    "completed"
+                } else {
+                    "failed"
+                };
+                drop(tls_trace);
+                let wrapped = wrapped?;
+
+                Ok(TokioIo::new(wrapped))
             })
             .await;
             trace.outcome = match &result {
@@ -760,5 +881,146 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn onion_inner_tls_succeeds_against_pq_h2_server() {
+        use crate::network::pq_tls::{client_config_with_alpn, roots_from_pem, test_pki};
+        use rustls::crypto::aws_lc_rs;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let pki = test_pki::for_domain("chat.example.test");
+        let server_cfg =
+            test_pki::server_config(&pki, vec![aws_lc_rs::kx_group::X25519MLKEM768], &[b"h2"]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.expect("PQ server handshake");
+            assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+            let mut ping = [0u8; 4];
+            tls.read_exact(&mut ping).await.unwrap();
+            assert_eq!(&ping, b"ping");
+            tls.write_all(b"pong").await.unwrap();
+            tls.shutdown().await.unwrap();
+        });
+
+        let policy = resolve_onion_tls_policy(Some("https://chat.example.test:443")).unwrap();
+        let client_cfg = Arc::new(client_config_with_alpn(
+            roots_from_pem(&pki.ca_pem).unwrap(),
+            &[b"h2"],
+        ));
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut wrapped = wrap_onion_grpc_stream(tcp, policy, Some(client_cfg))
+            .await
+            .expect("PQ-TLS 1.3 h2 onion stream must succeed");
+        wrapped.write_all(b"ping").await.unwrap();
+        wrapped.flush().await.unwrap();
+        let mut reply = [0u8; 4];
+        wrapped.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"pong");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn onion_inner_tls_rejects_classical_x25519_server() {
+        use crate::network::pq_tls::{client_config_with_alpn, roots_from_pem, test_pki};
+        use rustls::crypto::aws_lc_rs;
+
+        let pki = test_pki::for_domain("chat.example.test");
+        let server_cfg = test_pki::server_config(&pki, vec![aws_lc_rs::kx_group::X25519], &[b"h2"]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let _ = acceptor.accept(tcp).await;
+        });
+
+        let policy = resolve_onion_tls_policy(Some("https://chat.example.test:443")).unwrap();
+        let client_cfg = Arc::new(client_config_with_alpn(
+            roots_from_pem(&pki.ca_pem).unwrap(),
+            &[b"h2"],
+        ));
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let err = wrap_onion_grpc_stream(tcp, policy, Some(client_cfg))
+            .await
+            .err()
+            .expect("classical X25519-only server must be rejected");
+        assert!(!err.to_string().is_empty());
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn onion_inner_tls_rejects_plaintext_h2c_server() {
+        use crate::network::pq_tls::{client_config_with_alpn, roots_from_pem, test_pki};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let pki = test_pki::for_domain("chat.example.test");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 64];
+            let _ = tcp.read(&mut buf).await;
+            let _ = tcp
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        });
+
+        let policy = resolve_onion_tls_policy(Some("https://chat.example.test:443")).unwrap();
+        let client_cfg = Arc::new(client_config_with_alpn(
+            roots_from_pem(&pki.ca_pem).unwrap(),
+            &[b"h2"],
+        ));
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let err = wrap_onion_grpc_stream(tcp, policy, Some(client_cfg))
+            .await
+            .err()
+            .expect("plaintext HTTP/h2c server must fail closed");
+        assert!(!err.to_string().is_empty());
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn onion_inner_tls_rejects_wrong_domain_and_untrusted_cert() {
+        use crate::network::pq_tls::{client_config_with_alpn, roots_from_pem, test_pki};
+        use rustls::crypto::aws_lc_rs;
+
+        let trusted_pki = test_pki::for_domain("wrong.example.test");
+        let untrusted_pki = test_pki::for_domain("chat.example.test");
+
+        for (label, server_pki, client_ca_pem) in [
+            ("wrong domain", &trusted_pki, trusted_pki.ca_pem.as_str()),
+            ("untrusted CA", &untrusted_pki, trusted_pki.ca_pem.as_str()),
+        ] {
+            let server_cfg = test_pki::server_config(
+                server_pki,
+                vec![aws_lc_rs::kx_group::X25519MLKEM768],
+                &[b"h2"],
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+            let server = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let _ = acceptor.accept(tcp).await;
+            });
+
+            let policy = resolve_onion_tls_policy(Some("https://chat.example.test:443")).unwrap();
+            let client_cfg = Arc::new(client_config_with_alpn(
+                roots_from_pem(client_ca_pem).unwrap(),
+                &[b"h2"],
+            ));
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            assert!(
+                wrap_onion_grpc_stream(tcp, policy, Some(client_cfg))
+                    .await
+                    .is_err(),
+                "{label} must be rejected"
+            );
+            let _ = server.await;
+        }
     }
 }

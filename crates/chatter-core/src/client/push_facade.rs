@@ -103,7 +103,9 @@ impl ChatterClient {
 
         let listener = crate::network::streaming::push_listener::PushListener::new(config);
         #[cfg(feature = "onion")]
-        let listener = listener.with_tor(self.services.grpc_pool.onion_tor());
+        let listener = listener
+            .with_tor(self.services.grpc_pool.onion_tor())
+            .with_onion_tls_origin(self.services.grpc_pool.update_origin());
         let listener = std::sync::Arc::new(listener);
         let wake_rx = listener.subscribe();
         let client = Arc::downgrade(self);

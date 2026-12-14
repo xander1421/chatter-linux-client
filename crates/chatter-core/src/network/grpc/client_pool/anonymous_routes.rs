@@ -7,7 +7,10 @@ impl GrpcClientPool {
     /// Tor client, so reconnects reuse the same warm circuit.
     #[cfg(feature = "onion")]
     pub(super) fn onion_connector(&self) -> super::super::onion_transport::OnionConnector {
-        super::super::onion_transport::OnionConnector::new(self.onion_tor.clone())
+        super::super::onion_transport::OnionConnector::new(
+            self.onion_tor.clone(),
+            self.direct_url.clone(),
+        )
     }
 
     /// Isolated onion connector for the unidentified channel (separate circuit).
@@ -18,6 +21,7 @@ impl GrpcClientPool {
         super::super::onion_transport::OnionConnector::new_isolated(
             self.onion_tor.clone(),
             self.unidentified_onion_tor.clone(),
+            self.direct_url.clone(),
         )
     }
 
@@ -196,6 +200,7 @@ impl GrpcClientPool {
             let connector = super::super::onion_transport::OnionConnector::new_isolated(
                 self.onion_tor.clone(),
                 circuit.clone(),
+                self.direct_url.clone(),
             );
             let channel = GrpcTransport::from_onion(
                 endpoint.connect_with_connector_lazy(connector),
