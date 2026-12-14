@@ -254,6 +254,7 @@ impl NostrRuntime {
                 message_id,
                 content,
             } => self.publish_dm(&peer, &message_id, &content).await,
+            #[cfg(test)]
             NostrCommand::Ack {
                 peer,
                 message_id,

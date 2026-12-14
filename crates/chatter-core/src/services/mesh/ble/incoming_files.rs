@@ -289,16 +289,6 @@ impl BleRuntime {
                     "a manifest arrived for a transfer already finished; ignored"
                 );
             }
-            Ok(ManifestOutcome::Resumed { present, total }) => {
-                tracing::info!(
-                    target: "mesh::ble",
-                    peer = %sender,
-                    %transfer,
-                    present,
-                    total,
-                    "resuming a chunked file transfer"
-                );
-            }
             // The common case: the manifest repeats on a cadence so a peer that
             // joins mid-transfer can pick it up.
             Ok(ManifestOutcome::Unchanged { .. }) => {}

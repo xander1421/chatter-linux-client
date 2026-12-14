@@ -235,13 +235,6 @@ impl SealedSenderManager {
             // sender-key GroupEncrypted, decrypted by the group path with the
             // sender this (authenticated) certificate names.
             CiphertextMessageType::SenderKey => contents.to_vec(),
-            other => {
-                return Err(map_envelope_err(SignalProtocolError::InvalidMessage(
-                    other,
-                    // libsignal >= 0.99 takes an owned String here.
-                    "unexpected message type for sealed sender decrypt".to_string(),
-                )));
-            }
         };
 
         let result = ReceivedSealedSender {

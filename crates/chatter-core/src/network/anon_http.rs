@@ -76,7 +76,7 @@ pub(crate) async fn write_storage_chunk<W: tokio::io::AsyncWrite + Unpin>(
 /// Parsed components of an absolute http(s) URL.
 // Used by the `onion` Tor transport below and by unit tests; unused in a plain
 // non-onion build.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ParsedUrl {
     /// True for `https`, false for `http`.
@@ -92,7 +92,7 @@ pub(crate) struct ParsedUrl {
 /// Parse an absolute `http`/`https` URL into host/port/path/scheme.
 ///
 /// Rejects any non-http(s) scheme and any URL without a host.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 pub(crate) fn parse_url(url: &str) -> Result<ParsedUrl, String> {
     let u = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
     let https = match u.scheme() {

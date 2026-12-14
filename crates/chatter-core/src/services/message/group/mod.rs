@@ -136,6 +136,7 @@ pub(crate) type SenderKeyRequestGate =
 /// does not hold our current sender key, compared on (user, device,
 /// registration id). A member other than us with no known device has never
 /// been reached and lacks it; our own user with none has no other device.
+#[cfg(test)]
 fn lacks_sender_key(
     holders: &std::collections::HashSet<(String, u32, u32)>,
     user: &str,

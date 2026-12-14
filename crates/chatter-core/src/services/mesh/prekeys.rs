@@ -238,10 +238,6 @@ struct CachedBundle {
 }
 
 impl PeerBundles {
-    pub fn forget(&mut self, owner: &[u8; 32]) {
-        self.bundles.remove(owner);
-    }
-
     /// Cache a bundle whose signature the caller has verified against the
     /// owner's Noise-bound signing key. Strictly newer replaces; past
     /// [`MAX_CACHED_BUNDLES`] the least recently updated owner is evicted.

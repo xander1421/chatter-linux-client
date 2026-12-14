@@ -141,14 +141,6 @@ impl BleRuntime {
             }
             BleCommand::Stop => {}
             BleCommand::Announce => self.announce().await,
-            BleCommand::Broadcast { packet, sign } => {
-                let packet = self.maybe_sign(packet, sign);
-                self.originate_broadcast(&packet).await;
-            }
-            BleCommand::Directed { peer, packet, sign } => {
-                let packet = self.maybe_sign(packet, sign);
-                self.transmit(&packet, Some(&peer), None).await;
-            }
             BleCommand::PrivateMessage {
                 peer,
                 message_id,
@@ -157,6 +149,7 @@ impl BleRuntime {
             BleCommand::Courier { peer, envelope } => {
                 self.send_courier_frame(&peer, &envelope).await;
             }
+            #[cfg(test)]
             BleCommand::Ack {
                 peer,
                 message_id,

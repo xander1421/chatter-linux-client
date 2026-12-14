@@ -17,7 +17,7 @@ use crate::MainWindow;
 ///
 /// This is the single entry point for all channel types.
 /// Takes resolved `Attachment` domain objects (not proto types).
-pub async fn download_attachments(
+pub(crate) async fn download_attachments(
     attachments: &[Attachment],
     ui_ctx: Arc<chatter_core::client::ChatterClient>,
     weak_window: slint::Weak<MainWindow>,

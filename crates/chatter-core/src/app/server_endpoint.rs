@@ -39,6 +39,7 @@ const _: () = assert!(
     "Production builds require CHATTER_SERVER_URL at build time (Android also accepts CHATTER_ANDROID_SERVER)"
 );
 
+#[cfg(feature = "onion")]
 pub(crate) const fn built_server_url() -> Option<&'static str> {
     BUILT_SERVER_URL
 }

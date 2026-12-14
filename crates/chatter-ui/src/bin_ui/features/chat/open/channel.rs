@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString};
 
 use chatter_core::client::ChatterClient;
 use chatter_core::domain::channel::ChannelType;

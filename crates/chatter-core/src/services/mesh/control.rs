@@ -51,22 +51,6 @@ impl MeshService {
         self.state.with(|state| state.app_is_active = active);
     }
 
-    /// Forget everything: retained mail, carried envelopes, gossip history, and
-    /// the bridge's dedup sets.
-    ///
-    /// The identity itself is wiped separately, by
-    /// [`MeshIdentityStore::wipe`](crate::storage::mesh_identity_store::MeshIdentityStore::wipe) —
-    /// they are deliberately not the same operation, because clearing a device's
-    /// mail is not the same act as destroying its identity.
-    pub fn wipe(&self) -> Result<(), MeshError> {
-        self.state.with(|state| {
-            state.sessions.clear();
-            state.chatter_hello.clear_live();
-            state.pending_bindings.clear();
-        });
-        self.router.send(RouterCommand::Wipe)
-    }
-
     /// Panic wipe: destroy everything this device holds about the mesh.
     ///
     /// Clears, in order: live sessions, peer pins, our one-time prekeys,

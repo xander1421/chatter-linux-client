@@ -252,7 +252,7 @@ pub(super) async fn process_identified_sender_message(
         Ok(SealedSenderResult::MailboxAnnouncement {
             sender_id,
             channel_id,
-            announcement,
+            announcement: _,
         }) => {
             // MailboxAnnouncement via identified sender (unusual - should use sealed sender)
             tracing::info!(

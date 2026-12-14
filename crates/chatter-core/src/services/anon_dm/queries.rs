@@ -275,56 +275,6 @@ impl AnonDmService {
             .list_pinned_for_conversation(&channel_id, &ConversationType::AnonDm)?)
     }
 
-    /// Add a reaction to an anon DM message in the DB.
-    ///
-    /// Uses (sender_id, sent_at_ns) to identify the target message (Signal-style).
-    pub fn add_reaction(
-        &self,
-        conversation_id: &AnonDmId,
-        sender_id: &UserId,
-        sent_at_ns: u64,
-        reactor_id: &UserId,
-        emoji: &str,
-    ) -> Result<bool, AnonDmError> {
-        let current_user_id = self.current_user_id()?;
-        Ok(self.message_repo.add_reaction(
-            &crate::domain::reaction::ReactionScope::new(
-                (*conversation_id).into(),
-                ConversationType::AnonDm,
-            ),
-            sender_id,
-            sent_at_ns,
-            reactor_id,
-            &current_user_id,
-            emoji,
-        )?)
-    }
-
-    /// Remove a reaction from an anon DM message in the DB.
-    ///
-    /// Uses (sender_id, sent_at_ns) to identify the target message (Signal-style).
-    pub fn remove_reaction(
-        &self,
-        conversation_id: &AnonDmId,
-        sender_id: &UserId,
-        sent_at_ns: u64,
-        reactor_id: &UserId,
-        emoji: &str,
-    ) -> Result<bool, AnonDmError> {
-        let current_user_id = self.current_user_id()?;
-        Ok(self.message_repo.remove_reaction(
-            &crate::domain::reaction::ReactionScope::new(
-                (*conversation_id).into(),
-                ConversationType::AnonDm,
-            ),
-            sender_id,
-            sent_at_ns,
-            reactor_id,
-            &current_user_id,
-            emoji,
-        )?)
-    }
-
     /// Get all reaction counts for an anon DM conversation's messages.
     ///
     /// Returns a map of sent_at -> Vec<(emoji, count)>.

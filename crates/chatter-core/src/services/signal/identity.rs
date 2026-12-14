@@ -25,9 +25,6 @@ impl SignalService {
         if let Ok(mut policies) = self.unrestricted_access.lock() {
             policies.clear();
         }
-        if let Ok(mut retries) = self.skdm_retry.lock() {
-            retries.clear();
-        }
         if let Ok(mut certificate) = self.sender_cert_cache.lock() {
             *certificate = None;
         }

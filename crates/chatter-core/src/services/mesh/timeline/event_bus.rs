@@ -48,6 +48,7 @@ impl MeshEvents {
         }
     }
     /// A fan-out buffering `capacity` events, storing through `timeline`.
+    #[cfg(test)]
     #[must_use]
     pub fn new(capacity: usize, timeline: Arc<MeshTimeline>) -> Self {
         let (events, _) = broadcast::channel(capacity);
@@ -119,10 +120,6 @@ impl MeshEvents {
 
     pub fn active_channels(&self) -> Vec<String> {
         self.timeline.active_channels()
-    }
-
-    pub fn nearby_channels(&self) -> Vec<String> {
-        self.timeline.nearby_channels()
     }
 
     pub fn geohash_cells(&self) -> Vec<String> {

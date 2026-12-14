@@ -1408,15 +1408,12 @@ impl ChatterClient {
             if let Err(error) = worker.reset_presentation_session(actor_revision).await {
                 tracing::error!(%error, "call session reset failed during logout");
             }
-            if self.auth_state().get().session_revision != teardown_revision {
-                return Ok(());
-            }
-            if let Some(signaling) = self.call_signaling.get() {
-                signaling.clear_call_session();
-            }
         }
         if self.auth_state().get().session_revision != teardown_revision {
             return Ok(());
+        }
+        if let Some(signaling) = self.call_signaling.get() {
+            signaling.clear_call_session();
         }
         if self.auth_state().get().session_revision == teardown_revision {
             self.shutdown_session(teardown_revision, false).await;

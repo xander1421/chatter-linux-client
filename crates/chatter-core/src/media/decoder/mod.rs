@@ -34,6 +34,10 @@ impl VideoSource {
             Self::Range(range) => range.plaintext_size(),
         }
     }
+    #[cfg(all(
+        feature = "desktop-gstreamer",
+        any(target_os = "linux", target_os = "windows", target_os = "macos")
+    ))]
     pub(crate) fn read(&self, offset: usize, count: usize) -> Vec<u8> {
         let count = count.min(self.len().saturating_sub(offset));
         match self {

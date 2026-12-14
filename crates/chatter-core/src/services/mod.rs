@@ -4,6 +4,7 @@
 
 pub mod account_service;
 pub mod activity_service;
+#[cfg(any(feature = "local-ai", feature = "jarvis"))]
 pub mod ai;
 pub mod ai_service;
 #[cfg(target_os = "android")]
@@ -20,6 +21,7 @@ pub mod call_history_recorder;
 #[cfg(feature = "media")]
 pub mod call_notification_bridge;
 pub mod call_signaling;
+#[cfg(feature = "media")]
 pub mod call_verification;
 #[cfg(feature = "media")]
 pub mod call_worker;

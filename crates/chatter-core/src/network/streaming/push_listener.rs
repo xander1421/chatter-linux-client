@@ -242,15 +242,10 @@ impl PushListenerConfig {
 #[derive(Debug, Clone)]
 pub struct PushEvent {
     /// Event ID (from ntfy).
+    #[cfg(test)]
     pub id: String,
-    /// Notification title.
-    pub title: String,
     /// Notification body.
     pub message: String,
-    /// Priority (1-5).
-    pub priority: u8,
-    /// Tags (emoji shortcodes).
-    pub tags: Vec<String>,
 }
 
 impl PushEvent {
@@ -740,28 +735,18 @@ impl PushListener {
             return None;
         }
 
+        let id = json.get("id")?.as_str().unwrap_or("").to_string();
+        #[cfg(not(test))]
+        let _ = id;
+
         Some(PushEvent {
-            id: json.get("id")?.as_str().unwrap_or("").to_string(),
-            title: json
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Chatter")
-                .to_string(),
+            #[cfg(test)]
+            id,
             message: json
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("New activity")
                 .to_string(),
-            priority: json.get("priority").and_then(|v| v.as_u64()).unwrap_or(3) as u8,
-            tags: json
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default(),
         })
     }
 }
@@ -815,10 +800,20 @@ data: {"id":"abc123","event":"message","title":"Chatter","message":"New activity
 
         let event = event.unwrap();
         assert_eq!(event.id, "abc123");
-        assert_eq!(event.title, "Chatter");
         assert_eq!(event.message, "New activity");
-        assert_eq!(event.priority, 3);
-        assert_eq!(event.tags, vec!["bell"]);
+        assert_eq!(event.kind(), crate::inbox::handlers::PushKind::ContentFree);
+
+        // Missing `message` falls back to content-free; missing `id` is rejected.
+        let minimal = listener
+            .parse_sse_event("event: message\ndata: {\"id\":\"min1\",\"event\":\"message\"}")
+            .expect("minimal message event");
+        assert_eq!(minimal.id, "min1");
+        assert_eq!(minimal.message, "New activity");
+        assert!(
+            listener
+                .parse_sse_event("event: message\ndata: {\"event\":\"message\"}")
+                .is_none()
+        );
     }
 
     #[test]
@@ -909,10 +904,7 @@ data: {"id":"abc","event":"open"}"#;
         use crate::inbox::handlers::PushKind;
         let ev = PushEvent {
             id: "a".into(),
-            title: "Chatter".into(),
             message: "New activity".into(),
-            priority: 3,
-            tags: vec![],
         };
         assert_eq!(ev.kind(), PushKind::ContentFree);
     }
@@ -922,10 +914,7 @@ data: {"id":"abc","event":"open"}"#;
         use crate::inbox::handlers::PushKind;
         let ev = PushEvent {
             id: "a".into(),
-            title: "Alice".into(),
             message: "hey are you free?".into(),
-            priority: 3,
-            tags: vec![],
         };
         assert_eq!(ev.kind(), PushKind::Full);
     }

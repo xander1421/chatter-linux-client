@@ -3,7 +3,6 @@
 //! Eliminates the repeated `tokio::spawn` + `invoke_from_event_loop` +
 //! loading state boilerplate found in every modal callback.
 
-use slint::ComponentHandle;
 /// Default timeout for UI-spawned service calls (10 seconds).
 ///
 /// Long enough for slow networks, short enough that users won't force-quit.

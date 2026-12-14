@@ -4,7 +4,7 @@
 //! into the Slint view type and splices it into the message list.
 
 use slint::ComponentHandle;
-use slint::{Model, ModelRc, VecModel};
+use slint::{Model, ModelRc};
 
 use chatter_core::client::JarvisRow;
 

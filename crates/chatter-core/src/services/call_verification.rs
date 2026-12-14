@@ -113,10 +113,6 @@ const VERIFICATION_EMOJIS: [&str; 64] = [
 pub struct CallVerificationData {
     /// The verification emojis to display.
     pub emojis: Vec<String>,
-    /// Human-readable emoji string for display.
-    pub display_string: String,
-    /// Whether verification has been confirmed by user.
-    pub verified: bool,
 }
 
 /// Call verification service.
@@ -155,20 +151,7 @@ impl CallVerification {
             .map(|&b| VERIFICATION_EMOJIS[(b % 64) as usize].to_string())
             .collect();
 
-        let display_string = emojis.join(" ");
-
-        CallVerificationData {
-            emojis,
-            display_string,
-            verified: false,
-        }
-    }
-
-    /// Get the verification emoji at a specific index.
-    ///
-    /// Useful for displaying emojis one-by-one or highlighting.
-    pub fn get_emoji(index: u8) -> &'static str {
-        VERIFICATION_EMOJIS[(index % 64) as usize]
+        CallVerificationData { emojis }
     }
 
     /// Convert verification data to a format suitable for Slint.
@@ -197,7 +180,11 @@ mod tests {
         let data = CallVerification::derive_verification_emojis(&key, call_id);
 
         assert_eq!(data.emojis.len(), VERIFICATION_EMOJI_COUNT);
-        assert!(!data.display_string.is_empty());
+        assert!(
+            data.emojis
+                .iter()
+                .all(|emoji| VERIFICATION_EMOJIS.contains(&emoji.as_str()))
+        );
     }
 
     #[test]
@@ -209,7 +196,10 @@ mod tests {
         let data2 = CallVerification::derive_verification_emojis(&key, call_id);
 
         assert_eq!(data1.emojis, data2.emojis);
-        assert_eq!(data1.display_string, data2.display_string);
+        assert_eq!(
+            CallVerification::to_slint_tuple(&data1),
+            CallVerification::to_slint_tuple(&data2)
+        );
     }
 
     #[test]
@@ -233,21 +223,6 @@ mod tests {
         let data2 = CallVerification::derive_verification_emojis(&key, "call-2");
 
         assert_ne!(data1.emojis, data2.emojis);
-    }
-
-    #[test]
-    fn test_get_emoji() {
-        // Test that get_emoji returns valid emojis
-        for i in 0..64 {
-            let emoji = CallVerification::get_emoji(i);
-            assert!(!emoji.is_empty());
-        }
-
-        // Test wrapping (index 64 should give same as 0)
-        assert_eq!(
-            CallVerification::get_emoji(0),
-            CallVerification::get_emoji(64)
-        );
     }
 
     #[test]

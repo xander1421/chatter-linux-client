@@ -235,7 +235,9 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
     let weak = window.as_weak();
     let first_frame_logged = Arc::new(AtomicBool::new(false));
     let first_for_cb = first_frame_logged.clone();
+    #[cfg(not(target_os = "linux"))]
     let ui_busy = Arc::new(AtomicBool::new(false));
+    #[cfg(not(target_os = "linux"))]
     let ui_busy_for_cb = ui_busy.clone();
     // Frame id last handed to the UI per participant: an unchanged frame is
     // neither copied nor re-wrapped (CPU path only).

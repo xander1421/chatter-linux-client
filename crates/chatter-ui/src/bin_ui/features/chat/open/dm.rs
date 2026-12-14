@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString};
 
 use chatter_core::client::ChatterClient;
 use chatter_core::domain::ids::{ChannelId, UserId};
@@ -19,6 +19,7 @@ use crate::bin_ui::features::history_owner::HistoryOwner;
 // Capture this one-shot preference before the asynchronous history load.
 static NOTIFICATION_OPEN_LATEST: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "android")]
 pub(crate) fn open_from_notification(
     window: &MainWindow,
     conversation: chatter_core::state::ActiveConversation,

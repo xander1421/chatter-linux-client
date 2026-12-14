@@ -102,6 +102,7 @@ pub struct CallSignalingService {
     channel_service: Arc<ChannelService>,
     /// Pending outgoing DM call state (waiting for answer with peer's ephemeral key).
     pending_dm_call: Arc<Mutex<Option<PendingDmCall>>>,
+    #[cfg(feature = "media")]
     pub(crate) start_gate: Arc<tokio::sync::Mutex<()>>,
     /// Channel group calls we were rung for, by call id.
     pub(crate) group_call_invites: Arc<GroupCallInvites>,
@@ -179,6 +180,7 @@ impl CallSignalingService {
             group_call_invites: Arc::new(GroupCallInvites::default()),
             group_key_wait: Arc::new(Mutex::new(None)),
             last_key_sent: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "media")]
             start_gate: Arc::new(tokio::sync::Mutex::new(())),
             #[cfg(feature = "media")]
             start_groups: Arc::new(Mutex::new(Default::default())),

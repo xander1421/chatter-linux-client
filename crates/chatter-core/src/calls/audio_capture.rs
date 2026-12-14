@@ -16,7 +16,9 @@ use livekit::webrtc::audio_source::AudioSourceOptions;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use tokio::sync::mpsc;
 
-use super::audio_format::{CaptureChunks, SYSTEM_DEFAULT, android_stream_rate};
+#[cfg(target_os = "android")]
+use super::audio_format::android_stream_rate;
+use super::audio_format::{CaptureChunks, SYSTEM_DEFAULT};
 use crate::error::CallError;
 
 /// Information about an available audio device (input or output).

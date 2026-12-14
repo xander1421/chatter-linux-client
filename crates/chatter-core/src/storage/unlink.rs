@@ -143,6 +143,7 @@ pub(crate) fn clear_staged_device_crypto(tx: &Transaction<'_>) -> Result<(), Sto
 /// A trigger can write a row into a table already emptied, so the pass repeats
 /// until every table is empty; one that never empties fails the wipe rather
 /// than reporting a partial one as done.
+#[cfg(test)]
 pub fn wipe_account_data(db: &Database) -> Result<(), StorageError> {
     wipe_rows(db, false, |_| Ok(()))
 }

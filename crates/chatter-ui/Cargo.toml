@@ -183,7 +183,8 @@ insecure-no-keyring = ["chatter-core/insecure-no-keyring"]
 # The bitchat mesh. Off by default while the radio stack is unproven against a
 # second device: a default build links no chatter-mesh* crate at all. `mesh`
 # alone gives BLE; add `onion` for geohash channels and Nostr DMs, which are
-# Tor-only on purpose. android/build-android.sh turns it on (MESH=0 to omit).
+# Tor-only on purpose. android/build-android.sh enables it on debug builds
+# (MESH=0 to omit) and omits it on release builds by default (MESH=1 to opt in).
 mesh = ["chatter-core/mesh"]
 desktop = [
     "dep:i-slint-backend-winit", "dep:winit", "dep:arboard", "slint/backend-winit",

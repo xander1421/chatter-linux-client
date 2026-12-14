@@ -305,7 +305,6 @@ impl SignalService {
     /// CURRENT iteration, so everything they sent in between was lost for good.
     async fn drop_own_sender_key(&self, channel_id: &ChannelId) -> Result<(), ServiceError> {
         let our_address = self.get_our_address()?;
-        self.clear_skdm_retry(channel_id);
         self.actor
             .drop_own_sender_key(*channel_id, our_address)
             .await
@@ -317,7 +316,6 @@ impl SignalService {
         &self,
         channel_id: &ChannelId,
     ) -> Result<(), ServiceError> {
-        self.clear_skdm_retry(channel_id);
         self.actor.clear_channel_sender_keys(*channel_id).await
     }
 
@@ -429,13 +427,6 @@ impl SignalService {
         settings
             .set_string(&Self::sender_key_holders_key(channel_id), &joined)
             .map_err(ServiceError::Storage)
-    }
-
-    fn clear_skdm_retry(&self, channel_id: &ChannelId) {
-        self.skdm_retry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(channel, _), _| channel != channel_id);
     }
 
     /// `removed` devices of `user_id` are gone from the server (revoked or

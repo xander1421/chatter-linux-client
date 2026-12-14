@@ -396,56 +396,6 @@ impl AnonGroupService {
         Ok(())
     }
 
-    /// Add a reaction to a message in the DB.
-    ///
-    /// Uses (sender_id, sent_at_ns) to identify the target message (Signal-style).
-    pub fn add_reaction(
-        &self,
-        group_id: &AnonGroupId,
-        sender_id: &UserId,
-        sent_at_ns: u64,
-        reactor_id: &UserId,
-        emoji: &str,
-    ) -> Result<bool, AnonGroupError> {
-        let current_user_id = self.current_user_id()?;
-        Ok(self.message_service.message_repo.add_reaction(
-            &crate::domain::reaction::ReactionScope::new(
-                (*group_id).into(),
-                ConversationType::AnonGroup,
-            ),
-            sender_id,
-            sent_at_ns,
-            reactor_id,
-            &current_user_id,
-            emoji,
-        )?)
-    }
-
-    /// Remove a reaction from a message in the DB.
-    ///
-    /// Uses (sender_id, sent_at_ns) to identify the target message (Signal-style).
-    pub fn remove_reaction(
-        &self,
-        group_id: &AnonGroupId,
-        sender_id: &UserId,
-        sent_at_ns: u64,
-        reactor_id: &UserId,
-        emoji: &str,
-    ) -> Result<bool, AnonGroupError> {
-        let current_user_id = self.current_user_id()?;
-        Ok(self.message_service.message_repo.remove_reaction(
-            &crate::domain::reaction::ReactionScope::new(
-                (*group_id).into(),
-                ConversationType::AnonGroup,
-            ),
-            sender_id,
-            sent_at_ns,
-            reactor_id,
-            &current_user_id,
-            emoji,
-        )?)
-    }
-
     /// Get all reaction counts for a group's messages.
     ///
     /// Returns a map of sent_at -> Vec<(emoji, count)>.

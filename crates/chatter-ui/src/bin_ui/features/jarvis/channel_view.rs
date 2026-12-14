@@ -7,7 +7,7 @@
 use slint::ComponentHandle;
 use std::sync::Arc;
 
-use slint::{ModelRc, VecModel};
+use slint::ModelRc;
 
 use chatter_core::client::{ChatterClient, JarvisRow, jarvis_channel_reply_text};
 

@@ -7,14 +7,14 @@
 //! active conversation using `ChatState::active_conversation()`.
 
 use slint::ComponentHandle;
-use slint::{Model, VecModel};
+use slint::Model;
 
 use chatter_core::client::ChatterClient;
 use chatter_core::domain::ids::{ChannelId, UserId};
 use std::sync::Arc;
 
+use crate::MainWindow;
 use crate::bin_ui::features::auth::inbox::typing::{clear_typing_for_peer, set_typing_with_timer};
-use crate::{MainWindow, MessageItemData};
 
 /// Event source identifier for typing/reaction routing.
 #[derive(Clone)]

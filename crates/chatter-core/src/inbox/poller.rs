@@ -204,7 +204,7 @@ impl InboxPoller {
 
                 // Update last activity if we got messages
                 if count == 0 {
-                    let _ = self.empty_polls.fetch_update(
+                    let _ = self.empty_polls.try_update(
                         std::sync::atomic::Ordering::Relaxed,
                         std::sync::atomic::Ordering::Relaxed,
                         |value| Some(value.saturating_add(1)),

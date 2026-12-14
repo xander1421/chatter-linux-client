@@ -68,6 +68,7 @@ impl SharedMesh {
 
 impl MeshService {
     /// Wire the stack while mesh is disabled. An enable creates the first identity.
+    #[cfg(test)]
     pub fn new(deps: MeshDeps, config: MeshConfig) -> Result<Self, MeshError> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         Self::with_events(deps, config, events)

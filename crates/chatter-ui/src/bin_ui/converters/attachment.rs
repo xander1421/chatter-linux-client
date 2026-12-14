@@ -268,8 +268,6 @@ pub fn attachment_to_display_data(attachment: &Attachment) -> AttachmentDisplayD
 /// Convert a PendingAttachment to Slint PendingAttachmentData.
 /// Note: This should be called from the UI thread for image loading to work.
 pub fn pending_attachment_to_slint(attachment: &PendingAttachment) -> PendingAttachmentData {
-    let is_image = attachment.mime_type.starts_with("image/");
-
     // Preview workers populate pixels later; path loaders may synchronously
     // decode the original and must never run in this presentation converter.
     let (has_thumbnail, thumbnail) = (false, Image::default());

@@ -145,6 +145,7 @@ impl TokenCache {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn put(
         &self,
         channel_id: &ChannelId,

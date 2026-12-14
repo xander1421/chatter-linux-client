@@ -35,7 +35,7 @@ pub enum ProvisioningPollResult {
 #[derive(Debug, Clone)]
 pub enum TransferArchivePoll {
     /// Ciphertext is uploaded — download it from `download_url`, decrypt, import.
-    Ready { download_url: String, size: u64 },
+    Ready { download_url: String },
     /// Primary has not finished exporting yet — keep polling.
     Pending { retry_after_ms: u32 },
     /// Primary cancelled, its export failed, or the session ended — stop
@@ -296,7 +296,6 @@ impl ProvisioningClient {
             Some(get_transfer_archive_response::Result::Ready(ready)) => {
                 Ok(TransferArchivePoll::Ready {
                     download_url: ready.download_url,
-                    size: ready.size,
                 })
             }
             Some(get_transfer_archive_response::Result::Pending(p)) => {

@@ -42,6 +42,7 @@ impl CallHistoryRepository {
     /// same id. "Replace on conflict" is intentional: signaling often emits
     /// the same call through multiple paths (offer, accept, end) and we want
     /// the most recent write to win.
+    #[cfg(any(feature = "media", feature = "testing", test))]
     pub fn insert_entry(&self, entry: &CallHistoryEntry) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         conn.execute(
@@ -78,6 +79,7 @@ impl CallHistoryRepository {
     /// Close out a call that CONNECTED: `ended_at = now`, the duration, and
     /// `result = 'completed'`. A connected call was answered, so this
     /// overrides the pessimistic `'missed'` an incoming row starts as.
+    #[cfg(any(feature = "media", feature = "testing", test))]
     pub fn mark_completed(&self, id: &str, duration_secs: i64) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let now = Utc::now().to_rfc3339();
@@ -103,6 +105,7 @@ impl CallHistoryRepository {
     ///
     /// The other half of [`mark_completed`](Self::mark_completed), which is
     /// only for a call that connected.
+    #[cfg(any(feature = "media", feature = "testing"))]
     pub fn mark_unconnected(&self, id: &str, result: CallResult) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         let rows = conn.execute(
@@ -220,6 +223,7 @@ impl CallHistoryRepository {
     }
 
     /// One entry by id.
+    #[cfg(any(feature = "media", feature = "testing", test))]
     pub fn get(&self, id: &str) -> Result<Option<CallHistoryEntry>, StorageError> {
         let conn = self.db.read_connection()?;
         let mut stmt = conn.prepare(

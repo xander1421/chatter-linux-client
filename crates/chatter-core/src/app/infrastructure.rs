@@ -41,8 +41,6 @@ pub struct InfrastructureContainer {
     // System
     /// XDG-compliant directories.
     pub directories: Directories,
-    /// System keyring for secure credential storage.
-    pub keyring: Keyring,
 
     // Storage - pub for ServiceContainer and post-boot init
     /// Encrypted SQLCipher database connection.
@@ -295,7 +293,6 @@ impl InfrastructureContainer {
 
         Ok(Self {
             directories,
-            keyring,
             database,
             key_store,
             user_repo,

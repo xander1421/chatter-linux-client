@@ -271,30 +271,6 @@ pub trait AnonInboxBackend {
         edit_ts: u64,
     ) -> Result<Option<Message>, String>;
 
-    /// Returns `true` if the reaction was newly inserted, `false` if it
-    /// was already present (per the unified-reactions UNIQUE constraint).
-    /// Callers gate the `DomainEvent::ReactionAdded` emit on this so the
-    /// UI doesn't double-count when the same reaction arrives twice (e.g.
-    /// snapshot + delta from the same poll cycle).
-    fn add_reaction(
-        &self,
-        id: &Self::Id,
-        target_sender: &UserId,
-        target_ts_ns: u64,
-        reactor: &UserId,
-        emoji: &str,
-    ) -> Result<bool, String>;
-
-    /// Returns `true` if a reaction was actually removed.
-    fn remove_reaction(
-        &self,
-        id: &Self::Id,
-        target_sender: &UserId,
-        target_ts_ns: u64,
-        reactor: &UserId,
-        emoji: &str,
-    ) -> Result<bool, String>;
-
     /// Durable exact-scope admission for an authenticated anonymous transport.
     #[allow(clippy::too_many_arguments)]
     fn receive_reaction(
@@ -710,26 +686,6 @@ mod tests {
             _: &str,
             _: u64,
         ) -> Result<Option<Message>, String> {
-            unreachable!()
-        }
-        fn add_reaction(
-            &self,
-            _: &AnonGroupId,
-            _: &UserId,
-            _: u64,
-            _: &UserId,
-            _: &str,
-        ) -> Result<bool, String> {
-            unreachable!()
-        }
-        fn remove_reaction(
-            &self,
-            _: &AnonGroupId,
-            _: &UserId,
-            _: u64,
-            _: &UserId,
-            _: &str,
-        ) -> Result<bool, String> {
             unreachable!()
         }
         fn receive_reaction(

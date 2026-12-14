@@ -237,6 +237,7 @@ impl NotificationService {
     }
 
     /// Whether the app lock is engaged right now.
+    #[cfg(test)]
     pub fn app_locked(&self) -> bool {
         self.app_lock.get().is_some_and(|lock| lock.is_locked())
     }
@@ -245,6 +246,7 @@ impl NotificationService {
     /// the app is locked (Signal-Android `NotificationItem.getPrimaryTextActual`
     /// shows "Locked message" while `KeyCachingService.isLocked`). Re-read on
     /// every post, so a lock that expires in the background applies at once.
+    #[cfg(test)]
     pub fn effective_detail_level(&self) -> NotificationDetailLevel {
         self.detail_for_lock_state(self.app_locked())
     }
@@ -406,6 +408,7 @@ impl NotificationService {
     /// Show an actionable incoming-call notification (Accept/Decline) for
     /// `call_id`. The notification can stay visible when App Lock engages.
     /// Show the caller's identity in the in-app call screen.
+    #[cfg(any(feature = "media", test))]
     pub fn show_incoming_call(&self, call_id: &str) -> Result<(), SystemError> {
         let body = chatter_i18n::tr("Incoming call");
         self.deliver(|sink| sink.show_incoming_call(call_id, "Chatter", &body))
@@ -413,6 +416,7 @@ impl NotificationService {
 
     /// Dismiss the incoming-call notification for `call_id` (accepted,
     /// declined, withdrawn, or ended).
+    #[cfg(feature = "media")]
     pub fn cancel_incoming_call(&self, call_id: &str) -> Result<(), SystemError> {
         self.deliver(|sink| sink.cancel_incoming_call(call_id))
     }
@@ -488,7 +492,9 @@ async fn wait_including_suspend(delay: Duration) -> std::io::Result<()> {
     if unsafe { libc::timerfd_settime(fd.as_raw_fd(), 0, &timer, std::ptr::null_mut()) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    let timer = tokio::io::unix::AsyncFd::new(fd)?;
+    // SAFETY: `fd` is an owned non-blocking timerfd that stays open and
+    // exclusively owned by `AsyncFd` until `timer` is dropped.
+    let timer = unsafe { tokio::io::unix::AsyncFd::register(fd)? };
     let _ready = timer.readable().await?;
     Ok(())
 }

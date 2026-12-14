@@ -316,15 +316,6 @@ impl CoreServices {
             .uses_private_channel_route()
     }
 
-    /// Fetch trending GIFs for the open conversation.
-    pub async fn trending_gifs(
-        &self,
-        limit: u32,
-    ) -> Result<Vec<chatter_proto::chat_v1::GifResult>, crate::error::NetworkError> {
-        self.trending_gifs_in(&self.chat_state.active_conversation(), limit)
-            .await
-    }
-
     pub(crate) async fn trending_gifs_in(
         &self,
         conversation: &crate::state::ActiveConversation,
@@ -341,16 +332,6 @@ impl CoreServices {
             Some(mut client) => client.trending(limit as i32).await,
             None => Err(crate::error::NetworkError::Unavailable),
         }
-    }
-
-    /// Search GIFs for the open conversation.
-    pub async fn search_gifs(
-        &self,
-        query: &str,
-        limit: u32,
-    ) -> Result<Vec<chatter_proto::chat_v1::GifResult>, crate::error::NetworkError> {
-        self.search_gifs_in(&self.chat_state.active_conversation(), query, limit)
-            .await
     }
 
     pub(crate) async fn search_gifs_in(

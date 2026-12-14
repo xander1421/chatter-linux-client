@@ -34,7 +34,9 @@ pub mod anon_group_repo;
 pub mod jarvis_graph_repo;
 #[cfg(feature = "jarvis")]
 pub mod jarvis_memory_repo;
+#[cfg(feature = "mesh")]
 pub mod mesh_conversation_repo;
+#[cfg(feature = "mesh")]
 pub mod mesh_delivery_repo;
 pub mod message_modifier_repo;
 pub mod message_receipt_repo;

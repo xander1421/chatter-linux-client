@@ -21,7 +21,9 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::watch;
 
-use super::audio_format::{SYSTEM_DEFAULT, android_stream_rate};
+use super::audio_format::SYSTEM_DEFAULT;
+#[cfg(target_os = "android")]
+use super::audio_format::android_stream_rate;
 use super::timing::CallTiming;
 use crate::error::CallError;
 

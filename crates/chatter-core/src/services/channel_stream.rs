@@ -106,7 +106,7 @@ fn is_no_channels(e: &crate::error::NetworkError) -> bool {
         if msg.contains("no channels") || msg.contains("channel_ids must be provided"))
 }
 
-/// Parse strictly before applying or acknowledging a global checkpoint.
+// Parse strictly before applying or acknowledging a global checkpoint.
 #[cfg(test)]
 thread_local! { static CURSOR_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 

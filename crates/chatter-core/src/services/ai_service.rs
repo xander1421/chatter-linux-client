@@ -5,17 +5,12 @@
 
 use std::sync::Arc;
 
-use futures::Stream;
-use tokio_stream::StreamExt;
-
 use crate::error::NetworkError;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use crate::network::grpc::integration_client::IntegrationClient;
 use crate::services::current_user::CurrentUserError;
 use crate::storage::repositories::settings_repo::SettingsRepository;
-use chatter_proto::chat_v1::{
-    AvailableModel, Integration, IntegrationConfig, IntegrationEvent, IntegrationType, ModelLimits,
-};
+use chatter_proto::chat_v1::{AvailableModel, Integration, IntegrationConfig, IntegrationType};
 
 /// AI service errors.
 #[derive(Debug, thiserror::Error)]
@@ -27,10 +22,6 @@ pub enum AIError {
     /// Network operation failed.
     #[error("network error: {0}")]
     Network(#[from] NetworkError),
-
-    /// Model not found or unavailable.
-    #[error("invalid model: model not found or unavailable")]
-    InvalidModel,
 
     /// Invalid AI configuration.
     #[error("configuration error: {0}")]
@@ -109,30 +100,6 @@ impl AIService {
         let response = client.list_available_models(provider, None, None).await?;
 
         Ok(response.models)
-    }
-
-    /// Get token and parameter limits for a specific model.
-    ///
-    /// Returns the model's input/output token limits and other constraints.
-    ///
-    /// # Arguments
-    ///
-    /// * `provider` - AI provider type
-    /// * `model` - Model identifier (e.g., "claude-3-opus", "gpt-4")
-    pub async fn get_limits(
-        &self,
-        provider: IntegrationType,
-        model: &str,
-    ) -> Result<ModelLimits, AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let mut client = self.client();
-        let response = client.get_model_limits(provider, model).await?;
-
-        // Return limits or error if not found
-        response.limits.ok_or(AIError::InvalidModel)
     }
 
     // ========================================================================
@@ -220,130 +187,6 @@ impl AIService {
         })
     }
 
-    /// Get an integration by ID.
-    ///
-    /// Retrieves the full integration details including configuration.
-    ///
-    /// # Arguments
-    ///
-    /// * `integration_id` - Integration to retrieve
-    pub async fn get(&self, integration_id: &str) -> Result<Integration, AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let mut client = self.client();
-        let response = client.get_integration(integration_id).await?;
-
-        // Return integration from response
-        response
-            .integration
-            .ok_or_else(|| AIError::ConfigurationError("integration not found".to_string()))
-    }
-
-    /// Test an integration's connectivity.
-    ///
-    /// Verifies the integration can connect to its provider (API key valid, etc.).
-    ///
-    /// # Arguments
-    ///
-    /// * `integration_id` - Integration to test
-    ///
-    /// # Returns
-    ///
-    /// A tuple of (success, message) where success indicates if the test passed.
-    pub async fn test(&self, integration_id: &str) -> Result<(bool, String), AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let mut client = self.client();
-        let response = client.test_integration(integration_id).await?;
-
-        Ok((response.success, response.message))
-    }
-
-    /// Enable an integration.
-    ///
-    /// Activates an integration that was previously disabled.
-    ///
-    /// # Arguments
-    ///
-    /// * `integration_id` - Integration to enable
-    pub async fn enable(&self, integration_id: &str) -> Result<Integration, AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let mut client = self.client();
-        let response = client.enable_integration(integration_id).await?;
-
-        // Return updated integration
-        response.integration.ok_or_else(|| {
-            AIError::ConfigurationError("server did not return integration".to_string())
-        })
-    }
-
-    /// Disable an integration.
-    ///
-    /// Deactivates an integration without deleting it.
-    ///
-    /// # Arguments
-    ///
-    /// * `integration_id` - Integration to disable
-    pub async fn disable(&self, integration_id: &str) -> Result<Integration, AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let mut client = self.client();
-        let response = client.disable_integration(integration_id).await?;
-
-        // Return updated integration
-        response.integration.ok_or_else(|| {
-            AIError::ConfigurationError("server did not return integration".to_string())
-        })
-    }
-
-    // ========================================================================
-    // Event Streaming
-    // ========================================================================
-
-    /// Subscribe to integration events.
-    ///
-    /// Returns a stream of integration events (AI streaming chunks, etc.)
-    /// for real-time updates.
-    ///
-    /// Note: For streaming APIs, the client must be created by the caller
-    /// since the stream borrows from the client. Use `ui_ctx.grpc_pool` to
-    /// create an IntegrationClient.
-    ///
-    /// # Arguments
-    ///
-    /// * `client` - Mutable reference to integration client (caller-owned)
-    /// * `integration_ids` - Integrations to stream, at least one. There is no
-    ///   "all integrations" mode: the server rejects an empty list, because it
-    ///   used to mean every integration on the server, for every user
-    ///   (INFRA-38).
-    ///
-    /// The server's heartbeats are filtered out here, so the caller sees only
-    /// events; one that holds the stream open should still treat a silence of
-    /// `network::streaming::heartbeat::STREAM_SILENCE_LIMIT` as a dead stream.
-    pub async fn subscribe_events(
-        &self,
-        client: &mut IntegrationClient,
-        integration_ids: &[String],
-    ) -> Result<impl Stream<Item = Result<IntegrationEvent, AIError>>, AIError> {
-        // Check logged in
-        let _ = self.settings_repo.current_user_id()?;
-
-        // Call server
-        let stream = client.stream_integration_events(integration_ids).await?;
-
-        // Extract events, drop the server's keepalives, convert errors.
-        Ok(stream.filter_map(integration_event_of))
-    }
-
     /// Map a provider id string to the proto enum. Unknown strings map to
     /// `Custom` so the UI can round-trip user-defined provider types.
     fn provider_type(provider: &str) -> IntegrationType {
@@ -406,52 +249,14 @@ impl AIService {
     }
 }
 
-/// One integration stream item: an event, nothing for the server's keepalive
-/// (it is also the first item, once subscribed), or an error.
-fn integration_event_of(
-    result: Result<chatter_proto::chat_v1::StreamIntegrationEventsResponse, NetworkError>,
-) -> Option<Result<IntegrationEvent, AIError>> {
-    use chatter_proto::chat_v1::stream_integration_events_response::Item;
-    match result {
-        Err(e) => Some(Err(AIError::Network(e))),
-        Ok(response) => match response.item {
-            Some(Item::Event(event)) => Some(Ok(event)),
-            Some(Item::Heartbeat(_)) => None,
-            None => Some(Err(AIError::ConfigurationError("empty event".to_string()))),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_heartbeat_is_not_an_integration_event() {
-        use chatter_proto::chat_v1::{
-            StreamHeartbeat, StreamIntegrationEventsResponse,
-            stream_integration_events_response::Item,
-        };
-        let beat = StreamIntegrationEventsResponse {
-            item: Some(Item::Heartbeat(StreamHeartbeat {})),
-        };
-        assert!(integration_event_of(Ok(beat)).is_none());
-        let event = StreamIntegrationEventsResponse {
-            item: Some(Item::Event(IntegrationEvent {
-                id: "e1".into(),
-                ..Default::default()
-            })),
-        };
-        assert!(matches!(integration_event_of(Ok(event)), Some(Ok(e)) if e.id == "e1"));
-    }
-
-    #[test]
     fn test_ai_error_display() {
         let err = AIError::NotLoggedIn;
         assert!(err.to_string().contains("not logged in"));
-
-        let err = AIError::InvalidModel;
-        assert!(err.to_string().contains("invalid model"));
 
         let err = AIError::ConfigurationError("test error".to_string());
         assert!(err.to_string().contains("configuration error"));
@@ -459,6 +264,9 @@ mod tests {
 
         let network_err = AIError::Network(NetworkError::Timeout);
         assert!(network_err.to_string().contains("network error"));
+
+        let from_current_user: AIError = CurrentUserError::NotLoggedIn.into();
+        assert!(from_current_user.to_string().contains("not logged in"));
     }
 
     #[test]

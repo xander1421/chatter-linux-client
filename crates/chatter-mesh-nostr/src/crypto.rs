@@ -235,7 +235,7 @@ pub fn encrypt_with_nonce(
 // ---------------------------------------------------------------------------
 
 fn parse_secret(secret_key: &[u8; 32]) -> Result<SecretKey, NostrError> {
-    SecretKey::from_byte_array(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)
+    SecretKey::from_secret_bytes(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)
 }
 
 /// Mirrors `deriveSharedSecret`'s public-key handling: x-only keys get a `0x02`

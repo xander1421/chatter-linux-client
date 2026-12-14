@@ -141,15 +141,22 @@ pub mod keys {
     pub const SEARCH_SHORTCUT: &str = "ui.search_shortcut";
 
     /// Whether the user enabled the BLE mesh. Absent means off; radio use is opt-in.
+    #[cfg(feature = "mesh")]
     pub const MESH_ENABLED: &str = "mesh.enabled";
     /// User-selected mesh nickname. Absent means a rotating anonymous nickname.
+    #[cfg(feature = "mesh")]
     pub const MESH_NICKNAME: &str = "mesh.nickname";
     /// Whether mesh announces may share direct neighbours and a bridge cell.
+    #[cfg(feature = "mesh")]
     pub const MESH_BRIDGE_MODE: &str = "mesh.bridge_mode";
     /// Whether the user opted into nearby public mesh chat.
+    #[cfg(feature = "mesh")]
     pub const MESH_PUBLIC_CHAT: &str = "mesh.public_chat";
+    #[cfg(feature = "mesh")]
     pub const MESH_MUTED_CHANNELS: &str = "mesh.muted_channels";
+    #[cfg(feature = "mesh")]
     pub const MESH_BLOCKED_PEERS: &str = "mesh.blocked_peers";
+    #[cfg(feature = "mesh")]
     pub const MESH_MUTED_PEERS: &str = "mesh.muted_peers";
 
     /// Group resends this device asked for — see `SolicitedResends`.

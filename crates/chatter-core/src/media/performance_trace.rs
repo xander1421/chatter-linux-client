@@ -24,7 +24,7 @@ impl Job {
         // Stop issuing cookies at exhaustion instead of reusing a live cookie.
         Self(
             NEXT_JOB
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .unwrap_or(0),
         )
     }

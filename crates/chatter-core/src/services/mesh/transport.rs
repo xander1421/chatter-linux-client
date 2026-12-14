@@ -29,7 +29,7 @@
 use std::sync::Arc;
 
 use chatter_mesh::ids::PeerId;
-use chatter_mesh::packet::{BitchatPacket, NoisePayloadType, encode_noise_payload};
+use chatter_mesh::packet::{NoisePayloadType, encode_noise_payload};
 use chatter_mesh::tlv::courier_envelope::{CourierEnvelope, epoch_day, recipient_tag};
 use chatter_mesh::tlv::file::BitchatFilePacket;
 use chatter_mesh::tlv::file_stream::FileManifest;
@@ -88,18 +88,8 @@ pub enum BleCommand {
         peer: PeerId,
         envelope: CourierEnvelope,
     },
-    /// Put a packet on every selected link.
-    Broadcast {
-        packet: BitchatPacket,
-        sign: bool,
-    },
-    /// Put a packet on the links bound to one peer.
-    Directed {
-        peer: PeerId,
-        packet: BitchatPacket,
-        sign: bool,
-    },
     /// Acknowledge a message we received.
+    #[cfg(test)]
     Ack {
         peer: PeerId,
         message_id: String,
@@ -208,6 +198,7 @@ pub enum NostrCommand {
         nickname: String,
     },
     /// Acknowledge a gift-wrapped message.
+    #[cfg(test)]
     Ack {
         peer: PeerId,
         message_id: String,

@@ -59,8 +59,6 @@ pub struct InboundTransfer {
 pub enum ManifestOutcome {
     /// A new transfer; nothing has arrived for it yet.
     Started,
-    /// A transfer already on disk, picked up where it stopped.
-    Resumed { present: u32, total: u32 },
     /// A repeat of a manifest we are already working on. Manifests are
     /// re-broadcast on the announce cadence, so this is the common case.
     Unchanged { present: u32, total: u32 },

@@ -239,6 +239,7 @@ impl MessageService {
     /// us for our own links) minus this device, falling back to our sessions
     /// when it cannot be fetched. A device we have no session with has no
     /// registration id (`None`), which no delivery records, so it counts as new.
+    #[cfg(test)]
     async fn sender_key_devices(
         &self,
         member: &str,
@@ -300,6 +301,7 @@ impl MessageService {
             .collect())
     }
 
+    #[cfg(test)]
     async fn members_lacking_sender_key_devices(
         &self,
         channel_id: &ChannelId,
@@ -468,11 +470,6 @@ impl MessageService {
         }
         self.record_sender_key_holders(channel_id, skdm, &member_id_str, &outcome)
             .await;
-        self.signal_service
-            .skdm_retry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(*channel_id, member_id_str.clone()));
 
         tracing::info!(
             channel_id = %channel_id,
@@ -539,51 +536,5 @@ impl MessageService {
             .map_err(|e| {
                 MessageError::EncryptionFailed(format!("Failed to create sender key: {}", e))
             })
-    }
-}
-
-fn skdm_retry_due(
-    entry: Option<&(String, std::time::Instant, u32)>,
-    fingerprint: &str,
-    now: std::time::Instant,
-) -> bool {
-    !entry.is_some_and(|(old, next, _)| old == fingerprint && now < *next)
-}
-
-/// Exponential 5s..15min delay with up to 25% jitter, capped overall.
-fn skdm_retry_delay(attempts: u32, jitter: u8) -> std::time::Duration {
-    let base = 5u64.saturating_mul(1u64 << attempts.min(10));
-    std::time::Duration::from_millis(
-        (base * 1000 + base * u64::from(jitter) * 250 / 255).min(900_000),
-    )
-}
-
-#[cfg(test)]
-mod retry_tests {
-    use super::{skdm_retry_delay, skdm_retry_due};
-    #[test]
-    fn failed_distribution_waits_but_state_changes_and_success_release_it() {
-        let now = std::time::Instant::now();
-        let failed = (
-            "generation:membership:devices:registrations".to_owned(),
-            now + std::time::Duration::from_secs(5),
-            1,
-        );
-        assert!(!skdm_retry_due(Some(&failed), &failed.0, now));
-        assert!(skdm_retry_due(Some(&failed), &failed.0, failed.1));
-        assert!(skdm_retry_due(
-            Some(&failed),
-            "changed-generation-or-roster",
-            now
-        ));
-        assert!(skdm_retry_due(None, &failed.0, now));
-    }
-
-    #[test]
-    fn failed_distribution_cooldown_is_jittered_and_bounded() {
-        assert_eq!(skdm_retry_delay(0, 0).as_secs(), 5);
-        assert!(skdm_retry_delay(0, 255) > skdm_retry_delay(0, 0));
-        assert_eq!(skdm_retry_delay(u32::MAX, 255).as_secs(), 900);
-        assert!(skdm_retry_delay(3, 0) > skdm_retry_delay(2, 255));
     }
 }

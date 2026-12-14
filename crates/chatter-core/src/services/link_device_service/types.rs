@@ -108,12 +108,6 @@ pub struct NewDeviceSession {
     pub device_name: String,
 }
 
-impl NewDeviceSession {
-    pub fn public_key(&self) -> [u8; 32] {
-        self.ephemeral.public_bytes()
-    }
-}
-
 /// Pre-image of a parsed link URL (primary-side internal).
 ///
 /// `pub(crate)` — outside callers receive a [`PendingDeviceLink`] from

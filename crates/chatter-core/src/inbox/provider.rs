@@ -46,7 +46,9 @@ struct PollHints {
     anon_wake: std::sync::atomic::AtomicBool,
     foreground_wake: tokio::sync::Notify,
     visible: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "media", test))]
     leases: parking_lot::Mutex<Vec<(u64, std::time::Instant)>>,
+    #[cfg(any(feature = "media", test))]
     next_id: std::sync::atomic::AtomicU64,
 }
 
@@ -57,17 +59,21 @@ impl Default for PollHints {
             anon_wake: std::sync::atomic::AtomicBool::new(false),
             foreground_wake: tokio::sync::Notify::new(),
             visible: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(any(feature = "media", test))]
             leases: parking_lot::Mutex::new(Vec::new()),
+            #[cfg(any(feature = "media", test))]
             next_id: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
 
+#[cfg(any(feature = "media", test))]
 pub(crate) struct ResponsivePollGuard {
     hints: Arc<PollHints>,
     id: u64,
 }
 
+#[cfg(any(feature = "media", test))]
 impl Drop for ResponsivePollGuard {
     fn drop(&mut self) {
         self.hints.leases.lock().retain(|(id, _)| *id != self.id);
@@ -102,6 +108,7 @@ impl PollHints {
         }
     }
 
+    #[cfg(any(feature = "media", test))]
     fn begin(self: &Arc<Self>) -> ResponsivePollGuard {
         let id = self
             .next_id
@@ -118,14 +125,18 @@ impl PollHints {
     }
 
     fn interval(&self, base: std::time::Duration, direct: bool) -> std::time::Duration {
-        let now = std::time::Instant::now();
-        let mut leases = self.leases.lock();
-        leases.retain(|(_, deadline)| *deadline > now);
-        if direct && !leases.is_empty() {
-            base.min(std::time::Duration::from_millis(250))
-        } else {
-            base
+        #[cfg(any(feature = "media", test))]
+        {
+            let now = std::time::Instant::now();
+            let mut leases = self.leases.lock();
+            leases.retain(|(_, deadline)| *deadline > now);
+            if direct && !leases.is_empty() {
+                return base.min(std::time::Duration::from_millis(250));
+            }
         }
+        #[cfg(not(any(feature = "media", test)))]
+        let _ = direct;
+        base
     }
 
     /// Return false on shutdown. Restore the original deadline if transport
@@ -1315,6 +1326,7 @@ impl DeviceInboxProvider {
     }
 
     /// Bound responsive polling to a key wait and a hard 65-second deadline.
+    #[cfg(feature = "media")]
     pub(crate) fn responsive_polling(&self) -> ResponsivePollGuard {
         self.poll_hints.begin()
     }

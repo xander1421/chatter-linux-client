@@ -29,8 +29,8 @@
 //! `serde_json` rather than a hand-rolled writer. If a future `serde_json` ever
 //! diverges, `escaping_matches_foundation_json_serialization` fails loudly.
 
-use secp256k1::schnorr::Signature;
-use secp256k1::{Keypair, SECP256K1, SecretKey, XOnlyPublicKey};
+use secp256k1::schnorr::{self, Signature};
+use secp256k1::{Keypair, SecretKey, XOnlyPublicKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -85,10 +85,10 @@ pub fn event_id_hex(event: &NostrEvent) -> Result<String, NostrError> {
 /// values and both verify. Never assert on signature bytes.
 pub fn sign_event(event: NostrEvent, secret_key: &[u8; 32]) -> Result<NostrEvent, NostrError> {
     let secret =
-        SecretKey::from_byte_array(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)?;
+        SecretKey::from_secret_bytes(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)?;
     let keypair = Keypair::from_secret_key(&secret);
     let (xonly, _parity) = keypair.x_only_public_key();
-    let pubkey_hex = hex::encode(xonly.serialize());
+    let pubkey_hex = hex::encode(xonly.to_byte_array());
 
     let mut event = event;
     if event.pubkey.is_empty() {
@@ -98,7 +98,7 @@ pub fn sign_event(event: NostrEvent, secret_key: &[u8; 32]) -> Result<NostrEvent
     }
 
     let id = event_id(&event)?;
-    let signature = SECP256K1.sign_schnorr(&id, &keypair);
+    let signature = schnorr::sign(&id, &keypair);
 
     event.id = hex::encode(id);
     event.sig = Some(hex::encode(signature.to_byte_array()));
@@ -143,7 +143,7 @@ pub fn verify_event(event: &NostrEvent) -> bool {
     }
 
     let signature = Signature::from_byte_array(sig_bytes);
-    SECP256K1.verify_schnorr(&signature, &id, &xonly).is_ok()
+    schnorr::verify(&signature, &id, &xonly).is_ok()
 }
 
 /// The wire form of a whole event: `{"id":…,"pubkey":…,"created_at":…,"kind":…,
@@ -240,10 +240,10 @@ pub fn from_value(value: &Value) -> Result<NostrEvent, NostrError> {
 /// `pubkey` is never the 33-byte compressed form.
 pub fn public_key_hex(secret_key: &[u8; 32]) -> Result<String, NostrError> {
     let secret =
-        SecretKey::from_byte_array(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)?;
+        SecretKey::from_secret_bytes(*secret_key).map_err(|_| NostrError::InvalidPrivateKey)?;
     let keypair = Keypair::from_secret_key(&secret);
     let (xonly, _parity) = keypair.x_only_public_key();
-    Ok(hex::encode(xonly.serialize()))
+    Ok(hex::encode(xonly.to_byte_array()))
 }
 
 #[cfg(test)]

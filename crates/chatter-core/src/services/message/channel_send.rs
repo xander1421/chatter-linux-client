@@ -661,8 +661,6 @@ impl MessageService {
 
     async fn replay_channel_request(
         &self,
-        journal_key: &str,
-        generation: &str,
         entry: &Entry,
         prepared: &Prepared,
     ) -> Result<Message, MessageError> {
@@ -827,7 +825,7 @@ impl MessageService {
                         let result = if let Some(raw) = prepared {
                             let prepared: Prepared = serde_json::from_str(&raw)
                                 .map_err(|_| invalid("Invalid prepared channel request"))?;
-                            self.replay_channel_request(journal_key, generation, entry, &prepared).await
+                            self.replay_channel_request(entry, &prepared).await
                         } else {
                             self.send_message(
                                 &mut self.message_client(),

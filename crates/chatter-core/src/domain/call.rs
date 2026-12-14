@@ -389,6 +389,7 @@ pub struct PendingDmCall {
     /// Call type label (e.g., "Voice Call", "Video Call").
     pub call_type: String,
     /// The originator authorized opening direct media while Shield is active.
+    #[cfg(feature = "media")]
     pub(crate) shield_confirmed: bool,
     /// Whether this is a video call.
     pub is_video: bool,

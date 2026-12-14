@@ -286,13 +286,9 @@ struct ChatOpenFrame {
     kind: &'static str,
     slide_pending: bool,
     content_pending: bool,
-    images_pending: bool,
     rows: usize,
     images: usize,
-    visible_height: f32,
-    content_height: f32,
     seek_logged: bool,
-    after_content: Option<Box<dyn FnOnce() + Send>>,
 }
 
 static CHAT_OPEN_FRAME: std::sync::Mutex<Option<ChatOpenFrame>> = std::sync::Mutex::new(None);
@@ -304,13 +300,9 @@ pub(crate) fn trace_chat_open_started(started: std::time::Instant, kind: &'stati
             kind,
             slide_pending: true,
             content_pending: false,
-            images_pending: false,
             rows: 0,
             images: 0,
-            visible_height: 0.0,
-            content_height: 0.0,
             seek_logged: false,
-            after_content: None,
         });
     }
 }
@@ -325,28 +317,9 @@ pub(crate) fn trace_chat_open_model(rows: usize, images: usize) {
     }
 }
 
-pub(crate) fn trace_chat_open_after_content(task: impl FnOnce() + Send + 'static) {
-    if let Ok(mut frame) = CHAT_OPEN_FRAME.lock() {
-        if let Some(frame) = frame.as_mut() {
-            frame.after_content = Some(Box::new(task));
-        }
-    }
-}
-
-pub(crate) fn trace_chat_open_images(images: usize) {
-    if let Ok(mut frame) = CHAT_OPEN_FRAME.lock() {
-        if let Some(frame) = frame.as_mut() {
-            frame.images = images;
-            frame.images_pending = true;
-        }
-    }
-}
-
 fn trace_chat_list_geometry(visible_height: f32, content_height: f32, seeking: bool) {
     if let Ok(mut open) = CHAT_OPEN_FRAME.lock() {
         if let Some(frame) = open.as_mut() {
-            frame.visible_height = visible_height;
-            frame.content_height = content_height;
             if seeking && !frame.seek_logged {
                 tracing::info!(
                     kind = frame.kind,
@@ -365,7 +338,6 @@ fn trace_chat_list_geometry(visible_height: f32, content_height: f32, seeking: b
 /// Called by existing rendering notifiers so timing never replaces video/JNI hooks.
 pub(crate) fn record_startup_frame(state: &slint::RenderingState) {
     if matches!(state, slint::RenderingState::AfterRendering) {
-        let mut after_content = None;
         if let Ok(mut open) = CHAT_OPEN_FRAME.lock() {
             if let Some(frame) = open.as_mut() {
                 if frame.slide_pending {
@@ -387,24 +359,8 @@ pub(crate) fn record_startup_frame(state: &slint::RenderingState) {
                         "conversation_open"
                     );
                     frame.content_pending = false;
-                    after_content = frame.after_content.take();
-                }
-                if frame.images_pending {
-                    tracing::info!(
-                        kind = frame.kind,
-                        stage = "first_images_frame",
-                        images = frame.images,
-                        visible_height = frame.visible_height,
-                        content_height = frame.content_height,
-                        elapsed_ms = frame.started.elapsed().as_millis(),
-                        "conversation_open"
-                    );
-                    frame.images_pending = false;
                 }
             }
-        }
-        if let Some(task) = after_content {
-            task();
         }
     }
     if matches!(state, slint::RenderingState::AfterRendering)

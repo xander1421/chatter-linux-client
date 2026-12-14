@@ -41,15 +41,13 @@ impl ChatterClient {
                 .incoming_presentation_state()
                 .session_revision()
                 .unwrap_or(retired);
-            match worker.reset_presentation_session(actor_revision).await {
-                Ok(_) => {
-                    if self.auth_state().get().session_revision == revision {
-                        if let Some(signaling) = self.call_signaling.get() {
-                            signaling.clear_call_session();
-                        }
-                    }
-                }
-                Err(error) => tracing::error!(%error, "call session reset failed"),
+            if let Err(error) = worker.reset_presentation_session(actor_revision).await {
+                tracing::error!(%error, "call session reset failed");
+            }
+        }
+        if self.auth_state().get().session_revision == revision {
+            if let Some(signaling) = self.call_signaling.get() {
+                signaling.clear_call_session();
             }
         }
         // Leave any active call first. The call worker holds capture

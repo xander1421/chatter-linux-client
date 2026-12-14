@@ -39,6 +39,7 @@ pub fn client_config(roots: RootCertStore) -> ClientConfig {
 }
 
 /// A PQ-only TLS 1.3 client config with explicit ALPN protocol IDs.
+#[cfg(feature = "onion")]
 pub fn client_config_with_alpn(roots: RootCertStore, alpn: &[&[u8]]) -> ClientConfig {
     let mut config = client_config(roots);
     config.alpn_protocols = alpn.iter().map(|proto| proto.to_vec()).collect();
@@ -77,6 +78,7 @@ pub fn pinned_client_config() -> Result<ClientConfig, String> {
 }
 
 /// The PQ-only client config for the build's pinned Chatter CA with ALPN.
+#[cfg(feature = "onion")]
 pub fn pinned_client_config_with_alpn(alpn: &[&[u8]]) -> Result<ClientConfig, String> {
     pinned_roots().map(|roots| client_config_with_alpn(roots, alpn))
 }
@@ -90,7 +92,7 @@ pub fn pinned_client_config_with_alpn(alpn: &[&[u8]]) -> Result<ClientConfig, St
 /// as SNI. Plaintext over `.onion` is compiled ONLY under `dev-trust-root` or
 /// `test` builds, and only when the direct server URL itself is loopback
 /// `http://`.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OnionTlsPolicy {
     PqTls(rustls::pki_types::ServerName<'static>),
@@ -98,7 +100,7 @@ pub(crate) enum OnionTlsPolicy {
     DevCleartext,
 }
 
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(feature = "onion")]
 pub(crate) fn server_name_from_host(
     host: &str,
 ) -> Result<rustls::pki_types::ServerName<'static>, String> {
@@ -112,7 +114,7 @@ pub(crate) fn server_name_from_host(
 
 /// Production-strict inner TLS SNI resolution: requires an `https://` direct
 /// server URL with a non-`.onion` host. Fails closed on missing/cleartext URL.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 pub(crate) fn resolve_onion_tls_sni_strict(
     direct_server_url: Option<&str>,
 ) -> Result<rustls::pki_types::ServerName<'static>, String> {
@@ -146,7 +148,7 @@ pub(crate) fn resolve_onion_tls_sni_strict(
 /// server URL. Non-dev builds fail closed if the pinned TLS domain is missing
 /// or not `https://`; `dev-trust-root`/`test` builds allow cleartext only when
 /// the direct server URL itself is literal loopback `http://`.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 pub(crate) fn resolve_onion_tls_policy(
     direct_server_url: Option<&str>,
 ) -> Result<OnionTlsPolicy, String> {
@@ -172,7 +174,7 @@ pub(crate) fn resolve_onion_tls_policy(
 ///
 /// Fails closed if the handshake stalls, negotiates anything other than
 /// TLS 1.3 + `X25519MLKEM768`, or fails to negotiate `required_alpn` when set.
-#[cfg_attr(not(feature = "onion"), allow(dead_code))]
+#[cfg(any(feature = "onion", test))]
 pub(crate) async fn connect_inner_tls<S>(
     stream: S,
     config: Arc<ClientConfig>,

@@ -91,7 +91,6 @@ pub(crate) fn wire_accept_private_request(window: &MainWindow, ui_ctx: &Arc<Chat
                 // Accept the request
                 match ui_ctx.accept_anon_dm(&conv_id).await {
                     Ok(dm) => {
-                        let peer_id = dm.peer_id;
                         // Core preserves local contact names for known secret-chat peers.
                         let peer_name = ui_ctx.anon_dm_peer_name(&dm);
                         let dm_id = dm.id;

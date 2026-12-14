@@ -338,6 +338,8 @@ impl AttachmentService {
     ) -> Result<ImageDecodeResult, AttachmentError> {
         #[cfg(not(target_os = "android"))]
         let _ = owner;
+        #[cfg(all(not(target_os = "android"), not(feature = "desktop-gstreamer")))]
+        let _ = attachment_id;
         #[cfg(target_os = "android")]
         {
             let _work = VIDEO_WORK

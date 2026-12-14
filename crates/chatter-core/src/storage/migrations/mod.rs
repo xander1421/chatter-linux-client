@@ -265,6 +265,7 @@ pub trait Migration {
     /// SQL to revert this migration (optional).
     ///
     /// Returns None if rollback is not supported.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn down(&self) -> Option<&'static str> {
         None
     }
