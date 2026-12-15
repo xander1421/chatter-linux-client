@@ -27,6 +27,22 @@ thread_local! {
     static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Whether `id` is already cached as a decoded full-res image.
+pub(super) fn contains(id: &str) -> bool {
+    CACHE.with(|cache| cache.borrow().iter().any(|entry| entry.id == id))
+}
+
+/// Borrow a cheap `slint::Image` handle for `id` if cached, without touching LRU order.
+pub(super) fn peek_image(id: &str) -> Option<slint::Image> {
+    CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.image.clone())
+    })
+}
+
 /// Cache a decoded full image. Call only for static images, never GIFs.
 pub(super) fn put(id: &str, image: slint::Image, filename: SharedString, size: SharedString) {
     CACHE.with(|cache| {
@@ -42,6 +58,25 @@ pub(super) fn put(id: &str, image: slint::Image, filename: SharedString, size: S
             cache.remove(0);
         }
     });
+}
+
+/// Cache a prefetched neighbor image only while the viewer is still open, so
+/// decrypted pixels never linger in RAM after the viewer closes.
+pub(super) fn put_if_visible(
+    window: &crate::MainWindow,
+    id: &str,
+    image: slint::Image,
+    filename: SharedString,
+    size: SharedString,
+) -> bool {
+    if !window
+        .global::<crate::ChatPane>()
+        .get_image_viewer_visible()
+    {
+        return false;
+    }
+    put(id, image, filename, size);
+    true
 }
 
 /// On hit, restore the viewer source and chrome from cache (moving the entry to

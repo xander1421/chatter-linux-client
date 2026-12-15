@@ -50,6 +50,10 @@ fn wire_toggle(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .set_composer_gifs_available(ui_ctx.gif_picker_available());
                 refresh_sidebar(&w, &ui_ctx);
                 tracing::info!("Anon Mode disabled");
+            } else if !ui_ctx.shield_available() {
+                w.set_toast_message(chatter_i18n::tr("Shield unavailable").into());
+                w.set_toast_variant("info".into());
+                w.set_toast_visible(true);
             } else {
                 // Entering anon mode — prompt for PIN.
                 w.set_anon_mode_pin("".into());

@@ -65,7 +65,8 @@ export component SidebarFooter inherits GlassSurface {
     private property <bool> ai-available: JarvisGlobal.enabled && JarvisGlobal.opted-in;
     private property <int> primary-slot-count: 3
         + (root.mesh-available ? 1 : 0) + (root.ai-available ? 1 : 0);
-    private property <int> expanded-slot-count: root.primary-slot-count + 3;
+    private property <int> utility-slot-count: 2 + (AnonMode.shield-available ? 1 : 0);
+    private property <int> expanded-slot-count: root.primary-slot-count + root.utility-slot-count;
     private property <length> expanded-gap: root.touch ? Spacing.sm : Spacing.radius-sm;
     private property <length> expanded-slot-width: clamp(
         (root.panel-width - 2 * Spacing.sm - root.expanded-slot-count * root.expanded-gap)
@@ -73,7 +74,7 @@ export component SidebarFooter inherits GlassSurface {
     private property <length> primary-slot-width: root.touch
         ? root.touch-slot-width(root.primary-slot-count) : root.expanded-slot-width;
     private property <length> secondary-slot-width: root.touch
-        ? root.touch-slot-width(4) : root.expanded-slot-width;
+        ? root.touch-slot-width(root.utility-slot-count + 1) : root.expanded-slot-width;
     pure function touch-slot-width(count: int) -> length {
         return max(Spacing.touch-target-min,
             (root.panel-width - 2 * Spacing.sm - (count - 1) * root.expanded-gap) / count);
@@ -204,14 +205,14 @@ export component SidebarFooter inherits GlassSurface {
                     clicked => { root.channel-selected("00000000-0000-0000-0000-000000000000"); }
                 }
                 if !root.touch: Rectangle {
-                    width: 3 * (root.expanded-slot-width + root.expanded-gap);
+                    width: root.utility-slot-count * (root.expanded-slot-width + root.expanded-gap);
                 }
                 }
 
                 HorizontalLayout {
                     y: root.touch ? Spacing.touch-target-min + Spacing.sm : 0px;
                     x: root.touch ? 0px : parent.width - self.width;
-                    width: root.touch ? parent.width : 3 * (root.expanded-slot-width + root.expanded-gap) + Spacing.sm;
+                    width: root.touch ? parent.width : root.utility-slot-count * (root.expanded-slot-width + root.expanded-gap) + Spacing.sm;
                     height: root.touch ? Spacing.touch-target-min : Spacing.composer-bar-height;
                     alignment: root.touch ? start : end;
                     padding-left: root.touch ? Spacing.sm : Spacing.none;
@@ -231,7 +232,7 @@ export component SidebarFooter inherits GlassSurface {
                     status-color: ActivityUi.status-color;
                     badge-color: ActivityGlobal.unread-count > 0 ? Colors.primary : transparent;
                 }
-                SidebarShieldToggle {
+                if AnonMode.shield-available: SidebarShieldToggle {
                     width: root.secondary-slot-width;
                     min-height: root.touch ? Spacing.touch-target-min : self.width;
                     shell: root.touch ? Spacing.touch-target-min : self.width;
@@ -265,7 +266,7 @@ export component SidebarFooter inherits GlassSurface {
             if root.collapsed: VerticalLayout {
                 alignment: end; spacing: root.rail-gap; padding-bottom: Spacing.sm;
                 // Keep the legacy touch rail shortcut.
-                if root.touch: TooltipArea {
+                if root.touch && AnonMode.shield-available: TooltipArea {
                     height: root.rail-icon-size; width: 44px; x: (parent.width - self.width) / 2;
                     tooltip-text: AnonMode.enabled ? @tr("Anon mode (active) - tap to disable") : @tr("Anon mode");
                     tooltip-enabled: true; placement: "right";

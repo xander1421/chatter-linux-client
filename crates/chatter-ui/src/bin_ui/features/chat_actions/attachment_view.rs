@@ -4,6 +4,7 @@
 //! with secure in-memory decryption.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::{ComponentHandle, SharedString};
 
@@ -28,6 +29,7 @@ use super::timers::start_video_progress_timer;
 use super::transfer_status::update_attachment_transfer_status;
 
 const MAX_VIEWER_EDGE: u32 = 2560;
+const LOCAL_IMAGE_PREVIEW_GRACE_MS: u64 = 150;
 
 fn viewer_dimensions(width: u32, height: u32) -> (u32, u32) {
     let longest = width.max(height);
@@ -38,6 +40,17 @@ fn viewer_dimensions(width: u32, height: u32) -> (u32, u32) {
         ((u64::from(side) * u64::from(MAX_VIEWER_EDGE)) / u64::from(longest)).max(1) as u32
     };
     (scale(width), scale(height))
+}
+
+fn decode_static_image_for_viewer(
+    data: &[u8],
+) -> Result<(Vec<u8>, u32, u32), chatter_core::error::MediaError> {
+    let image = ImageProcessor::load_from_memory(data)?;
+    let (display_width, display_height) = viewer_dimensions(image.width(), image.height());
+    let rgba = image.thumbnail(display_width, display_height).to_rgba8();
+    let width = rgba.width();
+    let height = rgba.height();
+    Ok((rgba.into_raw(), width, height))
 }
 
 #[cfg(test)]
@@ -166,13 +179,15 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 return;
             };
             super::mini_player::note_click(&w, &ui_ctx, attachment_id.as_str());
-            let request = super::media_viewer::select(&w, attachment_id.as_str());
-            // Revisiting an already-decoded static image: restore it in this
-            // same tick (select() just blanked the source) and skip the whole
-            // decrypt/decode, so navigating back and forth no longer flashes
-            // blank -> thumbnail -> full. GIFs are never cached, so they still
-            // fall through here and re-run their animation flow.
+            let viewer_already_open = w.global::<crate::ChatPane>().get_image_viewer_visible();
+            let selection = super::media_viewer::select(&w, attachment_id.as_str());
+            let request = selection.request;
+            let seeded_preview = selection.seeded_preview;
+            // Revisiting an already-decoded static image (or hitting a prefetched
+            // neighbor): restore it in this same tick and skip decrypt/decode, so
+            // navigating back and forth never flashes blank -> thumbnail -> full.
             if super::viewer_image_cache::try_restore(&w, attachment_id.as_str()) {
+                prefetch_neighbors(&w, &ui_ctx, attachment_id.as_str(), request);
                 return;
             }
             let attachment_id_str = attachment_id.to_string();
@@ -268,6 +283,8 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         attachment.metadata.size,
                         &attachment.metadata.mime_type,
                         request,
+                        viewer_already_open,
+                        seeded_preview,
                     );
                     return;
                 }
@@ -281,6 +298,8 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         attachment,
                         att_id,
                         request,
+                        viewer_already_open,
+                        seeded_preview,
                     );
                     return;
                 }
@@ -313,6 +332,8 @@ fn handle_local_attachment(
     file_size: u64,
     mime_type: &str,
     request: u64,
+    viewer_already_open: bool,
+    seeded_preview: bool,
 ) {
     if !super::media_viewer::is_current(request) {
         return;
@@ -342,20 +363,72 @@ fn handle_local_attachment(
         return;
     }
 
-    // Show preview immediately for static images (from thumbnail), then load full
-    // Skip for GIFs - they handle their own display flow to avoid black screen flash
+    // Avoid thumbnail -> full-res double-load on fast local decodes and avoid
+    // re-decoding a thumbnail that select() already seeded onto an open viewer.
+    // If a large local image takes longer than LOCAL_IMAGE_PREVIEW_GRACE_MS to
+    // decrypt/decode on a fresh open, reveal the thumbnail fallback so the tap
+    // stays responsive; otherwise open once directly with crisp full-res pixels.
     let is_image = FileMetadata::is_image_file(&filename, &mime_type);
     let is_gif = mime_type == "image/gif" || filename.to_lowercase().ends_with(".gif");
+    let preview_cancelled = Arc::new(AtomicBool::new(false));
     if is_image && !is_gif {
-        show_image_preview(
-            &weak,
-            &ui_ctx,
-            &att_id,
-            attachment_id.as_str(),
-            &filename,
-            file_size,
-            request,
-        );
+        if viewer_already_open && seeded_preview {
+            // Viewer is already visible with the UI-seeded thumbnail and real
+            // filename/size; skip redundant SQLite/WebP preview re-decode.
+        } else if !viewer_already_open {
+            let cancel = preview_cancelled.clone();
+            let weak_fb = weak.clone();
+            let ui_ctx_fb = ui_ctx.clone();
+            let att_id_fb = att_id.clone();
+            let selection_fb = attachment_id.to_string();
+            let filename_fb = filename.clone();
+            ui_ctx.runtime_handle().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    LOCAL_IMAGE_PREVIEW_GRACE_MS,
+                ))
+                .await;
+                if cancel.load(Ordering::Acquire) || !super::media_viewer::is_current(request) {
+                    return;
+                }
+                if seeded_preview {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if cancel.load(Ordering::Acquire)
+                            || !super::media_viewer::is_current(request)
+                        {
+                            return;
+                        }
+                        if let Some(w) = weak_fb.upgrade() {
+                            let pane = w.global::<crate::ChatPane>();
+                            if pane.get_media_viewer_attachment_id().as_str() == selection_fb
+                                && !pane.get_image_viewer_visible()
+                            {
+                                pane.set_image_viewer_visible(true);
+                            }
+                        }
+                    });
+                } else {
+                    show_image_preview(
+                        &weak_fb,
+                        &ui_ctx_fb,
+                        &att_id_fb,
+                        &selection_fb,
+                        &filename_fb,
+                        file_size,
+                        request,
+                    );
+                }
+            });
+        } else {
+            show_image_preview(
+                &weak,
+                &ui_ctx,
+                &att_id,
+                attachment_id.as_str(),
+                &filename,
+                file_size,
+                request,
+            );
+        }
     }
 
     // OPTIMIZATION: For GIFs, try to reuse inline animation frames (avoids re-decryption)
@@ -574,12 +647,14 @@ fn handle_local_attachment(
         display_decrypted_content(
             ui_ctx.runtime_handle(),
             weak,
+            ui_ctx.clone(),
             buffer,
             attachment_id.as_str(),
             &filename,
             file_size,
             &mime_type,
             request,
+            None,
         );
         return;
     }
@@ -588,6 +663,7 @@ fn handle_local_attachment(
     let secure_buffer = match ui_ctx.decrypt_attachment_auto(&att_id) {
         Ok(buffer) => buffer,
         Err(_) => {
+            preview_cancelled.store(true, Ordering::Release);
             tracing::error!("Failed to decrypt attachment");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = weak.upgrade() {
@@ -605,12 +681,14 @@ fn handle_local_attachment(
     display_decrypted_content(
         ui_ctx.runtime_handle(),
         weak,
+        ui_ctx.clone(),
         secure_buffer,
         &attachment_id.to_string(),
         &filename,
         file_size,
         &mime_type,
         request,
+        Some(preview_cancelled),
     );
 }
 
@@ -701,12 +779,14 @@ fn show_image_preview(
 fn display_decrypted_content(
     handle: &tokio::runtime::Handle,
     weak: slint::Weak<MainWindow>,
+    ui_ctx: Arc<ChatterClient>,
     secure_buffer: chatter_core::prelude::SecureBuffer,
     attachment_id: &str,
     filename: &str,
     file_size: u64,
     mime_type: &str,
     request: u64,
+    preview_cancelled: Option<Arc<AtomicBool>>,
 ) {
     if !super::media_viewer::is_current(request) {
         return;
@@ -719,11 +799,13 @@ fn display_decrypted_content(
     if is_image {
         display_image_from_buffer(
             weak,
+            ui_ctx,
             secure_buffer,
             attachment_id,
             filename,
             file_size,
             request,
+            preview_cancelled,
         );
     } else if is_video {
         play_video_from_buffer(weak, secure_buffer, filename, request);
@@ -874,13 +956,18 @@ pub(super) fn play_queued_audio(
 /// Display image from decrypted buffer.
 fn display_image_from_buffer(
     weak: slint::Weak<MainWindow>,
+    ui_ctx: Arc<ChatterClient>,
     secure_buffer: chatter_core::prelude::SecureBuffer,
     attachment_id: &str,
     filename: &str,
     file_size: u64,
     request: u64,
+    preview_cancelled: Option<Arc<AtomicBool>>,
 ) {
     if !super::media_viewer::is_current(request) {
+        if let Some(cancel) = &preview_cancelled {
+            cancel.store(true, Ordering::Release);
+        }
         return;
     }
     let data = secure_buffer.as_slice();
@@ -898,6 +985,9 @@ fn display_image_from_buffer(
     );
 
     if is_gif {
+        if let Some(cancel) = &preview_cancelled {
+            cancel.store(true, Ordering::Release);
+        }
         let data = data.to_vec();
         let first_frame = crate::bin_ui::gif_state::prepare_first_gif_frame(&data);
         // GIF: Handle on UI thread
@@ -954,14 +1044,11 @@ fn display_image_from_buffer(
     } else {
         // Static image: decode synchronously (already on a background thread).
         let t0 = std::time::Instant::now();
-        match ImageProcessor::load_from_memory(data) {
-            Ok(image) => {
-                let (display_width, display_height) =
-                    viewer_dimensions(image.width(), image.height());
-                let rgba = image.thumbnail(display_width, display_height).to_rgba8();
-                let width = rgba.width();
-                let height = rgba.height();
-                let rgba_data = rgba.into_raw();
+        match decode_static_image_for_viewer(data) {
+            Ok((rgba_data, width, height)) => {
+                if let Some(cancel) = &preview_cancelled {
+                    cancel.store(true, Ordering::Release);
+                }
                 let mb = rgba_data.len() as f64 / (1024.0 * 1024.0);
                 let decode_ms = t0.elapsed();
                 tracing::info!(
@@ -973,6 +1060,7 @@ fn display_image_from_buffer(
                 );
 
                 let queued = std::time::Instant::now();
+                let ui_ctx_prefetch = ui_ctx.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let invoke_latency = queued.elapsed();
                     if let Some(w) = weak.upgrade() {
@@ -1003,6 +1091,7 @@ fn display_image_from_buffer(
                         // Cache the decoded full image so paging back to it skips
                         // the decrypt/decode and never flashes (see viewer_image_cache).
                         super::viewer_image_cache::put(&att_id_for_inline, img, filename, size);
+                        prefetch_neighbors(&w, &ui_ctx_prefetch, &att_id_for_inline, request);
                         tracing::info!(
                             "IMG TIMING invoke_latency={:?} clone+setsource={:?} total={:?} — Opened image in viewer",
                             invoke_latency,
@@ -1013,6 +1102,9 @@ fn display_image_from_buffer(
                 });
             }
             Err(e) => {
+                if let Some(cancel) = &preview_cancelled {
+                    cancel.store(true, Ordering::Release);
+                }
                 tracing::error!("Failed to load image from memory: {:?}", e);
                 // Never leave the viewer on "Decrypting..." forever.
                 show_attachment_error(&weak, request, chatter_i18n::tr("Image can't be opened"));
@@ -1304,6 +1396,80 @@ async fn save_file_from_buffer(
     tracing::warn!("Save file not supported on mobile");
 }
 
+/// Warm the viewer LRU with adjacent local static images (next, then previous)
+/// so swiping through an album lands on decoded full-res pixels with no reload.
+/// Stops immediately if the user navigates away or closes the viewer.
+fn prefetch_neighbors(w: &MainWindow, ui_ctx: &Arc<ChatterClient>, current_id: &str, request: u64) {
+    let to_prefetch: Vec<String> = super::media_viewer::neighbors(current_id)
+        .into_iter()
+        .filter(|id| !super::viewer_image_cache::contains(id))
+        .collect();
+    if to_prefetch.is_empty() {
+        return;
+    }
+    let ui_ctx = ui_ctx.clone();
+    let weak = w.as_weak();
+    std::thread::spawn(move || {
+        for neighbor_id in to_prefetch {
+            if !super::media_viewer::is_current(request) {
+                return;
+            }
+            let parsed_id: AttachmentId = neighbor_id
+                .parse()
+                .unwrap_or_else(|_| AttachmentId::from_cdn_key(&neighbor_id));
+            let Some(att) = ui_ctx.get_attachment(&parsed_id) else {
+                continue;
+            };
+            if att.content_location != ContentLocation::OnFilesystem
+                || att.status != AttachmentStatus::Ready
+            {
+                continue;
+            }
+            let is_image = FileMetadata::is_image_file(&att.metadata.name, &att.metadata.mime_type);
+            let is_gif = att.metadata.mime_type == "image/gif"
+                || att.metadata.name.to_lowercase().ends_with(".gif");
+            if !is_image || is_gif {
+                continue;
+            }
+            let Ok(buffer) = ui_ctx.decrypt_attachment_auto(&parsed_id) else {
+                continue;
+            };
+            if !super::media_viewer::is_current(request) {
+                return;
+            }
+            let data = buffer.as_slice();
+            if data.len() >= 6 && (&data[0..6] == b"GIF89a" || &data[0..6] == b"GIF87a") {
+                continue;
+            }
+            let Ok((rgba_data, width, height)) = decode_static_image_for_viewer(data) else {
+                continue;
+            };
+            let name_for_ui = att.metadata.name.clone();
+            let size_for_ui = format_file_size(att.metadata.size);
+            let weak_ui = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_ui.upgrade() {
+                    if !super::media_viewer::is_current(request) {
+                        return;
+                    }
+                    let img = crate::bin_ui::slint_conversions::rgba_to_slint_image(
+                        &rgba_data, width, height,
+                    );
+                    if super::viewer_image_cache::put_if_visible(
+                        &w,
+                        &neighbor_id,
+                        img.clone(),
+                        name_for_ui.into(),
+                        size_for_ui.into(),
+                    ) {
+                        super::media_viewer::refresh_neighbor_preview(&w, &neighbor_id, img);
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// Handle attachment that needs to be downloaded first.
 fn handle_download_attachment(
     handle: tokio::runtime::Handle,
@@ -1312,6 +1478,8 @@ fn handle_download_attachment(
     attachment: chatter_core::domain::attachment::Attachment,
     att_id: AttachmentId,
     request: u64,
+    viewer_already_open: bool,
+    seeded_preview: bool,
 ) {
     // Mark as downloading immediately to prevent duplicate downloads
     let mut att_to_update = attachment.clone();
@@ -1387,6 +1555,8 @@ fn handle_download_attachment(
                         file_size,
                         &mime_type,
                         request,
+                        viewer_already_open,
+                        seeded_preview,
                     );
                     return;
                 }
@@ -1409,6 +1579,8 @@ fn handle_download_attachment(
                         file_size,
                         &mime_type,
                         request,
+                        viewer_already_open,
+                        seeded_preview,
                     );
                     return;
                 }
@@ -1424,6 +1596,8 @@ fn handle_download_attachment(
                     file_size,
                     &mime_type,
                     request,
+                    viewer_already_open,
+                    seeded_preview,
                 );
             }
             Err(_) => {

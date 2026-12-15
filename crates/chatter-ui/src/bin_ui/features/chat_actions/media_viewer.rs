@@ -76,6 +76,9 @@ fn gallery(w: &MainWindow) -> Vec<String> {
 }
 
 fn thumbnail(w: &MainWindow, id: &str) -> slint::Image {
+    if let Some(cached) = super::viewer_image_cache::peek_image(id) {
+        return cached;
+    }
     w.global::<crate::ChatPane>()
         .get_messages()
         .iter()
@@ -90,7 +93,82 @@ fn thumbnail(w: &MainWindow, id: &str) -> slint::Image {
         .unwrap_or_default()
 }
 
-pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
+fn image_seed(
+    w: &MainWindow,
+    id: &str,
+) -> Option<(slint::Image, slint::SharedString, slint::SharedString)> {
+    w.global::<crate::ChatPane>()
+        .get_messages()
+        .iter()
+        .chain(w.global::<crate::ChatPane>().get_thread_replies().iter())
+        .find_map(|message| {
+            message.attachments.iter().find_map(|attachment| {
+                (attachment.id == id
+                    && attachment.is_image
+                    && attachment.has_thumbnail
+                    && attachment.thumbnail.size().width > 0)
+                    .then(|| {
+                        (
+                            attachment.thumbnail.clone(),
+                            attachment.filename.clone(),
+                            attachment.size_display.clone(),
+                        )
+                    })
+            })
+        })
+}
+
+pub(super) struct Selection {
+    pub request: u64,
+    pub seeded_preview: bool,
+}
+
+pub(super) fn neighbors(id: &str) -> Vec<String> {
+    let items = GALLERY
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .1
+        .clone();
+    let Some(index) = items.iter().position(|item| item == id) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(2);
+    if let Some(next) = items.get(index + 1) {
+        out.push(next.clone());
+    }
+    if let Some(prev) = index.checked_sub(1).and_then(|i| items.get(i)) {
+        out.push(prev.clone());
+    }
+    out
+}
+
+pub(super) fn refresh_neighbor_preview(w: &MainWindow, id: &str, image: slint::Image) {
+    let current = w
+        .global::<crate::ChatPane>()
+        .get_media_viewer_attachment_id();
+    let items = GALLERY
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .1
+        .clone();
+    let Some(index) = items.iter().position(|item| item == current.as_str()) else {
+        return;
+    };
+    if items.get(index + 1).is_some_and(|next| next == id) {
+        w.global::<crate::ChatPane>()
+            .set_media_viewer_next_thumbnail(image.clone());
+    }
+    if index
+        .checked_sub(1)
+        .and_then(|i| items.get(i))
+        .is_some_and(|prev| prev == id)
+    {
+        w.global::<crate::ChatPane>()
+            .set_media_viewer_previous_thumbnail(image);
+    }
+}
+
+pub(super) fn select(w: &MainWindow, id: &str) -> Selection {
     let request = REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     #[cfg(target_os = "android")]
     super::pdf_preview::clear_android_renderer();
@@ -141,8 +219,23 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
     }
     w.global::<crate::ChatPane>()
         .set_media_viewer_attachment_id(id.into());
-    w.global::<crate::ChatPane>()
-        .set_image_viewer_source(slint::Image::default());
+    // Never blank the open viewer with an empty source when we already hold
+    // either the cached full-res image or the inline thumbnail for `id`.
+    // Blanking here caused a visible black flash and stale filename on every
+    // swipe between photos before the background thread could repaint.
+    let seeded_preview = if super::viewer_image_cache::contains(id) {
+        true
+    } else if let Some((thumb, filename, size)) = image_seed(w, id) {
+        let pane = w.global::<crate::ChatPane>();
+        pane.set_image_viewer_source(thumb);
+        pane.set_image_viewer_filename(filename);
+        pane.set_image_viewer_size(size);
+        true
+    } else {
+        w.global::<crate::ChatPane>()
+            .set_image_viewer_source(slint::Image::default());
+        false
+    };
     w.global::<crate::ChatPane>()
         .set_image_viewer_sender("".into());
     w.global::<crate::ChatPane>()
@@ -234,8 +327,10 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
                     })
                     .and_then(|id| client.get_attachment_preview_image(&id))
             };
-            let previous = preview(index.checked_sub(1).and_then(|i| all.get(i)));
-            let next = preview(all.get(index + 1));
+            let prev_id = index.checked_sub(1).and_then(|i| all.get(i)).cloned();
+            let next_id = all.get(index + 1).cloned();
+            let previous = preview(prev_id.as_ref());
+            let next = preview(next_id.as_ref());
             let _ = weak.upgrade_in_event_loop(move |w| {
                 if !is_current(request)
                     || w.global::<crate::ChatPane>()
@@ -256,25 +351,32 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
                 w.global::<crate::ChatPane>().set_media_viewer_position(
                     chatter_i18n::trf("{} / {}", &[&(index + 1), &all.len()]).into(),
                 );
-                w.global::<crate::ChatPane>()
-                    .set_media_viewer_previous_thumbnail(
-                        previous
-                            .map(|(rgba, width, height)| {
-                                crate::bin_ui::slint_conversions::rgba_to_slint_image(
-                                    &rgba, width, height,
-                                )
-                            })
-                            .unwrap_or_default(),
-                    );
-                w.global::<crate::ChatPane>()
-                    .set_media_viewer_next_thumbnail(
+                let prev_img = prev_id
+                    .as_deref()
+                    .and_then(super::viewer_image_cache::peek_image)
+                    .or_else(|| {
+                        previous.map(|(rgba, width, height)| {
+                            crate::bin_ui::slint_conversions::rgba_to_slint_image(
+                                &rgba, width, height,
+                            )
+                        })
+                    })
+                    .unwrap_or_default();
+                let next_img = next_id
+                    .as_deref()
+                    .and_then(super::viewer_image_cache::peek_image)
+                    .or_else(|| {
                         next.map(|(rgba, width, height)| {
                             crate::bin_ui::slint_conversions::rgba_to_slint_image(
                                 &rgba, width, height,
                             )
                         })
-                        .unwrap_or_default(),
-                    );
+                    })
+                    .unwrap_or_default();
+                w.global::<crate::ChatPane>()
+                    .set_media_viewer_previous_thumbnail(prev_img);
+                w.global::<crate::ChatPane>()
+                    .set_media_viewer_next_thumbnail(next_img);
                 #[cfg(target_os = "android")]
                 {
                     HAS_PREVIOUS.store(index > 0, Ordering::Relaxed);
@@ -287,7 +389,10 @@ pub(super) fn select(w: &MainWindow, id: &str) -> u64 {
             });
         });
     }
-    request
+    Selection {
+        request,
+        seeded_preview,
+    }
 }
 
 #[cfg(target_os = "android")]

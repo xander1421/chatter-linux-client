@@ -7,6 +7,7 @@ import { Colors } from "../theme/colors.slint";
 import { Icons } from "../theme/icons.slint";
 import { HeaderButton } from "../components/header_button.slint";
 import { ActivityBell } from "../activity/activity_bell.slint";
+import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 
 export component SidebarHeader inherits Rectangle {
@@ -53,7 +54,9 @@ export component SidebarHeader inherits Rectangle {
             HorizontalLayout {
                 padding-left: root.mobile-mode ? root.quick-link-inset - root.x : Spacing.md;
                 padding-right: root.mobile-mode
-                    ? Spacing.sm + 2 * Spacing.header-action-box-touch + Spacing.header-action-gap
+                    ? Spacing.sm + (AnonMode.shield-available
+                        ? 2 * Spacing.header-action-box-touch + Spacing.header-action-gap
+                        : Spacing.header-action-box-touch)
                     : Spacing.md;
                 spacing: Spacing.sm;
                 alignment: start;
@@ -124,7 +127,9 @@ export component SidebarHeader inherits Rectangle {
     // Activity at the top of the chat list.
     if root.mobile-mode: ActivityBell {
         touch: root.touch;
-        x: parent.width - self.width * 2 - Spacing.sm - Spacing.header-action-gap;
+        x: AnonMode.shield-available
+            ? parent.width - self.width * 2 - Spacing.sm - Spacing.header-action-gap
+            : parent.width - self.width - Spacing.sm;
         y: (parent.height - self.height) / 2;
     }
 }

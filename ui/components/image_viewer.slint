@@ -74,6 +74,7 @@ export component ImageViewer inherits Rectangle {
     property <length> action-size: Spacing.touch-target-min;
     // Properties
     in property <bool> show: false;
+    in property <string> attachment-id: "";
     in property <image> source;
     in property <string> filename: "";
     in property <string> size-display: "";
@@ -196,7 +197,8 @@ export component ImageViewer inherits Rectangle {
         running: false;
         triggered => { self.stop(); root.dragging-page = false; }
     }
-    changed source => { root.page-image = root.source; root.reset-zoom(); }
+    changed attachment-id => { root.reset-zoom(); }
+    changed source => { root.page-image = root.source; }
 
     changed show => { if (!root.show) { root.reset-zoom(); root.dismiss-offset = 0px; root.dragging-to-dismiss = false; root.arrival = 0.0; root.page-offset = 0px; root.chrome-visible = true; root.closing = false; } }
 

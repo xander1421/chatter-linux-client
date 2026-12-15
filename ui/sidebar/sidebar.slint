@@ -470,7 +470,8 @@ export component Sidebar inherits Rectangle {
     property <length> rail-slot-radius: Spacing.radius-lg;
     property <brush> rail-slot-bg: DesktopChrome.macos ? transparent : Colors.surface-control;
     // The desktop rail has a single footer control. Touch retains its cluster.
-    property <int> rail-button-count: root.touch ? 5 + (MeshGlobal.enabled ? 1 : 0)
+    property <int> rail-button-count: root.touch ? 4 + (AnonMode.shield-available ? 1 : 0)
+        + (MeshGlobal.enabled ? 1 : 0)
         + (JarvisGlobal.enabled && JarvisGlobal.opted-in ? 1 : 0) : 1;
 
     // ── Sizing ──
@@ -1155,7 +1156,7 @@ export component Sidebar inherits Rectangle {
             create-clicked => { root.create-clicked(); }
         }
         // Phones use bottom tabs in place of the two-pane footer.
-        if root.mobile-mode && !root.collapsed && root.active-tab != "mesh" && !root.search-overlay-open: SidebarShieldToggle {
+        if root.mobile-mode && !root.collapsed && root.active-tab != "mesh" && !root.search-overlay-open && AnonMode.shield-available: SidebarShieldToggle {
             touch: root.touch;
             shell: 36px;
             glyph: 20px;

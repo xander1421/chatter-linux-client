@@ -5463,9 +5463,9 @@ fn shield_toggle_is_offered_without_tor_but_the_tor_dot_is_not() {
     let footer = include_str!("../../../ui/sidebar/sidebar_footer.slint");
     let sidebar = include_str!("../../../ui/sidebar/sidebar.slint");
     assert!(!header.contains("anon-mode-clicked"));
-    assert!(footer.contains("SidebarShieldToggle {"));
+    assert!(footer.contains("if AnonMode.shield-available: SidebarShieldToggle {"));
     assert!(sidebar.contains("if root.mobile-mode && !root.collapsed"));
-    assert!(sidebar.contains(": SidebarShieldToggle {"));
+    assert!(sidebar.contains("AnonMode.shield-available: SidebarShieldToggle {"));
     // The footer toggle shares its dot with the compact phone shortcut.
     assert_eq!(
         footer

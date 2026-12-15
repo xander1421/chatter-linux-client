@@ -8,12 +8,14 @@ slint::slint! {
     export component ViewerHarness inherits Window {
         width: 400px;
         height: 800px;
+        in-out property <string> current-id: "photo-1";
         in-out property <image> picture;
         viewer := ImageViewer {
             width: 100%;
             height: 100%;
             show: true;
             touch: true;
+            attachment-id: root.current-id;
             source: root.picture;
             filename: "regression.png";
             position-label: "1 / 1";
@@ -102,5 +104,28 @@ fn image_is_visible_at_fit_and_after_double_tap() {
         bounds,
         (0, 138, 399, 637),
         "2.5x image rectangle after double tap"
+    );
+
+    // Upgrading source for the same attachment-id (thumbnail -> full-res)
+    // must NOT reset zoom or flash blank.
+    let hi_path = fixture.path().join("known-640x320.png");
+    image::RgbaImage::from_pixel(640, 320, image::Rgba([255, 0, 0, 255]))
+        .save(&hi_path)
+        .unwrap();
+    w.set_picture(slint::Image::load_from_path(&hi_path).unwrap());
+    let upgraded = save_snapshot(&w, "upgraded");
+    assert_eq!(
+        red_bounds(&upgraded).expect("upgraded image absent"),
+        (0, 138, 399, 637),
+        "same-attachment full-res upgrade must preserve zoom without snapping"
+    );
+
+    // Switching to a different attachment-id resets zoom cleanly back to fit.
+    w.set_current_id("photo-2".into());
+    let switched = save_snapshot(&w, "switched");
+    assert_eq!(
+        red_bounds(&switched).expect("switched image absent"),
+        (0, 288, 399, 487),
+        "changing attachment-id must reset zoom back to fit"
     );
 }

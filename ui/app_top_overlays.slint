@@ -128,6 +128,7 @@ export component AppTopOverlays inherits Rectangle {
     if ChatPane.image-viewer-visible: ImageViewer {
         show: true;
         touch: root.is-mobile-platform;
+        attachment-id: ChatPane.media-viewer-attachment-id;
         source: ChatPane.image-viewer-source;
         filename: ChatPane.image-viewer-filename;
         size-display: ChatPane.image-viewer-size;

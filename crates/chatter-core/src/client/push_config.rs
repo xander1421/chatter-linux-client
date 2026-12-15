@@ -420,6 +420,12 @@ impl ChatterClient {
                     if listeners.contains_key(&topic) {
                         continue;
                     }
+                    #[cfg(not(feature = "onion"))]
+                    if secret {
+                        // Secret mailbox wake-ups require Tor (fail closed); do not spin
+                        // a doomed force_tor retry loop in builds compiled without `onion`.
+                        continue;
+                    }
                     let direct_generation = if secret {
                         None
                     } else {
