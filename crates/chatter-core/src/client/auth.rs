@@ -440,13 +440,10 @@ impl ChatterClient {
     ) -> Result<(), ClientError> {
         let _lifecycle = self.auth_lifecycle_lock.lock().await;
         if need.is_retryable() {
-            return Err(ClientError::Validation(
-                chatter_i18n::trf(
-                    "refusing to mint a new identity while the original may still be recoverable: {}",
-                    &[&need.user_message()],
-                )
-                .into(),
-            ));
+            return Err(ClientError::Validation(chatter_i18n::trf(
+                "refusing to mint a new identity while the original may still be recoverable: {}",
+                &[&need.user_message()],
+            )));
         }
 
         if self.auth().is_logged_in() {
@@ -467,9 +464,9 @@ impl ChatterClient {
             crate::crypto::svr::validate_pin(chosen)
                 .map_err(|error| ClientError::Validation(error.to_string()))?;
             if chosen == pin {
-                return Err(ClientError::Validation(
-                    chatter_i18n::tr("New PIN must be different from current PIN").into(),
-                ));
+                return Err(ClientError::Validation(chatter_i18n::tr(
+                    "New PIN must be different from current PIN",
+                )));
             }
             Some(chosen)
         } else {
@@ -504,12 +501,9 @@ impl ChatterClient {
                 Ok(OwnIdentityAtSignIn::Republish(_)) => {}
                 Err(error) if !matches!(error, ClientError::DeviceReplaced) => return Err(error),
                 _ => {
-                    return Err(ClientError::Validation(
-                        chatter_i18n::tr(
-                            "Sign in again to finish publishing your encryption keys.",
-                        )
-                        .into(),
-                    ));
+                    return Err(ClientError::Validation(chatter_i18n::tr(
+                        "Sign in again to finish publishing your encryption keys.",
+                    )));
                 }
             }
         } else {
@@ -570,9 +564,7 @@ impl ChatterClient {
                 .map_err(AuthError::Storage)?
             {
                 Some(key) => <[u8; 32]>::try_from(key.as_slice()).map_err(|_| {
-                    ClientError::Validation(
-                        chatter_i18n::tr("Something went wrong. Try again.").into(),
-                    )
+                    ClientError::Validation(chatter_i18n::tr("Something went wrong. Try again."))
                 })?,
                 None => {
                     let key = crate::crypto::auth_crypto::generate_profile_key();
@@ -699,9 +691,9 @@ impl ChatterClient {
         .await
         .map_err(|error| {
             tracing::warn!(%error, "Could not verify the account's identity at sign-in");
-            ClientError::Validation(
-                chatter_i18n::tr("Could not verify the Key Transparency log history.").into(),
-            )
+            ClientError::Validation(chatter_i18n::tr(
+                "Could not verify the Key Transparency log history.",
+            ))
         })?;
         match status {
             OwnIdentityAtSignIn::Replaced => Err(ClientError::DeviceReplaced),
@@ -721,9 +713,9 @@ impl ChatterClient {
                 .await?,
             OwnIdentityAtSignIn::Republish(_)
         ) {
-            return Err(ClientError::Validation(
-                chatter_i18n::tr("Sign in again to finish publishing your encryption keys.").into(),
-            ));
+            return Err(ClientError::Validation(chatter_i18n::tr(
+                "Sign in again to finish publishing your encryption keys.",
+            )));
         }
         Ok(())
     }
@@ -807,10 +799,10 @@ impl ChatterClient {
         // `update_user_profile` reads them, encrypts with the profile key, and
         // uploads as `encrypted_avatar`. Best-effort — a failure here must not
         // fail registration.
-        if avatar.is_some_and(|a| !a.is_empty()) {
-            if let Err(e) = self.users().update_user_profile(None, None).await {
-                tracing::warn!(error = %e, "Registration: encrypted-avatar upload failed");
-            }
+        if avatar.is_some_and(|a| !a.is_empty())
+            && let Err(e) = self.users().update_user_profile(None, None).await
+        {
+            tracing::warn!(error = %e, "Registration: encrypted-avatar upload failed");
         }
 
         Ok(result)
@@ -985,7 +977,7 @@ impl ChatterClient {
     pub async fn retry_svr_backup(&self, pin: &str) -> Result<(), ClientError> {
         let verification = self.link_device().verify_pin(pin);
         if verification != crate::services::link_device_service::PinVerification::Match {
-            return Err(ClientError::Validation(verification.message().into()));
+            return Err(ClientError::Validation(verification.message()));
         }
         if self.has_key_backup().await? {
             return Ok(());
@@ -1434,9 +1426,9 @@ async fn publish_after_reset_backup(
 
 fn publish_key_material_error(error: crate::error::ServiceError) -> ClientError {
     tracing::warn!(%error, "Could not publish the device's encryption keys");
-    ClientError::Validation(
-        chatter_i18n::tr("Sign in again to finish publishing your encryption keys.").into(),
-    )
+    ClientError::Validation(chatter_i18n::tr(
+        "Sign in again to finish publishing your encryption keys.",
+    ))
 }
 
 fn publish_svr_backup_error(error: SvrBackupError) -> ClientError {
@@ -1451,9 +1443,9 @@ fn publish_svr_backup_error(error: SvrBackupError) -> ClientError {
         return ClientError::IdentityRecoveryRequired(classify_restore_failure(&error));
     }
     tracing::warn!(%error, "Could not prepare the replacement encryption backup");
-    ClientError::Validation(
-        chatter_i18n::tr("Sign in again to finish publishing your encryption keys.").into(),
-    )
+    ClientError::Validation(chatter_i18n::tr(
+        "Sign in again to finish publishing your encryption keys.",
+    ))
 }
 
 fn settings_pin_change_error(error: SvrBackupError) -> ClientError {
@@ -1525,14 +1517,13 @@ fn reset_backup_identity(
 
 fn read_identity_error(error: crate::error::ServiceError) -> ClientError {
     tracing::warn!(%error, "Could not read the local encryption identity");
-    ClientError::Validation(chatter_i18n::tr("Something went wrong. Try again.").into())
+    ClientError::Validation(chatter_i18n::tr("Something went wrong. Try again."))
 }
 
 fn unexpected_own_identity() -> ClientError {
-    ClientError::Validation(
-        chatter_i18n::tr("The server published an unexpected encryption key for your account.")
-            .into(),
-    )
+    ClientError::Validation(chatter_i18n::tr(
+        "The server published an unexpected encryption key for your account.",
+    ))
 }
 
 async fn fetch_after_own_key_verification<T>(

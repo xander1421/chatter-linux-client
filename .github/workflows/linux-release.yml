@@ -59,11 +59,21 @@ jobs:
         run: |
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
-          sudo fallocate -l 28G /mnt/swapfile
+          avail_gb=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          if [ "$avail_gb" -ge 80 ]; then
+            swap_gb=40
+          elif [ "$avail_gb" -ge 45 ]; then
+            swap_gb=24
+          else
+            swap_gb=16
+          fi
+          echo "Allocating ${swap_gb}G swapfile (${avail_gb}G available on /mnt)"
+          sudo fallocate -l "${swap_gb}G" /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
           free -h
+          df -h / /mnt
 
       # Build: mold (the .cargo linker arg), clang (the configured linker +
       # bindgen), GStreamer + GLib dev headers, dbus (mesh/BLE feature), GL/X11/
@@ -100,12 +110,14 @@ jobs:
           # it can pin the baseline x86-64 ISA + mold itself.
           CARGO_BUILD_JOBS: "1"
           RUSTC_WRAPPER: ""
-          # Thin LTO + 16 codegen units partitions the release build (especially
-          # the ~50 MB generated chatter-ui-slint crate) instead of compiling it
-          # in a single monolithic LLVM module, preventing OOM/swap starvation on
-          # hosted GitHub runners (mirrors android-release.yml).
-          CARGO_PROFILE_RELEASE_LTO: "thin"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          # Disable cross-crate LTO on the hosted runner so LLVM does not load
+          # chatter-ui-slint + skia + chatter-core + libwebrtc bitcode into one
+          # memory image simultaneously (local release builds keep Cargo.toml's
+          # lto=true). Keep opt-level="z" / crypto opt-level=3 + strip=true,
+          # cap codegen units to the runner's 4 vCPUs, and serialize mold.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
+          CHATTER_LINKER_THREADS: "1"
           # Public pinned anchors (audited by packaging/check-release-inputs.sh).
           CHATTER_SERVER_URL: ${{ vars.CHATTER_SERVER_URL }}
           CHATTER_TRUST_ROOT_PUBLIC_KEY_HEX: ${{ vars.CHATTER_TRUST_ROOT_PUBLIC_KEY_HEX }}
@@ -137,9 +149,15 @@ jobs:
           export CHATTER_LINUX_VERSION_CODE="$code"
           export CHATTER_LINUX_VERSION="$name"
           echo "Building Linux archive: version=$name code=$code"
-          ( while true; do printf '%s ' "$(date +%H:%M:%S)"; \
-              free -m | awk '/Mem:/{printf "memUsed=%sMB memFree=%sMB ",$3,$4} /Swap:/{printf "swapUsed=%sMB\n",$3}'; \
-              sleep 10; done ) > "$RUNNER_TEMP/mem.log" 2>&1 &
+          ( i=0; while true; do
+              line="$(date +%H:%M:%S) $(free -m | awk '/Mem:/{printf "memUsed=%sMB memFree=%sMB ",$3,$4} /Swap:/{printf "swapUsed=%sMB",$3}') diskFree=$(df -BG --output=avail / | tail -1 | tr -d ' ')"
+              printf '%s\n' "$line" >> "$RUNNER_TEMP/mem.log"
+              if [ $((i % 6)) -eq 0 ]; then
+                echo "[runner-stats] $line"
+              fi
+              i=$((i + 1))
+              sleep 10
+            done ) &
           MONPID=$!
           set +e -o pipefail
           ./packaging/build-linux-release.sh 2>&1 | tee "$RUNNER_TEMP/build.log"

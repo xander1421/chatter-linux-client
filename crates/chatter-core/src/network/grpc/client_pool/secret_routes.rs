@@ -47,7 +47,10 @@ impl GrpcClientPool {
         {
             return Ok(ch);
         }
+        #[cfg(feature = "onion")]
         let mut guard = self.secret_channel.write();
+        #[cfg(not(feature = "onion"))]
+        let guard = self.secret_channel.write();
         if let Some(ch) = guard.clone().filter(GrpcTransport::is_current) {
             return Ok(ch);
         }
@@ -74,7 +77,8 @@ impl GrpcClientPool {
         }
         #[cfg(not(feature = "onion"))]
         {
-            let _ = (onion, &mut guard);
+            let _ = onion;
+            drop(guard);
             Err(NetworkError::SecretChatNeedsTor("this build has none"))
         }
     }

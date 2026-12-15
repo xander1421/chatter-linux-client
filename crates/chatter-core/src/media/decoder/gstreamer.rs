@@ -509,21 +509,16 @@ impl GStreamerDecoder {
                             pipeline.set_state(gst::State::Null).ok();
                             return Err(MediaError::PlaybackError(err_msg));
                         }
-                        gst::MessageView::StateChanged(sc) => {
+                        gst::MessageView::StateChanged(sc)
                             if sc
                                 .src()
                                 .map(|s| *s == pipeline.clone().upcast::<gst::Object>())
-                                .unwrap_or(false)
-                            {
-                                tracing::debug!(
-                                    "Pipeline state: {:?} -> {:?}",
-                                    sc.old(),
-                                    sc.current()
-                                );
-                                if sc.current() == gst::State::Paused {
-                                    tracing::info!("Pipeline reached PAUSED state");
-                                    break;
-                                }
+                                .unwrap_or(false) =>
+                        {
+                            tracing::debug!("Pipeline state: {:?} -> {:?}", sc.old(), sc.current());
+                            if sc.current() == gst::State::Paused {
+                                tracing::info!("Pipeline reached PAUSED state");
+                                break;
                             }
                         }
                         _ => {}
@@ -569,23 +564,23 @@ impl GStreamerDecoder {
         let mut has_video_caps = false;
 
         while std::time::Instant::now() < video_caps_timeout {
-            if let Some(pad) = video_sink.static_pad("sink") {
-                if pad.current_caps().is_some() {
-                    has_video_caps = true;
-                    tracing::info!("Video sink received caps - pipeline fully connected");
-                    break;
-                }
+            if let Some(pad) = video_sink.static_pad("sink")
+                && pad.current_caps().is_some()
+            {
+                has_video_caps = true;
+                tracing::info!("Video sink received caps - pipeline fully connected");
+                break;
             }
 
             // Also check atomic flag in case pad-added already ran
             if video_linked.load(std::sync::atomic::Ordering::SeqCst) {
                 // Pad-added ran, give it a moment for caps to propagate
                 std::thread::sleep(std::time::Duration::from_millis(50));
-                if let Some(pad) = video_sink.static_pad("sink") {
-                    if pad.current_caps().is_some() {
-                        has_video_caps = true;
-                        break;
-                    }
+                if let Some(pad) = video_sink.static_pad("sink")
+                    && pad.current_caps().is_some()
+                {
+                    has_video_caps = true;
+                    break;
                 }
             }
 

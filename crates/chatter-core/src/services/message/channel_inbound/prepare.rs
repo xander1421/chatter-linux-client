@@ -19,10 +19,11 @@ pub(super) fn record_decrypt_failure(
     now: std::time::Instant,
 ) -> u32 {
     // Evict one oldest deadline, never clear every sender's gate.
-    if failures.len() >= 512 && !failures.contains_key(&key) {
-        if let Some(oldest) = failures.iter().min_by_key(|(_, v)| v.0).map(|(k, _)| *k) {
-            failures.remove(&oldest);
-        }
+    if failures.len() >= 512
+        && !failures.contains_key(&key)
+        && let Some(oldest) = failures.iter().min_by_key(|(_, v)| v.0).map(|(k, _)| *k)
+    {
+        failures.remove(&oldest);
     }
     let entry = failures.entry(key).or_insert((now, 0));
     let delay = std::time::Duration::from_secs(30)
@@ -57,22 +58,22 @@ impl ChannelInbound {
             .database
             .run_blocking(move || {
                 admitted.check()?;
-                if let Ok(id) = metadata.id.parse::<crate::domain::ids::MessageId>() {
-                    if messages.message_repo.is_tombstoned(&id)? {
-                        return Ok((Some(Ingested::Dropped), None, None));
-                    }
+                if let Ok(id) = metadata.id.parse::<crate::domain::ids::MessageId>()
+                    && messages.message_repo.is_tombstoned(&id)?
+                {
+                    return Ok((Some(Ingested::Dropped), None, None));
                 }
-                if !metadata.send_request_key.is_empty() {
-                    if let Ok(owner) = messages.settings_repo.current_user_id() {
-                        if super::super::channel_send::settle_cancelled_deposit_admitted(
-                            &messages.database,
-                            owner,
-                            channel_id,
-                            &metadata,
-                            Some(&admitted),
-                        )? {
-                            return Ok((Some(Ingested::Dropped), None, None));
-                        }
+                if !metadata.send_request_key.is_empty()
+                    && let Ok(owner) = messages.settings_repo.current_user_id()
+                {
+                    if super::super::channel_send::settle_cancelled_deposit_admitted(
+                        &messages.database,
+                        owner,
+                        channel_id,
+                        &metadata,
+                        Some(&admitted),
+                    )? {
+                        return Ok((Some(Ingested::Dropped), None, None));
                     }
                 }
                 if Self::drop_blocked_sender(&messages, &metadata, channel_id)? {

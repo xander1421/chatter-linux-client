@@ -1009,17 +1009,15 @@ impl DeviceInboxProvider {
                         content_handoff.as_ref(),
                     )
                     .await;
-                    if healthy {
-                        if let Some(owner) = retry_owner {
-                            let _ = crate::services::gateway::submission::retry_pending(
-                                &retry_database,
-                                &retry_pool,
-                                &owner.to_string(),
-                                None,
-                                domain_tx.as_ref(),
-                            )
-                            .await;
-                        }
+                    if healthy && let Some(owner) = retry_owner {
+                        let _ = crate::services::gateway::submission::retry_pending(
+                            &retry_database,
+                            &retry_pool,
+                            &owner.to_string(),
+                            None,
+                            domain_tx.as_ref(),
+                        )
+                        .await;
                     }
                 });
             }
@@ -1048,22 +1046,22 @@ impl DeviceInboxProvider {
             }
             if anon_polls.is_empty()
                 && (!direct || tokio::time::Instant::now() >= anon_backoff.next_due)
+                && let (Some(anon_poller), Some(pairwise)) = (&anon_dm_poller, &pairwise_service)
             {
-                if let (Some(anon_poller), Some(pairwise)) = (&anon_dm_poller, &pairwise_service) {
-                    let anon_poller = anon_poller.clone();
-                    let pairwise = pairwise.clone();
-                    let timing = timing.clone();
-                    let decoys = decoys.clone();
-                    let grpc_pool = grpc_pool.clone();
-                    let database = database.clone();
-                    let message_repo = message_repo.clone();
-                    let dm_deduplicator = dm_deduplicator.clone();
-                    let event_tx = event_tx.clone();
-                    let current_user_id = current_user_id.clone();
-                    let domain_tx = domain_tx.clone();
-                    let content_handoff = content_handoff.clone();
-                    let anon_dm_retry_budget = retry_budget.clone();
-                    anon_polls.spawn(async move {
+                let anon_poller = anon_poller.clone();
+                let pairwise = pairwise.clone();
+                let timing = timing.clone();
+                let decoys = decoys.clone();
+                let grpc_pool = grpc_pool.clone();
+                let database = database.clone();
+                let message_repo = message_repo.clone();
+                let dm_deduplicator = dm_deduplicator.clone();
+                let event_tx = event_tx.clone();
+                let current_user_id = current_user_id.clone();
+                let domain_tx = domain_tx.clone();
+                let content_handoff = content_handoff.clone();
+                let anon_dm_retry_budget = retry_budget.clone();
+                anon_polls.spawn(async move {
                         let mut found_messages = false;
                         if let Some(handoff) = &content_handoff {
                             handoff.replay(&message_repo).await;
@@ -1272,7 +1270,6 @@ impl DeviceInboxProvider {
                         }
                         found_messages
                     });
-                }
             }
 
             // Drain up to twenty more pages at a cooperative cadence when the

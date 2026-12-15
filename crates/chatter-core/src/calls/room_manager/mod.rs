@@ -189,16 +189,16 @@ fn initialize_provisional_keys(
     mut install: impl FnMut(u32, Vec<u8>, Vec<u8>) -> bool,
 ) -> Result<Option<u32>, CallError> {
     let result = (|| {
-        if let Some(snapshot) = snapshot {
-            if !install(
+        if let Some(snapshot) = snapshot
+            && !install(
                 snapshot.epoch,
                 snapshot.current.to_vec(),
                 snapshot.next.to_vec(),
-            ) {
-                return Err(CallError::CryptoError(
-                    "Reconnect media key installation failed".into(),
-                ));
-            }
+            )
+        {
+            return Err(CallError::CryptoError(
+                "Reconnect media key installation failed".into(),
+            ));
         }
         if let Some((chain, target)) = catch_up {
             crate::services::call_worker::install_reconnect_catch_up(chain, target, &mut install)?;
@@ -206,19 +206,19 @@ fn initialize_provisional_keys(
         }
         Ok(None)
     })();
-    if result.is_err() {
-        if let Some(snapshot) = snapshot {
-            if !install(
-                snapshot.epoch,
-                snapshot.current.to_vec(),
-                snapshot.next.to_vec(),
-            ) {
-                // Restore retry authority metadata even under persistent native
-                // rejection. This cannot guarantee restoration of native bytes.
-                snapshot
-                    .provider
-                    .set_shared_key(snapshot.current.to_vec(), key_ring_index(snapshot.epoch));
-            }
+    if result.is_err()
+        && let Some(snapshot) = snapshot
+    {
+        if !install(
+            snapshot.epoch,
+            snapshot.current.to_vec(),
+            snapshot.next.to_vec(),
+        ) {
+            // Restore retry authority metadata even under persistent native
+            // rejection. This cannot guarantee restoration of native bytes.
+            snapshot
+                .provider
+                .set_shared_key(snapshot.current.to_vec(), key_ring_index(snapshot.epoch));
         }
     }
     result
@@ -378,10 +378,9 @@ fn retire_timing_slot(slot: &RwLock<Option<CallTiming>>, expected: Option<&CallT
         current
             .as_ref()
             .is_some_and(|timing| timing.same_attempt(expected))
-    }) {
-        if let Some(timing) = current.take() {
-            timing.retire();
-        }
+    }) && let Some(timing) = current.take()
+    {
+        timing.retire();
     }
     if let Some(expected) = expected {
         expected.retire();

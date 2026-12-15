@@ -82,27 +82,27 @@ impl ChatterClient {
     }
 
     pub fn activity_mark_read(&self, id: &str) {
-        if let Some(owner) = self.auth_snapshot().current_user_id {
-            if let Err(e) = self.activity.mark_read(owner, id) {
-                tracing::warn!(error = %e, "Could not mark activity read");
-            }
+        if let Some(owner) = self.auth_snapshot().current_user_id
+            && let Err(e) = self.activity.mark_read(owner, id)
+        {
+            tracing::warn!(error = %e, "Could not mark activity read");
         }
     }
 
     /// The conversation was read: its mention/reply/reaction rows are too.
     pub(crate) fn activity_mark_conversation_read(&self, conversation_id: &str) {
-        if let Some(owner) = self.auth_snapshot().current_user_id {
-            if let Err(e) = self.activity.mark_conversation_read(owner, conversation_id) {
-                tracing::warn!(error = %e, "Could not mark activity read");
-            }
+        if let Some(owner) = self.auth_snapshot().current_user_id
+            && let Err(e) = self.activity.mark_conversation_read(owner, conversation_id)
+        {
+            tracing::warn!(error = %e, "Could not mark activity read");
         }
     }
 
     pub fn activity_mark_all_read(&self) {
-        if let Some(owner) = self.auth_snapshot().current_user_id {
-            if let Err(e) = self.activity.mark_all_read(owner) {
-                tracing::warn!(error = %e, "Could not mark activity read");
-            }
+        if let Some(owner) = self.auth_snapshot().current_user_id
+            && let Err(e) = self.activity.mark_all_read(owner)
+        {
+            tracing::warn!(error = %e, "Could not mark activity read");
         }
     }
 
@@ -119,10 +119,10 @@ impl ChatterClient {
                 tracing::warn!(error = %e, "Could not record missed calls");
             }
             let state = self.offline_snapshot().connection_state;
-            if self.server_unreachable_for_state(state) {
-                if let Err(e) = self.activity.server_reachability(owner, true) {
-                    tracing::warn!(error = %e, "Could not record server status");
-                }
+            if self.server_unreachable_for_state(state)
+                && let Err(e) = self.activity.server_reachability(owner, true)
+            {
+                tracing::warn!(error = %e, "Could not record server status");
             }
             #[cfg(feature = "mesh")]
             self.sync_mesh_invitations(owner);
@@ -144,11 +144,10 @@ impl ChatterClient {
                             if let Some(owner) = client.auth_snapshot().current_user_id {
                                 let state = client.offline_snapshot().connection_state;
                                 let unreachable = client.server_unreachable_for_state(state);
-                                if unreachable || matches!(state, super::ConnectionState::Connected) {
-                                    if let Err(e) = client.activity.server_reachability(owner, unreachable) {
+                                if (unreachable || matches!(state, super::ConnectionState::Connected))
+                                    && let Err(e) = client.activity.server_reachability(owner, unreachable) {
                                         tracing::warn!(error = %e, "Could not record server status");
                                     }
-                                }
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -160,11 +159,10 @@ impl ChatterClient {
                                     tracing::warn!(error = %e, "Could not record missed calls");
                                 }
                                 let state = client.offline_snapshot().connection_state;
-                                if client.server_unreachable_for_state(state) {
-                                    if let Err(e) = client.activity.server_reachability(owner, true) {
+                                if client.server_unreachable_for_state(state)
+                                    && let Err(e) = client.activity.server_reachability(owner, true) {
                                         tracing::warn!(error = %e, "Could not record server status");
                                     }
-                                }
                                 #[cfg(feature = "mesh")]
                                 client.sync_mesh_invitations(owner);
                             }
@@ -533,6 +531,6 @@ fn named_mention(text: &str, name: &str) -> bool {
         text[start + needle.len()..]
             .chars()
             .next()
-            .map_or(true, |next| !next.is_alphanumeric() && next != '_')
+            .is_none_or(|next| !next.is_alphanumeric() && next != '_')
     })
 }

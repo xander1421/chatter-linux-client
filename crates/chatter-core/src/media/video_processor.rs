@@ -389,26 +389,24 @@ fn extract_thumbnail_from_memory_impl(
         if let Some(caps) = src_pad
             .current_caps()
             .or_else(|| Some(src_pad.query_caps(None)))
+            && let Some(s) = caps.structure(0)
         {
-            if let Some(s) = caps.structure(0) {
-                if s.name().as_str().starts_with("video/") {
-                    if let Some(pipeline) = pipeline_weak.upgrade() {
-                        let convert = gst::ElementFactory::make("videoconvert").build().ok();
+            if s.name().as_str().starts_with("video/") {
+                if let Some(pipeline) = pipeline_weak.upgrade() {
+                    let convert = gst::ElementFactory::make("videoconvert").build().ok();
 
-                        if let Some(convert) = convert {
-                            let elements: &[&gst::Element] =
-                                &[&convert, appsink_clone.upcast_ref()];
-                            if pipeline.add_many(elements).is_ok()
-                                && gst::Element::link_many(elements).is_ok()
-                            {
-                                for e in elements {
-                                    let _ = e.sync_state_with_parent();
-                                }
-                                if let Some(sink_pad) = convert.static_pad("sink") {
-                                    if src_pad.link(&sink_pad).is_ok() {
-                                        video_linked_clone
-                                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                                    }
+                    if let Some(convert) = convert {
+                        let elements: &[&gst::Element] = &[&convert, appsink_clone.upcast_ref()];
+                        if pipeline.add_many(elements).is_ok()
+                            && gst::Element::link_many(elements).is_ok()
+                        {
+                            for e in elements {
+                                let _ = e.sync_state_with_parent();
+                            }
+                            if let Some(sink_pad) = convert.static_pad("sink") {
+                                if src_pad.link(&sink_pad).is_ok() {
+                                    video_linked_clone
+                                        .store(true, std::sync::atomic::Ordering::SeqCst);
                                 }
                             }
                         }

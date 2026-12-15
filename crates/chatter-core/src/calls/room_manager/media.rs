@@ -189,14 +189,14 @@ impl RoomManager {
         };
         let new_sid = publication.sid();
         let old_sid = self.microphone_track_sid.read().clone();
-        if let Some(ref sid) = old_sid {
-            if let Err(error) = local_participant.unpublish_track(sid).await {
-                let _ = local_participant.unpublish_track(&new_sid).await;
-                replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!(
-                    "Could not retire previous microphone: {error}"
-                )));
-            }
+        if let Some(ref sid) = old_sid
+            && let Err(error) = local_participant.unpublish_track(sid).await
+        {
+            let _ = local_participant.unpublish_track(&new_sid).await;
+            replacement.stop();
+            return Err(CallError::TrackPublishFailed(format!(
+                "Could not retire previous microphone: {error}"
+            )));
         }
         self.audio_capture.write().stop();
         *self.audio_capture.write() = replacement;
@@ -340,14 +340,14 @@ impl RoomManager {
         };
         let new_sid = publication.sid();
         let old_sid = self.camera_track_sid.read().clone();
-        if let Some(ref sid) = old_sid {
-            if let Err(error) = local_participant.unpublish_track(sid).await {
-                let _ = local_participant.unpublish_track(&new_sid).await;
-                replacement.stop();
-                return Err(CallError::TrackPublishFailed(format!(
-                    "Could not retire previous camera: {error}"
-                )));
-            }
+        if let Some(ref sid) = old_sid
+            && let Err(error) = local_participant.unpublish_track(sid).await
+        {
+            let _ = local_participant.unpublish_track(&new_sid).await;
+            replacement.stop();
+            return Err(CallError::TrackPublishFailed(format!(
+                "Could not retire previous camera: {error}"
+            )));
         }
         self.video_capture.write().stop();
         *self.video_capture.write() = replacement;
@@ -830,14 +830,14 @@ impl RoomManager {
         // mute the publication itself, which disables the sender and signals
         // the mute to the SFU and remote peers.
         let sid = self.microphone_track_sid.read().clone();
-        if let Some(sid) = sid {
-            if let Some(room) = self.room.read().as_ref() {
-                if let Some(publication) = room.local_participant().get_track_publication(&sid) {
-                    if muted {
-                        publication.mute();
-                    } else {
-                        publication.unmute();
-                    }
+        if let Some(sid) = sid
+            && let Some(room) = self.room.read().as_ref()
+        {
+            if let Some(publication) = room.local_participant().get_track_publication(&sid) {
+                if muted {
+                    publication.mute();
+                } else {
+                    publication.unmute();
                 }
             }
         }
@@ -857,10 +857,10 @@ impl RoomManager {
     #[cfg(not(target_os = "android"))]
     pub fn refresh_audio_devices(&self) {
         self.audio_capture.write().refresh_device();
-        if let Some(playback) = self.audio_playback.read().as_ref() {
-            if let Err(error) = playback.refresh_device() {
-                tracing::warn!(%error, "Could not refresh call output");
-            }
+        if let Some(playback) = self.audio_playback.read().as_ref()
+            && let Err(error) = playback.refresh_device()
+        {
+            tracing::warn!(%error, "Could not refresh call output");
         }
     }
 

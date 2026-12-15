@@ -397,50 +397,47 @@ impl ChatterClient {
             if let Ok(id) = conv
                 .conversation_id
                 .parse::<crate::domain::anon_dm::AnonDmId>()
+                && let Some(dm) = self.get_anon_dm_conversation(&id)
             {
-                if let Some(dm) = self.get_anon_dm_conversation(&id) {
-                    row.display_name = self.anon_dm_peer_name(&dm);
-                    row.user_id = dm.peer_id.to_string();
-                    row.avatar_bytes = self.anon_dm_avatar(&dm);
-                    row.presence_status =
-                        if dm.status == crate::domain::anon_dm::AnonDmStatus::Active {
-                            self.anon_peer_presence().as_str()
-                        } else if dm.initiated_by_us {
-                            "offline"
-                        } else {
-                            "pending"
-                        }
-                        .to_string();
-                    let latest = projection
-                        .latest
-                        .get(&(conv.conversation_id.clone(), CT::AnonDm));
-                    let (preview, at) = self.sidebar_activity(latest);
-                    if dm.status == crate::domain::anon_dm::AnonDmStatus::Pending {
-                        if dm.initiated_by_us {
-                            row.last_message = if preview.is_empty() {
-                                chatter_i18n::tr("Waiting for response...")
-                            } else {
-                                preview
-                            };
-                            row.label =
-                                crate::ui::sidebar_data::ChatRowLabel::OutgoingSecretRequest;
-                        } else {
-                            row.last_message = if preview.is_empty() {
-                                chatter_i18n::tr("Message request")
-                            } else {
-                                preview
-                            };
-                            row.unread_count = row.unread_count.max(1);
-                            row.label =
-                                crate::ui::sidebar_data::ChatRowLabel::IncomingSecretRequest;
-                        }
-                        row.timestamp_at = Some(at.unwrap_or(dm.created_at));
+                row.display_name = self.anon_dm_peer_name(&dm);
+                row.user_id = dm.peer_id.to_string();
+                row.avatar_bytes = self.anon_dm_avatar(&dm);
+                row.presence_status =
+                    if dm.status == crate::domain::anon_dm::AnonDmStatus::Active {
+                        self.anon_peer_presence().as_str()
+                    } else if dm.initiated_by_us {
+                        "offline"
                     } else {
-                        row.last_message = preview;
-                        row.timestamp_at = at;
+                        "pending"
                     }
-                    row.last_activity = row.timestamp_at.clone();
+                    .to_string();
+                let latest = projection
+                    .latest
+                    .get(&(conv.conversation_id.clone(), CT::AnonDm));
+                let (preview, at) = self.sidebar_activity(latest);
+                if dm.status == crate::domain::anon_dm::AnonDmStatus::Pending {
+                    if dm.initiated_by_us {
+                        row.last_message = if preview.is_empty() {
+                            chatter_i18n::tr("Waiting for response...")
+                        } else {
+                            preview
+                        };
+                        row.label = crate::ui::sidebar_data::ChatRowLabel::OutgoingSecretRequest;
+                    } else {
+                        row.last_message = if preview.is_empty() {
+                            chatter_i18n::tr("Message request")
+                        } else {
+                            preview
+                        };
+                        row.unread_count = row.unread_count.max(1);
+                        row.label = crate::ui::sidebar_data::ChatRowLabel::IncomingSecretRequest;
+                    }
+                    row.timestamp_at = Some(at.unwrap_or(dm.created_at));
+                } else {
+                    row.last_message = preview;
+                    row.timestamp_at = at;
                 }
+                row.last_activity = row.timestamp_at.clone();
             }
             return row;
         }
@@ -448,20 +445,18 @@ impl ChatterClient {
             if let Ok(id) = conv
                 .conversation_id
                 .parse::<crate::domain::anon_group::AnonGroupId>()
+                && let Some(group) = self.get_anon_group(&id)
             {
-                if let Some(group) = self.get_anon_group(&id) {
-                    row.display_name = group.name.clone();
-                    row.is_muted =
-                        group.status == crate::domain::anon_group::AnonGroupStatus::Muted;
-                    row.member_count = self.get_anon_group_members(&id).len() as u32;
-                    let latest = projection
-                        .latest
-                        .get(&(conv.conversation_id.clone(), CT::AnonGroup));
-                    let (preview, at) = self.sidebar_activity(latest);
-                    row.last_message = preview;
-                    row.timestamp_at = Some(at.unwrap_or(group.created_at));
-                    row.last_activity = row.timestamp_at.clone();
-                }
+                row.display_name = group.name.clone();
+                row.is_muted = group.status == crate::domain::anon_group::AnonGroupStatus::Muted;
+                row.member_count = self.get_anon_group_members(&id).len() as u32;
+                let latest = projection
+                    .latest
+                    .get(&(conv.conversation_id.clone(), CT::AnonGroup));
+                let (preview, at) = self.sidebar_activity(latest);
+                row.last_message = preview;
+                row.timestamp_at = Some(at.unwrap_or(group.created_at));
+                row.last_activity = row.timestamp_at.clone();
             }
             return row;
         }
@@ -474,7 +469,7 @@ impl ChatterClient {
                 .latest
                 .get(&(conv.conversation_id.clone(), conv.conversation_type.clone())),
         );
-        row.last_activity = row.timestamp_at.clone();
+        row.last_activity = row.timestamp_at;
         match conv.conversation_type {
             CT::ServerDm => {
                 let peer = crate::domain::ids::UserId::from_uuid(*id.as_uuid());
@@ -1107,10 +1102,10 @@ impl ChatterClient {
     pub fn resolve_dm_conversation(&self, dm_id: &str) -> Option<crate::state::ActiveConversation> {
         use crate::state::ActiveConversation;
 
-        if let Ok(anon_id) = dm_id.parse::<crate::domain::anon_dm::AnonDmId>() {
-            if self.get_anon_dm_conversation(&anon_id).is_some() {
-                return Some(ActiveConversation::AnonDm(anon_id));
-            }
+        if let Ok(anon_id) = dm_id.parse::<crate::domain::anon_dm::AnonDmId>()
+            && self.get_anon_dm_conversation(&anon_id).is_some()
+        {
+            return Some(ActiveConversation::AnonDm(anon_id));
         }
         let peer_id = dm_id.parse::<crate::domain::ids::UserId>().ok()?;
         // A friend's DM is the same conversation in both modes; Shield only

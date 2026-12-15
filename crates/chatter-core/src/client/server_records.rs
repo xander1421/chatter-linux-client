@@ -62,48 +62,48 @@ impl ChatterClient {
                 None
             };
             for row in &mut page.notifications {
-                if row.kind == "device-linked" {
-                    if let Some(session) = sessions.as_ref().and_then(|sessions| {
+                if row.kind == "device-linked"
+                    && let Some(session) = sessions.as_ref().and_then(|sessions| {
                         sessions.iter().find(|session| {
                             session.device_id == row.device_id && row.device_id != 0
                         })
-                    }) {
-                        row.body = chatter_i18n::trf(
-                            "{} was linked to your account.",
-                            &[&session.device_info],
-                        );
-                    }
+                    })
+                {
+                    row.body = chatter_i18n::trf(
+                        "{} was linked to your account.",
+                        &[&session.device_info],
+                    );
                 }
-                if row.kind == "channel-invite" {
-                    if let Some(ref invites) = invites {
-                        let pending = invites
-                            .invites
-                            .iter()
-                            .find(|i| i.channel_id == row.channel_id);
-                        if let Some(invite) = pending {
-                            row.body = invite.channel_name.clone();
-                        }
-                        row.status = (if pending.is_some() {
-                            "Pending"
-                        } else if channels.iter().any(|c| c.id.to_string() == row.channel_id) {
-                            "Joined"
-                        } else {
-                            "No longer pending"
-                        })
-                        .into();
+                if row.kind == "channel-invite"
+                    && let Some(ref invites) = invites
+                {
+                    let pending = invites
+                        .invites
+                        .iter()
+                        .find(|i| i.channel_id == row.channel_id);
+                    if let Some(invite) = pending {
+                        row.body = invite.channel_name.clone();
                     }
+                    row.status = (if pending.is_some() {
+                        "Pending"
+                    } else if channels.iter().any(|c| c.id.to_string() == row.channel_id) {
+                        "Joined"
+                    } else {
+                        "No longer pending"
+                    })
+                    .into();
                 }
-                if let Ok(channel_id) = ChannelId::from_str(&row.channel_id) {
-                    if let Some(channel) = channels.iter().find(|c| c.id == channel_id) {
-                        if row.kind == "channel-invite" {
-                            row.body = channel.name.clone();
-                        }
-                        if matches!(
-                            row.kind.as_str(),
-                            "message" | "mention" | "reply" | "thread" | "reaction"
-                        ) {
-                            row.title = channel.name.clone();
-                        }
+                if let Ok(channel_id) = ChannelId::from_str(&row.channel_id)
+                    && let Some(channel) = channels.iter().find(|c| c.id == channel_id)
+                {
+                    if row.kind == "channel-invite" {
+                        row.body = channel.name.clone();
+                    }
+                    if matches!(
+                        row.kind.as_str(),
+                        "message" | "mention" | "reply" | "thread" | "reaction"
+                    ) {
+                        row.title = channel.name.clone();
                     }
                 }
                 if let Ok(actor) = UserId::from_str(&row.actor_id) {
@@ -123,31 +123,31 @@ impl ChatterClient {
                             crate::domain::message::format_preview_body("", &row.body, None);
                         row.body = chatter_i18n::trf("{} · {}", &[&name, &isolated]);
                     }
-                    if row.kind == "friend-request" {
-                        if let Some(ref received) = received {
-                            row.status = match request.and_then(|r| {
-                                chatter_proto::chat_v1::FriendStatus::try_from(r.status).ok()
-                            }) {
-                                Some(chatter_proto::chat_v1::FriendStatus::Pending) => "Pending",
-                                Some(chatter_proto::chat_v1::FriendStatus::Accepted) => "Accepted",
-                                Some(chatter_proto::chat_v1::FriendStatus::Declined) => "Declined",
-                                Some(chatter_proto::chat_v1::FriendStatus::Blocked) => "Blocked",
-                                _ if self.is_friend(&actor) => "Accepted",
-                                _ if received.total <= 100 => "No longer pending",
-                                _ => "Status unavailable",
-                            }
-                            .into();
-                            row.body = match row.status.as_str() {
-                                "Pending" => chatter_i18n::tr("Sent you a friend request"),
-                                "Accepted" => chatter_i18n::tr("You accepted this request"),
-                                "Declined" => chatter_i18n::tr("You declined this request"),
-                                "Blocked" => chatter_i18n::tr("This request is blocked"),
-                                "No longer pending" => {
-                                    chatter_i18n::tr("This request is no longer active")
-                                }
-                                _ => chatter_i18n::tr("Friend request"),
-                            };
+                    if row.kind == "friend-request"
+                        && let Some(ref received) = received
+                    {
+                        row.status = match request.and_then(|r| {
+                            chatter_proto::chat_v1::FriendStatus::try_from(r.status).ok()
+                        }) {
+                            Some(chatter_proto::chat_v1::FriendStatus::Pending) => "Pending",
+                            Some(chatter_proto::chat_v1::FriendStatus::Accepted) => "Accepted",
+                            Some(chatter_proto::chat_v1::FriendStatus::Declined) => "Declined",
+                            Some(chatter_proto::chat_v1::FriendStatus::Blocked) => "Blocked",
+                            _ if self.is_friend(&actor) => "Accepted",
+                            _ if received.total <= 100 => "No longer pending",
+                            _ => "Status unavailable",
                         }
+                        .into();
+                        row.body = match row.status.as_str() {
+                            "Pending" => chatter_i18n::tr("Sent you a friend request"),
+                            "Accepted" => chatter_i18n::tr("You accepted this request"),
+                            "Declined" => chatter_i18n::tr("You declined this request"),
+                            "Blocked" => chatter_i18n::tr("This request is blocked"),
+                            "No longer pending" => {
+                                chatter_i18n::tr("This request is no longer active")
+                            }
+                            _ => chatter_i18n::tr("Friend request"),
+                        };
                     }
                 }
                 // A request or invite already answered (here or on another
@@ -185,15 +185,15 @@ impl ChatterClient {
         let mut detail =
             crate::services::server_records::detail(&self.services.grpc_pool, kind, id).await?;
         // Same device label as the inbox row, which resolves it from the session list.
-        if detail.device_id != 0 {
-            if let Some(session) = self.list_sessions().await.ok().and_then(|sessions| {
+        if detail.device_id != 0
+            && let Some(session) = self.list_sessions().await.ok().and_then(|sessions| {
                 sessions
                     .into_iter()
                     .find(|session| session.device_id == detail.device_id)
-            }) {
-                detail.body =
-                    chatter_i18n::trf("{} was linked to your account.", &[&session.device_info]);
-            }
+            })
+        {
+            detail.body =
+                chatter_i18n::trf("{} was linked to your account.", &[&session.device_info]);
         }
         Ok(detail)
     }

@@ -424,30 +424,31 @@ impl AnonGroupService {
             inner_content.content.as_ref(),
             Some(content_v1::content::Content::DataMessage(_))
         );
-        if is_post && !releasing_held {
-            if let Some(reason) = self.post_hold_reason(group_id, &current_user)? {
-                if let Some(message_id) = super::send_ledger::hold(
-                    &self.message_service.database,
-                    &ledger_key,
-                    &group_id.to_string(),
-                    &inner_content,
-                )? {
-                    tracing::info!(%message_id, reason, "group post held");
-                    if reason == TIMER_UNKNOWN {
-                        let id = message_id.parse().map_err(|_| {
-                            AnonGroupError::InvalidData("Invalid held group message ID".into())
-                        })?;
-                        self.message_service
-                            .finish_retry_row(
-                                &id,
-                                "sending",
-                                Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS),
-                            )
-                            .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
-                    }
+        if is_post
+            && !releasing_held
+            && let Some(reason) = self.post_hold_reason(group_id, &current_user)?
+        {
+            if let Some(message_id) = super::send_ledger::hold(
+                &self.message_service.database,
+                &ledger_key,
+                &group_id.to_string(),
+                &inner_content,
+            )? {
+                tracing::info!(%message_id, reason, "group post held");
+                if reason == TIMER_UNKNOWN {
+                    let id = message_id.parse().map_err(|_| {
+                        AnonGroupError::InvalidData("Invalid held group message ID".into())
+                    })?;
+                    self.message_service
+                        .finish_retry_row(
+                            &id,
+                            "sending",
+                            Some(crate::services::message::core::WAITING_FOR_GROUP_SETTINGS),
+                        )
+                        .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
                 }
-                return Err(AnonGroupError::DeliveryUnconfirmed);
             }
+            return Err(AnonGroupError::DeliveryUnconfirmed);
         }
 
         let original_sent_at = if is_post && inner_content.timestamp != 0 {
@@ -870,28 +871,27 @@ impl AnonGroupService {
                     .anon_group_repo
                     .get_member(&group.id, &group.owner_id)?;
                 let mailbox = self.anon_group_repo.get_mailbox(&group.id)?;
-                if let (Some(own), Some(owner), Some(mailbox)) = (own, owner, mailbox) {
-                    if owner.role == crate::domain::anon_group::AnonGroupRole::Member
-                        && own.mailbox_pk == Some(mailbox.public_key)
-                        && !mailbox.is_expired()
-                        && self.token_manager.available_token_count().unwrap_or(0) > 0
-                    {
-                        if let Some(owner_key) = owner.mailbox_pk {
-                            if self
-                                .anon_group_repo
-                                .claim_bootstrap_reannouncement(&group.id, &current)?
+                if let (Some(own), Some(owner), Some(mailbox)) = (own, owner, mailbox)
+                    && owner.role == crate::domain::anon_group::AnonGroupRole::Member
+                    && own.mailbox_pk == Some(mailbox.public_key)
+                    && !mailbox.is_expired()
+                    && self.token_manager.available_token_count().unwrap_or(0) > 0
+                {
+                    if let Some(owner_key) = owner.mailbox_pk {
+                        if self
+                            .anon_group_repo
+                            .claim_bootstrap_reannouncement(&group.id, &current)?
+                        {
+                            if let Err(error) = self
+                                .send_join_ack(
+                                    &group.owner_id,
+                                    group.id,
+                                    &owner_key,
+                                    &mailbox.public_key,
+                                )
+                                .await
                             {
-                                if let Err(error) = self
-                                    .send_join_ack(
-                                        &group.owner_id,
-                                        group.id,
-                                        &owner_key,
-                                        &mailbox.public_key,
-                                    )
-                                    .await
-                                {
-                                    tracing::warn!(%error, "Bootstrap reannouncement failed; bounded retry retained");
-                                }
+                                tracing::warn!(%error, "Bootstrap reannouncement failed; bounded retry retained");
                             }
                         }
                     }

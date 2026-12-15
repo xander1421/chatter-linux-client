@@ -161,8 +161,7 @@ pub(super) fn run_call_worker(
                         && room_manager.membership_is_current()
                         && peer_left_ends_call(orchestrator.active.as_ref().map(|a| a.kind),
                             &room_manager.remote_participant_identities(), "")
-                    {
-                        if let Some(call) = active_call.borrow().as_ref().map(derive_call_handle) {
+                        && let Some(call) = active_call.borrow().as_ref().map(derive_call_handle) {
                             let generation = room_manager.connection_generation();
                             let session_revision = incoming_presentation.session_revision();
                             let membership_revision = room_manager.membership_revision();
@@ -172,7 +171,6 @@ pub(super) fn run_call_worker(
                                 let _ = tx.send(CallCommand::FinishPeerLeftCheck { call, generation, membership_revision, session_revision }).await;
                             });
                         }
-                    }
                     continue;
                 }
                 CallCommand::FinishPeerLeftCheck { call, generation, membership_revision, session_revision } => {
@@ -240,15 +238,14 @@ pub(super) fn run_call_worker(
                         // call): we hold no key of the call's yet, so publishing
                         // waits behind the gate like any joiner's.
                         let gated = active_call.borrow().as_ref().is_some_and(|s| s.publish_gate.is_closed());
-                        if encryption_root_key != [0u8; 32] && !gated {
-                            if auto_publish_media(&room_manager, matches!(call_type, CallType::Video)).await {
+                        if encryption_root_key != [0u8; 32] && !gated
+                            && auto_publish_media(&room_manager, matches!(call_type, CallType::Video)).await {
                                 if let Some(state) = active_call.borrow().as_ref() {
                                     let _ = call_events_tx.send(CallOrchestratorEvent::CameraUnavailable {
                                         call: CallHandle::new(state.call.id.to_string()),
                                     });
                                 }
                             }
-                        }
                     }
 
                     if result.is_ok() && attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
@@ -298,15 +295,14 @@ pub(super) fn run_call_worker(
                             .map(|c| matches!(c.call_type, CallType::Video))
                             .unwrap_or(false);
                         // A group joiner publishes once it holds the call's key.
-                        if encryption_root_key.is_some() {
-                            if auto_publish_media(&room_manager, is_video).await {
+                        if encryption_root_key.is_some()
+                            && auto_publish_media(&room_manager, is_video).await {
                                 if let Some(state) = active_call.borrow().as_ref() {
                                     let _ = call_events_tx.send(CallOrchestratorEvent::CameraUnavailable {
                                         call: CallHandle::new(state.call.id.to_string()),
                                     });
                                 }
                             }
-                        }
                     }
 
                     let _ = response.send(result);
@@ -905,11 +901,10 @@ pub(super) fn run_call_worker(
                         if let Some(response) = response { let _ = response.send(Err(CallError::CallEnded)); }
                         continue;
                     }
-                    if let Some(state) = active_call.borrow_mut().as_mut() {
-                        if derive_call_handle(state) == call && state.call.connected_at.is_none() {
+                    if let Some(state) = active_call.borrow_mut().as_mut()
+                        && derive_call_handle(state) == call && state.call.connected_at.is_none() {
                             state.call.start();
                         }
-                    }
                     // Clear from pending maps regardless of whether it was
                     // incoming or outgoing — either way it's now connected.
                     orchestrator.outgoing.remove(&call);
@@ -1018,13 +1013,12 @@ pub(super) fn run_call_worker(
                         if is_group {
                             invites.get_mut(call.as_str()).unwrap().accepted = true;
                         }
-                        if replaces_active {
-                            if let Some(prev) = orchestrator.active.take() {
+                        if replaces_active
+                            && let Some(prev) = orchestrator.active.take() {
                                 let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
                                     call: prev.call, reason: CallEndReason::ReplacedByIncoming,
                                 });
                             }
-                        }
                         Ok(p)
                     } else {
                         Err(CallError::NotInCall)

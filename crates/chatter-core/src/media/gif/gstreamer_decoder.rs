@@ -120,11 +120,11 @@ fn decode_frames(
     // decodebin pads appear dynamically — link to videoconvert.
     let convert_weak = convert.downgrade();
     decodebin.connect_pad_added(move |_, pad| {
-        if let Some(c) = convert_weak.upgrade() {
-            if let Some(sinkpad) = c.static_pad("sink") {
-                if !sinkpad.is_linked() {
-                    let _ = pad.link(&sinkpad);
-                }
+        if let Some(c) = convert_weak.upgrade()
+            && let Some(sinkpad) = c.static_pad("sink")
+        {
+            if !sinkpad.is_linked() {
+                let _ = pad.link(&sinkpad);
             }
         }
     });
@@ -156,7 +156,7 @@ fn decode_frames(
                     .unwrap_or(Duration::from_millis(100));
 
                 let delay_ms = super::animator::normalize_delay_ms(delay.as_millis() as u64);
-                if display.is_some() && selected.seen % selected.stride != 0 {
+                if display.is_some() && !selected.seen.is_multiple_of(selected.stride) {
                     selected.seen += 1;
                     if let Some(last) = selected.frames.last_mut() {
                         last.delay_ms += delay_ms;

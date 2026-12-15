@@ -118,12 +118,12 @@ pub fn parse_blocks(input: &str, members: &[MentionMember], broadcast: bool) -> 
                             range: range.clone(),
                             style: Style::Strong,
                         });
-                        if mention.mention_type == MentionType::User {
-                            if let Some(id) = mention.target_id {
-                                paragraph
-                                    .links
-                                    .push((range, format!("chatter-mention:{id}")));
-                            }
+                        if mention.mention_type == MentionType::User
+                            && let Some(id) = mention.target_id
+                        {
+                            paragraph
+                                .links
+                                .push((range, format!("chatter-mention:{id}")));
                         }
                     }
                 }
@@ -152,20 +152,20 @@ fn paragraphs(spans: &[MarkdownSpan]) -> Vec<StyledParagraph> {
         };
         for (i, line) in span.text.split('\n').enumerate() {
             if i > 0 {
-                out.push(std::mem::replace(&mut para, StyledParagraph::default()));
+                out.push(std::mem::take(&mut para));
             }
             // Parley treats a lone CR as a line break of its own.
             let line = line.strip_suffix('\r').unwrap_or(line);
             let start = para.text.len();
             para.text.push_str(line);
-            if let Some(url) = &span.link {
-                if !line.is_empty() {
-                    para.links.push((start..para.text.len(), url.clone()));
-                    para.formatting.push(FormattedSpan {
-                        range: start..para.text.len(),
-                        style: Style::Link,
-                    });
-                }
+            if let Some(url) = &span.link
+                && !line.is_empty()
+            {
+                para.links.push((start..para.text.len(), url.clone()));
+                para.formatting.push(FormattedSpan {
+                    range: start..para.text.len(),
+                    style: Style::Link,
+                });
             }
             if let (Some(style), false) = (&style, line.is_empty()) {
                 para.formatting.push(FormattedSpan {
@@ -284,109 +284,116 @@ fn parse_inline(text: &str) -> Vec<MarkdownSpan> {
     while i < len {
         // Only explicit, validated web links. Code spans are consumed whole
         // below, so their contents never become live links.
-        if chars[i] == '[' && (i == 0 || chars[i - 1] != '!') {
-            if let Some(label_end) = (i + 1..len).find(|&j| chars[j] == ']') {
-                if label_end > i + 1 && chars.get(label_end + 1) == Some(&'(') {
-                    if let Some(end) = (label_end + 2..len).find(|&j| chars[j] == ')') {
-                        let target: String = chars[label_end + 2..end].iter().collect();
-                        if let Some(url) = safe_web_url(&target) {
-                            flush_normal(&mut current, &mut spans);
-                            let label: String = chars[i + 1..label_end].iter().collect();
-                            let mut label_spans = parse_inline(&label);
-                            for span in &mut label_spans {
-                                span.link = Some(url.clone());
-                            }
-                            spans.extend(label_spans);
-                            i = end + 1;
-                            continue;
+        if chars[i] == '['
+            && (i == 0 || chars[i - 1] != '!')
+            && let Some(label_end) = (i + 1..len).find(|&j| chars[j] == ']')
+        {
+            if label_end > i + 1 && chars.get(label_end + 1) == Some(&'(') {
+                if let Some(end) = (label_end + 2..len).find(|&j| chars[j] == ')') {
+                    let target: String = chars[label_end + 2..end].iter().collect();
+                    if let Some(url) = safe_web_url(&target) {
+                        flush_normal(&mut current, &mut spans);
+                        let label: String = chars[i + 1..label_end].iter().collect();
+                        let mut label_spans = parse_inline(&label);
+                        for span in &mut label_spans {
+                            span.link = Some(url.clone());
                         }
+                        spans.extend(label_spans);
+                        i = end + 1;
+                        continue;
                     }
                 }
             }
         }
         // ** bold **
-        if i + 1 < len && chars[i] == '*' && chars[i + 1] == '*' {
-            if let Some(end) = find_closing_pair(&chars, i + 2, '*', '*') {
-                flush_normal(&mut current, &mut spans);
-                let inner: String = chars[i + 2..end].iter().collect();
-                spans.push(MarkdownSpan {
-                    text: inner,
-                    bold: true,
-                    ..Default::default()
-                });
-                i = end + 2;
-                continue;
-            }
+        if i + 1 < len
+            && chars[i] == '*'
+            && chars[i + 1] == '*'
+            && let Some(end) = find_closing_pair(&chars, i + 2, '*', '*')
+        {
+            flush_normal(&mut current, &mut spans);
+            let inner: String = chars[i + 2..end].iter().collect();
+            spans.push(MarkdownSpan {
+                text: inner,
+                bold: true,
+                ..Default::default()
+            });
+            i = end + 2;
+            continue;
         }
 
         // ~~ strikethrough ~~
-        if i + 1 < len && chars[i] == '~' && chars[i + 1] == '~' {
-            if let Some(end) = find_closing_pair(&chars, i + 2, '~', '~') {
-                flush_normal(&mut current, &mut spans);
-                let inner: String = chars[i + 2..end].iter().collect();
-                spans.push(MarkdownSpan {
-                    text: inner,
-                    strikethrough: true,
-                    ..Default::default()
-                });
-                i = end + 2;
-                continue;
-            }
+        if i + 1 < len
+            && chars[i] == '~'
+            && chars[i + 1] == '~'
+            && let Some(end) = find_closing_pair(&chars, i + 2, '~', '~')
+        {
+            flush_normal(&mut current, &mut spans);
+            let inner: String = chars[i + 2..end].iter().collect();
+            spans.push(MarkdownSpan {
+                text: inner,
+                strikethrough: true,
+                ..Default::default()
+            });
+            i = end + 2;
+            continue;
         }
 
         // * italic * (single asterisk, not preceded by another *)
-        if chars[i] == '*' && (i + 1 >= len || chars[i + 1] != '*') {
-            if let Some(end) = find_closing_single(&chars, i + 1, '*') {
-                // Make sure the closing * isn't part of **
-                if end + 1 >= len || chars[end + 1] != '*' {
-                    flush_normal(&mut current, &mut spans);
-                    let inner: String = chars[i + 1..end].iter().collect();
-                    spans.push(MarkdownSpan {
-                        text: inner,
-                        italic: true,
-                        ..Default::default()
-                    });
-                    i = end + 1;
-                    continue;
-                }
-            }
-        }
-
-        // _ italic _ — only at word edges, so snake_case stays text
-        // (CommonMark's intraword rule; Signal and Telegram read _x_ too).
-        if chars[i] == '_' && (i == 0 || !chars[i - 1].is_alphanumeric()) {
-            if let Some(end) = find_closing_single(&chars, i + 1, '_') {
-                let edges_ok = end > i + 1
-                    && !chars[i + 1].is_whitespace()
-                    && !chars[end - 1].is_whitespace()
-                    && (end + 1 >= len || !chars[end + 1].is_alphanumeric());
-                if edges_ok {
-                    flush_normal(&mut current, &mut spans);
-                    let inner: String = chars[i + 1..end].iter().collect();
-                    spans.push(MarkdownSpan {
-                        text: inner,
-                        italic: true,
-                        ..Default::default()
-                    });
-                    i = end + 1;
-                    continue;
-                }
-            }
-        }
-
-        // ` inline code `
-        if chars[i] == '`' {
-            if let Some(end) = find_closing_single(&chars, i + 1, '`') {
+        if chars[i] == '*'
+            && (i + 1 >= len || chars[i + 1] != '*')
+            && let Some(end) = find_closing_single(&chars, i + 1, '*')
+        {
+            // Make sure the closing * isn't part of **
+            if end + 1 >= len || chars[end + 1] != '*' {
                 flush_normal(&mut current, &mut spans);
                 let inner: String = chars[i + 1..end].iter().collect();
                 spans.push(MarkdownSpan {
                     text: inner,
-                    code: true,
+                    italic: true,
                     ..Default::default()
                 });
                 i = end + 1;
                 continue;
             }
+        }
+
+        // _ italic _ — only at word edges, so snake_case stays text
+        // (CommonMark's intraword rule; Signal and Telegram read _x_ too).
+        if chars[i] == '_'
+            && (i == 0 || !chars[i - 1].is_alphanumeric())
+            && let Some(end) = find_closing_single(&chars, i + 1, '_')
+        {
+            let edges_ok = end > i + 1
+                && !chars[i + 1].is_whitespace()
+                && !chars[end - 1].is_whitespace()
+                && (end + 1 >= len || !chars[end + 1].is_alphanumeric());
+            if edges_ok {
+                flush_normal(&mut current, &mut spans);
+                let inner: String = chars[i + 1..end].iter().collect();
+                spans.push(MarkdownSpan {
+                    text: inner,
+                    italic: true,
+                    ..Default::default()
+                });
+                i = end + 1;
+                continue;
+            }
+        }
+
+        // ` inline code `
+        if chars[i] == '`'
+            && let Some(end) = find_closing_single(&chars, i + 1, '`')
+        {
+            flush_normal(&mut current, &mut spans);
+            let inner: String = chars[i + 1..end].iter().collect();
+            spans.push(MarkdownSpan {
+                text: inner,
+                code: true,
+                ..Default::default()
+            });
+            i = end + 1;
+            continue;
         }
 
         current.push(chars[i]);
@@ -618,10 +625,11 @@ fn bare_urls(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_alphanumeric());
-        if boundary && (token.starts_with("https://") || token.starts_with("http://")) {
-            if let Some(url) = safe_web_url(token) {
-                found.push((start..start + token.len(), url));
-            }
+        if boundary
+            && (token.starts_with("https://") || token.starts_with("http://"))
+            && let Some(url) = safe_web_url(token)
+        {
+            found.push((start..start + token.len(), url));
         }
         from = start + len.max(4);
     }

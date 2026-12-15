@@ -55,7 +55,7 @@ impl ChatterClient {
         revision: u64,
     ) -> Result<Arc<QueueTicket>, String> {
         // Load durable recovery before taking the admission lock.
-        let _ = self.composer_drafts_for_session();
+        drop(self.composer_drafts_for_session());
         if !self.composer_session_is_current(revision) {
             return Err("The account session changed. Nothing was sent.".into());
         }

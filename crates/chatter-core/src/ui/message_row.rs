@@ -300,7 +300,7 @@ pub fn message_to_row(
         sender_name: sender_name.to_string(),
         sender_initials: initials_from_name(sender_name),
         content,
-        timestamp: crate::util::time::format_message_time(msg.created_at.clone()),
+        timestamp: crate::util::time::format_message_time(msg.created_at),
         timestamp_ns: msg.sent_at.to_string(),
         day_label: crate::util::time::day_label(msg.created_at),
         is_edited: msg.is_edited,
@@ -364,12 +364,10 @@ pub fn apply_reply_parent_media(row: &mut MessageRow, parent_media: ReplyParentM
     let wire_thumb_empty = row
         .reply_to_thumbnail_bytes
         .as_ref()
-        .map_or(true, |b| b.is_empty());
-    if wire_thumb_empty {
-        if let Some(bytes) = parent_media.thumbnail {
-            if !bytes.is_empty() {
-                row.reply_to_thumbnail_bytes = Some(bytes);
-            }
+        .is_none_or(|b| b.is_empty());
+    if wire_thumb_empty && let Some(bytes) = parent_media.thumbnail {
+        if !bytes.is_empty() {
+            row.reply_to_thumbnail_bytes = Some(bytes);
         }
     }
 }
@@ -395,12 +393,12 @@ pub fn apply_reply_counts(rows: &mut [MessageRow], counts: &HashMap<MessageId, u
 /// Resolve call identity from the recorded initiator, including end events sent
 /// by another participant. Borrow ordinary messages without changing their source.
 pub fn call_display_sender(msg: &Message) -> Cow<'_, Message> {
-    if let MessageContent::Call(call) = &msg.content {
-        if msg.sender_id != Some(call.initiator_id) {
-            let mut display = msg.clone();
-            display.sender_id = Some(call.initiator_id);
-            return Cow::Owned(display);
-        }
+    if let MessageContent::Call(call) = &msg.content
+        && msg.sender_id != Some(call.initiator_id)
+    {
+        let mut display = msg.clone();
+        display.sender_id = Some(call.initiator_id);
+        return Cow::Owned(display);
     }
     Cow::Borrowed(msg)
 }
@@ -458,7 +456,7 @@ pub fn messages_to_rows(
         let resolved_attachments: Vec<_> = msg
             .attachments
             .iter()
-            .filter_map(|att_id| resolve_attachment(att_id))
+            .filter_map(&resolve_attachment)
             .collect();
 
         let mut row = message_to_row(msg, &sender, &resolved_attachments, avatar_bytes);

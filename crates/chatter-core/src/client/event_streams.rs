@@ -249,11 +249,11 @@ impl ChatterClient {
     /// throttled. UI callers must NOT manage typing timers themselves.
     pub fn typing_bump(self: &Arc<Self>, conversation: crate::state::ActiveConversation) {
         // Skip typing-to-self (DM mirrors are irrelevant signal noise).
-        if let crate::state::ActiveConversation::ServerDm { peer_id } = &conversation {
-            if let Some(user_id) = self.services.auth_state.get().current_user_id {
-                if peer_id == &user_id {
-                    return;
-                }
+        if let crate::state::ActiveConversation::ServerDm { peer_id } = &conversation
+            && let Some(user_id) = self.services.auth_state.get().current_user_id
+        {
+            if peer_id == &user_id {
+                return;
             }
         }
         if matches!(conversation, crate::state::ActiveConversation::None) {
@@ -268,7 +268,7 @@ impl ChatterClient {
     pub fn typing_clear(self: &Arc<Self>) {
         let client = Arc::clone(self);
         self.outgoing_typing
-            .clear(move |conversation| Some(client.conversation(conversation.clone())));
+            .clear(move |conversation| Some(client.conversation(*conversation)));
     }
 }
 

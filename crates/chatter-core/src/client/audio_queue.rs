@@ -138,10 +138,10 @@ impl ChatterClient {
         conversation: &ActiveConversation,
     ) -> AudioTrack {
         AudioTrack {
-            attachment_id: attachment.id.clone(),
-            message_id: message.map(|message| message.id.clone()),
+            attachment_id: attachment.id,
+            message_id: message.map(|message| message.id),
             conversation: if message.is_some() {
-                conversation.clone()
+                *conversation
             } else {
                 ActiveConversation::None
             },

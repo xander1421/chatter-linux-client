@@ -18,6 +18,10 @@ done
 [ -z "${RUSTFLAGS:-}" ] && [ -z "${CARGO_ENCODED_RUSTFLAGS:-}" ] || die 'Unset custom Rust flags for this controlled release build'
 unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS='-C link-arg=-fuse-ld=mold -C link-arg=-Wl,--allow-multiple-definition -C target-cpu=x86-64'
+if [ -n "${CHATTER_LINKER_THREADS:-}" ]; then
+    [[ "$CHATTER_LINKER_THREADS" =~ ^[1-9][0-9]*$ ]] || die 'CHATTER_LINKER_THREADS must be a positive integer'
+    RUSTFLAGS="${RUSTFLAGS} -C link-arg=-Wl,--threads=${CHATTER_LINKER_THREADS}"
+fi
 export CFLAGS="${CFLAGS:-} -march=x86-64 -mtune=generic"
 export CXXFLAGS="${CXXFLAGS:-} -march=x86-64 -mtune=generic"
 # Dedicated output avoids packaging the developer installer's old release binary.

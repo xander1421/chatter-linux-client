@@ -507,7 +507,7 @@ impl ScreenCapture {
                         let count = temporary_error_count_clone.fetch_add(1, Ordering::Relaxed);
                         if count == 0 {
                             tracing::debug!("Capture: waiting for portal selection or frame...");
-                        } else if count % 100 == 0 {
+                        } else if count.is_multiple_of(100) {
                             tracing::debug!(
                                 "Capture: still waiting for frames ({} temporary errors)",
                                 count
@@ -639,88 +639,88 @@ impl ScreenCapture {
                 height,
                 stride,
             }) = captured
+                && width > 0
+                && height > 0
             {
-                if width > 0 && height > 0 {
-                    let conv_start = Instant::now();
-                    let dims = (width as u32, height as u32);
-                    // Reuse the pooled buffer; only allocate on first frame or
-                    // a resolution change.
-                    if i420_pool.is_none() || pool_dims != dims {
-                        i420_pool = Some(I420Buffer::new(dims.0, dims.1));
-                        pool_dims = dims;
+                let conv_start = Instant::now();
+                let dims = (width as u32, height as u32);
+                // Reuse the pooled buffer; only allocate on first frame or
+                // a resolution change.
+                if i420_pool.is_none() || pool_dims != dims {
+                    i420_pool = Some(I420Buffer::new(dims.0, dims.1));
+                    pool_dims = dims;
+                }
+                let i420_buffer = i420_pool.as_mut().unwrap();
+                {
+                    let (y_data, u_data, v_data) = i420_buffer.data_mut();
+                    Self::bgra_to_i420(
+                        &data,
+                        width as usize,
+                        height as usize,
+                        stride as usize,
+                        y_data,
+                        u_data,
+                        v_data,
+                    );
+                }
+                let conv_done = Instant::now();
+
+                let frame = VideoFrame {
+                    rotation: VideoRotation::VideoRotation0,
+                    timestamp_us: capture_base.elapsed().as_micros() as i64,
+                    frame_metadata: None,
+                    buffer: RefBuf(i420_buffer),
+                };
+
+                let push_start = Instant::now();
+                video_source.capture_frame(&frame);
+                let push_done = Instant::now();
+
+                // Release `frame`'s borrow of `i420_buffer` before the tee
+                // reborrows it.
+                drop(frame);
+
+                // Tee to the self-preview tile (throttled — see above). The
+                // screen frame is marked is_screen_share=false so it lands in
+                // the local tile's slot exactly like the camera feed does.
+                if let Some(ref preview) = local_preview {
+                    if last_preview.elapsed() >= preview_min_interval {
+                        preview.tee_i420(i420_buffer, dims.0, dims.1);
+                        last_preview = Instant::now();
                     }
-                    let i420_buffer = i420_pool.as_mut().unwrap();
-                    {
-                        let (y_data, u_data, v_data) = i420_buffer.data_mut();
-                        Self::bgra_to_i420(
-                            &data,
-                            width as usize,
-                            height as usize,
-                            stride as usize,
-                            y_data,
-                            u_data,
-                            v_data,
-                        );
-                    }
-                    let conv_done = Instant::now();
+                }
+                frame_count += 1;
 
-                    let frame = VideoFrame {
-                        rotation: VideoRotation::VideoRotation0,
-                        timestamp_us: capture_base.elapsed().as_micros() as i64,
-                        frame_metadata: None,
-                        buffer: RefBuf(i420_buffer),
-                    };
+                // Return the BGRA buffer to `spare` so the next
+                // `take_frame` swap recycles it instead of allocating.
+                spare = data;
 
-                    let push_start = Instant::now();
-                    video_source.capture_frame(&frame);
-                    let push_done = Instant::now();
+                window_frames += 1;
+                window_wait += wait_done - tick_start;
+                window_convert += conv_done - conv_start;
+                window_push += push_done - push_start;
+                window_total += push_done - tick_start;
 
-                    // Release `frame`'s borrow of `i420_buffer` before the tee
-                    // reborrows it.
-                    drop(frame);
-
-                    // Tee to the self-preview tile (throttled — see above). The
-                    // screen frame is marked is_screen_share=false so it lands in
-                    // the local tile's slot exactly like the camera feed does.
-                    if let Some(ref preview) = local_preview {
-                        if last_preview.elapsed() >= preview_min_interval {
-                            preview.tee_i420(i420_buffer, dims.0, dims.1);
-                            last_preview = Instant::now();
-                        }
-                    }
-                    frame_count += 1;
-
-                    // Return the BGRA buffer to `spare` so the next
-                    // `take_frame` swap recycles it instead of allocating.
-                    spare = data;
-
-                    window_frames += 1;
-                    window_wait += wait_done - tick_start;
-                    window_convert += conv_done - conv_start;
-                    window_push += push_done - push_start;
-                    window_total += push_done - tick_start;
-
-                    if window_start.elapsed() >= Duration::from_secs(1) && window_frames > 0 {
-                        let secs = window_start.elapsed().as_secs_f64();
-                        let f = window_frames as f64;
-                        tracing::info!(
-                            "[SCREEN_FPS] {}x{} {:.1} fps  avg/frame total={:.1}ms wait={:.1}ms convert={:.1}ms push={:.1}ms (target {} fps)",
-                            width,
-                            height,
-                            window_frames as f64 / secs,
-                            window_total.as_secs_f64() * 1000.0 / f,
-                            window_wait.as_secs_f64() * 1000.0 / f,
-                            window_convert.as_secs_f64() * 1000.0 / f,
-                            window_push.as_secs_f64() * 1000.0 / f,
-                            fps,
-                        );
-                        window_frames = 0;
-                        window_wait = Duration::ZERO;
-                        window_convert = Duration::ZERO;
-                        window_push = Duration::ZERO;
-                        window_total = Duration::ZERO;
-                        window_start = Instant::now();
-                    }
+                if window_start.elapsed() >= Duration::from_secs(1) && window_frames > 0 {
+                    let secs = window_start.elapsed().as_secs_f64();
+                    let f = window_frames as f64;
+                    tracing::info!(
+                        "[SCREEN_FPS] {}x{} {:.1} fps  avg/frame total={:.1}ms wait={:.1}ms convert={:.1}ms push={:.1}ms (target {} fps)",
+                        width,
+                        height,
+                        window_frames as f64 / secs,
+                        window_total.as_secs_f64() * 1000.0 / f,
+                        window_wait.as_secs_f64() * 1000.0 / f,
+                        window_convert.as_secs_f64() * 1000.0 / f,
+                        window_push.as_secs_f64() * 1000.0 / f,
+                        fps,
+                    );
+                    window_frames = 0;
+                    window_wait = Duration::ZERO;
+                    window_convert = Duration::ZERO;
+                    window_push = Duration::ZERO;
+                    window_total = Duration::ZERO;
+                    window_start = Instant::now();
                 }
             }
 

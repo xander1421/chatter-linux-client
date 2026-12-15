@@ -188,17 +188,17 @@ impl AnonDmService {
 
         let mut timer_events = Vec::new();
         if let Some(ContentType::DataMessage(data)) = &inner_content.content {
-            if let Some(stated) = crate::services::disappearing::stated_timer(data) {
-                if let Some(notice) = crate::services::disappearing::adopt_secret_chat_timer(
+            if let Some(stated) = crate::services::disappearing::stated_timer(data)
+                && let Some(notice) = crate::services::disappearing::adopt_secret_chat_timer(
                     &self.settings_repo,
                     &self.message_repo,
                     crate::services::disappearing::SecretChat::Dm(*conversation_id),
                     sender_id,
                     stated,
                     inner_content.timestamp,
-                )? {
-                    timer_events.push(DomainEvent::MessageReceived { message: notice });
-                }
+                )?
+            {
+                timer_events.push(DomainEvent::MessageReceived { message: notice });
             }
             if crate::services::disappearing::is_timer_update(data) {
                 return Ok(timer_events);
@@ -207,31 +207,31 @@ impl AnonDmService {
 
         // DM deletes allow both participants; the common group dispatcher
         // intentionally remains author-only. Emit the stored target's identity.
-        if let Some(ContentType::DataMessage(data)) = &inner_content.content {
-            if let Some(delete) = &data.delete {
-                // A secret chat has no calls, so no Call record to delete.
-                if !data.channel_id.is_empty()
-                    || delete.destination_user_id.is_some()
-                    || delete.target_call_id.is_some()
-                {
-                    return Ok(vec![]);
-                }
-                let deleted = self.apply_targeted_received_delete(
-                    conversation_id,
-                    sender_id,
-                    delete.target_author_aci.as_deref(),
-                    delete.target_sent_timestamp,
-                )?;
-                return Ok(deleted
-                    .into_iter()
-                    .map(|message| DomainEvent::MessageDeleted {
-                        message_id: message.id,
-                        author_id: message.sender_id.unwrap_or(*sender_id),
-                        channel_id: Some(message.conversation_id),
-                        target_sent_timestamp: message.sent_at,
-                    })
-                    .collect());
+        if let Some(ContentType::DataMessage(data)) = &inner_content.content
+            && let Some(delete) = &data.delete
+        {
+            // A secret chat has no calls, so no Call record to delete.
+            if !data.channel_id.is_empty()
+                || delete.destination_user_id.is_some()
+                || delete.target_call_id.is_some()
+            {
+                return Ok(vec![]);
             }
+            let deleted = self.apply_targeted_received_delete(
+                conversation_id,
+                sender_id,
+                delete.target_author_aci.as_deref(),
+                delete.target_sent_timestamp,
+            )?;
+            return Ok(deleted
+                .into_iter()
+                .map(|message| DomainEvent::MessageDeleted {
+                    message_id: message.id,
+                    author_id: message.sender_id.unwrap_or(*sender_id),
+                    channel_id: Some(message.conversation_id),
+                    target_sent_timestamp: message.sent_at,
+                })
+                .collect());
         }
 
         // Common content types (identical between DM and Group).
@@ -245,16 +245,17 @@ impl AnonDmService {
                     }
                     _ => true,
                 });
-                if let Some(ContentType::DataMessage(data)) = &inner_content.content {
-                    if data.ephemeral && data.ephemeral_ttl_seconds > 0 {
-                        let ephemeral =
-                            crate::storage::repositories::ephemeral_repo::EphemeralRepository::new(
-                                self.settings_repo.database().clone(),
-                            );
-                        for event in &events {
-                            if let DomainEvent::MessageReceived { message } = event {
-                                ephemeral.insert_armed(&message.id, data.ephemeral_ttl_seconds)?;
-                            }
+                if let Some(ContentType::DataMessage(data)) = &inner_content.content
+                    && data.ephemeral
+                    && data.ephemeral_ttl_seconds > 0
+                {
+                    let ephemeral =
+                        crate::storage::repositories::ephemeral_repo::EphemeralRepository::new(
+                            self.settings_repo.database().clone(),
+                        );
+                    for event in &events {
+                        if let DomainEvent::MessageReceived { message } = event {
+                            ephemeral.insert_armed(&message.id, data.ephemeral_ttl_seconds)?;
                         }
                     }
                 }
@@ -357,10 +358,10 @@ impl AnonDmService {
                     }
                 });
 
-                if let Some(pk) = &profile_key {
-                    if let Some(encrypted) = &invite.encrypted_display_name {
-                        display_name = profile_crypto::decrypt_display_name(pk, encrypted).ok();
-                    }
+                if let Some(pk) = &profile_key
+                    && let Some(encrypted) = &invite.encrypted_display_name
+                {
+                    display_name = profile_crypto::decrypt_display_name(pk, encrypted).ok();
                 }
 
                 tracing::info!(
@@ -404,10 +405,10 @@ impl AnonDmService {
                     }
                 });
 
-                if let Some(pk) = &profile_key {
-                    if let Some(encrypted) = &ack.encrypted_display_name {
-                        display_name = profile_crypto::decrypt_display_name(pk, encrypted).ok();
-                    }
+                if let Some(pk) = &profile_key
+                    && let Some(encrypted) = &ack.encrypted_display_name
+                {
+                    display_name = profile_crypto::decrypt_display_name(pk, encrypted).ok();
                 }
 
                 tracing::info!(

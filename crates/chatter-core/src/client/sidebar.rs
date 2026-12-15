@@ -421,14 +421,12 @@ impl ChatterClient {
                     }
                 } else if conversation.conversation_type
                     == crate::domain::message::ConversationType::AnonDm
-                {
-                    if let Ok(id) = conversation
+                    && let Ok(id) = conversation
                         .conversation_id
                         .parse::<crate::domain::anon_dm::AnonDmId>()
-                    {
-                        if let Some(dm) = self.get_anon_dm_conversation(&id) {
-                            conversation.display_name = self.anon_dm_peer_name(&dm);
-                        }
+                {
+                    if let Some(dm) = self.get_anon_dm_conversation(&id) {
+                        conversation.display_name = self.anon_dm_peer_name(&dm);
                     }
                 }
             }
@@ -622,7 +620,7 @@ impl ChatterClient {
                     .and_then(|m| {
                         m.as_text()
                             .filter(|t| !t.is_empty())
-                            .map(|t| self.truncate_message_preview(&t))
+                            .map(|t| self.truncate_message_preview(t))
                     })
                     .unwrap_or_else(|| "[Pinned message]".to_string())
             }

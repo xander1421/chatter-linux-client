@@ -66,13 +66,12 @@ impl ChatterClient {
                 .and_then(|id| self.get_message_local(&id))
                 .map(Some),
         };
-        if let Some(message) = stored {
-            if !message
+        if let Some(message) = stored
+            && !message
                 .as_ref()
                 .is_some_and(|message| message.thread_id.is_some())
-            {
-                self.announce_sent(conversation, message.as_ref(), text.trim());
-            }
+        {
+            self.announce_sent(conversation, message.as_ref(), text.trim());
         }
         outcome
     }
@@ -179,16 +178,15 @@ impl ChatterClient {
                 }
                 // A durable channel queue knows terminal authorization/content
                 // refusal separately from transient or uncertain submission.
-                if let Some(message) = result.message.as_ref() {
-                    if self
+                if let Some(message) = result.message.as_ref()
+                    && self
                         .messages()
                         .terminal_channel_send(message)
                         .map_err(|_| (SendError::DeliveryUnconfirmed, original_row.clone()))?
-                    {
-                        self.finish_send_attempt(&key, attempt, Some(message.id.to_string()), true)
-                            .map_err(|error| (error, original_row.clone()))?;
-                        return Ok(result);
-                    }
+                {
+                    self.finish_send_attempt(&key, attempt, Some(message.id.to_string()), true)
+                        .map_err(|error| (error, original_row.clone()))?;
+                    return Ok(result);
                 }
                 let confirmed = !result.bootstrap_initiated
                     && result.send_error.is_none()
@@ -205,43 +203,35 @@ impl ChatterClient {
                 // Normal mode returns a friend DM it could not confirm as a
                 // `sending` row with no error: queued in the sealed outbox.
                 let outbox_queued = !result.bootstrap_initiated && result.send_error.is_none();
-                if !confirmed {
-                    if let Some(message) = result.message.as_mut() {
-                        *message = if matches!(
-                            message.failure_reason.as_deref(),
-                            Some(
-                                crate::services::message::core::VERIFYING_KEY
-                                    | crate::services::message::core::SHIELD_VERIFYING_KEY
-                            )
-                        ) {
-                            self.messages()
-                                .get_message_local(&message.id)
-                                .map_err(|error| (error.into(), original_row.clone()))?
-                                .unwrap_or_else(|| message.clone())
-                        } else if outbox_queued
-                            && message.conversation_type
-                                == crate::domain::message::ConversationType::ServerDm
-                        {
-                            // The sealed DM outbox owns this row and settles
-                            // it, possibly already: relabelling could revive a
-                            // row it just settled `failed` as an orphan
-                            // `sending`. Show what it stored.
-                            self.messages()
-                                .get_message_local(&message.id)
-                                .map_err(|error| (error.into(), original_row.clone()))?
-                                .unwrap_or_else(|| message.clone())
-                        } else {
-                            self.messages()
-                                .finish_retry_row(
-                                    &message.id,
-                                    "sending",
-                                    Some("Delivery unconfirmed"),
-                                )
-                                .map_err(|_| {
-                                    (SendError::DeliveryUnconfirmed, original_row.clone())
-                                })?
-                        };
-                    }
+                if !confirmed && let Some(message) = result.message.as_mut() {
+                    *message = if matches!(
+                        message.failure_reason.as_deref(),
+                        Some(
+                            crate::services::message::core::VERIFYING_KEY
+                                | crate::services::message::core::SHIELD_VERIFYING_KEY
+                        )
+                    ) {
+                        self.messages()
+                            .get_message_local(&message.id)
+                            .map_err(|error| (error.into(), original_row.clone()))?
+                            .unwrap_or_else(|| message.clone())
+                    } else if outbox_queued
+                        && message.conversation_type
+                            == crate::domain::message::ConversationType::ServerDm
+                    {
+                        // The sealed DM outbox owns this row and settles
+                        // it, possibly already: relabelling could revive a
+                        // row it just settled `failed` as an orphan
+                        // `sending`. Show what it stored.
+                        self.messages()
+                            .get_message_local(&message.id)
+                            .map_err(|error| (error.into(), original_row.clone()))?
+                            .unwrap_or_else(|| message.clone())
+                    } else {
+                        self.messages()
+                            .finish_retry_row(&message.id, "sending", Some("Delivery unconfirmed"))
+                            .map_err(|_| (SendError::DeliveryUnconfirmed, original_row.clone()))?
+                    };
                 }
                 let stored_row = original_row.clone();
                 self.finish_send_attempt(

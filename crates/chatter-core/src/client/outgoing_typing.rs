@@ -111,7 +111,7 @@ impl OutgoingTypingManager {
     /// spins the refresh + pause timers. Subsequent bumps in the same
     /// conversation reset the pause timer (throttled to 300ms).
     pub fn bump(&self, handle: ConversationHandle) {
-        let conversation = handle.conversation().clone();
+        let conversation = *handle.conversation();
         let mut guard = self.state.lock();
 
         let needs_new = match &*guard {
@@ -122,7 +122,7 @@ impl OutgoingTypingManager {
         if needs_new {
             if let Some(old) = guard.take() {
                 // Conversation switched — send STOPPED for the old one.
-                let old_conversation = old.conversation.clone();
+                let old_conversation = old.conversation;
                 drop(old); // aborts old tasks
                 self.queue
                     .send(handle.for_conversation(old_conversation), false);
@@ -134,13 +134,13 @@ impl OutgoingTypingManager {
             let refresh_task = spawn_refresh(
                 handle.clone(),
                 self.state.clone(),
-                conversation.clone(),
+                conversation,
                 self.queue.clone(),
             );
             let pause_task = spawn_pause(
                 handle.clone(),
                 self.state.clone(),
-                conversation.clone(),
+                conversation,
                 self.queue.clone(),
             );
             *guard = Some(State {
@@ -161,7 +161,7 @@ impl OutgoingTypingManager {
             state.pause_task = spawn_pause(
                 handle.clone(),
                 self.state.clone(),
-                state.conversation.clone(),
+                state.conversation,
                 self.queue.clone(),
             );
         }
@@ -175,7 +175,7 @@ impl OutgoingTypingManager {
     ) {
         let mut guard = self.state.lock();
         let Some(state) = guard.take() else { return };
-        let conversation = state.conversation.clone();
+        let conversation = state.conversation;
         drop(state); // aborts tasks
         if let Some(handle) = handle_resolver(&conversation) {
             self.queue.send(handle, false);

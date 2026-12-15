@@ -53,11 +53,10 @@ impl EventHandlers {
                     stored.content
                 } else {
                     // Persist to DB so is_edited survives reload
-                    if let Some(ref svc) = self.message_service {
-                        if let Err(e) = svc.update_message_body(&message_id, &new_content) {
+                    if let Some(ref svc) = self.message_service
+                        && let Err(e) = svc.update_message_body(&message_id, &new_content) {
                             tracing::warn!(?message_id, error = %e, "Failed to persist edit to DB");
                         }
-                    }
                     new_content
                 };
                 self.message_state
@@ -276,11 +275,10 @@ impl EventHandlers {
                 self.message_state
                     .remove_message(&conversation_id, &target_message_id);
                 // Persist deletion to DB
-                if !saved_deletion_persisted && let Some(ref svc) = self.message_service {
-                    if let Err(e) = svc.delete_message_local(&target_message_id) {
+                if !saved_deletion_persisted && let Some(ref svc) = self.message_service
+                    && let Err(e) = svc.delete_message_local(&target_message_id) {
                         tracing::warn!(?target_message_id, error = %e, "Failed to persist delete-for-me to DB");
                     }
-                }
             }
 
             DomainEvent::MessageSnapshotChanged { message } => {
@@ -312,11 +310,10 @@ impl EventHandlers {
                 trace!(?peer_id, count = sent_timestamps.len(), "DmBootstrapCompleted");
                 self.message_state
                     .update_delivery_status_by_timestamps(&sent_timestamps, "sent");
-                if let Some(ref svc) = self.message_service {
-                    if let Err(e) = svc.set_friend_dm_delivery_status(&peer_id.into(), &sent_timestamps, "sent") {
+                if let Some(ref svc) = self.message_service
+                    && let Err(e) = svc.set_friend_dm_delivery_status(&peer_id.into(), &sent_timestamps, "sent") {
                         tracing::warn!(?peer_id, error = %e, "Failed to persist sent status");
                     }
-                }
             }
 
             // Local Send Events
@@ -326,11 +323,10 @@ impl EventHandlers {
                 trace!(?channel_id, ?error, "Message send failed");
                 self.message_state
                     .update_delivery_status_by_timestamps(&message_timestamps, "failed");
-                if let Some(ref svc) = self.message_service {
-                    if let Err(e) = svc.set_friend_dm_delivery_status(&channel_id, &message_timestamps, "failed") {
+                if let Some(ref svc) = self.message_service
+                    && let Err(e) = svc.set_friend_dm_delivery_status(&channel_id, &message_timestamps, "failed") {
                         tracing::warn!(?channel_id, error = %e, "Failed to persist failed status");
                     }
-                }
             }
 
             // ================================================================
@@ -387,10 +383,10 @@ impl EventHandlers {
             }
             stored.is_pinned
         } else {
-            if let Some(ref svc) = self.message_service {
-                if let Err(e) = svc.set_message_pinned(&message_id, pinned) {
-                    tracing::warn!(?message_id, pinned, error = %e, "Failed to persist pin to DB");
-                }
+            if let Some(ref svc) = self.message_service
+                && let Err(e) = svc.set_message_pinned(&message_id, pinned)
+            {
+                tracing::warn!(?message_id, pinned, error = %e, "Failed to persist pin to DB");
             }
             pinned
         };

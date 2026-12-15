@@ -105,10 +105,11 @@ impl UserService {
         // placeholder itself; that is not a name, so keep resolving (a known
         // username beats `User 1c242673` in Contacts).
         let placeholder = friend_display_name_placeholder(user_id);
-        if let Some(name) = profile_name {
-            if !name.is_empty() && name != placeholder {
-                return name;
-            }
+        if let Some(name) = profile_name
+            && !name.is_empty()
+            && name != placeholder
+        {
+            return name;
         }
         if let Some(username) = username {
             // `ensure_user_exists` stores the id itself as a placeholder
@@ -117,24 +118,24 @@ impl UserService {
                 return username;
             }
         }
-        if let Ok(Some(anon_dm)) = self.anon_dm_repo.get_live_conversation_by_peer(user_id) {
-            if let Some(name) = anon_dm.peer_display_name {
-                if !name.is_empty() {
-                    return name;
-                }
+        if let Ok(Some(anon_dm)) = self.anon_dm_repo.get_live_conversation_by_peer(user_id)
+            && let Some(name) = anon_dm.peer_display_name
+        {
+            if !name.is_empty() {
+                return name;
             }
         }
         // A blocked anon peer whose chat was deleted: the block row keeps
         // the name the conversation row carried.
-        if let Ok(Some(name)) = self.anon_dm_repo.get_blocked_display_name(user_id) {
-            if !name.is_empty() {
-                return name;
-            }
+        if let Ok(Some(name)) = self.anon_dm_repo.get_blocked_display_name(user_id)
+            && !name.is_empty()
+        {
+            return name;
         }
-        if let Ok(Some(name)) = self.anon_group_repo.find_display_name_for_user(user_id) {
-            if !name.is_empty() {
-                return name;
-            }
+        if let Ok(Some(name)) = self.anon_group_repo.find_display_name_for_user(user_id)
+            && !name.is_empty()
+        {
+            return name;
         }
         placeholder
     }

@@ -186,11 +186,11 @@ fn extract_waveform_from_data(data: &[u8], num_bars: usize) -> Result<Vec<u8>, M
         let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
         if let Some(structure) = caps.structure(0) {
             let name = structure.name();
-            if name.starts_with("audio/") {
-                if let Some(sink_pad) = convert.static_pad("sink") {
-                    if !sink_pad.is_linked() {
-                        let _ = pad.link(&sink_pad);
-                    }
+            if name.starts_with("audio/")
+                && let Some(sink_pad) = convert.static_pad("sink")
+            {
+                if !sink_pad.is_linked() {
+                    let _ = pad.link(&sink_pad);
                 }
             }
         }
@@ -216,14 +216,13 @@ fn extract_waveform_from_data(data: &[u8], num_bars: usize) -> Result<Vec<u8>, M
     loop {
         match sink.try_pull_sample(gst::ClockTime::from_seconds(5)) {
             Some(sample) => {
-                if let Some(buffer) = sample.buffer() {
-                    if let Ok(map) = buffer.map_readable() {
-                        let bytes = map.as_slice();
-                        for chunk in bytes.chunks_exact(4) {
-                            let sample =
-                                f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                            all_samples.push(sample);
-                        }
+                if let Some(buffer) = sample.buffer()
+                    && let Ok(map) = buffer.map_readable()
+                {
+                    let bytes = map.as_slice();
+                    for chunk in bytes.chunks_exact(4) {
+                        let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                        all_samples.push(sample);
                     }
                 }
             }
@@ -316,12 +315,12 @@ fn extract_waveform_from_uri(uri: &str, num_bars: usize) -> Result<Vec<u8>, Medi
             return;
         };
         let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
-        if let Some(structure) = caps.structure(0) {
-            if structure.name().starts_with("audio/") {
-                if let Some(sink_pad) = convert.static_pad("sink") {
-                    if !sink_pad.is_linked() {
-                        let _ = pad.link(&sink_pad);
-                    }
+        if let Some(structure) = caps.structure(0)
+            && structure.name().starts_with("audio/")
+        {
+            if let Some(sink_pad) = convert.static_pad("sink") {
+                if !sink_pad.is_linked() {
+                    let _ = pad.link(&sink_pad);
                 }
             }
         }
@@ -364,18 +363,18 @@ fn extract_waveform_from_uri(uri: &str, num_bars: usize) -> Result<Vec<u8>, Medi
         while samples_collected < samples_needed {
             match sink.try_pull_sample(timeout) {
                 Some(sample) => {
-                    if let Some(buffer) = sample.buffer() {
-                        if let Ok(map) = buffer.map_readable() {
-                            let bytes = map.as_slice();
-                            for chunk in bytes.chunks_exact(4) {
-                                let sample =
-                                    f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                                let sample = f64::from(sample);
-                                sum_squares += sample * sample;
-                                samples_collected += 1;
-                                if samples_collected >= samples_needed {
-                                    break;
-                                }
+                    if let Some(buffer) = sample.buffer()
+                        && let Ok(map) = buffer.map_readable()
+                    {
+                        let bytes = map.as_slice();
+                        for chunk in bytes.chunks_exact(4) {
+                            let sample =
+                                f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                            let sample = f64::from(sample);
+                            sum_squares += sample * sample;
+                            samples_collected += 1;
+                            if samples_collected >= samples_needed {
+                                break;
                             }
                         }
                     }
