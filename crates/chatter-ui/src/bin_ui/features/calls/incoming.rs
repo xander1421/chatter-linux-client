@@ -435,7 +435,7 @@ fn render_accepted_call(
                         .set_call_is_screen_sharing(false);
                     w.global::<crate::CallView>().set_active_call_visible(true);
                     start_call_timer(&w, ui_ctx.clone());
-                    start_video_frame_timer(&w, frames);
+                    start_video_frame_timer(&w, frames, ui_ctx.clone());
                     open_call_screen(&w);
                 });
             });
@@ -513,7 +513,7 @@ fn render_accepted_call(
                         .set_call_is_screen_sharing(false);
                     w.global::<crate::CallView>().set_active_call_visible(true);
                     start_call_timer(&w, ui_ctx.clone());
-                    start_video_frame_timer(&w, frames);
+                    start_video_frame_timer(&w, frames, ui_ctx.clone());
                     open_call_screen(&w);
                 });
             });

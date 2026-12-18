@@ -236,6 +236,15 @@ impl ChatterClient {
         }
     }
 
+    /// Pause/resume SFU forwarding for an occluded remote video tile (empty
+    /// `frame_key` with `occluded: false` clears all occluded tracks).
+    #[cfg(feature = "media")]
+    pub fn call_set_remote_video_occluded(&self, frame_key: String, occluded: bool) {
+        if let Some(worker) = self.call_service().get() {
+            worker.set_remote_video_occluded(frame_key, occluded);
+        }
+    }
+
     #[cfg(all(feature = "media", not(any(target_os = "android", target_os = "ios"))))]
     pub async fn call_publish_screen_share(
         &self,

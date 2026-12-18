@@ -40,6 +40,7 @@ impl RoomManager {
         room: &Arc<RwLock<Option<Room>>>,
         audio_playback: &Arc<RwLock<Option<AudioPlayback>>>,
         video_playback: &Arc<RwLock<VideoPlayback>>,
+        occluded_remote_videos: &Arc<RwLock<std::collections::HashSet<String>>>,
         timing: &CallTiming,
     ) {
         if !live {
@@ -136,7 +137,9 @@ impl RoomManager {
                 }
             }
             livekit::RoomEvent::TrackSubscribed {
-                track, participant, ..
+                track,
+                publication,
+                participant,
             } => {
                 let participant_id = participant.identity().to_string();
                 let is_video = matches!(track, RemoteTrack::Video(_));
@@ -187,6 +190,11 @@ impl RoomManager {
                             video_track.clone(),
                             is_screen_share,
                         );
+                        let frame_key =
+                            super::super::screen_share_frame_id(&participant_id, is_screen_share);
+                        if occluded_remote_videos.read().contains(&frame_key) {
+                            publication.set_enabled(false);
+                        }
                         tracing::info!("RoomManager: Added video track to playback");
                     }
                 }

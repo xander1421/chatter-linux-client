@@ -31,4 +31,6 @@ pub use room_manager::{RoomEvent as LiveKitRoomEvent, RoomManager, RoomState};
 pub use screen_capture::{ScreenCapture, ScreenCaptureConfig, ScreenSource, ScreenSourceType};
 pub use shared_frames::{SharedVideoFrames, VideoFrameData};
 pub use video_capture::{VideoCapture, VideoCaptureConfig, VideoDevice};
-pub use video_playback::{VideoPlayback, VideoStreamInfo, screen_share_frame_id};
+pub use video_playback::{
+    VideoPlayback, VideoStreamInfo, parse_video_frame_key, screen_share_frame_id,
+};

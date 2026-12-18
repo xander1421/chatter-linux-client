@@ -439,7 +439,7 @@ fn render_calling_placeholder(
     // Pending DM calls stay at zero until their answer is processed.
     start_call_timer(&w, ui_ctx.clone());
     if let Some(frames) = ui_ctx.call_video_frames() {
-        start_video_frame_timer(&w, frames);
+        start_video_frame_timer(&w, frames, ui_ctx.clone());
     }
 }
 

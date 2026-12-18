@@ -930,6 +930,14 @@ impl CallWorkerHandle {
         });
     }
 
+    /// Pause/resume SFU forwarding for an occluded remote video tile.
+    pub fn set_remote_video_occluded(&self, frame_key: String, occluded: bool) {
+        let _ = self.cmd_tx.try_send(CallCommand::SetRemoteVideoOccluded {
+            frame_key,
+            occluded,
+        });
+    }
+
     /// Check if camera is enabled.
     pub async fn is_camera_enabled(&self) -> bool {
         let (tx, rx) = oneshot::channel();

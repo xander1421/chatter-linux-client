@@ -30,6 +30,7 @@ class ScreenShareService : Service() {
     private external fun nativeOnScreenStarted(token: Long, width: Int, height: Int, metered: Boolean)
     private external fun nativeOnScreenFrame(token: Long, rgba: ByteBuffer, rowStride: Int, pixelStride: Int, width: Int, height: Int, timestampUs: Long, metered: Boolean)
     private external fun nativeOnScreenStopped(token: Long)
+    private external fun nativeTargetFps(): Int
 
     private val frameLock = Any()
     private var token = 0L
@@ -37,11 +38,65 @@ class ScreenShareService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private var nextFrameNs = 0L
+    private var deferredScheduled = false
     private var stopping = false
-    private var targetFps = 60
+    private var targetFps = 30
     private var metered = true
     private var lastNetworkCheckNs = 0L
+    private var captureWidth = 0
+    private var captureHeight = 0
+
+    private val deferredDrain = Runnable {
+        synchronized(frameLock) {
+            deferredScheduled = false
+            if (!stopping) {
+                reader?.let { drainLatestFrame(it) }
+            }
+        }
+    }
+
+    private fun drainLatestFrame(source: ImageReader) {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val effectiveFps = nativeTargetFps().coerceIn(1, targetFps)
+        val periodNs = 1_000_000_000L / effectiveFps
+        if (now < nextFrameNs) {
+            // Defer instead of acquiring and discarding: VirtualDisplay emits
+            // no further callbacks once UI motion settles, so dropping the last
+            // frame leaves viewers frozen on a stale mid-scroll frame.
+            if (!deferredScheduled) {
+                val delayMs = ((nextFrameNs - now + 999_999L) / 1_000_000L).coerceAtLeast(1L)
+                if (captureHandler?.postDelayed(deferredDrain, delayMs) == true) {
+                    deferredScheduled = true
+                }
+            }
+            return
+        }
+        val image = try { source.acquireLatestImage() }
+            catch (_: IllegalStateException) { null }
+            ?: return
+        try {
+            // Preserve phase with half-period credit during steady motion, and
+            // reset cleanly to a full period after an idle gap so bursts never
+            // accumulate.
+            nextFrameNs = if (nextFrameNs == 0L || now - nextFrameNs > periodNs) {
+                now + periodNs
+            } else {
+                maxOf(nextFrameNs + periodNs, now + periodNs / 2)
+            }
+            val plane = image.planes[0]
+            updateNetwork(now)
+            // Synchronous JNI borrows the plane only until this returns.
+            nativeOnScreenFrame(token, plane.buffer, plane.rowStride, plane.pixelStride,
+                captureWidth, captureHeight, now / 1000, metered)
+        } catch (error: Exception) {
+            Log.e("ScreenShare", "Frame capture failed", error)
+            stopSelf()
+        } finally {
+            try { image.close() } catch (_: IllegalStateException) { }
+        }
+    }
 
     private fun updateNetwork(now: Long) {
         if (lastNetworkCheckNs == 0L || now - lastNetworkCheckNs >= 2_000_000_000L) {
@@ -73,7 +128,7 @@ class ScreenShareService : Service() {
         }
         val start = intent ?: return START_NOT_STICKY
         token = requestedToken
-        targetFps = start.getIntExtra(FPS, 60).coerceIn(1, 60)
+        targetFps = start.getIntExtra(FPS, 30).coerceIn(1, 30)
         updateNetwork(SystemClock.elapsedRealtimeNanos())
         try {
             val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -107,35 +162,19 @@ class ScreenShareService : Service() {
             val worker = HandlerThread("ChatterScreenCapture").also { it.start() }
             thread = worker
             val handler = Handler(worker.looper)
+            captureHandler = handler
+            captureWidth = width
+            captureHeight = height
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { stopSelf() }
             }, handler)
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            // Three slots let SurfaceFlinger write without stalling while a
+            // deferred trailing frame waits up to one frame period to drain.
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
             this.reader = reader
             reader.setOnImageAvailableListener({ source ->
                 synchronized(frameLock) {
-                    val image = try { source.acquireLatestImage() }
-                        catch (_: IllegalStateException) { null }
-                        ?: return@setOnImageAvailableListener
-                    try {
-                        val now = SystemClock.elapsedRealtimeNanos()
-                        val periodNs = 1_000_000_000L / targetFps
-                        if (now < nextFrameNs) return@setOnImageAvailableListener
-                        // Half a period of scheduling credit tolerates vsync jitter
-                        // without accumulating a burst after capture stalls.
-                        nextFrameNs = maxOf(nextFrameNs + periodNs, now + periodNs / 2)
-                        val plane = image.planes[0]
-                        updateNetwork(now)
-                        // Synchronous JNI borrows the plane only until this returns.
-                        // acquireLatestImage + two slots keeps stale frames out of the pipeline.
-                        nativeOnScreenFrame(token, plane.buffer, plane.rowStride, plane.pixelStride,
-                            width, height, now / 1000, metered)
-                    } catch (error: Exception) {
-                        Log.e("ScreenShare", "Frame capture failed", error)
-                        stopSelf()
-                    } finally {
-                        try { image.close() } catch (_: IllegalStateException) { }
-                    }
+                    if (!stopping) drainLatestFrame(source)
                 }
             }, handler)
             // Install dimensions before ImageReader can deliver its first frame.
@@ -159,6 +198,9 @@ class ScreenShareService : Service() {
             // ImageReader.close invalidates plane memory. Wait for the one
             // synchronous JNI borrower before releasing its backing storage.
             synchronized(frameLock) {
+                captureHandler?.removeCallbacks(deferredDrain)
+                deferredScheduled = false
+                captureHandler = null
                 runCatching { display?.release() }
                 runCatching { reader?.close() }
                 runCatching { projection?.stop() }
@@ -178,7 +220,7 @@ class ScreenShareService : Service() {
         private const val DATA = "data"
         private const val FPS = "fps"
 
-        fun start(context: Context, token: Long, resultCode: Int, data: Intent, fps: Int = 60) {
+        fun start(context: Context, token: Long, resultCode: Int, data: Intent, fps: Int = 30) {
             context.startForegroundService(Intent(context, ScreenShareService::class.java)
                 .setAction(START).putExtra(TOKEN, token).putExtra(RESULT, resultCode)
                 .putExtra(DATA, data).putExtra(FPS, fps))

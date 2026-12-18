@@ -689,10 +689,11 @@ impl RoomManager {
             LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         // H.264 is broadly supported by Android MediaCodec; Hardware selects
         // CreateAndroidVideoEncoderFactory, never the desktop NVENC backend.
-        let max_bitrate = if android_screen::is_metered() {
+        let metered = android_screen::is_metered();
+        let max_bitrate = if metered {
             2_000_000
         } else {
-            ((width as u64 * height as u64) * 16).clamp(10_000_000, 150_000_000)
+            super::super::screen_share_policy::Controller::android_max_bitrate(width, height, false)
         };
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
@@ -702,7 +703,7 @@ impl RoomManager {
             simulcast: false,
             video_encoding: Some(VideoEncoding {
                 max_bitrate,
-                max_framerate: 60.0,
+                max_framerate: 30.0,
             }),
             ..Default::default()
         };
@@ -714,7 +715,7 @@ impl RoomManager {
                 CallError::TrackPublishFailed(error.to_string())
             })?;
         *self.screen_share_track_sid.write() = Some(publication.sid());
-        self.start_screen_adaptation(track, width, height, 60);
+        self.start_screen_adaptation(track, width, height, 30);
         // Only release the buffered first frame once the sender is published.
         if !android_screen::install_source(token, source) {
             self.stop_screen_share().await;
@@ -979,6 +980,69 @@ impl RoomManager {
     /// Whether a remote participant's video is locally paused.
     pub fn is_peer_video_paused(&self, participant_id: &str) -> bool {
         self.video_playback.read().is_peer_paused(participant_id)
+    }
+
+    /// Pause or resume forwarding of an occluded remote video track at the SFU
+    /// (`UpdateTrackSettings.disabled`) when hidden behind a maximized stage.
+    /// Keeps the subscription alive so un-maximizing resumes cleanly.
+    pub fn set_remote_video_occluded(&self, frame_key: &str, occluded: bool) {
+        if frame_key.is_empty() {
+            if !occluded {
+                self.clear_occluded_remote_videos();
+            }
+            return;
+        }
+        let changed = {
+            let mut set = self.occluded_remote_videos.write();
+            if occluded {
+                set.insert(frame_key.to_string())
+            } else {
+                set.remove(frame_key)
+            }
+        };
+        if changed {
+            self.apply_remote_video_enabled(frame_key, !occluded);
+        }
+    }
+
+    /// Re-enable all remote video tracks previously paused due to UI occlusion.
+    pub fn clear_occluded_remote_videos(&self) {
+        let keys: Vec<String> = self.occluded_remote_videos.write().drain().collect();
+        for key in keys {
+            self.apply_remote_video_enabled(&key, true);
+        }
+    }
+
+    fn apply_remote_video_enabled(&self, frame_key: &str, enabled: bool) {
+        let (participant_id, want_screen) = super::super::parse_video_frame_key(frame_key);
+        let room_guard = self.room.read();
+        let Some(room) = room_guard.as_ref() else {
+            return;
+        };
+        let identity = ParticipantIdentity(participant_id.to_string());
+        let Some(participant) = room.remote_participants().get(&identity).cloned() else {
+            return;
+        };
+        drop(room_guard);
+        for publication in participant.track_publications().values() {
+            if publication.kind() != TrackKind::Video {
+                continue;
+            }
+            let is_screen = matches!(
+                publication.source(),
+                TrackSource::Screenshare | TrackSource::ScreenshareAudio
+            );
+            if is_screen != want_screen {
+                continue;
+            }
+            if enabled
+                && publication.simulcasted()
+                && publication.dimension() == TrackDimension(0, 0)
+            {
+                publication.set_video_quality(livekit::track::VideoQuality::High);
+            }
+            publication.set_enabled(enabled);
+        }
     }
 
     /// Get the latest video frame for a participant as raw data.

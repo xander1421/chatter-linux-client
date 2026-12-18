@@ -47,8 +47,12 @@ component ParticipantTile inherits Rectangle {
     private property <string> video-id: participant.user-id;
     private property <bool> screen-frame: participant.is-screen-sharing;
     function report-size() {
-        if root.video-id != "" && root.width > 0px && root.preview-height > 0px {
-            root.video-size(root.video-id, root.width, root.preview-height, root.screen-frame);
+        if root.video-id != "" {
+            if !root.visible {
+                root.video-size(root.video-id, -1px, -1px, root.screen-frame);
+            } else if root.width > 0px && root.preview-height > 0px {
+                root.video-size(root.video-id, root.width, root.preview-height, root.screen-frame);
+            }
         }
     }
     changed width => { root.report-size(); }
@@ -56,6 +60,7 @@ component ParticipantTile inherits Rectangle {
     changed video-layout-revision => { root.report-size(); }
     changed video-id => { root.report-size(); }
     changed screen-frame => { root.report-size(); }
+    changed visible => { root.report-size(); }
 
 
     accessible-role: button;
@@ -282,6 +287,17 @@ export component ActiveCallView inherits Rectangle {
         || (tile-indices.length > 5 && call-data.participants[tile-indices[5]].is-video-enabled);
     property <bool> maximized-is-local: maximized-index >= 0
         && tile-indices[maximized-index] == call-data.participants.length - 1;
+    // Skip multi-pass backdrop blur shaders over 30-60fps mobile video to keep
+    // older mobile GPUs (e.g. Adreno 630) within frame budget.
+    property <bool> fast-video-chrome: root.is-mobile-platform && root.any-video;
+    private property <int> show-revision: 0;
+    changed show => {
+        if !root.show {
+            root.video-size("", 0px, 0px, false);
+        } else {
+            root.show-revision += 1;
+        }
+    }
 
     callback toggle-mute();
     callback toggle-video();
@@ -383,13 +399,16 @@ export component ActiveCallView inherits Rectangle {
                     || (root.tile-indices.length == 2 && !root.any-video && idx == 1)
                     || (root.maximized-index >= 0 && root.maximized-index != idx) ? 0 : 1;
                 animate opacity { duration: Materials.motion-standard; easing: Materials.settle; }
-                visible: idx < root.tile-indices.length || self.opacity > 0;
+                // Hide occluded tiles once faded out so background camera frames
+                // do not dirty and repaint the entire QHD+ call stage at 30fps.
+                visible: self.opacity > 0;
                 interactive: root.call-data.call-id != "" && source-index >= 0 && source-index < call-data.participants.length
                     && self.opacity > 0.95
                     && (root.maximized-index < 0 || root.maximized-index == idx);
                 participant: root.tile-indices.length > idx
                     ? call-data.participants[source-index] : root.empty-participant;
-                video-frame: self.is-local ? root.local-video-frame
+                video-frame: !self.visible ? root.empty-frame
+                    : self.is-local ? root.local-video-frame
                     : source-index >= 0 && root.remote-video-frames.length > source-index
                         ? root.remote-video-frames[source-index] : root.empty-frame;
                 bottom-clearance: full-stage ? root.participant-bottom : 0px;
@@ -403,7 +422,7 @@ export component ActiveCallView inherits Rectangle {
                 camera-controls-below-preview: pip && self.is-local && root.is-mobile-platform && root.is-video-enabled;
                 camera-swap-enabled: root.call-data.is-connected;
                 swap-camera => { root.swap-camera(); }
-                video-layout-revision: root.video-layout-revision;
+                video-layout-revision: root.video-layout-revision + root.show-revision;
                 video-size(id, width, height, screen) => { root.video-size(id, width, height, screen); }
                 clicked => {
                     if source-index >= 0 && source-index < call-data.participants.length {
@@ -417,6 +436,8 @@ export component ActiveCallView inherits Rectangle {
             // Per-peer controls bar — top of the maximized tile, remote only.
             if maximized-index >= 0 && !maximized-is-local
                && maximized-index < tile-indices.length: GlassSurface {
+                material-enabled: !root.fast-video-chrome;
+                opaque: root.fast-video-chrome;
                 material-level: 3;
                 elevation: 0;
 
@@ -469,6 +490,8 @@ export component ActiveCallView inherits Rectangle {
             // above the control row. The toggled toolbar icon alone is too easy
             // to forget; a live share needs an always-visible state + one-click stop.
             if root.is-screen-sharing: GlassSurface {
+                material-enabled: !root.fast-video-chrome;
+                opaque: root.fast-video-chrome;
                 material-level: 3;
                 elevation: 0;
 
@@ -601,6 +624,8 @@ export component ActiveCallView inherits Rectangle {
             y: root.chrome-gutter;
             width: parent.width - 2 * root.chrome-gutter;
             height: root.call-header-height;
+            material-enabled: !root.fast-video-chrome;
+            opaque: root.fast-video-chrome;
             material-level: 3;
             elevation: 0;
             border-radius: Spacing.radius-panel;
@@ -693,6 +718,8 @@ export component ActiveCallView inherits Rectangle {
         CallControls {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - root.chrome-gutter;
+            material-enabled: !root.fast-video-chrome;
+            opaque: root.fast-video-chrome;
             stacked: root.stacked-controls;
             is-connected: root.call-data.is-connected;
             is-muted: is-muted;

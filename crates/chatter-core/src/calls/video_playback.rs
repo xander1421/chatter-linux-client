@@ -603,6 +603,16 @@ pub fn screen_share_frame_id(participant_id: &str, is_screen_share: bool) -> Str
     }
 }
 
+/// Inverse of [`screen_share_frame_id`]: splits a tile frame key back into
+/// `(participant_identity, is_screen_share)`.
+pub fn parse_video_frame_key(frame_key: &str) -> (&str, bool) {
+    if let Some(id) = frame_key.strip_suffix("\u{1}screen") {
+        (id, true)
+    } else {
+        (frame_key, false)
+    }
+}
+
 /// Convert I420 (YUV 4:2:0) buffer to RGBA8 (memory byte order R, G, B, A).
 ///
 /// Uses libwebrtc's vendored libyuv (SIMD-accelerated on x86_64/ARMv8).
@@ -730,5 +740,13 @@ mod tests {
     fn test_video_playback_new() {
         let playback = VideoPlayback::new();
         assert_eq!(playback.stream_count(), 0);
+    }
+
+    #[test]
+    fn parse_video_frame_key_roundtrips_camera_and_screen() {
+        let cam = screen_share_frame_id("alice-123", false);
+        assert_eq!(parse_video_frame_key(&cam), ("alice-123", false));
+        let screen = screen_share_frame_id("alice-123", true);
+        assert_eq!(parse_video_frame_key(&screen), ("alice-123", true));
     }
 }

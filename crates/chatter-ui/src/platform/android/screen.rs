@@ -82,6 +82,14 @@ pub extern "system" fn Java_com_chatter_client_ScreenShareService_nativeOnScreen
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chatter_client_ScreenShareService_nativeTargetFps(
+    _env: jni::EnvUnowned<'_>,
+    _this: JObject,
+) -> jint {
+    android_screen::target_fps() as jint
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chatter_client_ScreenShareService_nativeOnScreenStarted(
     _env: jni::EnvUnowned<'_>,
     _this: JObject,

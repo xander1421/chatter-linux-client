@@ -17,13 +17,16 @@ pub trait PlatformScreen: Send + Sync {
 
 static PLATFORM: OnceLock<Box<dyn PlatformScreen>> = OnceLock::new();
 static METERED: AtomicBool = AtomicBool::new(true);
-static TARGET_FPS: AtomicU32 = AtomicU32::new(60);
+static TARGET_FPS: AtomicU32 = AtomicU32::new(30);
 
 pub fn is_metered() -> bool {
     METERED.load(Ordering::Relaxed)
 }
 pub fn set_target_fps(fps: u32) {
     TARGET_FPS.store(fps.clamp(1, 60), Ordering::Relaxed);
+}
+pub fn target_fps() -> u32 {
+    TARGET_FPS.load(Ordering::Relaxed)
 }
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -38,7 +41,6 @@ struct Capture {
     height: u32,
     last_preview: Option<Instant>,
     probe: Option<(I420Buffer, i64)>,
-    next_frame_us: Option<i64>,
     rgba_scratch: Vec<u8>,
 }
 
@@ -75,7 +77,6 @@ pub fn begin(
         height: 0,
         last_preview: None,
         probe: None,
-        next_frame_us: None,
         rgba_scratch: Vec::new(),
     });
     drop(guard);
@@ -104,7 +105,7 @@ pub fn started(token: u64, width: u32, height: u32, metered: bool) {
         return;
     }
     METERED.store(metered, Ordering::Relaxed);
-    set_target_fps(60);
+    set_target_fps(30);
     capture.width = width;
     capture.height = height;
     // Readiness requires a captured frame, not just display allocation.
@@ -200,22 +201,9 @@ pub fn push_frame(
     if (row_stride as usize) < row_bytes || rgba.len() < required {
         return;
     }
-    let period_us = 1_000_000 / TARGET_FPS.load(Ordering::Relaxed) as i64;
-    if capture
-        .next_frame_us
-        .is_some_and(|next| timestamp_us < next)
-    {
-        return;
-    }
-    // Preserve phase with half-period credit so minor callback jitter does not
-    // turn a nominal 60Hz display into a 30fps feed. Never accumulate a backlog.
-    capture.next_frame_us = Some(
-        capture
-            .next_frame_us
-            .map_or(timestamp_us + period_us / 2, |next| {
-                (next + period_us).max(timestamp_us + period_us / 2)
-            }),
-    );
+    // Pacing lives in ScreenShareService.kt (using `target_fps()`), where
+    // early VirtualDisplay arrivals are deferred rather than dropped so the
+    // final settled UI frame is never discarded.
     let (rgba, stride) = if pixel_stride == 4
         && (row_stride as usize)
             .checked_mul(height as usize)
@@ -278,15 +266,29 @@ pub fn push_frame(
             return;
         }
         capture.last_preview = Some(now);
-        let rgba = super::video_playback::convert_i420_into(
-            None,
-            &frame.buffer,
-            width,
-            height,
-            width as usize * height as usize * 4,
+        // Downsample directly from the already-available RGBA plane (4x each
+        // axis -> ~220x480) instead of converting I420 back to 6.8 MB RGBA on
+        // the capture thread for a small self-preview thumbnail.
+        let step: usize = 4;
+        let pw = (width as usize / step).max(1);
+        let ph = (height as usize / step).max(1);
+        let mut thumb = vec![0u8; pw * ph * 4];
+        let stride_usize = stride as usize;
+        for y in 0..ph {
+            let src_row = (y * step) * stride_usize;
+            let dst_row = y * pw * 4;
+            for x in 0..pw {
+                let s = src_row + (x * step) * 4;
+                let d = dst_row + x * 4;
+                thumb[d..d + 4].copy_from_slice(&rgba[s..s + 4]);
+            }
+        }
+        preview.shared.set_frame(
+            preview.local_id.clone(),
+            std::sync::Arc::new(thumb),
+            pw as u32,
+            ph as u32,
+            true,
         );
-        preview
-            .shared
-            .set_frame(preview.local_id.clone(), rgba, width, height, true);
     }
 }

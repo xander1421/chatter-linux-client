@@ -604,6 +604,10 @@ pub(super) fn run_call_worker(
                     room_manager.set_peer_video_paused(&participant_id, paused);
                 }
 
+                CallCommand::SetRemoteVideoOccluded { frame_key, occluded } => {
+                    room_manager.set_remote_video_occluded(&frame_key, occluded);
+                }
+
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 CallCommand::PublishScreenShare { source, response } => {
                     if gate_defers(&active_call, |g| g.is_closed()) {

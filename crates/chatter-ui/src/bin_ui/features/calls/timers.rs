@@ -6,7 +6,11 @@ use std::cell::RefCell;
 #[cfg(not(target_os = "linux"))]
 use std::rc::Rc;
 use std::sync::Arc;
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, OnceLock};
 
 use slint::{ComponentHandle, Timer};
 #[cfg(not(target_os = "linux"))]
@@ -198,16 +202,104 @@ pub fn stop_call_timer() {
 /// `ui_busy` + the compositor's vsync coalesce frames the renderer can't
 /// keep up with. Capping at 33 ms was the single biggest reason a 60 fps
 /// source rendered at 30; lifting it lets the source/refresh rate win.
+/// On desktop/Linux, a small push interval (~4 ms -> 240 fps headroom) lets
+/// high-refresh-rate screenshares win. On Android's CPU `from_rgba8` path,
+/// cap to ~60 Hz and gate on real frame presentation so tokio never outruns
+/// mobile GPU upload & swap.
+#[cfg(not(target_os = "android"))]
 const VIDEO_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(4);
+#[cfg(target_os = "android")]
+const VIDEO_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
-pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFrames) {
+#[cfg(target_os = "android")]
+const ANDROID_FRAME_PRESENT_DEADLINE_MS: u64 = 120;
+
+#[cfg(target_os = "android")]
+static ANDROID_EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_FRAME_PENDING_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "android")]
+static ANDROID_DROPPED_WHILE_PRESENTING: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static ANDROID_VIDEO_NOTIFIER: OnceLock<Mutex<Option<Arc<tokio::sync::Notify>>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn android_now_ms() -> u64 {
+    ANDROID_EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis()
+        .max(1) as u64
+}
+
+/// Called from Android's `set_frame_presented_callback` right after Slint
+/// submits a frame to the SurfaceView. Releases in-flight video backpressure
+/// and immediately wakes the subscriber if a fresher frame arrived mid-render.
+#[cfg(target_os = "android")]
+pub fn on_android_frame_presented() {
+    ANDROID_FRAME_PENDING_MS.store(0, Ordering::Release);
+    if ANDROID_DROPPED_WHILE_PRESENTING.swap(false, Ordering::AcqRel)
+        && let Some(cell) = ANDROID_VIDEO_NOTIFIER.get()
+        && let Ok(guard) = cell.lock()
+        && let Some(notify) = guard.as_ref()
+    {
+        notify.notify_one();
+    }
+}
+
+/// On Android, Skia scales <=1080p textures on the GPU in <0.2 ms, whereas
+/// pure-Rust `imageops::resize` burns ~30 ms/frame on older Snapdragon CPUs.
+/// Keep CPU resizing only for >1080p desktop ultrawide shares or tiny PiP tiles.
+#[cfg(any(not(target_os = "linux"), test))]
+fn should_cpu_resize_for_display(
+    width: u32,
+    height: u32,
+    target_width: u32,
+    target_height: u32,
+    contain: bool,
+) -> bool {
+    if target_width == 0 || target_height == 0 {
+        return false;
+    }
+    let src_pixels = (width as u64).saturating_mul(height as u64);
+    if src_pixels > 2_100_000 {
+        return true;
+    }
+    let (fit_w, fit_h) = chatter_core::media::display_frame::fit_dimensions(
+        width,
+        height,
+        target_width,
+        target_height,
+        contain,
+    );
+    let fit_pixels = (fit_w as u64).saturating_mul(fit_h as u64);
+    fit_pixels.saturating_mul(4) <= src_pixels
+}
+
+pub fn start_video_frame_timer(
+    window: &MainWindow,
+    shared_frames: SharedVideoFrames,
+    ui_ctx: Arc<ChatterClient>,
+) {
     stop_video_frame_timer();
+    #[cfg(target_os = "android")]
+    {
+        ANDROID_FRAME_PENDING_MS.store(0, Ordering::Release);
+        ANDROID_DROPPED_WHILE_PRESENTING.store(false, Ordering::Release);
+        if let Ok(mut guard) = ANDROID_VIDEO_NOTIFIER
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+        {
+            *guard = Some(shared_frames.notifier());
+        }
+    }
     let targets = Arc::new(std::sync::Mutex::new(std::collections::HashMap::<
         String,
-        (u32, u32, bool),
+        (u32, u32, bool, bool),
     >::new()));
     let layout_targets = targets.clone();
     let layout_window = window.as_weak();
+    let layout_ctx = ui_ctx;
     window
         .global::<crate::CallView>()
         .on_report_call_video_size(move |id, width, height, screen| {
@@ -215,15 +307,47 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
                 return;
             };
             let scale = w.window().scale_factor();
+            let mut notify_occluded: Option<(String, bool)> = None;
             if let Ok(mut targets) = layout_targets.lock() {
-                targets.insert(
-                    id.to_string(),
-                    (
-                        (width * scale).ceil() as u32,
-                        (height * scale).ceil() as u32,
-                        screen,
-                    ),
-                );
+                if id.is_empty() {
+                    // ActiveCallView closed/minimized: unhide all tiles so the
+                    // compact return-to-call bar still receives frames.
+                    let mut had_occluded = false;
+                    for entry in targets.values_mut() {
+                        if entry.3 {
+                            entry.3 = false;
+                            had_occluded = true;
+                        }
+                    }
+                    if had_occluded {
+                        notify_occluded = Some((String::new(), false));
+                    }
+                } else if width < 0.0 || height < 0.0 {
+                    let key = id.to_string();
+                    let was_occluded = targets.get(&key).is_some_and(|e| e.3);
+                    targets.insert(key.clone(), (0, 0, screen, true));
+                    if !was_occluded {
+                        notify_occluded = Some((key, true));
+                    }
+                } else {
+                    let key = id.to_string();
+                    let was_occluded = targets.get(&key).is_some_and(|e| e.3);
+                    targets.insert(
+                        key.clone(),
+                        (
+                            (width * scale).ceil() as u32,
+                            (height * scale).ceil() as u32,
+                            screen,
+                            false,
+                        ),
+                    );
+                    if was_occluded {
+                        notify_occluded = Some((key, false));
+                    }
+                }
+            }
+            if let Some((frame_key, occluded)) = notify_occluded {
+                layout_ctx.call_set_remote_video_occluded(frame_key, occluded);
             }
         });
     let call_view = window.global::<crate::CallView>();
@@ -242,16 +366,29 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
     // Frame id last handed to the UI per participant: an unchanged frame is
     // neither copied nor re-wrapped (CPU path only).
     #[cfg(not(target_os = "linux"))]
-    let mut pushed_ids = std::collections::HashMap::<String, (u64, (u32, u32, bool))>::new();
+    let mut pushed_ids = std::collections::HashMap::<String, (u64, (u32, u32, bool, bool))>::new();
 
     let stop = shared_frames.subscribe(
         crate::rt_handle(),
         VIDEO_PUSH_MIN_INTERVAL,
         move |snapshot| {
             // Drop this frame if the previous push hasn't landed on the UI
-            // thread yet. Better stale pixels than frozen input.
+            // thread yet (or, on Android, hasn't presented on the SurfaceView
+            // yet within the safety deadline). Better coalesce than stall.
+            #[cfg(target_os = "android")]
+            {
+                let pending = ANDROID_FRAME_PENDING_MS.load(Ordering::Acquire);
+                if pending != 0
+                    && android_now_ms().saturating_sub(pending) < ANDROID_FRAME_PRESENT_DEADLINE_MS
+                {
+                    ANDROID_DROPPED_WHILE_PRESENTING.store(true, Ordering::Release);
+                    return;
+                }
+            }
             #[cfg(not(target_os = "linux"))]
             if ui_busy_for_cb.swap(true, Ordering::Relaxed) {
+                #[cfg(target_os = "android")]
+                ANDROID_DROPPED_WHILE_PRESENTING.store(true, Ordering::Release);
                 return;
             }
 
@@ -266,7 +403,12 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
                 let batch: Vec<(String, Arc<Vec<u8>>, u32, u32, u32, u64)> = snapshot
                     .iter()
                     .map(|(id, frame)| {
-                        let target = targets.lock().ok().and_then(|targets| targets.get(id).copied()).unwrap_or((0, 0, true));
+                        let target = targets
+                            .lock()
+                            .ok()
+                            .and_then(|targets| targets.get(id).copied())
+                            .map(|(w, h, s, _hidden)| (w, h, s))
+                            .unwrap_or((0, 0, true));
                         let entry = prepared.entry(
                             id.clone()).or_insert_with(|| (u64::MAX,(0,0,false),Arc::new(Vec::new()),0,0));
                         if entry.0 != frame.frame_id || entry.1 != target {
@@ -312,32 +454,63 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
 
             #[cfg(not(target_os = "linux"))]
             {
-                // CPU path: deep-copy each frame OFF the UI thread. The
-                // `SharedPixelBuffer` carries the data; wrapping it in
-                // `slint::Image` on the UI side is cheap (no copy). We can't
-                // build `slint::Image` here because it isn't `Send`. Keep the
-                // participant id with each buffer so the local self-preview
-                // frame can be split out on the UI thread.
-                // `None` = this participant's frame is unchanged since the
-                // last push; the UI keeps the image it already shows.
+                // CPU path: deep-copy each visible, changed frame OFF the UI
+                // thread. Hidden/occluded tiles (e.g. remote camera behind a
+                // maximized screen share) are skipped completely.
+                let mut any_changed = false;
                 let buffers: Vec<(String, Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>)> = {
                     let pushed = &mut pushed_ids;
                     pushed.retain(|id, _| snapshot.iter().any(|(sid, _)| sid == id));
                     snapshot
                         .iter()
                         .map(|(id, frame)| {
-                            let target = targets.lock().ok().and_then(|targets| targets.get(id).copied()).unwrap_or((0, 0, true));
+                            let target = targets
+                                .lock()
+                                .ok()
+                                .and_then(|targets| targets.get(id).copied())
+                                .unwrap_or((0, 0, true, false));
+                            if target.3 {
+                                // Tile is occluded behind a maximized stage.
+                                return (id.clone(), None);
+                            }
                             let key = (frame.frame_id, target);
                             let changed = pushed.insert(id.clone(), key) != Some(key);
+                            if changed {
+                                any_changed = true;
+                            }
                             (id.clone(), changed.then(|| {
-                                let (pixels, width, height) = chatter_core::media::display_frame::rgba_for_display(
-                                    frame.rgba_data.clone(), frame.width, frame.height, target.0, target.1, target.2);
-                                slint::SharedPixelBuffer::clone_from_slice(
-                                &pixels, width, height)
+                                let (pixels, width, height) = if cfg!(target_os = "android")
+                                    && !should_cpu_resize_for_display(
+                                        frame.width,
+                                        frame.height,
+                                        target.0,
+                                        target.1,
+                                        target.2,
+                                    )
+                                {
+                                    (frame.rgba_data.clone(), frame.width, frame.height)
+                                } else {
+                                    chatter_core::media::display_frame::rgba_for_display(
+                                        frame.rgba_data.clone(),
+                                        frame.width,
+                                        frame.height,
+                                        target.0,
+                                        target.1,
+                                        target.2,
+                                    )
+                                };
+                                slint::SharedPixelBuffer::clone_from_slice(&pixels, width, height)
                             }))
                         })
                         .collect()
                 };
+                if !any_changed {
+                    ui_busy_for_cb.store(false, Ordering::Relaxed);
+                    return;
+                }
+
+                #[cfg(target_os = "android")]
+                ANDROID_FRAME_PENDING_MS.store(android_now_ms(), Ordering::Release);
 
                 let weak_invoke = weak.clone();
                 let first_inner = first_for_cb.clone();
@@ -384,6 +557,8 @@ pub fn start_video_frame_timer(window: &MainWindow, shared_frames: SharedVideoFr
                 });
                 if dispatch.is_err() {
                     pushed_ids.clear();
+                    #[cfg(target_os = "android")]
+                    ANDROID_FRAME_PENDING_MS.store(0, Ordering::Release);
                     ui_busy_for_cb.store(false, Ordering::Relaxed);
                 }
             }
@@ -459,6 +634,16 @@ pub fn stop_video_frame_timer() {
             stop.store(true, Ordering::Relaxed);
         }
     });
+    #[cfg(target_os = "android")]
+    {
+        ANDROID_FRAME_PENDING_MS.store(0, Ordering::Release);
+        ANDROID_DROPPED_WHILE_PRESENTING.store(false, Ordering::Release);
+        if let Some(cell) = ANDROID_VIDEO_NOTIFIER.get()
+            && let Ok(mut guard) = cell.lock()
+        {
+            *guard = None;
+        }
+    }
 
     // CPU path: drop the persistent model so the next call starts with a
     // fresh, empty list (and releases the held `slint::Image` textures).
@@ -894,5 +1079,16 @@ pub(super) mod tests {
                 .get_active_call_data()
                 .is_connected
         );
+    }
+
+    #[test]
+    fn android_display_resize_skips_1080p_stage_but_keeps_ultrawide_and_pip() {
+        // S25 880x1920 screen share on S9+ dock (1440x1420) or fullscreen: GPU scales directly.
+        assert!(!should_cpu_resize_for_display(880, 1920, 1440, 1420, true));
+        assert!(!should_cpu_resize_for_display(880, 1920, 1440, 2960, true));
+        // Tiny PiP thumbnail (<1/4 pixels) still downscales off-UI-thread.
+        assert!(should_cpu_resize_for_display(880, 1920, 200, 400, true));
+        // Desktop 5120x1440 ultrawide (>2.1M px) still downscales before texture upload.
+        assert!(should_cpu_resize_for_display(5120, 1440, 1440, 1420, true));
     }
 }

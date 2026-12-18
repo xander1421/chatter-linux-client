@@ -286,6 +286,11 @@ pub struct RoomManager {
     /// `video_playback`) so the capture path can tee the LOCAL camera/screen
     /// feed into it for the self-preview tile.
     shared_frames: Option<SharedVideoFrames>,
+    /// Remote video frame keys currently occluded in the UI (e.g. remote camera
+    /// behind a maximized screen share). Paused at the LiveKit SFU via
+    /// `RemoteTrackPublication::set_enabled(false)` so invisible tracks do not
+    /// burn downlink bandwidth or mobile hardware H.264 decoder throughput.
+    occluded_remote_videos: Arc<RwLock<std::collections::HashSet<String>>>,
 }
 
 impl RoomManager {
@@ -347,6 +352,7 @@ impl RoomManager {
             connection_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             membership_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             shared_frames,
+            occluded_remote_videos: Arc::new(RwLock::new(std::collections::HashSet::new())),
         };
         (manager, event_rx)
     }

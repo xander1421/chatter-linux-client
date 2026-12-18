@@ -709,6 +709,12 @@ enum CallCommand {
         participant_id: String,
         paused: bool,
     },
+    /// Pause/resume forwarding of an occluded remote video track at the SFU.
+    /// Empty `frame_key` with `occluded: false` clears all occluded tracks.
+    SetRemoteVideoOccluded {
+        frame_key: String,
+        occluded: bool,
+    },
     /// Publish screen share (desktop only).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     PublishScreenShare {

@@ -122,7 +122,7 @@ fn apply_dm_completion(
 
         start_call_timer(&w, ui_ctx.clone());
         if let Some(frames) = shared_frames {
-            start_video_frame_timer(&w, frames);
+            start_video_frame_timer(&w, frames, ui_ctx.clone());
         }
     }
 }

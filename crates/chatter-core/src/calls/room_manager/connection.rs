@@ -337,6 +337,7 @@ impl RoomManager {
         let audio_capture = self.audio_capture.clone();
         let audio_playback = self.audio_playback.clone();
         let video_playback = self.video_playback.clone();
+        let occluded_remote_videos = self.occluded_remote_videos.clone();
 
         // Must use spawn_local because:
         // 1. Call worker runs on a LocalSet with new_current_thread() runtime
@@ -392,6 +393,7 @@ impl RoomManager {
                     &room_arc,
                     &audio_playback,
                     &video_playback,
+                    &occluded_remote_videos,
                     &timing,
                 )
                 .await;
@@ -470,6 +472,7 @@ impl RoomManager {
         }
 
         // Stop video playback
+        self.occluded_remote_videos.write().clear();
         self.video_playback.read().stop();
         tracing::info!("Video playback stopped");
 

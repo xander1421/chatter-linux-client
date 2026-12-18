@@ -420,6 +420,7 @@ pub fn clear_launch_cover_after_first_frame(window: &slint::Window) {
     let res = i_slint_backend_android_activity::set_frame_presented_callback(move || {
         crate::record_startup_frame(&slint::RenderingState::AfterRendering);
         super::call_actions::call_window_frame_presented();
+        crate::bin_ui::features::calls::timers::on_android_frame_presented();
         if done.replace(true) {
             return;
         }
