@@ -1,0 +1,274 @@
+import { MessageComposer, PendingAttachmentData, TextFormat } from "../../../ui/chat/message_composer.slint";
+import { Appearance } from "../../../ui/theme/appearance.slint";
+import { Colors } from "../../../ui/theme/colors.slint";
+import { Spacing } from "../../../ui/theme/spacing.slint";
+import { Typography } from "../../../ui/theme/typography.slint";
+
+export { Appearance, PendingAttachmentData, TextFormat }
+
+component PreviewChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 14px;
+    background: root.active ? Colors.action-fill : Colors.surface-control;
+    border-width: 1px;
+    border-color: root.active ? Colors.action-fill : Colors.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.active ? Colors.on-action : Colors.text-primary;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Realistic chat pane backdrop so Skia Backdrop glass blur, refraction, and
+// contrast over real bubbles and media are visible identically to Android.
+export component ComposerPreview inherits Window {
+    title: "Chatter Composer — Live Skia Glass Preview";
+    width: 411px;
+    height: 548px;
+    background: Colors.background;
+
+    in property <bool> show-controls: false;
+    in-out property <bool> mobile: true;
+    in-out property <string> text: "";
+    in-out property <string> last-sent: "Attaching them right now!";
+    in property <[PendingAttachmentData]> pending-attachments: [];
+    in-out property <bool> is-replying: false;
+    in-out property <string> reply-to-sender: "";
+    in-out property <string> reply-to-preview: "";
+    in property <bool> reply-has-thumbnail: false;
+    in property <image> reply-thumbnail;
+    in-out property <bool> is-editing: false;
+    in-out property <string> edit-message-id: "";
+    in property <image> backdrop-photo;
+
+    callback add-photo();
+    callback add-file();
+    callback remove-attachment(string);
+    callback load-multiline();
+    callback clear-all();
+    callback toggle-theme();
+    callback toggle-mobile();
+    callback toggle-reply();
+    callback toggle-edit();
+    callback send-message(string) -> bool;
+
+    private property <length> controls-h: root.show-controls ? 76px : 0px;
+
+    // Interactive toolbar (only shown in `--live` desktop window mode).
+    if root.show-controls: Rectangle {
+        x: 0;
+        y: 0;
+        z: 10;
+        width: parent.width;
+        height: root.controls-h;
+        background: Colors.surface-card;
+        border-width: 1px;
+        border-color: Colors.border;
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                PreviewChip {
+                    label: Appearance.dark ? "Dark" : "Light";
+                    active: true;
+                    clicked => { root.toggle-theme(); }
+                }
+                PreviewChip {
+                    label: root.mobile ? "Mobile" : "Desktop";
+                    active: root.mobile;
+                    clicked => { root.toggle-mobile(); }
+                }
+                PreviewChip {
+                    label: "+Photo";
+                    clicked => { root.add-photo(); }
+                }
+                PreviewChip {
+                    label: "+File";
+                    clicked => { root.add-file(); }
+                }
+                PreviewChip {
+                    label: "Clear";
+                    clicked => { root.clear-all(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                PreviewChip {
+                    label: "Reply";
+                    active: root.is-replying;
+                    clicked => { root.toggle-reply(); }
+                }
+                PreviewChip {
+                    label: "Edit";
+                    active: root.is-editing;
+                    clicked => { root.toggle-edit(); }
+                }
+                PreviewChip {
+                    label: "3 Lines";
+                    clicked => { root.load-multiline(); }
+                }
+            }
+        }
+    }
+
+    // Chat pane below optional live controls.
+    chat-pane := Rectangle {
+        x: 0;
+        y: root.controls-h;
+        width: parent.width;
+        height: parent.height - root.controls-h;
+        background: Colors.background;
+        clip: true;
+
+        // Simulated chat history behind the floating glass composer.
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: Spacing.md;
+            padding-right: Spacing.md;
+            padding-top: Spacing.md;
+            spacing: Spacing.sm;
+
+            // Incoming bubble
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 248px;
+                    height: 54px;
+                    border-radius: 18px;
+                    background: Colors.surface-card;
+                    Text {
+                        x: 14px;
+                        y: 10px;
+                        width: parent.width - 28px;
+                        text: "Hey! Send those screenshots when ready.";
+                        color: Colors.text-primary;
+                        font-size: Typography.base;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Outgoing bubble
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 236px;
+                    height: 44px;
+                    border-radius: 18px;
+                    background: Colors.action-fill;
+                    Text {
+                        x: 14px;
+                        y: 12px;
+                        width: parent.width - 28px;
+                        text: root.last-sent;
+                        color: Colors.on-action;
+                        font-size: Typography.base;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Rich photo bubble sitting right behind the glass pills to prove
+            // real Skia Backdrop blur + edge refraction + contrast.
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 260px;
+                    height: 170px;
+                    border-radius: 18px;
+                    clip: true;
+                    background: Colors.surface-card;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.backdrop-photo;
+                        image-fit: cover;
+                    }
+                }
+            }
+
+            // Lower outgoing bubble partially under the floating glass composer
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 270px;
+                    height: 76px;
+                    border-radius: 18px;
+                    background: Colors.action-fill;
+                    Text {
+                        x: 14px;
+                        y: 12px;
+                        width: parent.width - 28px;
+                        text: "Glass blur and rim refraction should clearly show behind these pills.";
+                        color: Colors.on-action;
+                        font-size: Typography.base;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Mounted identically to ui/chat/chat_layout.slint (`bottom-chrome`)
+        bottom-chrome := VerticalLayout {
+            z: 1;
+            x: 0;
+            width: parent.width;
+            height: self.preferred-height;
+            y: parent.height - self.height;
+            padding-left: Spacing.sm;
+            padding-right: self.padding-left;
+            padding-bottom: Spacing.sm;
+
+            composer := MessageComposer {
+                width: 100%;
+                vertical-stretch: 0;
+                mobile: root.mobile;
+                available-pane-height: chat-pane.height;
+                text <=> root.text;
+                pending-attachments: root.pending-attachments;
+                is-replying: root.is-replying;
+                reply-to-sender: root.reply-to-sender;
+                reply-to-preview: root.reply-to-preview;
+                reply-has-thumbnail: root.reply-has-thumbnail;
+                reply-thumbnail: root.reply-thumbnail;
+                is-editing <=> root.is-editing;
+                edit-message-id <=> root.edit-message-id;
+                attachment-clicked => { root.add-photo(); }
+                remove-attachment(id) => { root.remove-attachment(id); }
+                cancel-reply => { root.is-replying = false; }
+                cancel-edit => { root.is-editing = false; root.edit-message-id = ""; }
+                send(msg) => { return root.send-message(msg); }
+                send-edit(id, msg) => {
+                    root.last-sent = msg;
+                    root.is-editing = false;
+                    root.edit-message-id = "";
+                    root.text = "";
+                }
+            }
+        }
+    }
+}

@@ -618,7 +618,7 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
                     .expect("visible composer reply preview"),
             );
             assert!((reply.1 - strip.1 - strip.3 - 8.0).abs() < 0.5);
-            assert!(reply.3 > 20.0 && reply.3 < 48.0);
+            assert!(reply.3 >= 48.0 && reply.3 < 64.0);
             pane.set_composer_is_replying(false);
         }
         w.global::<chatter_ui::ChatPane>()
@@ -1095,12 +1095,12 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     w.global::<chatter_ui::ChatPane>()
         .set_composer_reply_preview("Accessory cap proof".into());
     pump_size(&w, PHONE_W, 460.0);
-    assert_composer_caps(&w, false, 48.0);
+    assert_composer_caps(&w, false, 64.0);
     assert_native_caret_visible(&w);
     w.global::<chatter_ui::ChatPane>()
         .set_composer_emoji_picker_visible(true);
     pump_size(&w, PHONE_W, PHONE_H);
-    assert_composer_caps(&w, true, 48.0);
+    assert_composer_caps(&w, true, 64.0);
     assert_action_geometry(&w, true);
     assert_native_caret_visible(&w);
     assert_eq!(
@@ -1115,7 +1115,7 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
         .set_composer_gif_picker_visible(true);
     pump_size(&w, PHONE_W, PHONE_H);
     assert_action_geometry(&w, true);
-    assert_composer_caps(&w, true, 48.0);
+    assert_composer_caps(&w, true, 64.0);
     assert_native_caret_visible(&w);
     assert_eq!(
         w.global::<chatter_ui::ChatPane>()
@@ -1132,7 +1132,7 @@ fn settings_tab_bar_and_link_device_status_land_where_designed_on_a_phone() {
     w.global::<chatter_ui::ChatPane>()
         .set_composer_is_editing(true);
     pump_size(&w, PHONE_W, 460.0);
-    assert_composer_caps(&w, false, 52.0);
+    assert_composer_caps(&w, false, 64.0);
     assert_action_geometry(&w, true);
     assert_native_caret_visible(&w);
     assert!(composer_native_item(&w) == item);
@@ -2017,25 +2017,38 @@ fn assert_composer_caps(w: &MainWindow, drawer: bool, accessories: f32) {
         } else {
             0.0
         };
-    let toolbar = if input.text() != ""
-        || input.preedit_text() != ""
-        || w.global::<chatter_ui::ChatPane>()
-            .get_pending_attachments()
-            .row_count()
-            > 0
-    {
+    let chat_pane = w.global::<chatter_ui::ChatPane>();
+    let has_preview = chat_pane.get_composer_is_replying()
+        || chat_pane.get_composer_is_editing()
+        || chat_pane.get_pending_attachments().row_count() > 0;
+    let toolbar = if input.text() != "" || input.preedit_text() != "" || has_preview {
         60.0
     } else {
         0.0
     };
+    let plain_budget = available * 0.4 - accessories - toolbar - 8.0;
+    let four_lines = 48.0_f32.max(line_height * 4.0 + 16.0);
+    let preview_budget =
+        plain_budget.max(four_lines.min(available - accessories - toolbar - 8.0 - 120.0));
+    let budget = if has_preview {
+        preview_budget
+    } else {
+        plain_budget
+    };
     // The accepted 48px floor is explicit for unusually short panes/accessories.
-    let cap =
-        48.0_f32.max((line_height * 6.0 + 16.0).min(available * 0.4 - accessories - toolbar - 8.0));
+    let cap = 48.0_f32.max((line_height * 6.0 + 16.0).min(budget));
     assert!(
         shell.size().height <= cap + accessories + toolbar + 8.5,
         "composer {:?} exceeds six-line/actual-pane cap {cap}, pane={available}, accessories={accessories}",
         shell.size()
     );
+    if has_preview {
+        assert!(
+            available - shell.size().height >= 120.0 - 0.5,
+            "composer {:?} leaves less than 120px of chat history in pane={available}",
+            shell.size()
+        );
+    }
 }
 
 /// Check actual controls against the actual field: no duplicate layout model.
@@ -2072,7 +2085,6 @@ fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
     let mesh = w.global::<chatter_ui::MeshGlobal>();
     let chat = w.global::<chatter_ui::ChatPane>();
     let attachment_visible = !chat.get_composer_is_editing()
-        && chat.get_pending_attachments().row_count() == 0
         && (mesh.get_active_id().is_empty() || mesh.get_active_kind() != "dm");
     // Edit and reply previews occupy the raised area even with no draft.
     let raised = send_visible || chat.get_composer_is_editing() || chat.get_composer_is_replying();
@@ -2106,14 +2118,10 @@ fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
             (fw - (sw - 2.0 * inset - trailing)).abs() < 0.5,
             "raised field must reserve exactly the visible lower target and gap"
         );
-        // The lifted control keeps its 4px bottom inset and 4px gap.
-        // The field starts at the platform's island inset.
-        // Pending files and a reply each add their own row plus a gap between
-        // the lifted controls and the field (message_composer.slint
-        // raised-toolbar-height).
+        // Separated glass pills: uniform 8px gap between rows, input pill inset below.
         let pane = w.global::<chatter_ui::ChatPane>();
-        let attachment_row = if mobile { 64.0 } else { 48.0 };
-        let gap = if mobile { 4.0 } else { 8.0 };
+        let attachment_row = 64.0;
+        let gap = 8.0;
         let mut rows = if pane.get_pending_attachments().row_count() > 0 {
             attachment_row + gap
         } else {
@@ -2126,8 +2134,12 @@ fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
                 })
                 .expect("visible composer edit indicator");
             let (_, y, _, height) = rect(&edit);
-            assert!((height - 48.0).abs() < 0.5, "edit bar height {height}");
-            assert!((fy - y - height - gap - if mobile { inset } else { 0.0 }).abs() < 0.5);
+            let expected_edit_h = if mobile { 56.0 } else { 48.0 };
+            assert!(
+                (height - expected_edit_h).abs() < 0.5,
+                "edit bar height {height}"
+            );
+            assert!((fy - y - height - gap - inset).abs() < 0.5);
             rows += height + gap;
         } else if pane.get_composer_is_replying() {
             let reply =
@@ -2135,7 +2147,7 @@ fn assert_action_geometry(w: &MainWindow, send_visible: bool) {
                     .find(|e| e.size().height > 0.0)
                     .expect("visible composer reply preview");
             let (_, y, _, height) = rect(&reply);
-            assert!((fy - y - height - gap - if mobile { inset } else { 0.0 }).abs() < 0.5);
+            assert!((fy - y - height - gap - inset).abs() < 0.5);
             rows += height + gap;
         }
         let expected_gap = 8.0 + inset + rows;
@@ -2274,12 +2286,10 @@ fn assert_attachment_strip_geometry(w: &MainWindow) {
     let (x, y, width, height) = rect(&attachment_strip(w));
     let (_, ey, _, eh) = rect(&one(w, "Emoji & GIF picker"));
     let (_, fy, _, _) = rect(&one(w, "Message input"));
-    let mobile = w.get_is_mobile_platform();
-    let inset = if mobile { 0.0 } else { 8.0 };
-    let band = if mobile { 64.0 } else { 48.0 };
-    assert!((x - sx - inset).abs() < 0.5 && (width - sw + 2.0 * inset).abs() < 0.5);
+    let band = 64.0;
+    assert!((x - sx).abs() < 0.5 && (width - sw).abs() < 0.5);
     assert!(
-        (y - ey - eh - 8.0 - inset).abs() < 0.5,
+        (y - ey - eh - 8.0).abs() < 0.5,
         "strip {} under the controls",
         y - ey - eh
     );
@@ -2289,11 +2299,15 @@ fn assert_attachment_strip_geometry(w: &MainWindow) {
     );
     assert!(width > 0.0 && y + height < fy);
     let (cx, cy, cw, ch) = rect(&attachment_scroll(w));
-    let (ax, ay, aw, ah) = rect(&one(w, "Add attachment"));
-    assert!(cx >= x && ax + aw <= x + width);
-    assert!((ax - cx - cw).abs() < 0.5 && (cy - ay).abs() < 0.5);
-    assert!((ch - ah).abs() < 0.5 && aw >= 48.0 && ah >= 48.0);
-    assert!((cy - y - (height - ch) / 2.0).abs() < 0.5);
+    assert!((cx - x).abs() < 0.5 && (cw - width).abs() < 0.5);
+    assert!((cy - y).abs() < 0.5 && (ch - height).abs() < 0.5);
+    if let Some(add) = testing::ElementHandle::find_by_accessible_label(w, "Add attachment")
+        .find(|e| e.size().height > 0.0)
+    {
+        let (_, ay, aw, ah) = rect(&add);
+        assert!(aw >= 48.0 && ah >= 48.0);
+        assert!(ay >= y - 0.5 && ay + ah <= y + height + 0.5);
+    }
     for remove in testing::ElementHandle::find_by_accessible_label(w, "Remove attachment") {
         let (_, ry, rw, rh) = rect(&remove);
         assert!(rw >= 48.0 && rh >= 48.0);

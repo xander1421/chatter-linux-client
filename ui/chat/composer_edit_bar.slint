@@ -11,8 +11,8 @@ export component ComposerEditBar inherits Rectangle {
     clip: true;
 
     HorizontalLayout {
-        padding-left: root.row-padding;
-        padding-right: root.compact ? Spacing.none : root.row-padding;
+        padding-left: Spacing.md;
+        padding-right: root.compact ? Spacing.xs : root.row-padding;
         spacing: Spacing.sm;
 
         VerticalLayout {

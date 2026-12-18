@@ -19,7 +19,7 @@ members = [
 # (which requires `-Z sanitizer=address` and a nightly toolchain) gets pulled
 # into normal `cargo build` resolution. It lives under chatter-core/fuzz/ and
 # is built standalone via `cargo +nightly fuzz run …`.
-exclude = ["crates/chatter-core/fuzz"]
+exclude = ["crates/chatter-core/fuzz", "tools/ui-preview"]
 resolver = "3"
 
 # chatter-core keeps its own `version = "0.1.0"`: its CARGO_PKG_VERSION is the

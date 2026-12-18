@@ -10,21 +10,23 @@ slint::slint! {
 
     export component LiquidHarness inherits Window {
         width: 420px;
-        height: 270px;
+        height: 460px;
         background: Colors.background;
         in-out property <string> draft: "";
         in-out property <bool> replying: false;
         in property <[PendingAttachmentData]> attachments;
+        in property <length> pane-height: 460px;
         callback theme(string);
         callback motion(bool);
         theme(value) => { Appearance.theme = value; }
         motion(value) => { Appearance.reduce-motion = value; }
 
         composer := MessageComposer {
-            x: 16px;
-            y: parent.height - self.height - 16px;
-            width: parent.width - 32px;
+            x: 8px;
+            y: parent.height - self.height - 8px;
+            width: parent.width - 16px;
             mobile: true;
+            available-pane-height: root.pane-height;
             text <=> root.draft;
             is-replying: root.replying;
             pending-attachments: root.attachments;
@@ -50,13 +52,14 @@ fn attachment_rows_fill_available_width_and_center_previews() {
         .make_mut_slice()
         .fill(slint::Rgba8Pixel::new(241, 17, 139, 255));
     let thumbnail = slint::Image::from_rgba8(pixels);
-    for width in [320.0, 768.0] {
+    for width in [320.0, 411.0, 768.0] {
         window
             .window()
-            .set_size(slint::LogicalSize::new(width, 270.0));
+            .set_size(slint::LogicalSize::new(width, 460.0));
+        window.set_pane_height(460.0);
         for theme in ["light", "dark"] {
             window.invoke_theme(theme.into());
-            for count in [1, 8] {
+            for count in [1, 2, 8] {
                 window.set_attachments(slint::ModelRc::new(slint::VecModel::from(
                     (0..count)
                         .map(|i| PendingAttachmentData {
@@ -70,48 +73,92 @@ fn attachment_rows_fill_available_width_and_center_previews() {
                         })
                         .collect::<Vec<_>>(),
                 )));
+                window.set_draft(if count == 2 {
+                    "Line one of caption\nLine two stays visible\nLine three never cut".into()
+                } else {
+                    "".into()
+                });
                 advance(600);
-                let frame = window.window().take_snapshot().unwrap();
-                // Once an attachment is present the plus button moves into
-                // the centered tray, outside its scrolling strip of cards.
-                let (sx, _, sw, _) = rect(&window, "MessageComposer::attachment-strip");
+                if width == 411.0 && count == 2 {
+                    frame(&window, &format!("{theme}-s9-2photos-3lines.png"));
+                }
+                let frame_img = window.window().take_snapshot().unwrap();
+                let (sx, sy, sw, sh) = rect(&window, "MessageComposer::attachment-strip");
                 let (x, y, w, h) = rect(&window, "ComposerAttachmentStrip::attachment-scroll");
-                let (ax, ay, aw, ah) = visible(&window, "Add attachment");
-                let expected = (180.0 * count as f32).min(sw - 16.0 - 48.0);
+                assert!((x - sx).abs() < 0.5 && (y - sy).abs() < 0.5);
+                assert!((w - sw).abs() < 0.5 && (h - sh).abs() < 0.5);
+                // Separate glass pill height: 72px cover photo tiles + 2*8px padding = 88px.
                 assert!(
-                    (w - expected).abs() < 0.5,
-                    "scroll width at {width}px/{count}: {w} vs {expected}"
+                    (sh - 88.0).abs() < 0.5,
+                    "strip height {sh} at {width}/{count}"
                 );
-                assert!(
-                    (x + (w + aw) / 2.0 - sx - sw / 2.0).abs() < 0.5,
-                    "tray must be centered"
-                );
-                assert_eq!(aw, 48.0);
-                assert!((ax - x - w).abs() < 0.5 && (ay - y).abs() < 0.5 && (ah - h).abs() < 0.5);
+                // Symmetric top floating controls remain balanced above the attachment pill.
+                let (ex, ey, ew, eh) = visible(&window, "Emoji & GIF picker");
+                let (fx_att, fy_att, _fw_att, fh_att) = visible(&window, "Attach file");
+                assert!((ey - fy_att).abs() < 0.5 && eh == 48.0 && fh_att == 48.0);
+                assert!(fx_att > ex + ew);
                 let (px, py, pw, ph) = visible(&window, "photo-0.jpg");
+                assert!(
+                    (pw - 72.0).abs() < 0.5 && (ph - 72.0).abs() < 0.5,
+                    "photo tile must be 72x72, got {pw}x{ph}"
+                );
                 let (rx, ry, rw, rh) = visible(&window, "Remove attachment");
                 assert_eq!((rw, rh), (48.0, 48.0));
                 assert!(
-                    (rx + rw - px - pw).abs() < 0.5 && (ry - py).abs() < 0.5,
-                    "remove button must sit at the preview's top right"
+                    ry >= sy - 0.5 && ry + rh <= sy + sh + 0.5,
+                    "remove touch target must fit inside strip: ry={ry}..{} vs strip={sy}..{}",
+                    ry + rh,
+                    sy + sh
                 );
                 assert!(
-                    (py + ph / 2.0 - y - h / 2.0).abs() < 0.5,
-                    "preview must center in tray"
+                    (rx + rw - (px + pw + 6.0)).abs() < 0.5 && (ry - (py - 6.0)).abs() < 0.5,
+                    "remove badge must anchor to top-right corner of photo tile"
                 );
-                let ys: Vec<_> = frame
+                assert!(
+                    (py + ph / 2.0 - sy - sh / 2.0).abs() < 0.5,
+                    "photo tile must center vertically in pill"
+                );
+                // When items fit (1 or 2 photos + Add button), the whole row is horizontally centered!
+                if count <= 2 {
+                    let (ax, ay, aw, ah) = visible(&window, "Add attachment");
+                    assert_eq!((aw, ah), (56.0, 72.0));
+                    assert!((ay + ah / 2.0 - sy - sh / 2.0).abs() < 0.5);
+                    let group_center = (px + ax + aw) / 2.0;
+                    let strip_center = sx + sw / 2.0;
+                    assert!(
+                        (group_center - strip_center).abs() <= 1.0,
+                        "attachments + add button must center horizontally: {group_center} vs {strip_center} at {width}/{count}"
+                    );
+                }
+                // Separated glass rows: 8px gap between attachment pill and input pill.
+                let (_, field_y, _, _) = rect(&window, "MessageComposer::input-field");
+                // input-field sits 4px (chrome-inset) inside the input pill, which sits 8px below attachment pill.
+                assert!(
+                    ((field_y - 4.0) - (sy + sh) - 8.0).abs() < 0.5,
+                    "expected 8px gap between attachment pill and input pill"
+                );
+                // Multiline caption with 2 staged photos must NOT be clipped on a 460px keyboard-open phone pane!
+                if count == 2 {
+                    let (_, _, _, scroll_h) = rect(&window, "MessageComposer::input-scroll");
+                    let (_, _, _, text_h) = rect(&window, "MessageComposer::text-input");
+                    assert!(
+                        scroll_h >= text_h - 0.5,
+                        "3-line caption clipped with staged photos: scroll_h={scroll_h} < text_h={text_h}"
+                    );
+                }
+                let ys: Vec<_> = frame_img
                     .as_bytes()
                     .chunks_exact(4)
                     .enumerate()
                     .filter(|(_, p)| p[..3] == [241, 17, 139])
-                    .map(|(i, _)| (i / frame.width() as usize) as f32)
+                    .map(|(i, _)| (i / frame_img.width() as usize) as f32)
                     .collect();
                 assert!(!ys.is_empty(), "fixture preview rendered");
                 let center = (ys.iter().copied().fold(f32::INFINITY, f32::min)
                     + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max)
                     + 1.0)
                     / 2.0;
-                let card_center = y + h / 2.0;
+                let card_center = sy + sh / 2.0;
                 assert!(
                     (center - card_center).abs() <= 1.0,
                     "preview is not centered: {center} vs {card_center} at {width}px/{count}"
@@ -247,7 +294,7 @@ fn droplets_rise_retarget_and_fall_around_the_same_input() {
         let (_, left_y, _, left_h) = visible(&window, "Emoji & GIF picker");
         assert!(chip_x + chip_w <= 420.0 && right_x + 0.5 >= 0.0);
         assert!(chip_y >= left_y + left_h - 0.5 && chip_y + chip_h <= field_y + 0.5);
-        assert!(left_y >= 0.0 && left_y + left_h <= 270.0 && right_y >= 0.0);
+        assert!(left_y >= 0.0 && left_y + left_h <= 460.0 && right_y >= 0.0);
         window.set_replying(false);
         window.set_draft("".into());
         advance(150);

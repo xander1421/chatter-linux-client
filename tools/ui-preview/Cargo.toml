@@ -1,0 +1,43 @@
+# Standalone minimal real-Skia UI component preview harness.
+# Compiles ONLY the targeted .slint component (no chatter-core, no 90-screen
+# chatter-ui-slint rebuild) for ~2-4s UI iteration with real Skia Backdrop glass.
+[package]
+name = "chatter-ui-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+live = ["slint/backend-winit", "slint/renderer-skia"]
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std"] }
+i-slint-core = { path = "../../vendor/i-slint-core", features = ["std", "image-decoders", "svg"] }
+i-slint-renderer-skia = { path = "../../vendor/i-slint-renderer-skia", default-features = false, features = ["opengl"] }
+skia-safe = { version = "=0.153.3", features = ["gl", "textlayout"] }
+raw-window-handle = "0.6"
+image = { version = "0.25.9", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[patch.crates-io]
+fontique = { path = "../../vendor/fontique" }
+parley = { path = "../../vendor/parley" }
+i-slint-backend-winit = { path = "../../vendor/i-slint-backend-winit" }
+i-slint-compiler = { path = "../../vendor/i-slint-compiler" }
+i-slint-core = { path = "../../vendor/i-slint-core" }
+i-slint-renderer-skia = { path = "../../vendor/i-slint-renderer-skia" }
+
+[profile.dev]
+opt-level = 0
+debug = 0
+incremental = true
+codegen-units = 256
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -18,7 +18,10 @@ export component ComposerReplyPreview inherits Rectangle {
     clip: true;
 
     HorizontalLayout {
-        padding-right: root.compact ? Spacing.none : root.row-padding;
+        padding-left: Spacing.md;
+        padding-right: root.compact ? Spacing.xs : root.row-padding;
+        padding-top: Spacing.xs;
+        padding-bottom: Spacing.xs;
         spacing: Spacing.sm;
 
         quote := MessageQuote {

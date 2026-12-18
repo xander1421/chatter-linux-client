@@ -5,10 +5,12 @@ import { Spacing } from "../theme/spacing.slint";
 import { Typography } from "../theme/typography.slint";
 import { Icons } from "../theme/icons.slint";
 
-// Attachment chips sit on the composer island beneath the raised controls.
+// Staged attachments sit in their own separated glass pill above the input row:
+// centered when they fit, horizontally scrollable when they overflow.
 export component ComposerAttachmentStrip inherits Rectangle {
     in property <bool> compact: false;
-    out property <length> attachment-chip-height: attachment-row.preferred-height;
+    in property <length> corner-radius: Spacing.radius-chrome;
+    out property <length> preferred-strip-height: attachment-row.preferred-height;
     in property <float> strip-reveal;
     in property <bool> disabled;
     in property <[PendingAttachmentData]> pending-attachments;
@@ -16,181 +18,212 @@ export component ComposerAttachmentStrip inherits Rectangle {
     callback attachment-clicked();
     opacity: min(1, max(0, root.strip-reveal));
     background: transparent;
+    border-radius: root.corner-radius;
     clip: true;
 
-    tray := Rectangle {
-        property <length> available-width: max(0px, parent.width - (root.compact ? 0px : 2 * Spacing.sm));
-        property <length> file-width: min(180px, max(0px, self.available-width - Spacing.touch-target-min));
-        x: root.compact ? 0px : (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: min(self.available-width,
-            root.pending-attachments.length * self.file-width + Spacing.touch-target-min);
-        height: root.attachment-chip-height;
-        border-width: Spacing.stroke;
-        border-color: Colors.border;
-        border-radius: Spacing.radius-control;
-        clip: true;
+    private property <length> image-tile-size: root.compact ? 64px : 72px;
+    private property <length> file-card-width: 188px;
+    private property <length> strip-padding: Spacing.sm;
 
-        attachment-scroll := Flickable {
-            x: 0px;
-            y: 0px;
-            width: max(0px, parent.width - Spacing.touch-target-min);
-            height: parent.height;
-            viewport-width: max(self.width, root.pending-attachments.length * tray.file-width);
-            viewport-height: self.height;
-            interactive: self.viewport-width > self.width;
+    attachment-scroll := Flickable {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        content-width: max(self.width, attachment-row.preferred-width);
+        content-height: self.height;
+        interactive: self.content-width > self.width;
 
-            attachment-row := HorizontalLayout {
-                width: attachment-scroll.viewport-width;
-                height: attachment-scroll.viewport-height;
-                alignment: start;
+        attachment-row := HorizontalLayout {
+            width: attachment-scroll.content-width;
+            height: attachment-scroll.content-height;
+            padding: root.strip-padding;
+            spacing: Spacing.sm;
+            alignment: center;
 
-                for attachment in root.pending-attachments: VerticalLayout {
-                    width: tray.file-width;
-                    alignment: center;
+            for attachment in root.pending-attachments: VerticalLayout {
+                alignment: center;
+
+                property <bool> is-photo-preview: attachment.category == "image"
+                    && attachment.has-thumbnail && attachment.is-ready;
+
+                property <color> category-bg: attachment.category == "image" ? Colors.cat-image :
+                                              attachment.category == "video" ? Colors.cat-video :
+                                              attachment.category == "audio" ? Colors.cat-audio :
+                                              attachment.category == "document" ? Colors.cat-document :
+                                              attachment.category == "code" ? Colors.cat-code :
+                                              attachment.category == "archive" ? Colors.cat-archive :
+                                              Colors.text-muted;
+
+                property <string> category-emoji: attachment.category == "image" ? "\u{1F4F7}" :
+                                                  attachment.category == "video" ? "\u{1F3AC}\u{FE0F}" :
+                                                  attachment.category == "audio" ? "\u{1F3B5}\u{FE0F}" :
+                                                  attachment.category == "document" ? "\u{1F4C4}\u{FE0F}" :
+                                                  attachment.category == "code" ? "\u{1F4DD}\u{FE0F}" :
+                                                  attachment.category == "archive" ? "\u{1F4E6}\u{FE0F}" :
+                                                  "\u{1F4CE}\u{FE0F}";
+
+                // Square cover-cropped photo tile: fills edge-to-edge for both
+                // portrait screenshots and landscape photos with zero side void.
+                if is-photo-preview: Rectangle {
+                    width: root.image-tile-size;
+                    height: root.image-tile-size;
+                    background: transparent;
 
                     Rectangle {
-                        height: attachment.category == "image" ? 2 * Spacing.touch-target-min : Spacing.touch-target-min;
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: Spacing.radius-panel;
+                        background: Colors.inset;
+                        clip: true;
 
-                        property <color> category-bg: attachment.category == "image" ? Colors.cat-image :
-                                                      attachment.category == "video" ? Colors.cat-video :
-                                                      attachment.category == "audio" ? Colors.cat-audio :
-                                                      attachment.category == "document" ? Colors.cat-document :
-                                                      attachment.category == "code" ? Colors.cat-code :
-                                                      attachment.category == "archive" ? Colors.cat-archive :
-                                                      Colors.text-muted;
+                        Image {
+                            source: attachment.thumbnail;
+                            image-fit: cover;
+                            width: parent.width;
+                            height: parent.height;
+                            accessible-role: image;
+                            accessible-label: attachment.filename;
+                        }
 
-                        property <string> category-emoji: attachment.category == "image" ? "\u{1F4F7}" :
-                                                          attachment.category == "video" ? "\u{1F3AC}\u{FE0F}" :
-                                                          attachment.category == "audio" ? "\u{1F3B5}\u{FE0F}" :
-                                                          attachment.category == "document" ? "\u{1F4C4}\u{FE0F}" :
-                                                          attachment.category == "code" ? "\u{1F4DD}\u{FE0F}" :
-                                                          attachment.category == "archive" ? "\u{1F4E6}\u{FE0F}" :
-                                                          "\u{1F4CE}\u{FE0F}";
+                        // Subtle inner rim so dark screenshots stay distinct on dark glass.
+                        Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            border-radius: parent.border-radius;
+                            border-width: 1px;
+                            border-color: Colors.border.transparentize(0.5);
+                            background: transparent;
+                        }
+                    }
 
-                        if attachment.category == "image" && attachment.has-thumbnail && attachment.is-ready: Rectangle {
-                            x: Spacing.sm;
-                            y: Spacing.xs;
-                            width: max(0px, parent.width - 2 * Spacing.sm);
-                            height: parent.height - 2 * Spacing.xs;
-                            border-radius: Spacing.radius-control;
-                            clip: true;
+                    // Full 48dp touch hit-box with compact 26dp badge tucked at top-right.
+                    HeaderButton {
+                        x: parent.width - self.width + 6px;
+                        y: -6px;
+                        height: Spacing.touch-target-min;
+                        touch: true;
+                        plain: true;
+                        shell: 26px;
+                        control-fill: Colors.media-chrome;
+                        icon-color: Colors.on-media;
+                        glyph: 14px;
+                        icon: Icons.x;
+                        label: @tr("Remove attachment");
+                        clicked => { root.remove-attachment(attachment.id); }
+                    }
+                }
 
-                            Image {
-                                source: attachment.thumbnail;
-                                image-fit: contain;
-                                width: parent.width;
-                                height: parent.height;
-                                accessible-role: image;
-                                accessible-label: attachment.filename;
-                            }
-                            HeaderButton {
-                                x: parent.width - self.width;
-                                y: 0px;
-                                height: Spacing.touch-target-min;
-                                touch: true;
-                                plain: true;
-                                shell: Spacing.avatar-sm;
-                                control-fill: Colors.media-chrome;
-                                icon-color: Colors.on-media;
-                                glyph: Spacing.button-icon;
-                                icon: Icons.x;
-                                label: @tr("Remove attachment");
-                                clicked => { root.remove-attachment(attachment.id); }
+                // Compact translucent glass chip for non-image files or while encrypting.
+                if !is-photo-preview: Rectangle {
+                    width: root.file-card-width;
+                    height: Spacing.touch-target-min;
+                    background: Colors.surface-control.transparentize(0.45);
+                    border-width: 1px;
+                    border-color: Colors.border.transparentize(0.5);
+                    border-radius: Spacing.radius-panel;
+                    opacity: attachment.is-ready ? 1.0 : 0.7;
+                    clip: true;
+
+                    HorizontalLayout {
+                        padding-left: Spacing.sm;
+
+                        VerticalLayout {
+                            horizontal-stretch: 0;
+                            alignment: center;
+                            padding-right: Spacing.sm;
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: Spacing.radius-sm;
+                                background: attachment.has-thumbnail ? transparent : category-bg.transparentize(0.8);
+                                clip: true;
+
+                                if attachment.has-thumbnail && attachment.is-ready: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: attachment.thumbnail;
+                                    image-fit: cover;
+                                }
+
+                                if !attachment.has-thumbnail && attachment.is-ready: Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: category-emoji;
+                                    font-family: Typography.font-family-emoji;
+                                    font-size: Typography.lg;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                if !attachment.is-ready: Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "\u{23F3}";
+                                    font-size: Typography.lg;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
 
-                        if attachment.category != "image" || !attachment.has-thumbnail || !attachment.is-ready: HorizontalLayout {
-                            padding-left: Spacing.sm;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: Spacing.xxs;
 
-                            // Center the preview in the full-height card row.
-                            VerticalLayout {
-                                horizontal-stretch: 0;
-                                alignment: center;
-                                padding-right: Spacing.sm;
-                                Rectangle {
-                                    width: 32px;
-                                    height: 32px;
-                                    border-radius: Spacing.radius-sm;
-                                    background: attachment.has-thumbnail ? transparent : category-bg.transparentize(0.8);
-                                    clip: true;
-
-                                    // Show thumbnail for images
-                                    if attachment.has-thumbnail && attachment.is-ready: Image {
-                                        width: 100%;
-                                        height: 100%;
-                                        source: attachment.thumbnail;
-                                        image-fit: cover;
-                                    }
-
-                                    // Show icon for non-images when ready
-                                    if !attachment.has-thumbnail && attachment.is-ready: Text {
-                                        width: 100%;
-                                        height: 100%;
-                                        text: category-emoji;
-                                        font-family: Typography.font-family-emoji;
-                                        font-size: Typography.lg;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-
-                                    // Loading indicator when not ready
-                                    if !attachment.is-ready: Text {
-                                        width: 100%;
-                                        height: 100%;
-                                        text: "\u{23F3}";  // Hourglass
-                                        font-size: Typography.lg;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
+                            Text {
+                                text: attachment.filename;
+                                color: Colors.text-primary;
+                                font-size: Typography.xs;
+                                overflow: elide;
                             }
-
-                            // File info
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: Spacing.xxs;
-
-                                Text {
-                                    text: attachment.filename;
-                                    color: Colors.text-primary;
-                                    font-size: Typography.xs;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: attachment.is-ready ? attachment.size-display : @tr("Encrypting...");
-                                    color: Colors.text-muted;
-                                    font-size: Typography.xs;
-                                    overflow: elide;
-                                }
+                            Text {
+                                text: attachment.is-ready ? attachment.size-display : @tr("Encrypting...");
+                                color: Colors.text-muted;
+                                font-size: Typography.xs;
+                                overflow: elide;
                             }
+                        }
 
-                            HeaderButton {
-                                touch: true;
-                                plain: true;
-                                glyph: 16px;
-                                icon: Icons.x;
-                                label: @tr("Remove attachment");
-                                clicked => { root.remove-attachment(attachment.id); }
-                            }
+                        HeaderButton {
+                            touch: true;
+                            plain: true;
+                            glyph: 16px;
+                            icon: Icons.x;
+                            label: @tr("Remove attachment");
+                            clicked => { root.remove-attachment(attachment.id); }
                         }
                     }
                 }
             }
-        }
 
-        HeaderButton {
-            x: parent.width - self.width;
-            y: 0px;
-            height: parent.height;
-            touch: true;
-            plain: true;
-            glyph: Spacing.button-icon;
-            icon: Icons.plus;
-            label: @tr("Add attachment");
-            enabled: !root.disabled;
-            clicked => { root.attachment-clicked(); }
+            // Matching rounded-square add-more tile stretches cleanly to photo
+            // height (72px) or file-chip height (48px) for uniform row rhythm.
+            Rectangle {
+                width: 56px;
+                min-height: Spacing.touch-target-min;
+                preferred-height: Spacing.touch-target-min;
+                border-radius: Spacing.radius-panel;
+                background: Colors.surface-control.transparentize(0.55);
+                border-width: 1px;
+                border-color: Colors.border.transparentize(0.45);
+                clip: true;
+
+                HeaderButton {
+                    width: parent.width;
+                    height: parent.height;
+                    touch: true;
+                    plain: true;
+                    control-radius: Spacing.radius-panel;
+                    glyph: Spacing.button-icon;
+                    icon: Icons.plus;
+                    label: @tr("Add attachment");
+                    enabled: !root.disabled;
+                    clicked => { root.attachment-clicked(); }
+                }
+            }
         }
     }
 }

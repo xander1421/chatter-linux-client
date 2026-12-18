@@ -241,24 +241,32 @@ export component MessageComposer inherits GlassSurface {
     property <bool> show-attachment-action: !root.is-editing && (MeshGlobal.active-id == "" || (MeshGlobal.active-kind != "dm" && MeshGlobal.active-kind != "private-channel"));
     property <bool> show-terminal-action: root.can-send || (!root.is-editing && MeshGlobal.active-id == "");
     property <length> action-shell-height: Spacing.composer-bar-height;
-    property <length> attachment-chip-height: attachment-strip.attachment-chip-height;
-    property <length> attachment-band-height: attachment-chip-height + (root.mobile ? Spacing.sm * 2 : 0px);
-    private property <length> preview-gap: root.mobile ? Spacing.xs : Spacing.sm;
-    private property <length> preview-top-inset: root.mobile ? 0px : root.row-padding;
-    // Mobile previews start at the settled row edge while the toolbar grows.
+    property <length> attachment-band-height: attachment-strip.preferred-strip-height;
+    private property <length> shell-radius: root.mobile ? Spacing.radius-chrome : Spacing.radius-panel;
+    private property <color> shell-tint: root.mobile ? Materials.chat-chrome
+        : Appearance.glass-effects ? Materials.regular : Colors.surface-card;
+    private property <float> shell-darkening: root.mobile ? Materials.chat-darkening : 1.0;
+    // Uniform 8px rhythm between separated glass pill rows (matching the 8px
+    // gap below the raised circular controls and the chat pane gutter).
+    private property <length> preview-gap: Spacing.sm;
     private property <length> action-row-height: action-shell-height + Spacing.xs;
     private property <length> raised-action-row-height: lift-layout * action-row-height;
-    private property <length> preview-top: (root.mobile
-        ? root.action-row-height : root.raised-action-row-height) + root.preview-top-inset;
+    private property <length> preview-top: root.raised-action-row-height;
     private property <length> context-row-height: root.is-editing
-        ? max(Spacing.touch-target-min, Typography.sm + 2 * Spacing.sm)
+        ? (root.mobile ? Spacing.composer-bar-height : max(Spacing.touch-target-min, Typography.sm + 2 * Spacing.sm))
         : root.is-replying
-            ? (root.mobile ? max(action-shell-height, 48px * Appearance.text-grow) : reply-preview.preferred-height)
+            ? (root.mobile ? max(action-shell-height, 48px * Appearance.text-grow + 2 * Spacing.xs) : max(Spacing.touch-target-min, reply-preview.preferred-height + 2 * Spacing.xs))
             : 0px;
     private property <length> context-row-y: root.preview-top
         + (root.has-attachments ? root.attachment-band-height + root.preview-gap : 0px);
-    private property <length> context-visible-height: min(root.context-row-height,
-        max(0px, root.raised-toolbar-height + root.preview-top-inset - root.context-row-y - root.preview-gap));
+    private property <length> attachment-visible-height: root.has-attachments
+        ? min(root.attachment-band-height,
+            max(0px, root.raised-toolbar-height - root.preview-top - root.preview-gap))
+        : 0px;
+    private property <length> context-visible-height: root.context-row-height > 0px
+        ? min(root.context-row-height,
+            max(0px, root.raised-toolbar-height - root.context-row-y - root.preview-gap))
+        : 0px;
     property <length> raised-toolbar-height: raised-action-row-height + lift-layout
         * ((has-attachments ? attachment-band-height + preview-gap : 0px)
             + (context-row-height > 0px ? context-row-height + preview-gap : 0px));
@@ -273,7 +281,7 @@ export component MessageComposer inherits GlassSurface {
     // rooms without voice recording, Send claims its width as lift advances.
     property <length> inline-terminal-width: !root.is-editing && MeshGlobal.active-id == ""
         ? Spacing.touch-target-min + Spacing.xs : 0px;
-    property <length> trailing-actions-width: (show-attachment-action && !has-attachments ? Spacing.touch-target-min + Spacing.xs : 0px)
+    property <length> trailing-actions-width: (show-attachment-action ? Spacing.touch-target-min + Spacing.xs : 0px)
         + inline-terminal-width;
 
     // What actually gets sent. `TextInput.text` EXCLUDES the preedit -- the text
@@ -338,9 +346,22 @@ export component MessageComposer inherits GlassSurface {
     // history even on a short landscape pane, and stop growing at six lines.
     in property <length> available-pane-height: 800px;
     property <length> input-line-height: line-measure.preferred-height;
+    private property <length> mobile-four-lines: max(min-input-height, input-line-height * 4 + padding-vertical);
+    private property <length> mobile-six-lines: max(min-input-height, input-line-height * 6 + padding-vertical);
+    // Keep 40% cap for plain drafts; when attachments or reply/edit previews
+    // sit above the field, reserve 120px of chat history instead of crushing
+    // multiline captions down to a 1-line clipped slit.
+    private property <length> mobile-plain-budget:
+        available-pane-height * 0.4 - format-bar-height - raised-toolbar-height - row-padding * 2;
+    private property <length> mobile-preview-budget: max(
+        mobile-plain-budget,
+        min(mobile-four-lines,
+            available-pane-height - format-bar-height - raised-toolbar-height - row-padding * 2 - 120px)
+    );
     property <length> max-input-height: root.mobile
-        ? max(min-input-height, min(input-line-height * 6 + padding-vertical,
-            available-pane-height * 0.4 - format-bar-height - raised-toolbar-height - row-padding * 2))
+        ? max(min-input-height, min(mobile-six-lines,
+            (root.has-attachments || root.context-row-height > 0px)
+                ? mobile-preview-budget : mobile-plain-budget))
         // Desktop: 400px, but never more than half the pane — in an 800x600
         // window a long draft grew over two thirds of it and hid the chat.
         : max(min-input-height, min(400px, available-pane-height * 0.5));
@@ -493,30 +514,99 @@ export component MessageComposer inherits GlassSurface {
             property <length> leading-x: root.row-padding * (1 - root.lift-layout);
             property <length> trailing-x: parent.width - self.leading-x - Spacing.touch-target-min
                 - (1 - root.lift-layout) * root.inline-terminal-width;
+            property <bool> attachment-pill-visible: !root.recording-here && root.has-attachments
+                && root.attachment-visible-height > 0px;
+            property <bool> context-pill-visible: !root.recording-here
+                && (root.is-editing || root.is-replying) && root.context-visible-height > 0px;
+            property <bool> context-owns-droplets: !attachment-pill-visible && context-pill-visible;
+            property <bool> input-owns-droplets: !attachment-pill-visible && !context-pill-visible;
 
-            // One glass island under the attachment tray, context row, and input.
+            // Separated glass pill for staged attachments (owns top droplet orbs when topmost).
             GlassSurface {
                 x: 0px;
-                y: root.raised-action-row-height;
+                y: root.preview-top;
                 width: parent.width;
-                height: parent.height - self.y;
+                height: root.attachment-visible-height;
                 group: {
                     panel-top: root.raised-action-row-height,
                     orb-radius: Spacing.touch-target-min / 2,
                     orb-y: parent.action-y + Spacing.touch-target-min / 2,
                     leading-x: parent.leading-x + Spacing.touch-target-min / 2,
-                    trailing-x: root.show-attachment-action && !root.has-attachments
+                    trailing-x: root.show-attachment-action
                         ? parent.trailing-x + Spacing.touch-target-min / 2 : 0px,
                     join-distance: min(6px, root.raised-action-row-height / 2),
+                };
+                border-radius: root.shell-radius;
+                popup-rim: false;
+                material-level: root.material-level;
+                material-tint: root.shell-tint;
+                darkening: root.shell-darkening;
+                elevation: root.elevation;
+                backdrop-paused: root.backdrop-paused;
+                visible: parent.attachment-pill-visible;
+            }
+
+            // Separated glass pill for reply or edit context (owns top droplet orbs when topmost).
+            GlassSurface {
+                x: 0px;
+                y: root.context-row-y;
+                width: parent.width;
+                height: root.context-visible-height;
+                group: parent.context-owns-droplets ? {
+                    panel-top: root.raised-action-row-height,
+                    orb-radius: Spacing.touch-target-min / 2,
+                    orb-y: parent.action-y + Spacing.touch-target-min / 2,
+                    leading-x: parent.leading-x + Spacing.touch-target-min / 2,
+                    trailing-x: root.show-attachment-action
+                        ? parent.trailing-x + Spacing.touch-target-min / 2 : 0px,
+                    join-distance: min(6px, root.raised-action-row-height / 2),
+                } : {
+                    panel-top: 0px,
+                    orb-radius: 0px,
+                    orb-y: 0px,
+                    leading-x: 0px,
+                    trailing-x: 0px,
+                    join-distance: 0px,
+                };
+                border-radius: root.shell-radius;
+                popup-rim: false;
+                material-level: root.material-level;
+                material-tint: root.shell-tint;
+                darkening: root.shell-darkening;
+                elevation: root.elevation;
+                backdrop-paused: root.backdrop-paused;
+                visible: parent.context-pill-visible;
+            }
+
+            // Separated glass pill for the text input and Send/Mic action.
+            GlassSurface {
+                x: 0px;
+                y: root.raised-toolbar-height;
+                width: parent.width;
+                height: parent.height - self.y;
+                group: parent.input-owns-droplets ? {
+                    panel-top: root.raised-action-row-height,
+                    orb-radius: Spacing.touch-target-min / 2,
+                    orb-y: parent.action-y + Spacing.touch-target-min / 2,
+                    leading-x: parent.leading-x + Spacing.touch-target-min / 2,
+                    trailing-x: root.show-attachment-action
+                        ? parent.trailing-x + Spacing.touch-target-min / 2 : 0px,
+                    join-distance: min(6px, root.raised-action-row-height / 2),
+                } : {
+                    panel-top: 0px,
+                    orb-radius: 0px,
+                    orb-y: 0px,
+                    leading-x: 0px,
+                    trailing-x: 0px,
+                    join-distance: 0px,
                 };
                 border-radius: root.mobile ? Spacing.radius-chrome : Spacing.radius-panel;
                 popup-rim: false;
                 border-width: Appearance.keyboard-focus-visible && text-input.has-focus ? Spacing.stroke : Spacing.none;
                 border-color: Colors.focus-ring;
                 material-level: root.material-level;
-                material-tint: root.mobile ? Materials.chat-chrome
-                    : Appearance.glass-effects ? Materials.regular : Colors.surface-card;
-                darkening: root.mobile ? Materials.chat-darkening : 1.0;
+                material-tint: root.shell-tint;
+                darkening: root.shell-darkening;
                 elevation: root.elevation;
                 backdrop-paused: root.backdrop-paused;
                 visible: !root.recording-here;
@@ -528,22 +618,22 @@ export component MessageComposer inherits GlassSurface {
                     root.restore-input();
                 }
             }
-            // Edit and reply context share the same space immediately above the field.
+            // Edit and reply context share the same separated pill row above the field.
             if root.is-editing && root.context-visible-height > 0px: ComposerEditBar {
                 compact: !root.mobile;
                 row-padding: root.row-padding;
-                x: root.row-padding;
+                x: 0px;
                 y: root.context-row-y;
-                width: max(0px, parent.width - root.row-padding * 2);
+                width: parent.width;
                 height: root.context-visible-height;
                 cancel-edit => { root.reset-composition(); root.cancel-edit(); }
             }
             reply-preview := ComposerReplyPreview {
                 visible: root.is-replying && !root.is-editing;
                 compact: !root.mobile;
-                x: root.row-padding;
+                x: 0px;
                 y: root.context-row-y;
-                width: max(0px, parent.width - root.row-padding * 2);
+                width: parent.width;
                 height: root.context-visible-height;
                 row-padding: root.row-padding;
                 reply-reveal: root.reply-reveal;
@@ -557,15 +647,15 @@ export component MessageComposer inherits GlassSurface {
                 }
             }
 
-            // Attachment cards sit between the controls and the reply row.
+            // Staged attachment previews in their own separated glass pill row.
             attachment-strip := ComposerAttachmentStrip {
                 visible: root.has-attachments;
                 compact: !root.mobile;
-                x: root.preview-top-inset;
+                corner-radius: root.shell-radius;
+                x: 0px;
                 y: root.preview-top;
-                width: max(0px, parent.width - 2 * self.x);
-                height: min(root.attachment-band-height,
-                    max(0px, root.raised-toolbar-height + root.preview-top-inset - self.y - root.preview-gap));
+                width: parent.width;
+                height: root.attachment-visible-height;
                 strip-reveal: root.strip-reveal;
                 disabled: root.disabled || !root.show-attachment-action;
                 pending-attachments: root.pending-attachments;
@@ -757,7 +847,7 @@ export component MessageComposer inherits GlassSurface {
             // mesh DM: a bitchat file packet is cleartext, every mesh DM is
             // Noise-sealed, and core refuses a directed file for exactly that
             // reason. Hidden while editing: an edit changes text only.
-            if root.show-attachment-action && !root.has-attachments: HeaderButton {
+            if root.show-attachment-action: HeaderButton {
                 x: parent.trailing-x;
                 y: parent.action-y;
                 height: Spacing.touch-target-min;
