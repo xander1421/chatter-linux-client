@@ -60,15 +60,20 @@ if [ "${RELEASE:-0}" = "1" ]; then
     [ "${1:-}" != "install" ] || { echo "FATAL: RELEASE=1 never installs or tunnels to the dev stack; adb install the APK yourself" >&2; exit 1; }
     [ "${DEV_TRUST_ROOT:-1}" = "0" ] && [ "${DEV_AUTO_REGISTER:-1}" = "0" ] \
         || { echo "FATAL: RELEASE=1 needs DEV_TRUST_ROOT=0 and DEV_AUTO_REGISTER=0" >&2; exit 1; }
-    for v in CHATTER_ANDROID_VERSION_CODE CHATTER_ANDROID_VERSION_NAME \
-        CHATTER_KEYSTORE CHATTER_KEYSTORE_PASSWORD CHATTER_KEY_ALIAS CHATTER_KEY_PASSWORD; do
+    # RUST_ONLY=1 builds just the release cdylib on another host (the signer
+    # never leaves the signing machine); that machine packages it with PREBUILT_SO.
+    signing_inputs="CHATTER_KEYSTORE CHATTER_KEYSTORE_PASSWORD CHATTER_KEY_ALIAS CHATTER_KEY_PASSWORD"
+    [ "${RUST_ONLY:-0}" = "1" ] && signing_inputs=""
+    for v in CHATTER_ANDROID_VERSION_CODE CHATTER_ANDROID_VERSION_NAME $signing_inputs; do
         [ -n "${!v:-}" ] || { echo "FATAL: RELEASE=1 needs $v" >&2; exit 1; }
     done
-    [ -f "$CHATTER_KEYSTORE" ] || { echo "FATAL: CHATTER_KEYSTORE is not a file" >&2; exit 1; }
-    # A keystore under the repository is one `git add` from being published.
-    case "$(realpath "$CHATTER_KEYSTORE")/" in
-        "$(realpath "$PROJECT_ROOT/..")"/*) echo "FATAL: CHATTER_KEYSTORE must live outside the repository" >&2; exit 1 ;;
-    esac
+    if [ -n "$signing_inputs" ]; then
+        [ -f "$CHATTER_KEYSTORE" ] || { echo "FATAL: CHATTER_KEYSTORE is not a file" >&2; exit 1; }
+        # A keystore under the repository is one `git add` from being published.
+        case "$(realpath "$CHATTER_KEYSTORE")/" in
+            "$(realpath "$PROJECT_ROOT/..")"/*) echo "FATAL: CHATTER_KEYSTORE must live outside the repository" >&2; exit 1 ;;
+        esac
+    fi
     # Same precedence as chatter-core app/server_endpoint.rs on Android.
     RELEASE_SERVER_URL="${CHATTER_ANDROID_SERVER:-${CHATTER_SERVER_URL:-}}"
     [ -n "$RELEASE_SERVER_URL" ] || { echo "FATAL: RELEASE=1 needs CHATTER_SERVER_URL (or CHATTER_ANDROID_SERVER)" >&2; exit 1; }
@@ -130,10 +135,11 @@ setup_boringssl_for_sqlcipher() {
     export OPENSSL_STATIC=1
     echo ">> SQLCipher → BoringSSL: -lcrypto=$stage/lib/libcrypto.a  headers=$webrtc_inc"
 }
-setup_boringssl_for_sqlcipher
+[ -n "${PREBUILT_SO:-}" ] || setup_boringssl_for_sqlcipher
 
 # NDK r28 ships only llvm-* tools; openssl-sys (vendored) wants the gnu-named ones.
-NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+# The NDK names its host directory x86_64 on Apple silicon too.
+NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
 export RANLIB_aarch64_linux_android="$NDK_BIN/llvm-ranlib"
 export NM_aarch64_linux_android="$NDK_BIN/llvm-nm"
 export STRIP_aarch64_linux_android="$NDK_BIN/llvm-strip"
@@ -287,14 +293,24 @@ if [ "${RELEASE:-0}" = "1" ]; then
     echo ">> RELEASE build: production keys, signed"
 fi
 
+BUILT_SO="$TARGET_DIR/aarch64-linux-android/$RUST_PROFILE/libchatter_ui.so"
+if [ -n "${PREBUILT_SO:-}" ]; then
+    BUILT_SO="$PREBUILT_SO"
+    echo ">> using prebuilt cdylib $BUILT_SO"
+else
 ( cd "$PROJECT_ROOT" && cargo ndk -t arm64-v8a build --locked -p chatter-ui $CARGO_PROFILE_FLAG \
     --no-default-features --features "mobile${MESH_FEATURE}${TRUST_ROOT_FEATURE}${QUIC_FEATURE}${ONION_FEATURE}${DEV_AUTO_REGISTER_FEATURE}${SWAPPY_FEATURE}${PREFIX_FLUSH_FEATURE}${NATIVE_PACING_FEATURE}${TRACE_FEATURE}" --lib )
+fi
+if [ "${RUST_ONLY:-0}" = "1" ]; then
+    echo "Built: $BUILT_SO"
+    exit 0
+fi
 
 # ── 2. Stage the .so into the Gradle module ─────────────────────────────────
 JNI_DIR="app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$JNI_DIR"
 python3 "$PROJECT_ROOT/android/prepare-swappy.py" --output-dir "$JNI_DIR" --ndk "$ANDROID_NDK_HOME"
-cp "$TARGET_DIR/aarch64-linux-android/$RUST_PROFILE/libchatter_ui.so" "$JNI_DIR/"
+cp "$BUILT_SO" "$JNI_DIR/libchatter_ui.so"
 # Strip only the staged copy; target/ retains symbols for native diagnostics.
 # --strip-debug leaves the enormous .symtab/.strtab in place. --strip-unneeded
 # removes them while preserving dynamic exports (including WebRTC JNI).
