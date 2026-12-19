@@ -299,7 +299,10 @@ fn open_target(window: &MainWindow, conv: ActiveConversation) {
     pane.set_active_tab("chats".into());
     pane.set_mobile_show_chat(true);
     if !super::select_conversation(window, conv) {
-        tracing::debug!(?conv, "navigation history skipped unselectable conversation");
+        tracing::debug!(
+            ?conv,
+            "navigation history skipped unselectable conversation"
+        );
     }
 }
 

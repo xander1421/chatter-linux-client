@@ -8816,7 +8816,10 @@ fn fullscreen_call_uses_entire_chat_panel() {
         "root.toggle-nav-history()",
         "root.navigate-forward()",
     ] {
-        assert!(header.contains(token), "missing sidebar nav button token {token}");
+        assert!(
+            header.contains(token),
+            "missing sidebar nav button token {token}"
+        );
     }
 }
 
