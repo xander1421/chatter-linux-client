@@ -64,12 +64,9 @@ fn wire_thread_composer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let revision = client.chat_snapshot().attachment_revision;
             let weak = weak.clone();
             let client = client.clone();
+            let capture = crate::bin_ui::features::composer::capture_clipboard_image_async();
             tokio::spawn(async move {
-                let Ok(Ok(path)) = tokio::task::spawn_blocking(
-                    crate::bin_ui::features::composer::read_clipboard_image,
-                )
-                .await
-                else {
+                let Ok(path) = capture.await else {
                     return;
                 };
                 let staged = client.stage_owned_file(path.clone());

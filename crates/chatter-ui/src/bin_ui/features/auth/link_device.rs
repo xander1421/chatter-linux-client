@@ -165,7 +165,12 @@ fn wire_copy(window: &MainWindow) {
                 return;
             }
 
-            #[cfg(any(target_os = "android", target_os = "ios", feature = "ui-test-debug"))]
+            #[cfg(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "macos",
+                feature = "ui-test-debug"
+            ))]
             {
                 let copied = crate::platform::clipboard::set_text(
                     &chatter_i18n::tr("Device link"),
@@ -176,7 +181,7 @@ fn wire_copy(window: &MainWindow) {
                 show_copy_result(&w, &url, copied);
             }
             #[cfg(all(
-                not(any(target_os = "android", target_os = "ios")),
+                not(any(target_os = "android", target_os = "ios", target_os = "macos")),
                 not(feature = "ui-test-debug")
             ))]
             {

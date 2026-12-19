@@ -15,6 +15,54 @@ pub fn test_clipboard_text() -> Option<String> {
         .clone()
 }
 
+/// Run a clipboard closure on AppKit's main thread.
+///
+/// `NSPasteboard.general` is not thread-safe: reading it on a worker while
+/// Slint's `TextInput` reads it on the main thread during `Cmd+V` crashes in
+/// `-[NSPasteboard _updateTypeCacheIfNeeded]`. Runs inline when already on the
+/// main thread so synchronous paste handlers finish before `TextInput` runs;
+/// otherwise hops onto Slint's event loop with a bounded wait.
+#[cfg(target_os = "macos")]
+pub(crate) fn on_main_thread<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    if objc2::MainThreadMarker::new().is_some() {
+        return Ok(f());
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    slint::invoke_from_event_loop(move || {
+        if tx.send(f()).is_err() {
+            tracing::debug!("Clipboard caller stopped waiting for main thread");
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv_timeout(std::time::Duration::from_secs(2))
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(all(
+    not(feature = "ui-test-debug"),
+    not(any(target_os = "android", target_os = "ios"))
+))]
+fn write_arboard_text(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let owned = zeroize::Zeroizing::new(text.to_owned());
+        on_main_thread(move || {
+            arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.set_text(owned.as_str()))
+                .map_err(|e| e.to_string())
+        })?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        clipboard.set_text(text).map_err(|e| e.to_string())
+    }
+}
+
 /// Write text to the system clipboard. Recovery codes use `secret = true`.
 pub fn set_text(label: &str, text: &str, secret: bool) -> Result<(), String> {
     #[cfg(feature = "ui-test-debug")]
@@ -67,8 +115,7 @@ fn system_set_text(label: &str, text: &str, secret: bool) -> Result<(), String> 
                 return Ok(());
             }
         }
-        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-        clipboard.set_text(text).map_err(|e| e.to_string())
+        write_arboard_text(text)
     }
 }
 
@@ -89,8 +136,7 @@ fn set_secret_text(label: &str, text: &str) -> Result<(), String> {
         {
             let _ = label;
             // Keep the write and timed clear on the same desktop backend.
-            let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-            clipboard.set_text(text).map_err(|e| e.to_string())?;
+            write_arboard_text(text)?;
         }
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(60));

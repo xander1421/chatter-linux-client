@@ -52,7 +52,13 @@ pub fn wire_code_preview_callbacks(window: &MainWindow) {
             }
             #[cfg(target_os = "ios")]
             let _ = (content, line_count);
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(target_os = "macos")]
+            if let Err(e) = crate::platform::clipboard::set_text("Code", &content, false) {
+                tracing::error!("Failed to copy to clipboard: {}", e);
+            } else {
+                tracing::info!("Copied {} lines to clipboard", line_count);
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))]
             std::thread::spawn(move || {
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     if let Err(e) = clipboard.set_text(&content) {

@@ -526,7 +526,7 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         });
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))]
 static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
 
 fn stream_export(
@@ -613,25 +613,45 @@ pub(crate) fn export(
             .to_rgba8();
             let (width, height) = image.dimensions();
             check()?;
-            // Keep ownership for the application lifetime on Wayland and X11.
-            let mut clipboard = CLIPBOARD
-                .lock()
-                .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?;
-            if clipboard.is_none() {
-                *clipboard = Some(
-                    arboard::Clipboard::new()
-                        .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?,
-                );
-            }
-            clipboard
-                .as_mut()
-                .ok_or_else(|| chatter_i18n::tr("Clipboard unavailable"))?
-                .set_image(arboard::ImageData {
-                    width: width as usize,
-                    height: height as usize,
-                    bytes: std::borrow::Cow::Owned(image.into_raw()),
+            #[cfg(target_os = "macos")]
+            {
+                let raw = image.into_raw();
+                let (width, height) = (width as usize, height as usize);
+                crate::platform::clipboard::on_main_thread(move || {
+                    let mut clipboard = arboard::Clipboard::new()
+                        .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?;
+                    clipboard
+                        .set_image(arboard::ImageData {
+                            width,
+                            height,
+                            bytes: std::borrow::Cow::Owned(raw),
+                        })
+                        .map_err(|_| chatter_i18n::tr("Image copy failed"))
                 })
-                .map_err(|_| chatter_i18n::tr("Image copy failed"))?;
+                .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))??;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                // Keep ownership for the application lifetime on Wayland and X11.
+                let mut clipboard = CLIPBOARD
+                    .lock()
+                    .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?;
+                if clipboard.is_none() {
+                    *clipboard = Some(
+                        arboard::Clipboard::new()
+                            .map_err(|_| chatter_i18n::tr("Clipboard unavailable"))?,
+                    );
+                }
+                clipboard
+                    .as_mut()
+                    .ok_or_else(|| chatter_i18n::tr("Clipboard unavailable"))?
+                    .set_image(arboard::ImageData {
+                        width: width as usize,
+                        height: height as usize,
+                        bytes: std::borrow::Cow::Owned(image.into_raw()),
+                    })
+                    .map_err(|_| chatter_i18n::tr("Image copy failed"))?;
+            }
             return Ok(chatter_i18n::tr("Image copied"));
         }
         let folder = dirs::download_dir()

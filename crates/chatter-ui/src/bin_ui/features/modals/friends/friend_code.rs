@@ -244,6 +244,18 @@ fn wire_paste_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
         .global::<crate::ModalHostState>()
         .on_friends_paste_code(move || {
             let weak = weak_window.clone();
+            #[cfg(target_os = "macos")]
+            {
+                let text = crate::platform::clipboard::on_main_thread(|| {
+                    arboard::Clipboard::new()
+                        .ok()
+                        .and_then(|mut c| c.get_text().ok())
+                })
+                .ok()
+                .flatten();
+                apply_pasted_friend_code(weak, text);
+            }
+            #[cfg(not(target_os = "macos"))]
             std::thread::spawn(move || {
                 // Prefer wl-paste for Wayland (matches the wl-copy used in
                 // `wire_copy_friend_code`). Fall back to xclip on X11, then
@@ -292,35 +304,35 @@ fn wire_paste_friend_code(window: &MainWindow, _ui_ctx: &Arc<ChatterClient>) {
                             None::<String>
                         }
                     });
-
-                let Some(text) = text else {
-                    tracing::warn!("Paste: no clipboard tool succeeded");
-                    show_code_status(
-                        weak,
-                        chatter_i18n::tr("Clipboard unavailable. Enter the code manually."),
-                    );
-                    return;
-                };
-                let trimmed = text.trim().to_string();
-                if trimmed.is_empty() {
-                    tracing::warn!("Paste: clipboard empty");
-                    show_code_status(weak, chatter_i18n::tr("Clipboard is empty."));
-                    return;
-                }
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak.upgrade() {
-                        let state = w.global::<crate::ModalHostState>();
-                        state.set_friends_code_input(trimmed.into());
-                        state.set_friends_code_caret_end_seq(
-                            state.get_friends_code_caret_end_seq() + 1,
-                        );
-                        w.global::<crate::ModalHostState>().set_friends_code_status(
-                            chatter_i18n::tr("Pasted from clipboard").into(),
-                        );
-                    }
-                });
+                apply_pasted_friend_code(weak, text);
             });
         });
+}
+
+fn apply_pasted_friend_code(weak: slint::Weak<MainWindow>, text: Option<String>) {
+    let Some(text) = text else {
+        tracing::warn!("Paste: no clipboard tool succeeded");
+        show_code_status(
+            weak,
+            chatter_i18n::tr("Clipboard unavailable. Enter the code manually."),
+        );
+        return;
+    };
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        tracing::warn!("Paste: clipboard empty");
+        show_code_status(weak, chatter_i18n::tr("Clipboard is empty."));
+        return;
+    }
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = weak.upgrade() {
+            let state = w.global::<crate::ModalHostState>();
+            state.set_friends_code_input(trimmed.into());
+            state.set_friends_code_caret_end_seq(state.get_friends_code_caret_end_seq() + 1);
+            w.global::<crate::ModalHostState>()
+                .set_friends_code_status(chatter_i18n::tr("Pasted from clipboard").into());
+        }
+    });
 }
 
 /// Wire callback to generate QR code image for the friend code.

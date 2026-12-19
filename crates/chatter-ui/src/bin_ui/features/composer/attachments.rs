@@ -528,17 +528,15 @@ pub(crate) fn wire_paste_image(
             return;
         }
 
+        // Start capture before spawning so macOS reads NSPasteboard on the UI
+        // thread before TextInput handles the rejected Cmd+V event.
+        let capture = capture_clipboard_image_async();
         tokio::spawn(async move {
-            // arboard is blocking — keep it off the async runtime threads.
-            let path = match tokio::task::spawn_blocking(read_clipboard_image).await {
-                Ok(Ok(path)) => path,
-                Ok(Err(e)) => {
+            let path = match capture.await {
+                Ok(path) => path,
+                Err(e) => {
                     // Common, benign case: clipboard holds text, not an image.
                     tracing::debug!("Clipboard paste: no image to attach ({e})");
-                    return;
-                }
-                Err(e) => {
-                    tracing::error!("Clipboard read task failed: {e}");
                     return;
                 }
             };
@@ -588,17 +586,54 @@ pub(crate) fn wire_paste_image(
 }
 
 /// Read an image off the clipboard and write it to a temp PNG, returning its
-/// path so it can flow through the normal attachment pipeline. Errors (incl.
-/// "no image on clipboard") are returned as strings for the caller to log.
+/// path so it can flow through the normal attachment pipeline.
+///
+/// Call on the UI thread (before `tokio::spawn`): on macOS this reads
+/// `NSPasteboard` synchronously on the main thread before returning the future
+/// and encodes the PNG on a blocking worker; other desktops read and encode on
+/// the blocking worker.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) fn read_clipboard_image() -> Result<PathBuf, String> {
+pub(crate) fn capture_clipboard_image_async()
+-> impl std::future::Future<Output = Result<PathBuf, String>> + Send {
+    #[cfg(target_os = "macos")]
+    let captured = crate::platform::clipboard::on_main_thread(read_clipboard_image_rgba)
+        .and_then(|inner| inner);
+
+    async move {
+        #[cfg(target_os = "macos")]
+        let (width, height, bytes) = captured?;
+
+        let encode = move || -> Result<PathBuf, String> {
+            #[cfg(not(target_os = "macos"))]
+            let (width, height, bytes) = read_clipboard_image_rgba()?;
+            encode_clipboard_image(width, height, bytes)
+        };
+
+        match tokio::task::spawn_blocking(encode).await {
+            Ok(result) => result,
+            Err(e) => {
+                tracing::error!("Clipboard image task failed: {e}");
+                Err(e.to_string())
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn read_clipboard_image_rgba() -> Result<(u32, u32, Vec<u8>), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let img = clipboard.get_image().map_err(|e| e.to_string())?;
+    let width =
+        u32::try_from(img.width).map_err(|_| "clipboard image width overflows u32".to_string())?;
+    let height = u32::try_from(img.height)
+        .map_err(|_| "clipboard image height overflows u32".to_string())?;
+    Ok((width, height, img.bytes.into_owned()))
+}
 
-    let width = img.width as u32;
-    let height = img.height as u32;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn encode_clipboard_image(width: u32, height: u32, bytes: Vec<u8>) -> Result<PathBuf, String> {
     // arboard yields raw RGBA8; rebuild an image buffer to re-encode as PNG.
-    let buffer = image::RgbaImage::from_raw(width, height, img.bytes.into_owned())
+    let buffer = image::RgbaImage::from_raw(width, height, bytes)
         .ok_or_else(|| "clipboard image dimensions don't match buffer".to_string())?;
 
     let mut file = tempfile::Builder::new()
@@ -750,5 +785,17 @@ mod tests {
         slint::run_event_loop().unwrap();
         notifier.join().unwrap();
         assert_eq!(*completed.borrow(), (0..8).collect::<Vec<_>>());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn encode_clipboard_image_writes_png_and_rejects_bad_size() {
+        let err = super::encode_clipboard_image(2, 2, vec![0; 4]).unwrap_err();
+        assert!(err.contains("dimensions"), "unexpected error: {err}");
+
+        let path = super::encode_clipboard_image(1, 1, vec![255, 0, 128, 255]).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

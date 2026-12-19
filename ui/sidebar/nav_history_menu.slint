@@ -59,8 +59,8 @@ export component NavHistoryMenu inherits Rectangle {
             Flickable {
                 width: parent.width;
                 height: parent.height;
-                viewport-width: self.width;
-                viewport-height: list.preferred-height;
+                content-width: self.width;
+                content-height: list.preferred-height;
                 interactive: list.preferred-height > self.height;
 
                 list := VerticalLayout {

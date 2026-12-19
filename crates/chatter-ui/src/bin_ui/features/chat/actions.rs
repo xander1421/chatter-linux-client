@@ -365,9 +365,13 @@ pub fn wire_copy_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 }
 
 /// Put `text` on the system clipboard (Android via JNI, desktop via arboard).
-/// Blocking: call off the UI thread.
+/// Blocking: call off the UI thread (macOS routes onto the main thread).
 pub fn copy_text(text: &str) {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(target_os = "macos")]
+    if let Err(e) = crate::platform::clipboard::set_text("Message", text, false) {
+        tracing::error!(error = %e, "Failed to copy to clipboard");
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))]
     match arboard::Clipboard::new() {
         Ok(mut clipboard) => {
             if let Err(e) = clipboard.set_text(text) {
