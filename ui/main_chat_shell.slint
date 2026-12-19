@@ -217,14 +217,15 @@ export component MainChatShell inherits Rectangle {
             property <bool> framed: !root.compact-layout && !CallView.active-call-fullscreen;
             x: root.compact-layout ? parent.width * (1 - root.chat-push-progress)
                 : !self.framed ? 0px
-                : root.call-hides-sidebar || root.normal-sidebar-offset == 0px ? Spacing.panel-gutter : root.normal-sidebar-offset;
-            // Fullscreen calls and the phone push use the entire panel.
-            y: self.framed ? Spacing.panel-gutter : 0px;
-            width: self.framed ? parent.width - self.x - Spacing.panel-gutter : parent.width;
-            height: self.framed ? parent.height - 2 * Spacing.panel-gutter : parent.height;
-            border-radius: self.framed ? Spacing.radius-panel : 0px;
-            border-width: self.framed && !ChatPane.thread-panel-visible ? 1px : 0px;
-            border-color: Colors.border;
+                : root.call-hides-sidebar || root.normal-sidebar-offset == 0px ? 0px : root.normal-sidebar-offset;
+            // The conversation column sits directly on the open page canvas (no
+            // outer ring or inset); ChatLayout and AppCallDock keep their own
+            // 8 px edge gutters, while AppThreadPanel below retains its card inset.
+            y: 0px;
+            width: self.framed ? parent.width - self.x : parent.width;
+            height: parent.height;
+            border-radius: 0px;
+            border-width: 0px;
             visible: true;
             // Clip this area to prevent inner panels from overflowing the whole app
             clip: true;
@@ -236,14 +237,17 @@ export component MainChatShell inherits Rectangle {
             // Reserve 400px for the chat and 320px for the thread before
             // allowing a docked layout, with room for the gutter between them.
             property <bool> show-thread: ChatPane.thread-panel-visible && !CallView.active-call-fullscreen;
+            property <length> thread-inset: self.framed ? Spacing.panel-gutter : 0px;
+            property <length> thread-leading-inset: self.framed
+                && (root.call-hides-sidebar || root.normal-sidebar-offset == 0px) ? Spacing.panel-gutter : 0px;
             property <bool> thread-covers-chat: self.show-thread
                 && (ChatPane.thread-pinned-mode || root.is-small-screen
-                    || self.width < 400px + Spacing.thread-panel-min-width + Spacing.panel-gutter);
+                    || self.width - self.thread-inset < 400px + Spacing.thread-panel-min-width + Spacing.panel-gutter);
             property <bool> thread-docked: self.show-thread && !self.thread-covers-chat;
-            property <length> max-thread-width: clamp(self.width - 400px - Spacing.panel-gutter,
+            property <length> max-thread-width: clamp(self.width - 400px - Spacing.panel-gutter - self.thread-inset,
                 Spacing.thread-panel-min-width, 500px);
             property <length> thread-panel-w: !self.show-thread ? 0px
-                : self.thread-covers-chat ? self.width
+                : self.thread-covers-chat ? self.width - self.thread-inset - self.thread-leading-inset
                 : min(ChatPane.thread-preferred-width, self.max-thread-width);
 
                 // Chat column: call dock (when active) on top of ChatLayout.
@@ -260,14 +264,13 @@ export component MainChatShell inherits Rectangle {
                     // Keep the hidden column at full width so closing a
                     // covering thread restores its scroll position.
                     width: chat-panel-area.thread-docked
-                        ? parent.width - chat-panel-area.thread-panel-w - Spacing.panel-gutter
+                        ? parent.width - chat-panel-area.thread-panel-w - chat-panel-area.thread-inset - Spacing.panel-gutter
                         : parent.width;
                     height: 100%;
                     visible: !chat-panel-area.thread-covers-chat;
                     background: chat-panel-area.thread-docked ? Colors.background : transparent;
-                    border-radius: chat-panel-area.thread-docked ? Spacing.radius-panel : 0px;
-                    border-width: chat-panel-area.thread-docked ? 1px : 0px;
-                    border-color: Colors.border;
+                    border-radius: 0px;
+                    border-width: 0px;
                     clip: chat-panel-area.thread-docked;
 
                 VerticalLayout {
@@ -552,10 +555,10 @@ export component MainChatShell inherits Rectangle {
                 visible: chat-panel-area.show-thread;
                 composer-enter-sends: !root.is-mobile-platform || root.width >= 840px;
                 touch: root.is-mobile-platform;
-                x: parent.width - self.width;
-                y: 0px;
+                x: parent.width - self.width - chat-panel-area.thread-inset;
+                y: chat-panel-area.thread-inset;
                 width: chat-panel-area.thread-panel-w;
-                height: 100%;
+                height: parent.height - 2 * chat-panel-area.thread-inset;
                 context-menu-anchor-bottom <=> root.context-menu-anchor-bottom;
                 context-menu-anchor-left <=> root.context-menu-anchor-left;
                 context-menu-anchor-right <=> root.context-menu-anchor-right;
@@ -573,9 +576,10 @@ export component MainChatShell inherits Rectangle {
                 property <length> start-width;
                 property <length> start-preferred-width;
                 property <bool> dragging;
-                x: parent.width - chat-panel-area.thread-panel-w - self.width;
+                x: parent.width - chat-panel-area.thread-panel-w - chat-panel-area.thread-inset - self.width;
+                y: chat-panel-area.thread-inset;
                 width: Spacing.panel-gutter;
-                height: parent.height;
+                height: parent.height - 2 * chat-panel-area.thread-inset;
                 border-radius: Spacing.radius-control;
                 border-width: thread-resize-keys.has-focus ? 1px : 0px;
                 border-color: Colors.focus-ring;

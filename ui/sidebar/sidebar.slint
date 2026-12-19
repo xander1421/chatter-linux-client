@@ -275,6 +275,10 @@ export component Sidebar inherits Rectangle {
     // 0 everywhere else, which turns every use below into a no-op.
     in property <length> traffic-lights-width: 0px;
     in property <length> titlebar-height: 0px;
+    in property <bool> can-navigate-back: false;
+    in property <bool> can-navigate-forward: false;
+    in property <bool> has-nav-history: false;
+    in property <bool> nav-history-open: false;
 
     // ── Properties: Badges ──
     in property <int> pending-friend-requests: 0;
@@ -306,6 +310,9 @@ export component Sidebar inherits Rectangle {
     callback dm-selected(string);
     callback private-group-selected(string);
     callback search-clicked();
+    callback navigate-back();
+    callback navigate-forward();
+    callback toggle-nav-history();
     callback saved-messages-clicked();
     callback create-channel-clicked();
     callback join-channel-clicked();
@@ -1152,8 +1159,15 @@ export component Sidebar inherits Rectangle {
             search-overlay-open: root.search-overlay-open;
             mobile-mode: root.mobile-mode;
             touch: root.touch;
+            can-navigate-back: root.can-navigate-back;
+            can-navigate-forward: root.can-navigate-forward;
+            has-nav-history: root.has-nav-history;
+            nav-history-open: root.nav-history-open;
             search-clicked => { root.search-clicked(); }
             create-clicked => { root.create-clicked(); }
+            navigate-back => { root.navigate-back(); }
+            navigate-forward => { root.navigate-forward(); }
+            toggle-nav-history => { root.toggle-nav-history(); }
         }
         // Phones use bottom tabs in place of the two-pane footer.
         if root.mobile-mode && !root.collapsed && root.active-tab != "mesh" && !root.search-overlay-open && AnonMode.shield-available: SidebarShieldToggle {

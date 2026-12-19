@@ -1,0 +1,142 @@
+import { Colors } from "../theme/colors.slint";
+import { Spacing } from "../theme/spacing.slint";
+import { Typography } from "../theme/typography.slint";
+import { Icons } from "../theme/icons.slint";
+import { Materials } from "../theme/materials.slint";
+import { PopupSurface } from "../components/popup_surface.slint";
+import { NavHistoryEntry } from "../app_sidebar_pane.slint";
+
+// Floating glass popover listing the full back/current/forward navigation path
+// (newest / forward at top, current highlighted, older / back below).
+// Anchored to the centre dot in `< · >` on the macOS sidebar titlebar.
+export component NavHistoryMenu inherits Rectangle {
+    accessible-role: groupbox;
+    accessible-id: root.show ? "modal-overlay" : "";
+
+    in property <bool> show: false;
+    in property <length> card-x;
+    in property <length> card-y;
+    in property <[NavHistoryEntry]> entries: [];
+    out property <length> card-width: 240px;
+
+    callback close();
+    callback select-index(int);
+
+    private property <length> row-height: 36px;
+    private property <length> content-h: root.entries.length * (root.row-height + Spacing.xxs) + Spacing.sm;
+    out property <length> card-height: min(self.content-h, min(320px, max(root.row-height + Spacing.sm, root.height - root.card-y - Spacing.sm)));
+
+    visible: root.show || card.open-progress > 0;
+
+    Rectangle {
+        background: Materials.scrim;
+        opacity: card.open-progress * 0.45;
+    }
+    TouchArea {
+        enabled: root.show;
+        clicked => { root.close(); }
+    }
+
+    card := PopupSurface {
+        enter-distance: Spacing.sm;
+        shown: root.show;
+        seed-size: 6px;
+        // Bloom directly from the `·` dot between `<` and `>`.
+        transform-origin: { x: self.width - 35px, y: 0px };
+        transform-scale-x: self.zoom-x;
+        transform-scale-y: self.zoom-y;
+
+        x: root.card-x;
+        y: root.card-y;
+        width: root.card-width;
+        height: root.card-height;
+
+        TouchArea {}
+
+        Rectangle {
+            clip: true;
+            border-radius: parent.border-radius;
+            Flickable {
+                width: parent.width;
+                height: parent.height;
+                viewport-width: self.width;
+                viewport-height: list.preferred-height;
+                interactive: list.preferred-height > self.height;
+
+                list := VerticalLayout {
+                    width: parent.width;
+                    padding: Spacing.xs;
+                    spacing: Spacing.xxs;
+
+                    for entry in root.entries: Rectangle {
+                        height: root.row-height;
+                        border-radius: Spacing.radius-control;
+                        background: entry.is-current ? Colors.row-selected
+                            : row-touch.pressed ? Materials.pressed
+                            : row-touch.has-hover ? Materials.hover
+                            : transparent;
+                        accessible-role: button;
+                        accessible-label: entry.label;
+                        accessible-checkable: true;
+                        accessible-checked: entry.is-current;
+                        accessible-action-default => {
+                            if root.show { root.select-index(entry.index); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: Spacing.sm;
+                            padding-right: Spacing.sm;
+                            spacing: Spacing.sm;
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Image {
+                                    width: 15px;
+                                    height: 15px;
+                                    source: entry.kind == "saved" ? Icons.bookmark
+                                        : entry.kind == "channel" ? Icons.hash
+                                        : entry.kind == "anon-dm" ? Icons.shield
+                                        : entry.kind == "anon-group" ? Icons.users
+                                        : Icons.user;
+                                    colorize: entry.is-current ? Colors.glass-accent
+                                        : entry.is-forward ? Colors.text-muted
+                                        : Colors.text-secondary;
+                                }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: entry.label;
+                                font-size: Typography.sm;
+                                font-weight: entry.is-current ? Typography.semibold : Typography.normal;
+                                color: entry.is-current ? Colors.text-primary
+                                    : entry.is-forward ? Colors.text-muted
+                                    : Colors.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if entry.is-current: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Image {
+                                    width: 14px;
+                                    height: 14px;
+                                    source: Icons.check;
+                                    colorize: Colors.selected-indicator;
+                                }
+                            }
+                        }
+
+                        row-touch := TouchArea {
+                            enabled: root.show;
+                            mouse-cursor: pointer;
+                            clicked => { root.select-index(entry.index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

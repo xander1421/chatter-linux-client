@@ -37,6 +37,10 @@ pub(crate) fn wire_saved_messages(window: &MainWindow, ui_ctx: &Arc<ChatterClien
             // Commit active-conversation state SYNCHRONOUSLY on the UI thread
             // (same race fix as dm.rs — see comment there).
             ui_ctx.select_channel(channel_id);
+            super::nav_history::record(
+                &weak,
+                chatter_core::state::ActiveConversation::Channel(channel_id),
+            );
             if let Some(w) = weak.upgrade() {
                 w.invoke_refresh_screen_protection();
             }

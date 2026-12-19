@@ -61,6 +61,10 @@ export component AppSidebarHost inherits Rectangle {
         // that has to keep the macOS traffic lights clear.
         traffic-lights-width: root.macos-traffic-lights-width;
         titlebar-height: root.macos-titlebar-height;
+        can-navigate-back: SidebarPane.can-navigate-back;
+        can-navigate-forward: SidebarPane.can-navigate-forward;
+        has-nav-history: SidebarPane.has-nav-history;
+        nav-history-open: SidebarPane.nav-history-menu-open;
         search-overlay-open: SearchPane.unified-search-open;
         active-tab: SidebarPane.active-tab;
         chat-rows: SidebarPane.chat-rows;
@@ -117,6 +121,9 @@ export component AppSidebarHost inherits Rectangle {
             SearchPane.unified-search-open = true;
             SearchPane.unified-search-opened();
         }
+        navigate-back => { SidebarPane.navigate-back(); }
+        navigate-forward => { SidebarPane.navigate-forward(); }
+        toggle-nav-history => { SidebarPane.toggle-nav-history(); }
         saved-messages-clicked => {
             // Saved Messages IS a conversation, so it routes like one —
             // without this the chat loads behind the list and the tap

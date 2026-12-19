@@ -177,9 +177,9 @@ pub(crate) fn wire_private_group_selected(window: &MainWindow, ui_ctx: &Arc<Chat
             // Commit active-conversation state SYNCHRONOUSLY on the UI thread
             // (same race fix as dm.rs — see comment there).
             if let Ok(parsed) = group_id_str.parse::<AnonGroupId>() {
-                ui_ctx.select_conversation(chatter_core::state::ActiveConversation::AnonGroup(
-                    parsed,
-                ));
+                let active = chatter_core::state::ActiveConversation::AnonGroup(parsed);
+                ui_ctx.select_conversation(active);
+                super::nav_history::record(&weak, active);
             }
             if let Some(w) = weak.upgrade() {
                 w.invoke_refresh_screen_protection();

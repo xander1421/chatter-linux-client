@@ -8790,15 +8790,33 @@ fn fullscreen_call_uses_entire_chat_panel() {
     for binding in [
         "framed: !root.compact-layout && !CallView.active-call-fullscreen;",
         ": !self.framed ? 0px",
-        "y: self.framed ? Spacing.panel-gutter : 0px;",
-        "width: self.framed ? parent.width - self.x - Spacing.panel-gutter : parent.width;",
-        "height: self.framed ? parent.height - 2 * Spacing.panel-gutter : parent.height;",
-        "border-radius: self.framed ? Spacing.radius-panel : 0px;",
-        "border-width: self.framed && !ChatPane.thread-panel-visible ? 1px : 0px;",
+        "y: 0px;",
+        "width: self.framed ? parent.width - self.x : parent.width;",
+        "height: parent.height;",
+        "border-radius: 0px;",
+        "border-width: 0px;",
+        "thread-inset: self.framed ? Spacing.panel-gutter : 0px;",
         "show-thread: ChatPane.thread-panel-visible && !CallView.active-call-fullscreen;",
         "visible: chat-panel-area.show-thread;",
     ] {
         assert!(panel.contains(binding), "missing panel binding {binding}");
+    }
+    assert!(
+        !panel.contains("border-width: self.framed")
+            && !panel.contains("border-width: chat-panel-area.thread-docked"),
+        "conversation column must remain borderless on the open canvas"
+    );
+
+    let header = include_str!("../../../ui/sidebar/sidebar_header.slint");
+    for token in [
+        "if root.native-desktop && !root.mobile-mode: HorizontalLayout {",
+        "Icons.chevron-left",
+        "Icons.chevron-right",
+        "root.navigate-back()",
+        "root.toggle-nav-history()",
+        "root.navigate-forward()",
+    ] {
+        assert!(header.contains(token), "missing sidebar nav button token {token}");
     }
 }
 

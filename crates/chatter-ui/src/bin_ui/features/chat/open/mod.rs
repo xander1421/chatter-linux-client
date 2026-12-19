@@ -3,6 +3,7 @@
 
 pub mod channel;
 pub mod dm;
+pub(crate) mod nav_history;
 pub mod private_group;
 mod saved_messages;
 
@@ -23,6 +24,7 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     dm::wire_start_secret_chat(window, ui_ctx);
     private_group::wire_private_group_selected(window, ui_ctx);
     saved_messages::wire_saved_messages(window, ui_ctx);
+    nav_history::wire(window, ui_ctx);
 }
 
 /// Tell the message list where to open.
@@ -123,7 +125,9 @@ pub(crate) fn close_open_conversation(w: &MainWindow, ui_ctx: &Arc<ChatterClient
         w.global::<crate::ChatPane>()
             .set_thread_replies(slint::ModelRc::new(slint::VecModel::default()));
     }
+    let prev = ui_ctx.active_conversation();
     ui_ctx.select_conversation(chatter_core::state::ActiveConversation::None);
+    nav_history::remove(w, prev);
     w.invoke_refresh_screen_protection();
     w.global::<crate::ChatPane>()
         .set_messages(slint::ModelRc::new(

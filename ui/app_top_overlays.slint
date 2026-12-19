@@ -18,6 +18,7 @@ import { CodePreviewOverlay, PdfPreviewOverlay } from "components/file_previews.
 import { VideoPlayer } from "components/mod.slint";
 import { IncomingCallModal, DevicePicker } from "calls/mod.slint";
 import { SectionContextMenu, SectionHeaderContextMenu } from "sidebar/section_context_menu.slint";
+import { NavHistoryMenu } from "sidebar/nav_history_menu.slint";
 
 // Call, media and message-action surfaces above the modal stack.
 export component AppTopOverlays inherits Rectangle {
@@ -507,5 +508,21 @@ export component AppTopOverlays inherits Rectangle {
         }
         move-section(section-id, delta) => { SidebarPane.move-section(section-id, delta); }
         set-sort-mode(section-id, mode) => { SidebarPane.set-section-sort-mode(section-id, mode); }
+    }
+
+    NavHistoryMenu {
+        show: SidebarPane.nav-history-menu-open;
+        entries: SidebarPane.nav-history-entries;
+        card-x: max(Spacing.sm, min(root.width - self.card-width - Spacing.sm,
+            root.sidebar-menu-width - self.card-width - Spacing.panel-gutter));
+        card-y: 34px;
+        close => {
+            SidebarPane.nav-history-menu-open = false;
+            if ModalHostState.modal-stack.length == 0 { root.refocus-composer(); }
+        }
+        select-index(idx) => {
+            SidebarPane.nav-history-menu-open = false;
+            SidebarPane.navigate-history-to(idx);
+        }
     }
 }

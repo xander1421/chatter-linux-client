@@ -4,6 +4,7 @@ import { ModalHostState } from "app_modal_host_state.slint";
 import { ChatPane } from "app_chat_pane.slint";
 import { CallView } from "app_call_view.slint";
 import { JarvisGlobal } from "jarvis/jarvis_global.slint";
+import { DesktopChrome } from "theme/desktop_chrome.slint";
 
 // Keyboard commands for the main view. The surrounding Back scope retains
 // focus ownership so closing a picker or dialog still receives Back/Escape.
@@ -28,6 +29,7 @@ export component AppShortcuts inherits FocusScope {
         if (!self.enabled) { return false; }
         if (root.active-modal == "none" && !SearchPane.unified-search-open
             && !SidebarPane.row-context-menu-open && !SidebarPane.section-context-menu-open
+            && !SidebarPane.nav-history-menu-open
             && !ChatPane.context-menu-visible && !ChatPane.reaction-picker-visible
             && !ChatPane.composer-emoji-picker-visible && !ChatPane.composer-gif-picker-visible
             && !CallView.calls-more-menu-visible) {
@@ -45,6 +47,22 @@ export component AppShortcuts inherits FocusScope {
             if ((event.modifiers.alt && event.text == Key.UpArrow)
                 || (event.modifiers.control && event.text == Key.Tab && event.modifiers.shift)) {
                 SidebarPane.navigate-chat(-1);
+                return true;
+            }
+            // Conversation history: Cmd+[/] on macOS, Alt+Left/Right elsewhere
+            // (macOS keeps Alt+Left/Right for word movement inside text fields).
+            if ((DesktopChrome.macos && event.modifiers.meta && event.text == "[")
+                || (!DesktopChrome.macos && event.modifiers.alt && event.text == Key.LeftArrow)) {
+                if (SidebarPane.can-navigate-back) {
+                    SidebarPane.navigate-back();
+                }
+                return true;
+            }
+            if ((DesktopChrome.macos && event.modifiers.meta && event.text == "]")
+                || (!DesktopChrome.macos && event.modifiers.alt && event.text == Key.RightArrow)) {
+                if (SidebarPane.can-navigate-forward) {
+                    SidebarPane.navigate-forward();
+                }
                 return true;
             }
         }
@@ -111,9 +129,11 @@ export component AppShortcuts inherits FocusScope {
             root.back-pressed();
             return true;
         }
-        if (SidebarPane.row-context-menu-open || SidebarPane.section-context-menu-open) {
+        if (SidebarPane.row-context-menu-open || SidebarPane.section-context-menu-open
+            || SidebarPane.nav-history-menu-open) {
             SidebarPane.row-context-menu-open = false;
             SidebarPane.section-context-menu-open = false;
+            SidebarPane.nav-history-menu-open = false;
             return true;
         }
         if (SearchPane.unified-search-open || ChatPane.thread-panel-visible

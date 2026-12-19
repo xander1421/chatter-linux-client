@@ -1392,10 +1392,11 @@ pub(crate) fn conversation_removed(
     let ui_ctx_ui = ui_ctx.clone();
     let session_revision = ui_ctx.auth_snapshot().session_revision;
     run_ui!(weak, |w| {
-        if ui_ctx_ui.composer_session_is_current(session_revision)
-            && ui_ctx_ui.active_conversation() == conv
-        {
-            super::chat::open::close_open_conversation(&w, &ui_ctx_ui);
+        if ui_ctx_ui.composer_session_is_current(session_revision) {
+            super::chat::open::nav_history::remove(&w, conv);
+            if ui_ctx_ui.active_conversation() == conv {
+                super::chat::open::close_open_conversation(&w, &ui_ctx_ui);
+            }
         }
     });
     sections::refresh_sections_ui(weak, ui_ctx);

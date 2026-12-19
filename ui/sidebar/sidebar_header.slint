@@ -21,12 +21,73 @@ export component SidebarHeader inherits Rectangle {
     in property <bool> search-overlay-open;
     in property <bool> mobile-mode;
     in property <bool> touch;
+    in property <bool> can-navigate-back: false;
+    in property <bool> can-navigate-forward: false;
+    in property <bool> has-nav-history: false;
+    in property <bool> nav-history-open: false;
     callback search-clicked();
     callback create-clicked();
+    callback navigate-back();
+    callback navigate-forward();
+    callback toggle-nav-history();
 
     height: root.top-row-height;
     opacity: root.search-overlay-open ? 0 : 1;
     animate opacity { duration: Materials.motion-quick; easing: Materials.glide; }
+
+    // macOS unified titlebar strip beside the traffic lights (y = 0..32px).
+    // `< · >` sits right-aligned so the middle stays a window drag zone,
+    // vertically centred on the traffic lights (y = 14..26pt in macos.rs).
+    if root.native-desktop && !root.mobile-mode: HorizontalLayout {
+        x: parent.width - self.preferred-width;
+        y: 7px;
+        width: self.preferred-width;
+        height: 24px;
+        spacing: Spacing.xxs;
+        HeaderButton {
+            width: 24px;
+            min-height: 24px;
+            shell: 24px;
+            glyph: 14px;
+            plain: true;
+            control-radius: Spacing.radius-control;
+            icon: Icons.chevron-left;
+            label: @tr("Back");
+            enabled: !root.search-overlay-open && root.can-navigate-back;
+            clicked => { root.navigate-back(); }
+        }
+        HeaderButton {
+            width: 18px;
+            min-height: 24px;
+            shell: 18px;
+            plain: true;
+            control-radius: Spacing.radius-control;
+            label: @tr("Recent");
+            active: root.nav-history-open;
+            enabled: !root.search-overlay-open && root.has-nav-history;
+            clicked => { root.toggle-nav-history(); }
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: root.nav-history-open ? Colors.glass-accent : Colors.text-secondary;
+            }
+        }
+        HeaderButton {
+            width: 24px;
+            min-height: 24px;
+            shell: 24px;
+            glyph: 14px;
+            plain: true;
+            control-radius: Spacing.radius-control;
+            icon: Icons.chevron-right;
+            label: @tr("Forward");
+            enabled: !root.search-overlay-open && root.can-navigate-forward;
+            clicked => { root.navigate-forward(); }
+        }
+    }
 
     HorizontalLayout {
         y: root.native-desktop ? 32px : 0px;

@@ -10,7 +10,8 @@ Set by the owner and cofounder designer on 2026-11-27, starting from the section
   - a 1 px `Colors.border` rim;
   - an inset of `Spacing.panel-gutter` (8 px) from the window edge and from its neighbours.
 
-  Examples: the chat column, the thread panel, details panes and settings pages. Inside, a container stays black unless it is a card.
+  Examples: the thread panel, details panes and settings pages. Inside, a container stays black unless it is a card.
+  The conversation column itself sits directly on the open page canvas with no outer ring or inset (owner 2026-12-19, Pure Open Canvas); its floating header and composer keep their own `Spacing.sm` (8 px) edge gutter.
 - **Cards:** grouped content inside a sidebar or panel, such as section cards, settings groups, member lists and the pinned bar. A card has:
   - fill `Colors.surface-card`;
   - radius `Spacing.radius-panel`;

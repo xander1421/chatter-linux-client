@@ -2,6 +2,14 @@ import { ChatRowData } from "sidebar/chat_list.slint";
 import { CustomSectionData, SidebarRowData } from "sidebar/section_card.slint";
 import { ConversationKind } from "chat/conversation_kind.slint";
 
+export struct NavHistoryEntry {
+    index: int,
+    label: string,
+    kind: string,
+    is-current: bool,
+    is-forward: bool,
+}
+
 export global SidebarPane {
     // ========== Sidebar properties ==========
     in property <[ChatRowData]> chat-rows: [];
@@ -104,6 +112,11 @@ export global SidebarPane {
     in-out property <bool> mobile-show-chat: false;
     in-out property <bool> chat-edge-swiping: false;
     in-out property <length> chat-edge-start: 0px;
+    in-out property <bool> can-navigate-back: false;
+    in-out property <bool> can-navigate-forward: false;
+    in-out property <bool> has-nav-history: false;
+    in-out property <bool> nav-history-menu-open: false;
+    in property <[NavHistoryEntry]> nav-history-entries: [];
     // ========== Sidebar callbacks ==========
     callback channel-selected(string);
     callback refresh-channel-call();
@@ -111,6 +124,10 @@ export global SidebarPane {
     callback private-group-selected(string);
     callback saved-messages-clicked();
     callback navigate-chat(int /* 1 next, -1 previous */);
+    callback navigate-back();
+    callback navigate-forward();
+    callback toggle-nav-history();
+    callback navigate-history-to(int);
     callback sidebar-focus-target(int /* current */, int /* move */, bool /* mobile */, bool /* shield */, bool /* requests */, bool /* desktop rail */) -> int;
     callback settings-clicked();
     callback profile-clicked();

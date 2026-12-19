@@ -15,6 +15,7 @@ pub(crate) fn clear_session_ui(w: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     crate::bin_ui::decode_cache::on_logout();
     ui_ctx.clear_now_playing();
     crate::bin_ui::features::sidebar::clear_saved_messages(w);
+    crate::bin_ui::features::chat::open::nav_history::clear(w);
     crate::bin_ui::features::composer::reset_session(w, ui_ctx);
     crate::bin_ui::features::chat_actions::close_media_overlays(w);
     crate::bin_ui::features::modals::clear_channel_settings_session(w);

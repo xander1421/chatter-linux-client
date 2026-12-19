@@ -479,8 +479,8 @@ export component ChatLayout inherits Rectangle {
         // Level-3 chrome floats: on a phone it is inset from the screen edges
         // so its shadow and rim show on all sides and messages visibly pass
         // underneath it (theme/elevation.slint).
-        // Desktop: the chat column is a framed container (main_chat_shell),
-        // so the island sits one panel gutter inside the frame on every side.
+        // Desktop: the chat column sits directly on the open page canvas
+        // (main_chat_shell), so the island keeps one gutter from the pane edge.
         padding-left: Spacing.sm;
         padding-right: self.padding-left;
         padding-top: root.mobile ? Spacing.xs : Spacing.sm;

@@ -67,6 +67,10 @@ pub fn wire_channel_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             if crate::bin_ui::features::jarvis::is_jarvis_channel_str(&channel_id_str) {
                 if let Ok(parsed) = channel_id_str.parse::<ChannelId>() {
                     ui_ctx.select_channel(parsed);
+                    super::nav_history::record(
+                        &weak,
+                        chatter_core::state::ActiveConversation::Channel(parsed),
+                    );
                 }
                 if let Some(w) = weak.upgrade() {
                     w.invoke_refresh_screen_protection();
@@ -96,6 +100,10 @@ pub fn wire_channel_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             // (same race fix as dm.rs — see comment there).
             if let Ok(parsed) = channel_id_str.parse::<ChannelId>() {
                 ui_ctx.select_channel(parsed);
+                super::nav_history::record(
+                    &weak,
+                    chatter_core::state::ActiveConversation::Channel(parsed),
+                );
             }
             if let Some(w) = weak.upgrade() {
                 w.global::<crate::CallView>()

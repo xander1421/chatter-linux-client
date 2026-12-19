@@ -8,7 +8,7 @@ import { AppModalTransitions } from "app_modal_transitions.slint";
 import { CallView } from "app_call_view.slint";
 import { ModalHostState } from "app_modal_host_state.slint";
 import { ChatPane } from "app_chat_pane.slint";
-import { SidebarPane } from "app_sidebar_pane.slint";
+import { SidebarPane, NavHistoryEntry } from "app_sidebar_pane.slint";
 import { SearchPane } from "app_search_pane.slint";
 import { SettingsPane } from "app_settings_pane.slint";
 import { AppBottomChrome } from "app_bottom_chrome.slint";
@@ -73,7 +73,7 @@ import { IncomingCallData, ActiveCallData, CallParticipantData, AudioDeviceData,
 import { ShieldWash } from "anon_mode/shield_wash.slint";
 
 // Re-export types for Rust binding
-export { ChatRowData, CustomSectionData, SidebarRowData, MessageItemData, MessageAttachmentData, ForwardTarget, SessionInfo, PendingLinkInfo, SearchResultChannel, SearchResult, AIProviderOption, AIModelOption, CreateChannelConfig, PendingAttachmentData, EmojiData, GifData, MentionSuggestion, FriendData, FriendRequestData, ChannelInviteData, BlockedUserData, IncomingCallData, ActiveCallData, CallParticipantData, CallHistoryRow, AudioDeviceData, ScreenSourceData, ChannelMemberData, BannedMemberData, PrivateGroupFriend, MemoryFactData, MemoryEntityData, MemoryGraphNodeData, MemoryGraphEdgeData, InviteUser, ReactionEntry, QuickSwitcherItem, SharedContentItem, SharedTab }
+export { ChatRowData, CustomSectionData, SidebarRowData, NavHistoryEntry, MessageItemData, MessageAttachmentData, ForwardTarget, SessionInfo, PendingLinkInfo, SearchResultChannel, SearchResult, AIProviderOption, AIModelOption, CreateChannelConfig, PendingAttachmentData, EmojiData, GifData, MentionSuggestion, FriendData, FriendRequestData, ChannelInviteData, BlockedUserData, IncomingCallData, ActiveCallData, CallParticipantData, CallHistoryRow, AudioDeviceData, ScreenSourceData, ChannelMemberData, BannedMemberData, PrivateGroupFriend, MemoryFactData, MemoryEntityData, MemoryGraphNodeData, MemoryGraphEdgeData, InviteUser, ReactionEntry, QuickSwitcherItem, SharedContentItem, SharedTab }
 
 export component MainWindow inherits Window {
     // Unread chats in the title, as Signal Desktop ("Signal (3)"): it is what
@@ -517,6 +517,7 @@ export component MainWindow inherits Window {
             ChatPane.mention-autocomplete-visible = false;
             SidebarPane.row-context-menu-open = false;
             SidebarPane.section-context-menu-open = false;
+            SidebarPane.nav-history-menu-open = false;
             CallView.device-picker-visible = false;
             CallView.shield-confirmation-open = false;
         }
@@ -624,6 +625,7 @@ export component MainWindow inherits Window {
         if root.active-modal != "none" {
             SidebarPane.row-context-menu-open = false;
             SidebarPane.section-context-menu-open = false;
+            SidebarPane.nav-history-menu-open = false;
         }
         root.refresh-screen-protection();
         ModalHostState.sessions-generation += 1;
@@ -652,6 +654,7 @@ export component MainWindow inherits Window {
         if root.other-menu-open {
             SidebarPane.row-context-menu-open = false;
             SidebarPane.section-context-menu-open = false;
+            SidebarPane.nav-history-menu-open = false;
         }
     }
     changed menu-takes-focus => {
@@ -711,10 +714,12 @@ export component MainWindow inherits Window {
                 || event.text == Key.LeftArrow || event.text == Key.RightArrow) {
                 Appearance.keyboard-focus-visible = true;
             }
-            // Alt+↑/↓ switch chats. Caught before the focused field: a
-            // TextInput accepts arrow keys, so from the composer they never
-            // bubbled up to key-pressed below.
-            if (event.modifiers.alt && (event.text == Key.UpArrow || event.text == Key.DownArrow)
+            // Alt+↑/↓ switch chats; Cmd+[/] (macOS) and Alt+←/→ (Linux/Windows)
+            // step conversation history. Caught before the focused field so a
+            // TextInput does not swallow arrow/bracket keys.
+            if (((event.modifiers.alt && (event.text == Key.UpArrow || event.text == Key.DownArrow))
+                || (DesktopChrome.macos && event.modifiers.meta && (event.text == "[" || event.text == "]"))
+                || (!DesktopChrome.macos && event.modifiers.alt && (event.text == Key.LeftArrow || event.text == Key.RightArrow)))
                 && shortcuts.handle-command(event)) {
                 return accept;
             }

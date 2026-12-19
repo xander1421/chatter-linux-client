@@ -160,7 +160,7 @@ fn main_view_renders_its_columns_and_they_cover_the_window() {
         chat.x + chat.w
     );
 
-    // ---- 2. …and the columns tile the desktop up to its panel gutter ------
+    // ---- 2. …and the open-canvas chat column fills to the window edge -----
     // The 2026-07-19 thread-panel bug and the blank-screen regression are the
     // same shape: an element present in the tree, sized, and sitting outside
     // the part of the window a user can see. Covering the width is the cheapest
@@ -177,14 +177,16 @@ fn main_view_renders_its_columns_and_they_cover_the_window() {
         chat.x
     );
     assert!(
-        (win_w - (chat.x + chat.w) - 8.0).abs() <= 0.5,
-        "desktop frame must leave exactly one 8px panel gutter on the right \
+        (win_w - (chat.x + chat.w)).abs() <= 0.5,
+        "desktop open-canvas chat column must reach the right window edge \
          (chat ends at {}, window is {win_w} wide)",
         chat.x + chat.w
     );
     assert!(
-        chat.h >= win_h * 0.5,
-        "chat column is only {}px tall in a {win_h}px window",
+        chat.y.abs() <= 0.5 && (win_h - chat.h).abs() <= 0.5,
+        "desktop open-canvas chat column must span the full window height \
+         (chat y={} h={}, window is {win_h} tall)",
+        chat.y,
         chat.h
     );
 
