@@ -64,8 +64,22 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Chatter.icns" 2>/dev/nul
 # --- Homebrew dylibs: transitive copy + install-name rewrite -------------
 FW="$APP/Contents/Frameworks"
 deps() { otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -E '^(/opt/homebrew|/usr/local/(opt|Cellar))' || true; }
+rpath_deps() {
+	# Some Homebrew dylibs (e.g. libwebp -> libsharpyuv, libOpenEXR -> libIlmThread)
+	# link sibling libraries via @rpath/ rather than absolute paths; resolve them from
+	# Homebrew's lib prefix when not already staged in Contents/Frameworks.
+	local base dir
+	while read -r base; do
+		[ -n "$base" ] || continue
+		[ -f "$FW/$base" ] && continue
+		for dir in /opt/homebrew/lib /usr/local/lib; do
+			if [ -f "$dir/$base" ]; then echo "$dir/$base"; break; fi
+		done
+	done < <(otool -L "$1" | tail -n +2 | awk '$1 ~ /^@rpath\// { sub(/^@rpath\//, "", $1); print $1 }')
+}
+all_deps() { deps "$1"; rpath_deps "$1"; }
 
-queue="$(deps "$APP/Contents/MacOS/chatter-ui") $(deps "$SCANNER")"
+queue="$(all_deps "$APP/Contents/MacOS/chatter-ui") $(all_deps "$SCANNER")"
 while [ -n "$queue" ]; do
 	next=""
 	for lib in $queue; do
@@ -74,7 +88,7 @@ while [ -n "$queue" ]; do
 		[ -f "$lib" ] || { echo "warn: missing $lib" >&2; continue; }
 		cp "$lib" "$FW/$base"
 		chmod +w "$FW/$base"
-		next="$next $(deps "$FW/$base")"
+		next="$next $(all_deps "$FW/$base")"
 	done
 	queue="$next"
 done
@@ -118,7 +132,7 @@ if [ -d "$SRC_PLUGDIR" ]; then
 	# here too, same copy+rewrite pattern as the main loop above.
 	queue=""
 	for f in "$PLUGDIR"/*.dylib; do
-		queue="$queue $(deps "$f")"
+		queue="$queue $(all_deps "$f")"
 	done
 	while [ -n "$queue" ]; do
 		next=""
@@ -130,7 +144,7 @@ if [ -d "$SRC_PLUGDIR" ]; then
 			chmod +w "$FW/$base"
 			# Queue dependencies before rewriting them to @rpath, which deps()
 			# intentionally excludes from the Homebrew source walk.
-			next="$next $(deps "$FW/$base")"
+			next="$next $(all_deps "$FW/$base")"
 			install_name_tool -id "@rpath/$base" "$FW/$base"
 			install_name_tool -add_rpath '@loader_path' "$FW/$base" 2>/dev/null || true
 			for dep in $(deps "$FW/$base"); do
