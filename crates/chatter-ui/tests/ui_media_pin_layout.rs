@@ -181,6 +181,24 @@ fn phone_media_actions_fit_and_mixed_height_pin_seek_lands_at_header() {
                     }
                 }
             }
+            if !video {
+                let prev = boxes.iter().find(|b| b.0 == "Previous media").unwrap();
+                let next = boxes.iter().find(|b| b.0 == "Next media").unwrap();
+                let dl = boxes.iter().find(|b| b.0 == "Download").unwrap();
+                assert!(
+                    prev.2 + prev.4 < dl.2 && next.2 + next.4 < dl.2,
+                    "ImageViewer nav arrows must overlay the picture above the footer bar (prev.y={}, next.y={}, download.y={})",
+                    prev.2,
+                    next.2,
+                    dl.2
+                );
+                assert!(
+                    prev.1 < next.1,
+                    "Previous arrow ({}) must sit left of Next arrow ({})",
+                    prev.1,
+                    next.1
+                );
+            }
         }
     }
     w.global::<chatter_ui::ChatPane>()
