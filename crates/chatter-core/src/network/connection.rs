@@ -212,7 +212,7 @@ struct Evidence {
     reachable_revision: u64,
 }
 
-static EVIDENCE: std::sync::Mutex<Evidence> = std::sync::Mutex::new(Evidence {
+static EVIDENCE: parking_lot::Mutex<Evidence> = parking_lot::Mutex::new(Evidence {
     at_ms: 0,
     revision: 0,
     reachable_revision: 0,
@@ -241,7 +241,7 @@ fn now_ms() -> u64 {
 /// transport error. Calling it from a guess is the one thing that would make
 /// the indicator it feeds dishonest.
 pub fn set_server_status(status: ServerStatus) {
-    let mut evidence = EVIDENCE.lock().unwrap();
+    let mut evidence = EVIDENCE.lock();
     record_evidence(&mut evidence, server_status_watch(), status);
 }
 
@@ -284,12 +284,12 @@ fn server_status_watch() -> &'static tokio::sync::watch::Sender<ServerStatus> {
 
 /// Capture the evidence revision before starting a synthetic dial.
 pub(crate) fn server_evidence_revision() -> u64 {
-    EVIDENCE.lock().unwrap().revision
+    EVIDENCE.lock().revision
 }
 
 /// Publish a dial only if no newer wire evidence has arrived in the meantime.
 pub(crate) fn set_server_status_if_current(status: ServerStatus, revision: u64) -> bool {
-    let mut evidence = EVIDENCE.lock().unwrap();
+    let mut evidence = EVIDENCE.lock();
     record_if_current(&mut evidence, server_status_watch(), status, revision)
 }
 
@@ -328,16 +328,16 @@ pub(crate) fn monitor_evidence() -> (ServerStatus, u64) {
 }
 
 fn read_monitor_evidence(
-    evidence: &std::sync::Mutex<Evidence>,
+    evidence: &parking_lot::Mutex<Evidence>,
     tx: &tokio::sync::watch::Sender<ServerStatus>,
 ) -> (ServerStatus, u64) {
-    let evidence = evidence.lock().unwrap();
+    let evidence = evidence.lock();
     (*tx.borrow(), evidence.reachable_revision)
 }
 
 /// How long ago the wire last told us anything, or `None` if it never has.
 pub fn server_status_age() -> Option<std::time::Duration> {
-    let at = EVIDENCE.lock().unwrap().at_ms;
+    let at = EVIDENCE.lock().at_ms;
     if at == 0 {
         return None;
     }
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn monitor_evidence_revision_advances_only_for_reachable_observations() {
         let (tx, _) = tokio::sync::watch::channel(ServerStatus::Unknown);
-        let evidence = std::sync::Mutex::new(Evidence::default());
+        let evidence = parking_lot::Mutex::new(Evidence::default());
 
         for (status, expected_revision) in [
             (ServerStatus::Unreachable, 0),
@@ -418,7 +418,7 @@ mod tests {
             (ServerStatus::Unknown, 3),
             (ServerStatus::Unreachable, 3),
         ] {
-            record_evidence(&mut evidence.lock().unwrap(), &tx, status);
+            record_evidence(&mut evidence.lock(), &tx, status);
             assert_eq!(
                 read_monitor_evidence(&evidence, &tx),
                 (status, expected_revision)
@@ -429,8 +429,8 @@ mod tests {
     #[test]
     fn monitor_evidence_exposes_positive_observation_coalesced_by_watch() {
         let (tx, mut rx) = tokio::sync::watch::channel(ServerStatus::Unknown);
-        let evidence = std::sync::Mutex::new(Evidence::default());
-        let record = |status| record_evidence(&mut evidence.lock().unwrap(), &tx, status);
+        let evidence = parking_lot::Mutex::new(Evidence::default());
+        let record = |status| record_evidence(&mut evidence.lock(), &tx, status);
         record(ServerStatus::Reachable);
         record(ServerStatus::Unreachable);
         assert_eq!(*rx.borrow_and_update(), ServerStatus::Unreachable);
@@ -480,14 +480,14 @@ mod tests {
     #[test]
     fn concurrent_publications_keep_monotonic_evidence_and_matching_status() {
         let (tx, _rx) = tokio::sync::watch::channel(ServerStatus::Unknown);
-        let evidence = std::sync::Mutex::new(Evidence::default());
+        let evidence = parking_lot::Mutex::new(Evidence::default());
         std::thread::scope(|scope| {
             for status in [ServerStatus::Reachable, ServerStatus::Unreachable] {
                 let evidence = &evidence;
                 let tx = &tx;
                 scope.spawn(move || {
                     for _ in 0..100 {
-                        let mut current = evidence.lock().unwrap();
+                        let mut current = evidence.lock();
                         let before = current.at_ms;
                         record_evidence(&mut current, tx, status);
                         assert!(current.at_ms >= before);
@@ -496,7 +496,7 @@ mod tests {
                 });
             }
         });
-        assert_eq!(evidence.lock().unwrap().revision, 200);
+        assert_eq!(evidence.lock().revision, 200);
     }
 
     #[tokio::test]

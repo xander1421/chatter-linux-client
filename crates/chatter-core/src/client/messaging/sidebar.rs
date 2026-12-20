@@ -238,7 +238,7 @@ impl ChatterClient {
             .into_iter()
             .collect::<Vec<_>>();
         let projection = self.section_projection(&ids);
-        let mut row = self.section_row_with_projection(conv, &projection);
+        let mut row = self.section_row_with_projection(conv, &projection, None);
         self.decorate_draft_rows(std::slice::from_mut(&mut row));
         row
     }
@@ -273,7 +273,7 @@ impl ChatterClient {
             mentions: self.sidebar_mention_counts(&ids),
             muted: Default::default(),
         };
-        let mut row = self.section_row_with_projection(&conversation, &projection);
+        let mut row = self.section_row_with_projection(&conversation, &projection, None);
         row.is_muted = self
             .resolve_row_conversation(
                 &conversation.conversation_id,
@@ -313,11 +313,23 @@ impl ChatterClient {
         &self,
         sections: &[crate::domain::section::CustomSection],
     ) -> Vec<Vec<crate::ui::sidebar_data::ChatRowSendData>> {
+        use crate::domain::message::ConversationType as CT;
         let ids = sections
             .iter()
             .flat_map(|section| &section.conversations)
             .filter_map(|conv| conv.conversation_id.parse().ok())
             .collect::<Vec<_>>();
+        let server_dm_peers: Vec<crate::domain::ids::UserId> = sections
+            .iter()
+            .flat_map(|section| &section.conversations)
+            .filter(|conv| conv.conversation_type == CT::ServerDm)
+            .filter_map(|conv| conv.conversation_id.parse().ok())
+            .collect();
+        let dm_names = if server_dm_peers.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            self.users().get_display_names(&server_dm_peers)
+        };
         let projection = self.section_projection(&ids);
         let mut rows: Vec<Vec<_>> = sections
             .iter()
@@ -325,7 +337,9 @@ impl ChatterClient {
                 section
                     .conversations
                     .iter()
-                    .map(|conv| self.section_row_with_projection(conv, &projection))
+                    .map(|conv| {
+                        self.section_row_with_projection(conv, &projection, Some(&dm_names))
+                    })
                     .collect()
             })
             .collect();
@@ -339,6 +353,7 @@ impl ChatterClient {
         &self,
         conv: &crate::domain::section::SectionConversation,
         projection: &SidebarProjection,
+        batched_dm_names: Option<&std::collections::HashMap<crate::domain::ids::UserId, String>>,
     ) -> crate::ui::sidebar_data::ChatRowSendData {
         use crate::domain::message::ConversationType as CT;
         use crate::ui::sidebar_data::ChatRowSendData;
@@ -347,7 +362,11 @@ impl ChatterClient {
             conv.conversation_id
                 .parse()
                 .ok()
-                .map(|peer| self.display_name(&peer))
+                .map(|peer| {
+                    batched_dm_names
+                        .and_then(|names| names.get(&peer).cloned())
+                        .unwrap_or_else(|| self.display_name(&peer))
+                })
                 .unwrap_or_else(|| conv.display_name.clone())
         } else {
             conv.display_name.clone()
@@ -545,18 +564,40 @@ impl ChatterClient {
         }
     }
 
-    fn sidebar_muted_settings(&self) -> std::collections::HashSet<String> {
-        let all = self.channels().settings_repo.get_all().unwrap_or_default();
+    pub(in crate::client) fn sidebar_muted_settings(&self) -> std::collections::HashSet<String> {
+        // Range-scan only `conv.muted*` (`conv.muted.*` and `conv.muted_until.*`)
+        // using the `settings` PRIMARY KEY B-tree instead of loading every row.
+        let entries: Vec<(String, String)> = self
+            .services
+            .database
+            .read_connection()
+            .ok()
+            .and_then(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT key, value FROM settings
+                         WHERE key >= 'conv.muted' AND key < 'conv.mutee'",
+                    )
+                    .ok()?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .ok()?;
+                rows.collect::<Result<Vec<_>, _>>().ok()
+            })
+            .unwrap_or_default();
         let now = chrono::Utc::now().timestamp();
         // A timed mute (`conv.muted_until.*`) that has run out no longer mutes.
-        let lapsed: std::collections::HashSet<String> = all
+        let lapsed: std::collections::HashSet<String> = entries
             .iter()
             .filter_map(|(key, value)| {
                 let rest = key.strip_prefix("conv.muted_until.")?;
                 (value.trim().parse::<i64>().ok()? <= now).then(|| format!("conv.muted.{rest}"))
             })
             .collect();
-        all.into_iter()
+        entries
+            .into_iter()
             .filter_map(|(key, value)| {
                 (value.trim() == "true" && key.starts_with("conv.muted.") && !lapsed.contains(&key))
                     .then_some(key)

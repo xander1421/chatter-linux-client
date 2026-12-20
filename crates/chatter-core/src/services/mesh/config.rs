@@ -3,8 +3,9 @@
 use chatter_mesh::ids::PeerId;
 use chatter_mesh::packet::MessageType;
 use chatter_mesh_nostr::relay::DEFAULT_RELAYS;
+use parking_lot::{Mutex, RwLock};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use super::{BleCommand, MeshError, MeshEvent, MeshService, NostrCommand};
@@ -95,22 +96,22 @@ impl Default for MeshConfig {
 
 impl MeshConfig {
     pub fn nickname(&self) -> String {
-        let name = self.nickname.read().unwrap();
+        let name = self.nickname.read();
         name.custom.as_ref().unwrap_or(&name.automatic).clone()
     }
 
     pub fn custom_nickname(&self) -> Option<String> {
-        self.nickname.read().unwrap().custom.clone()
+        self.nickname.read().custom.clone()
     }
 
     pub fn set_nickname(&self, nickname: String) {
         let nickname = nickname.trim();
-        self.nickname.write().unwrap().custom = (!nickname.is_empty()).then(|| nickname.to_owned());
+        self.nickname.write().custom = (!nickname.is_empty()).then(|| nickname.to_owned());
     }
 
     /// Refresh the automatic nickname once when a fresh BLE identity takes effect.
     pub fn on_identity_rotated(&self, peer: &PeerId) {
-        let mut nickname = self.nickname.write().unwrap();
+        let mut nickname = self.nickname.write();
         if nickname.peer.as_ref() != Some(peer) {
             nickname.automatic = anonymous_nickname();
             nickname.peer = Some(peer.clone());
@@ -146,7 +147,6 @@ impl MeshConfig {
     pub(super) fn pairing_deadline(&self, now: Instant) -> Option<Instant> {
         self.pairing
             .lock()
-            .unwrap()
             .as_ref()
             .filter(|window| now < window.deadline)
             .map(|window| window.deadline)
@@ -155,21 +155,20 @@ impl MeshConfig {
     pub(super) fn pairing_peer(&self, now: Instant) -> Option<PeerId> {
         self.pairing
             .lock()
-            .unwrap()
             .as_ref()
             .filter(|window| now < window.deadline)
             .and_then(|window| window.peer.clone())
     }
 
     pub(super) fn set_pairing(&self, enabled: bool, now: Instant) {
-        *self.pairing.lock().unwrap() = enabled.then(|| PairingWindow {
+        *self.pairing.lock() = enabled.then(|| PairingWindow {
             deadline: now + PAIRING_WINDOW,
             peer: None,
         });
     }
 
     pub(super) fn expire_pairing(&self, now: Instant) -> bool {
-        let mut pairing = self.pairing.lock().unwrap();
+        let mut pairing = self.pairing.lock();
         if pairing
             .as_ref()
             .is_some_and(|window| now >= window.deadline)
@@ -185,7 +184,6 @@ impl MeshConfig {
         if let Some(window) = self
             .pairing
             .lock()
-            .unwrap()
             .as_mut()
             .filter(|window| now < window.deadline)
         {
@@ -196,7 +194,6 @@ impl MeshConfig {
     pub(super) fn is_pairing_peer(&self, peer: &PeerId, now: Instant) -> bool {
         self.pairing
             .lock()
-            .unwrap()
             .as_ref()
             .is_some_and(|window| now < window.deadline && window.peer.as_ref() == Some(peer))
     }

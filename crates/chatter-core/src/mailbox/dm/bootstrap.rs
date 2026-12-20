@@ -11,8 +11,9 @@
 //! 6. Bob creates his own mailbox, sends address to Alice's mailbox
 //! 7. Both now have each other's mailbox addresses - two-way anonymity established
 
+use parking_lot::Mutex;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use chrono::{Duration, Utc};
 use prost::Message;
@@ -42,7 +43,7 @@ fn get_bootstrap_lock() -> &'static Mutex<HashSet<UserId>> {
 /// Try to acquire bootstrap lock for a peer. Returns true if acquired, false if already in progress.
 /// Caller must call `release_bootstrap_lock` when done.
 pub fn try_acquire_bootstrap_lock(peer_id: &UserId) -> bool {
-    let mut lock = get_bootstrap_lock().lock().unwrap();
+    let mut lock = get_bootstrap_lock().lock();
     if lock.contains(peer_id) {
         false
     } else {
@@ -53,7 +54,7 @@ pub fn try_acquire_bootstrap_lock(peer_id: &UserId) -> bool {
 
 /// Release bootstrap lock for a peer.
 pub fn release_bootstrap_lock(peer_id: &UserId) {
-    let mut lock = get_bootstrap_lock().lock().unwrap();
+    let mut lock = get_bootstrap_lock().lock();
     lock.remove(peer_id);
 }
 
@@ -244,7 +245,7 @@ impl DmBootstrap {
     ) -> Result<BootstrapResult, MailboxError> {
         // Acquire bootstrap lock for this peer to prevent concurrent operations
         {
-            let mut lock = get_bootstrap_lock().lock().unwrap();
+            let mut lock = get_bootstrap_lock().lock();
             if lock.contains(&peer_id) {
                 tracing::debug!(
                     peer_id = %peer_id,
@@ -260,7 +261,7 @@ impl DmBootstrap {
 
         // Release lock
         {
-            let mut lock = get_bootstrap_lock().lock().unwrap();
+            let mut lock = get_bootstrap_lock().lock();
             lock.remove(&peer_id);
         }
 
@@ -477,7 +478,7 @@ impl DmBootstrap {
 
         // Acquire bootstrap lock for this peer to prevent concurrent operations
         {
-            let mut lock = get_bootstrap_lock().lock().unwrap();
+            let mut lock = get_bootstrap_lock().lock();
             if lock.contains(&sender_id) {
                 tracing::debug!(
                     peer_id = %sender_id,
@@ -500,7 +501,7 @@ impl DmBootstrap {
 
         // Release lock
         {
-            let mut lock = get_bootstrap_lock().lock().unwrap();
+            let mut lock = get_bootstrap_lock().lock();
             lock.remove(&sender_id);
         }
 

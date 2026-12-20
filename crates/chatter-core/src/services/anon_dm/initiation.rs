@@ -28,7 +28,7 @@ where
 impl AnonDmService {
     // Weak entries retain no operation or plaintext after a start finishes.
     fn start_lock(&self, peer: UserId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.start_locks.lock().expect("start locks poisoned");
+        let mut locks = self.start_locks.lock();
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(&peer).and_then(std::sync::Weak::upgrade) {
             return lock;

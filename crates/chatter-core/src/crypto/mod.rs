@@ -20,7 +20,6 @@ pub mod opaque;
 pub mod pow;
 pub mod profile_crypto;
 pub mod provisioning;
-pub mod secret_key;
 pub mod secret_string;
 pub mod signal;
 pub mod svr;
@@ -50,7 +49,6 @@ pub use provisioning::{
     ProvisioningKeypair, decrypt_envelope as decrypt_provision_envelope,
     encrypt_envelope as encrypt_provision_envelope,
 };
-pub use secret_key::{SecretKey32, SecretKey64};
 pub use secret_string::SecretString;
 pub use signal::{
     IdentityKeyManager, PreKeyManager, SealedSenderManager, SenderKeyManager, SessionManager,

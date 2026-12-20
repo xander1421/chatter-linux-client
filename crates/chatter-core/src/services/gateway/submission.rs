@@ -555,7 +555,7 @@ pub(crate) fn mark_existing_submission() {
 
 pub(crate) struct SendBoundary {
     started: std::sync::atomic::AtomicBool,
-    row: std::sync::Mutex<Option<String>>,
+    row: parking_lot::Mutex<Option<String>>,
     journal: Option<(std::sync::Arc<Database>, String, String)>,
 }
 impl SendBoundary {
@@ -579,7 +579,7 @@ pub(crate) fn bind_original_row(id: String) -> Result<(), StorageError> {
     SEND_BOUNDARY.try_with(|boundary| {
         // Keep the exact row visible to in-process failure settlement even if
         // updating the durable journal below fails after the insert.
-        *boundary.row.lock().unwrap() = Some(id.clone());
+        *boundary.row.lock() = Some(id.clone());
         if let Some((db, key, attempt)) = &boundary.journal {
             let conn = db.connection()?;
             conn.execute("UPDATE settings SET value=json_set(value,'$.message_id',?2) WHERE key=?1 AND json_extract(value,'$.attempt_id')=?3", params![key, id, attempt])?;
@@ -595,11 +595,11 @@ pub(crate) async fn track_submission<F: std::future::Future>(
 ) -> (F::Output, bool, Option<String>) {
     let boundary = std::sync::Arc::new(SendBoundary {
         started: std::sync::atomic::AtomicBool::new(false),
-        row: std::sync::Mutex::new(None),
+        row: parking_lot::Mutex::new(None),
         journal,
     });
     let result = SEND_BOUNDARY.scope(boundary.clone(), send).await;
-    let row = boundary.row.lock().unwrap().clone();
+    let row = boundary.row.lock().clone();
     (
         result,
         boundary.started.load(std::sync::atomic::Ordering::SeqCst),

@@ -12,7 +12,7 @@ impl AnonDmService {
     // A request decision includes its network send and local status change.
     // Reject overlapping actions instead of queuing a stale button press.
     fn decision_lock(&self, id: AnonDmId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.decision_locks.lock().expect("decision locks poisoned");
+        let mut locks = self.decision_locks.lock();
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(&id).and_then(std::sync::Weak::upgrade) {
             return lock;

@@ -81,8 +81,8 @@ fn keyring_disabled_in(opt_out_compiled_in: bool, db_path: &std::path::Path) -> 
 /// Install the native persistent backend before creating an entry.
 /// Unsupported builds fail closed; an in-memory store is never selected implicitly.
 pub(crate) fn ensure_default_store() -> keyring::Result<()> {
-    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = INIT.lock().expect("keyring initialization mutex poisoned");
+    static INIT: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _guard = INIT.lock();
     if keyring::get_default_store().is_some() {
         return Ok(());
     }

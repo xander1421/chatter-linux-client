@@ -6,8 +6,9 @@
 //! Uses GStreamer on desktop; Android playback uses the UI's platform player.
 //! Audio is handled by GStreamer's autoaudiosink (outputs to PulseAudio/PipeWire).
 
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::MediaError;
@@ -82,7 +83,7 @@ impl SharedPlayerState {
     }
 
     pub fn get_state(&self) -> PlayerState {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         PlayerState {
             playing: inner.playing,
             position: inner.position,
@@ -95,59 +96,59 @@ impl SharedPlayerState {
     }
 
     pub fn set_playing(&self, playing: bool) {
-        self.inner.lock().unwrap().playing = playing;
+        self.inner.lock().playing = playing;
     }
 
     pub fn is_playing(&self) -> bool {
-        self.inner.lock().unwrap().playing
+        self.inner.lock().playing
     }
 
     pub fn set_position(&self, position: f64) {
-        self.inner.lock().unwrap().position = position;
+        self.inner.lock().position = position;
     }
 
     pub fn set_duration(&self, duration: f64) {
-        self.inner.lock().unwrap().duration = duration;
+        self.inner.lock().duration = duration;
     }
 
     pub fn set_dimensions(&self, width: u32, height: u32) {
-        self.inner.lock().unwrap().dimensions = (width, height);
+        self.inner.lock().dimensions = (width, height);
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.inner.lock().unwrap().volume = volume.clamp(0.0, 1.0);
+        self.inner.lock().volume = volume.clamp(0.0, 1.0);
     }
 
     pub fn get_volume(&self) -> f32 {
-        self.inner.lock().unwrap().volume
+        self.inner.lock().volume
     }
 
     pub fn set_loading(&self, loading: bool) {
-        self.inner.lock().unwrap().loading = loading;
+        self.inner.lock().loading = loading;
     }
 
     pub fn set_error(&self, error: Option<String>) {
-        self.inner.lock().unwrap().error = error;
+        self.inner.lock().error = error;
     }
 
     pub fn should_stop(&self) -> bool {
-        self.inner.lock().unwrap().should_stop
+        self.inner.lock().should_stop
     }
 
     pub fn request_stop(&self) {
-        self.inner.lock().unwrap().should_stop = true;
+        self.inner.lock().should_stop = true;
     }
 
     pub fn request_seek(&self, position: f64) {
-        self.inner.lock().unwrap().seek_requested = Some(position);
+        self.inner.lock().seek_requested = Some(position);
     }
 
     pub fn take_seek_request(&self) -> Option<f64> {
-        self.inner.lock().unwrap().seek_requested.take()
+        self.inner.lock().seek_requested.take()
     }
 
     pub fn has_pending_seek(&self) -> bool {
-        self.inner.lock().unwrap().seek_requested.is_some()
+        self.inner.lock().seek_requested.is_some()
     }
 }
 

@@ -7,8 +7,9 @@
 //! On Windows, GStreamer uses DirectShow/Media Foundation decoders.
 //! On Linux, it uses VA-API/V4L2/software decoders.
 
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Once};
 
 use gst_video::prelude::*;
 use gstreamer as gst;
@@ -237,7 +238,7 @@ impl GStreamerDecoder {
         appsrc.set_callbacks(
             gst_app::AppSrcCallbacks::builder()
                 .need_data(move |appsrc, hint| {
-                    let mut pos = read_pos_need.lock().unwrap();
+                    let mut pos = read_pos_need.lock();
                     let data = data_for_need.as_ref();
 
                     if *pos >= data.len() {
@@ -301,7 +302,7 @@ impl GStreamerDecoder {
                     tracing::trace!("AppSrc: seek to offset {}", offset);
 
                     // Update read position - next need_data will read from here
-                    let mut pos = read_pos_seek.lock().unwrap();
+                    let mut pos = read_pos_seek.lock();
                     *pos = offset_usize;
 
                     true
@@ -461,7 +462,7 @@ impl GStreamerDecoder {
                         .link(&sink_pad)
                         .map_err(|e| format!("Failed to link audio pad: {:?}", e))?;
 
-                    *memory_audio_volume.lock().unwrap() = Some(volume);
+                    *memory_audio_volume.lock() = Some(volume);
 
                     tracing::info!("Audio pipeline linked successfully (autoaudiosink)");
                 }
@@ -998,7 +999,7 @@ impl VideoDecoder for GStreamerDecoder {
         });
 
         // Update cached position
-        *self.position_ms.lock().unwrap() = timestamp_ms;
+        *self.position_ms.lock() = timestamp_ms;
 
         Ok(Some(DecodedFrame {
             data,
@@ -1089,13 +1090,13 @@ impl VideoDecoder for GStreamerDecoder {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
 
-        *self.position_ms.lock().unwrap() = timestamp_ms;
+        *self.position_ms.lock() = timestamp_ms;
 
         Ok(())
     }
 
     fn position_ms(&self) -> u64 {
-        *self.position_ms.lock().unwrap()
+        *self.position_ms.lock()
     }
 
     fn query_actual_position_ms(&self) -> Result<u64, MediaError> {
@@ -1180,7 +1181,7 @@ impl VideoDecoder for GStreamerDecoder {
             return Ok(());
         }
 
-        let volume_element = self.memory_audio_volume.lock().unwrap();
+        let volume_element = self.memory_audio_volume.lock();
         let volume_element = volume_element.as_ref().ok_or_else(|| {
             MediaError::PlaybackError("No audio volume element in memory pipeline".to_string())
         })?;
@@ -1195,7 +1196,7 @@ impl VideoDecoder for GStreamerDecoder {
         }
         self.video_sink = None;
         self.playbin = None;
-        *self.memory_audio_volume.lock().unwrap() = None;
+        *self.memory_audio_volume.lock() = None;
         self.info = None;
         self._appsrc = None;
     }

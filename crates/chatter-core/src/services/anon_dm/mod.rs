@@ -149,10 +149,10 @@ pub struct DecryptedPeerProfile {
 ///
 /// Handles all anonymous DM operations following the NDSS'21 model.
 pub struct AnonDmService {
-    start_locks: std::sync::Mutex<
+    start_locks: parking_lot::Mutex<
         std::collections::HashMap<UserId, std::sync::Weak<tokio::sync::Mutex<()>>>,
     >,
-    decision_locks: std::sync::Mutex<
+    decision_locks: parking_lot::Mutex<
         std::collections::HashMap<AnonDmId, std::sync::Weak<tokio::sync::Mutex<()>>>,
     >,
     pub(crate) settings_repo: Arc<SettingsRepository>,

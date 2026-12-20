@@ -3,7 +3,7 @@
 //! Validates:
 //!   - Device credentials and UAK derivation (section 6)
 //!   - Ephemeral call key exchange with PFS (section 8)
-//!   - SecretKey32/64 zeroization on drop (memory safety)
+//!   - Zeroizing fixed-size key buffers (memory safety)
 //!   - SecureBuffer auto-zeroization
 //!   - SecretString auto-zeroization
 //!   - Sealed sender certificate validation (section 3)
@@ -13,9 +13,10 @@ use chatter_attachment_crypto::SecureBuffer;
 use chatter_core::crypto::signal::sealed_sender::{PROFILE_KEY_LENGTH, UAK_LENGTH};
 use chatter_core::crypto::svr;
 use chatter_core::crypto::{
-    DeviceCredentials, DeviceToken, EphemeralCallKey, SecretKey32, SecretKey64, SecretString,
-    derive_call_key, derive_uak, generate_group_call_key,
+    DeviceCredentials, DeviceToken, EphemeralCallKey, SecretString, derive_call_key, derive_uak,
+    generate_group_call_key,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 // ===========================================================================
 // Device Credentials & UAK
@@ -214,63 +215,32 @@ fn test_group_call_key_generation() {
 }
 
 // ===========================================================================
-// Secure Memory — SecretKey32 Zeroization
+// Secure Memory — Zeroizing Key Buffers
 // ===========================================================================
 
-/// SecretKey32 exposes its key correctly and is 32 bytes.
+/// 32-byte Zeroizing key buffer wipes its bytes on explicit zeroize.
 #[test]
-fn test_secret_key_32_basic() {
-    let key_bytes = [42u8; 32];
-    let key = SecretKey32::new(key_bytes);
-    assert_eq!(key.expose(), &key_bytes);
-    assert_eq!(key.as_slice().len(), 32);
-}
-
-/// SecretKey32 is zeroized on explicit call.
-///
-/// Security property: Sensitive key material is wiped from memory when no longer needed.
-#[test]
-fn test_secret_key_32_explicit_zeroize() {
-    let mut key = SecretKey32::new([0xFF; 32]);
-    assert!(!key.is_zeroed(), "Key should not be zeroed initially");
+fn test_zeroizing_key_32_explicit_zeroize() {
+    let mut key = Zeroizing::new([0xFFu8; 32]);
+    assert_eq!(key.as_slice(), &[0xFF; 32]);
 
     key.zeroize();
-    assert!(key.is_zeroed(), "Key must be all zeros after zeroize()");
-    assert_eq!(key.expose(), &[0u8; 32]);
+    assert_eq!(key.as_slice(), &[0u8; 32]);
 }
 
-/// SecretKey64 exposes AES and HMAC portions correctly.
-///
-/// Architecture ref: Attachment key = AES key (32) + MAC key (32).
+/// 64-byte Zeroizing attachment key buffer holds AES+HMAC split and wipes cleanly.
 #[test]
-fn test_secret_key_64_key_split() {
+fn test_zeroizing_key_64_explicit_zeroize() {
     let mut bytes = [0u8; 64];
-    bytes[..32].fill(0xAA); // AES key
-    bytes[32..].fill(0xBB); // HMAC key
+    bytes[..32].fill(0xAA);
+    bytes[32..].fill(0xBB);
 
-    let key = SecretKey64::new(bytes);
-    assert_eq!(
-        key.aes_key(),
-        &[0xAA; 32],
-        "AES portion should be first 32 bytes"
-    );
-    assert_eq!(
-        key.hmac_key(),
-        &[0xBB; 32],
-        "HMAC portion should be last 32 bytes"
-    );
-}
+    let mut key = Zeroizing::new(bytes);
+    assert_eq!(&key[..32], &[0xAA; 32]);
+    assert_eq!(&key[32..], &[0xBB; 32]);
 
-/// SecretKey64 zeroization.
-#[test]
-fn test_secret_key_64_zeroize() {
-    let mut key = SecretKey64::new([0xFF; 64]);
     key.zeroize();
-    assert_eq!(
-        key.expose(),
-        &[0u8; 64],
-        "Key must be zeroed after zeroize()"
-    );
+    assert_eq!(key.as_slice(), &[0u8; 64]);
 }
 
 // ===========================================================================

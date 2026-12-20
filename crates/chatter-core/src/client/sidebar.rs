@@ -145,7 +145,13 @@ impl ChatterClient {
         let sections = self.list_sections_with_conversations().unwrap_or_default();
         let rows = self.section_rows(&sections);
         cards.extend(sections.into_iter().zip(rows).map(|(section, rows)| {
-            let unread = self.section_unread_badge(&section);
+            // Reuse the already-projected `is_muted` flags instead of issuing
+            // per-conversation SQLite mute lookups for the folder badge.
+            let unread = rows
+                .iter()
+                .filter(|row| !row.is_muted)
+                .map(|row| row.unread_count)
+                .sum();
             // A section pins like the Chats card: pinned chats leave the list
             // and sit in the card's pinned strip.
             let (pinned, rows): (Vec<_>, Vec<_>) = rows
@@ -301,9 +307,26 @@ impl ChatterClient {
     /// kind. ChannelService's archive RPC is owner-only channel management,
     /// so it cannot represent a member's personal chat archive.
     pub fn archived_conversation_ids(&self) -> std::collections::HashSet<String> {
-        self.channels()
-            .settings_repo
-            .get_all()
+        // Range-scan only `conv.archived.*` on the `settings` PRIMARY KEY B-tree
+        // ('.' is 0x2E, '/' is 0x2F) instead of loading the full settings table.
+        self.services
+            .database
+            .read_connection()
+            .ok()
+            .and_then(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT key, value FROM settings
+                         WHERE key >= 'conv.archived.' AND key < 'conv.archived/'",
+                    )
+                    .ok()?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .ok()?;
+                rows.collect::<Result<Vec<_>, _>>().ok()
+            })
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(key, value)| {
@@ -357,11 +380,61 @@ impl ChatterClient {
     /// as Telegram's folder counters do (a muted chat keeps its own grey
     /// count on its row).
     pub fn section_unread_badge(&self, section: &crate::domain::section::CustomSection) -> u32 {
-        section
+        use crate::domain::anon_group::{AnonGroupId, AnonGroupStatus};
+        use crate::domain::message::ConversationType as CT;
+
+        let unread_members: Vec<_> = section
             .conversations
             .iter()
             .filter(|c| c.unread_count > 0)
-            .map(|c| self.section_member_unread_badge(c))
+            .collect();
+        if unread_members.is_empty() {
+            return 0;
+        }
+
+        let needs_settings_mutes = unread_members
+            .iter()
+            .any(|c| matches!(c.conversation_type, CT::ServerDm | CT::AnonDm | CT::Channel));
+        let muted_settings = if needs_settings_mutes {
+            self.sidebar_muted_settings()
+        } else {
+            std::collections::HashSet::new()
+        };
+
+        let needs_anon_groups = unread_members
+            .iter()
+            .any(|c| c.conversation_type == CT::AnonGroup);
+        let muted_anon_groups: std::collections::HashSet<AnonGroupId> = if needs_anon_groups {
+            self.anon_groups()
+                .list_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|g| g.status == AnonGroupStatus::Muted)
+                .map(|g| g.id)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+
+        unread_members
+            .into_iter()
+            .filter(|c| match c.conversation_type {
+                CT::ServerDm => {
+                    !muted_settings.contains(&format!("conv.muted.server_dm.{}", c.conversation_id))
+                }
+                CT::AnonDm => {
+                    !muted_settings.contains(&format!("conv.muted.anon_dm.{}", c.conversation_id))
+                }
+                CT::Channel => {
+                    !muted_settings.contains(&format!("conv.muted.channel.{}", c.conversation_id))
+                }
+                CT::AnonGroup => !c
+                    .conversation_id
+                    .parse::<AnonGroupId>()
+                    .is_ok_and(|id| muted_anon_groups.contains(&id)),
+                _ => true,
+            })
+            .map(|c| c.unread_count)
             .sum()
     }
 
@@ -401,33 +474,128 @@ impl ChatterClient {
         Vec<crate::domain::section::CustomSection>,
         crate::services::section_service::SectionError,
     > {
+        use crate::domain::anon_dm::{AnonDm, AnonDmId, AnonDmStatus};
+        use crate::domain::ids::UserId;
+        use crate::domain::message::ConversationType as CT;
+        use std::collections::{HashMap, HashSet};
+
         let mut sections = self.sections().list_sections_with_conversations()?;
         let archived = self.archived_conversation_ids();
+
+        let has_server_dm = sections.iter().any(|s| {
+            s.conversations
+                .iter()
+                .any(|c| c.conversation_type == CT::ServerDm)
+        });
+        let has_anon_dm = sections.iter().any(|s| {
+            s.conversations
+                .iter()
+                .any(|c| c.conversation_type == CT::AnonDm)
+        });
+
+        // Batch-load anon DMs once (needed for both blocked-conversation checks
+        // and AnonDm display-name resolution).
+        let anon_dms: Vec<AnonDm> = if has_server_dm || has_anon_dm {
+            self.anon_dms().list_conversations().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        // Batch-load blocked peer IDs once across all sections instead of 3
+        // SQLite queries per ServerDm conversation.
+        let blocked_peers: HashSet<UserId> = if has_server_dm {
+            let mut blocked: HashSet<UserId> = self
+                .anon_dms()
+                .get_blocked_users()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            for dm in &anon_dms {
+                if dm.status == AnonDmStatus::Blocked {
+                    blocked.insert(UserId::from_uuid(*dm.id.as_uuid()));
+                }
+            }
+            blocked.extend(self.users().blocked_local());
+            blocked
+        } else {
+            HashSet::new()
+        };
+
         for section in sections.iter_mut() {
             section.conversations.retain(|c| {
+                let is_blocked = c.conversation_type == CT::ServerDm
+                    && c.conversation_id
+                        .parse::<UserId>()
+                        .is_ok_and(|peer| blocked_peers.contains(&peer));
                 self.visible_in_mode(&c.conversation_type)
-                    && !self.is_blocked_conversation(&c.conversation_type, &c.conversation_id)
+                    && !is_blocked
                     && !archived.contains(&c.conversation_id)
             });
+        }
+
+        // Batch-resolve ServerDm display names across all sections in one query.
+        let server_dm_peers: Vec<UserId> = sections
+            .iter()
+            .flat_map(|s| &s.conversations)
+            .filter(|c| c.conversation_type == CT::ServerDm)
+            .filter_map(|c| c.conversation_id.parse::<UserId>().ok())
+            .collect();
+        let server_dm_names: HashMap<UserId, String> = if server_dm_peers.is_empty() {
+            HashMap::new()
+        } else {
+            self.users().get_display_names(&server_dm_peers)
+        };
+
+        // Batch-resolve AnonDm local contact-name overrides in one query.
+        let anon_dm_by_id: HashMap<AnonDmId, AnonDm> = if has_anon_dm {
+            anon_dms.into_iter().map(|dm| (dm.id, dm)).collect()
+        } else {
+            HashMap::new()
+        };
+        let anon_peer_ids: Vec<UserId> = if anon_dm_by_id.is_empty() {
+            Vec::new()
+        } else {
+            sections
+                .iter()
+                .flat_map(|s| &s.conversations)
+                .filter(|c| c.conversation_type == CT::AnonDm)
+                .filter_map(|c| c.conversation_id.parse::<AnonDmId>().ok())
+                .filter_map(|id| anon_dm_by_id.get(&id).map(|dm| dm.peer_id))
+                .collect()
+        };
+        let anon_contact_names: HashMap<UserId, String> = if anon_peer_ids.is_empty() {
+            HashMap::new()
+        } else {
+            let owner = self.session_current_user_id();
+            crate::storage::repositories::UserRepository::new(self.services.database.clone())
+                .display_name_sources(owner.as_ref(), &anon_peer_ids)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(id, (contact_name, _, _))| {
+                    contact_name
+                        .filter(|name| !name.is_empty())
+                        .map(|name| (id, name))
+                })
+                .collect()
+        };
+
+        for section in sections.iter_mut() {
             for conversation in &mut section.conversations {
-                if conversation.conversation_type
-                    == crate::domain::message::ConversationType::ServerDm
-                {
-                    if let Ok(peer) = conversation
-                        .conversation_id
-                        .parse::<crate::domain::ids::UserId>()
-                    {
-                        conversation.display_name = self.display_name(&peer);
+                if conversation.conversation_type == CT::ServerDm {
+                    if let Ok(peer) = conversation.conversation_id.parse::<UserId>() {
+                        if let Some(name) = server_dm_names.get(&peer) {
+                            conversation.display_name = name.clone();
+                        }
                     }
-                } else if conversation.conversation_type
-                    == crate::domain::message::ConversationType::AnonDm
-                    && let Ok(id) = conversation
-                        .conversation_id
-                        .parse::<crate::domain::anon_dm::AnonDmId>()
+                } else if conversation.conversation_type == CT::AnonDm
+                    && let Ok(id) = conversation.conversation_id.parse::<AnonDmId>()
+                    && let Some(dm) = anon_dm_by_id.get(&id)
                 {
-                    if let Some(dm) = self.get_anon_dm_conversation(&id) {
-                        conversation.display_name = self.anon_dm_peer_name(&dm);
-                    }
+                    conversation.display_name = anon_contact_names
+                        .get(&dm.peer_id)
+                        .cloned()
+                        .or_else(|| dm.peer_display_name.clone().filter(|n| !n.is_empty()))
+                        .unwrap_or_else(|| self.fallback_display_name(&dm.peer_id));
                 }
             }
             crate::services::section_service::sort_conversations(
@@ -854,5 +1022,107 @@ mod tests {
             "Flight Operations",
         ));
         assert_eq!(channel.short_name, "Flight Operations");
+    }
+
+    #[tokio::test]
+    async fn custom_section_batches_blocked_filter_display_names_and_muted_badges() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "Me".into());
+        SettingsRepository::new(client.services.database.clone())
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+
+        let alice = UserId::new();
+        let bob = UserId::new();
+        let blocked = UserId::new();
+
+        // Store contact names and a server-side block for `blocked`.
+        client.set_contact_name(&alice, "Alice Local").unwrap();
+        client.set_contact_name(&bob, "Bob Muted").unwrap();
+        let user_repo =
+            crate::storage::repositories::UserRepository::new(client.services.database.clone());
+        user_repo.ensure_user_exists(&me).unwrap();
+        user_repo.ensure_user_exists(&blocked).unwrap();
+        user_repo
+            .insert_friendship(&crate::domain::user::Friendship {
+                requester_id: me,
+                addressee_id: blocked,
+                status: crate::domain::user::FriendshipStatus::Blocked,
+                created_at: chrono::Utc::now(),
+            })
+            .unwrap();
+
+        for (peer, body, ts) in [
+            (alice, "hi from alice", 10u64),
+            (bob, "hi from bob", 20u64),
+            (blocked, "blocked msg", 30u64),
+        ] {
+            let msg = Message::new_text(
+                ChannelId::from(peer),
+                ConversationType::ServerDm,
+                Some(peer),
+                body.into(),
+                ts,
+            );
+            client.messages().store_message_local(&msg).unwrap();
+        }
+
+        let section = client
+            .create_section(
+                "Friends",
+                "★",
+                Some((&alice.to_string(), ConversationType::ServerDm)),
+            )
+            .unwrap();
+        client
+            .move_conversation_to_section(&bob.to_string(), ConversationType::ServerDm, &section.id)
+            .unwrap();
+        client
+            .move_conversation_to_section(
+                &blocked.to_string(),
+                ConversationType::ServerDm,
+                &section.id,
+            )
+            .unwrap();
+
+        // Mute Bob so only Alice contributes to the section unread badge.
+        client
+            .mute_conversation(ActiveConversation::ServerDm { peer_id: bob }, true)
+            .unwrap();
+
+        let listed = client.list_sections_with_conversations().unwrap();
+        assert_eq!(listed.len(), 1);
+        let ids: Vec<&str> = listed[0]
+            .conversations
+            .iter()
+            .map(|c| c.conversation_id.as_str())
+            .collect();
+        assert!(ids.contains(&alice.to_string().as_str()));
+        assert!(ids.contains(&bob.to_string().as_str()));
+        assert!(
+            !ids.contains(&blocked.to_string().as_str()),
+            "blocked ServerDm must be filtered out of custom sections"
+        );
+        let alice_meta = listed[0]
+            .conversations
+            .iter()
+            .find(|c| c.conversation_id == alice.to_string())
+            .unwrap();
+        assert_eq!(alice_meta.display_name, "Alice Local");
+        assert_eq!(client.section_unread_badge(&listed[0]), 1);
+
+        let cards = client.sidebar_cards();
+        let section_card = cards
+            .iter()
+            .find(|c| c.id == section.id.to_string())
+            .unwrap();
+        assert_eq!(section_card.unread, 1);
+        assert_eq!(section_card.rows.len(), 2);
     }
 }

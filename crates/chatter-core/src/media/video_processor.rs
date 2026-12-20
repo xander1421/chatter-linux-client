@@ -5,8 +5,9 @@
 
 use crate::error::MediaError;
 use image::ImageEncoder;
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Once};
 
 use gst_video::prelude::*;
 use gstreamer as gst;
@@ -152,7 +153,7 @@ fn extract_thumbnail_from_uri(
                     }
                 }
 
-                *frame_data_clone.lock().unwrap() = Some((rgb_data, width, height));
+                *frame_data_clone.lock() = Some((rgb_data, width, height));
 
                 Err(gst::FlowError::Eos)
             })
@@ -254,7 +255,6 @@ fn extract_thumbnail_from_uri(
     // Get captured frame
     let (rgb_data, width, height) = frame_data
         .lock()
-        .unwrap()
         .take()
         .ok_or_else(|| MediaError::ThumbnailGeneration("No frame captured".to_string()))?;
 
@@ -286,7 +286,7 @@ fn extract_thumbnail_from_memory_impl(
     appsrc.set_callbacks(
         gst_app::AppSrcCallbacks::builder()
             .need_data(move |appsrc, hint| {
-                let mut pos = read_pos_need.lock().unwrap();
+                let mut pos = read_pos_need.lock();
                 let data = data_for_need.as_ref();
 
                 if *pos >= data.len() {
@@ -307,7 +307,7 @@ fn extract_thumbnail_from_memory_impl(
                 *pos += chunk_size;
             })
             .seek_data(move |_appsrc, offset| {
-                *read_pos_seek.lock().unwrap() = offset as usize;
+                *read_pos_seek.lock() = offset as usize;
                 true
             })
             .build(),
@@ -373,7 +373,7 @@ fn extract_thumbnail_from_memory_impl(
                     }
                 }
 
-                *frame_data_clone.lock().unwrap() = Some((rgb_data, width, height));
+                *frame_data_clone.lock() = Some((rgb_data, width, height));
                 Err(gst::FlowError::Eos)
             })
             .build(),
@@ -492,7 +492,6 @@ fn extract_thumbnail_from_memory_impl(
 
     let (rgb_data, width, height) = frame_data
         .lock()
-        .unwrap()
         .take()
         .ok_or_else(|| MediaError::ThumbnailGeneration("No frame captured".to_string()))?;
 

@@ -11,8 +11,9 @@
 //! `NativeVideoSource::capture_frame` and the local Slint preview store. CameraX uses the modern Camera2 stack
 //! (not the deprecated `android.hardware.Camera`).
 
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::calls::video_capture::LocalPreview;
@@ -90,7 +91,7 @@ pub fn run_capture(
     // device_id comes from list_devices() ("front"/"back"); default to front.
     let front = device_id != "back";
     let epoch = CAPTURE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    *ACTIVE_SINK.lock().unwrap() = Some(ActiveCapture {
+    *ACTIVE_SINK.lock() = Some(ActiveCapture {
         epoch,
         sink,
         preview: local_preview,
@@ -113,7 +114,7 @@ pub fn run_capture(
 
     while running.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(100));
-        let stalled = ACTIVE_SINK.lock().unwrap().as_ref().is_some_and(|capture| {
+        let stalled = ACTIVE_SINK.lock().as_ref().is_some_and(|capture| {
             capture.last_frame.elapsed()
                 > if capture.received_frame {
                     Duration::from_secs(5)
@@ -135,7 +136,7 @@ pub fn run_capture(
     // its sink, leaving the camera dead after a "successful" swap. A superseded
     // capture exits quietly; the newer run_capture now owns teardown.
     let owned = {
-        let mut guard = ACTIVE_SINK.lock().unwrap();
+        let mut guard = ACTIVE_SINK.lock();
         if guard.as_ref().map(|c| c.epoch) == Some(epoch) {
             guard.take()
         } else {
@@ -175,7 +176,7 @@ pub fn push_frame<F>(
 ) where
     F: FnOnce(&mut [u8], &mut [u8], Option<&mut [u8]>) -> bool,
 {
-    let mut guard = ACTIVE_SINK.lock().unwrap();
+    let mut guard = ACTIVE_SINK.lock();
     let Some(capture) = guard.as_mut() else {
         return;
     };
@@ -572,8 +573,7 @@ mod tests {
             first.frame_id,
             "preview conversions must be rate limited"
         );
-        ACTIVE_SINK.lock().unwrap().as_mut().unwrap().last_preview =
-            Some(Instant::now() - PREVIEW_INTERVAL);
+        ACTIVE_SINK.lock().as_mut().unwrap().last_preview = Some(Instant::now() - PREVIEW_INTERVAL);
         push_test_frame(&data[..3], 4, 2, 90, 3000);
         push_test_frame(&data, 3, 2, 90, 3000);
         push_test_frame(&data, u32::MAX - 1, u32::MAX - 1, 90, 3000);

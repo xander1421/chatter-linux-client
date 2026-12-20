@@ -4,8 +4,8 @@
 //! rows. Categorisation, ordering and paging all happen below this line; the
 //! UI picks a tab id and an offset and renders what comes back.
 
+use parking_lot::Mutex;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 use crate::client::ChatterClient;
 use crate::domain::attachment::SharedCategory;
@@ -96,7 +96,7 @@ impl ChatterClient {
 
     /// Device-local, encrypted, per-account search history; absent in Shield mode.
     pub fn recent_searches(&self) -> Vec<String> {
-        let _lock = SEARCH_HISTORY_LOCK.lock().unwrap();
+        let _lock = SEARCH_HISTORY_LOCK.lock();
         let Some(key) = self.search_history_key() else {
             return Vec::new();
         };
@@ -132,7 +132,7 @@ impl ChatterClient {
     }
 
     fn change_recent_searches(&self, change: impl FnOnce(&mut Vec<String>)) -> Vec<String> {
-        let _lock = SEARCH_HISTORY_LOCK.lock().unwrap();
+        let _lock = SEARCH_HISTORY_LOCK.lock();
         let Some(key) = self.search_history_key() else {
             return Vec::new();
         };

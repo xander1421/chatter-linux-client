@@ -1,7 +1,8 @@
 //! MediaProjection frames delivered by the Android platform layer.
 
+use parking_lot::Mutex;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::native::yuv_helper;
@@ -64,7 +65,7 @@ pub fn begin(
         .ok_or("Android screen platform unavailable")?;
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut guard = STATE.lock().unwrap();
+    let mut guard = STATE.lock();
     if guard.is_some() {
         return Err("Screen share already starting or active".into());
     }
@@ -88,7 +89,7 @@ pub fn begin(
 }
 
 pub fn started(token: u64, width: u32, height: u32, metered: bool) {
-    let mut guard = STATE.lock().unwrap();
+    let mut guard = STATE.lock();
     let Some(capture) = guard.as_mut().filter(|capture| capture.token == token) else {
         return;
     };
@@ -112,7 +113,7 @@ pub fn started(token: u64, width: u32, height: u32, metered: bool) {
 }
 
 pub fn install_source(token: u64, source: NativeVideoSource) -> bool {
-    let mut guard = STATE.lock().unwrap();
+    let mut guard = STATE.lock();
     let Some(capture) = guard.as_mut().filter(|capture| capture.token == token) else {
         return false;
     };
@@ -131,13 +132,12 @@ pub fn install_source(token: u64, source: NativeVideoSource) -> bool {
 pub fn is_running() -> bool {
     STATE
         .lock()
-        .unwrap()
         .as_ref()
         .is_some_and(|capture| capture.source.is_some())
 }
 
 pub fn stopped(token: u64) {
-    let mut guard = STATE.lock().unwrap();
+    let mut guard = STATE.lock();
     if guard.as_ref().is_some_and(|capture| capture.token == token) {
         if let Some(mut capture) = guard.take() {
             if let Some(tx) = capture.ready.take() {
@@ -151,7 +151,7 @@ pub fn stopped(token: u64) {
 }
 
 pub fn stop() {
-    let token = STATE.lock().unwrap().as_ref().map(|capture| capture.token);
+    let token = STATE.lock().as_ref().map(|capture| capture.token);
     if let Some(token) = token {
         stopped(token);
         if let Some(platform) = PLATFORM.get() {
@@ -173,7 +173,7 @@ pub fn push_frame(
     timestamp_us: i64,
     metered: bool,
 ) {
-    let mut guard = STATE.lock().unwrap();
+    let mut guard = STATE.lock();
     let Some(capture) = guard.as_mut().filter(|capture| capture.token == token) else {
         return;
     };

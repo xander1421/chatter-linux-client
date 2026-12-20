@@ -139,10 +139,10 @@ impl PreKeyManager {
             .calculate_signature(&key_pair.public_key.serialize(), rng)
             .map_err(|e| CryptoError::Protocol(e.to_string()))?;
 
-        // Calculate timestamp
+        // Calculate timestamp (saturate to 0 if the system clock is before 1970)
         let timestamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("Time should move forward")
+            .unwrap_or_default()
             .as_millis();
 
         // Create the record using the GenericSignedPreKey trait

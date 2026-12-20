@@ -6,8 +6,9 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use hound::{SampleFormat as HoundSampleFormat, WavSpec, WavWriter};
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::MediaError;
@@ -140,7 +141,7 @@ impl AudioRecorder {
 
         // Clear any previous samples
         {
-            let mut samples = self.samples.lock().unwrap();
+            let mut samples = self.samples.lock();
             samples.clear();
         }
         self.meter_cursor = 0;
@@ -197,7 +198,7 @@ impl AudioRecorder {
     /// Read the input captured since the previous meter frame. This runs on
     /// the recording worker, never on the UI or CPAL callback thread.
     pub fn take_live_level(&mut self) -> u8 {
-        let samples = self.samples.lock().unwrap();
+        let samples = self.samples.lock();
         let fresh = &samples[self.meter_cursor.min(samples.len())..];
         let level = if fresh.is_empty() {
             0.0
@@ -241,7 +242,7 @@ impl AudioRecorder {
             .build_input_stream(
                 self.config,
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
-                    let mut samples = samples.lock().unwrap();
+                    let mut samples = samples.lock();
                     let remaining = max_samples.saturating_sub(samples.len());
                     for &sample in data.iter().take(remaining) {
                         // Keep the encoded PCM format as the only full recording buffer.
@@ -276,7 +277,7 @@ impl AudioRecorder {
             .unwrap_or(Duration::ZERO);
         self.start_time = None;
 
-        let sample_count = self.samples.lock().unwrap().len();
+        let sample_count = self.samples.lock().len();
 
         self.state = RecordingState::Stopped {
             sample_count,
@@ -310,7 +311,7 @@ impl AudioRecorder {
             }
         }
 
-        let samples = self.samples.lock().unwrap();
+        let samples = self.samples.lock();
         if samples.is_empty() {
             return Err(MediaError::RecordingError("no audio recorded".to_string()));
         }
@@ -340,17 +341,17 @@ impl AudioRecorder {
 
     /// Move captured PCM to the platform encoder after stopping the stream.
     pub fn take_pcm_i16(&mut self) -> Vec<i16> {
-        std::mem::take(&mut *self.samples.lock().unwrap())
+        std::mem::take(&mut *self.samples.lock())
     }
 
     /// Count captured interleaved samples without copying the recording.
     pub fn sample_count(&self) -> usize {
-        self.samples.lock().unwrap().len()
+        self.samples.lock().len()
     }
 
     /// Calculate the sent waveform from the canonical PCM buffer.
     pub fn waveform_i16(&self) -> Vec<u8> {
-        let samples = self.samples.lock().unwrap();
+        let samples = self.samples.lock();
         crate::media::waveform::waveform_from_pcm(
             &samples,
             self.sample_rate as usize * self.channels as usize,
@@ -363,7 +364,7 @@ impl AudioRecorder {
         #[cfg(target_os = "ios")]
         self.audio_session.take();
         self.start_time = None;
-        self.samples.lock().unwrap().clear();
+        self.samples.lock().clear();
         self.state = RecordingState::Idle;
     }
 

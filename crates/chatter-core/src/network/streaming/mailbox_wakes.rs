@@ -1,8 +1,9 @@
 //! Process-local random capabilities. Never persisted with account settings or logged.
 //! Re-registration on every ownership-proven poll repairs a server/cache restart.
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -15,7 +16,7 @@ struct TopicRegistry(Mutex<HashMap<Vec<u8>, Entry>>);
 
 impl TopicRegistry {
     fn topic(&self, public_key: &[u8]) -> String {
-        let mut topics = self.0.lock().unwrap();
+        let mut topics = self.0.lock();
         let entry = topics.entry(public_key.to_vec()).or_insert_with(|| {
             use rand::TryRngCore;
             let mut bytes = [0u8; 16];
@@ -32,7 +33,7 @@ impl TopicRegistry {
     }
 
     fn active(&self) -> Vec<String> {
-        let mut topics = self.0.lock().unwrap();
+        let mut topics = self.0.lock();
         topics.retain(|_, entry| entry.seen.elapsed() < Duration::from_secs(600));
         topics.values().map(|entry| entry.topic.clone()).collect()
     }
@@ -48,7 +49,7 @@ pub(crate) fn active() -> Vec<String> {
     registry().active()
 }
 pub(crate) fn clear() {
-    registry().0.lock().unwrap().clear();
+    registry().0.lock().clear();
 }
 
 #[cfg(test)]
@@ -68,13 +69,8 @@ mod tests {
     fn abandoned_mailbox_subscription_expires_and_new_registration_rotates() {
         let registry = super::TopicRegistry::default();
         let old = registry.topic(&[1; 32]);
-        registry
-            .0
-            .lock()
-            .unwrap()
-            .get_mut(&vec![1; 32])
-            .unwrap()
-            .seen = std::time::Instant::now() - std::time::Duration::from_secs(601);
+        registry.0.lock().get_mut(&vec![1; 32]).unwrap().seen =
+            std::time::Instant::now() - std::time::Duration::from_secs(601);
         assert!(registry.active().is_empty());
         assert_ne!(registry.topic(&[1; 32]), old);
     }
