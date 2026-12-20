@@ -101,15 +101,42 @@ fn initials_preset_by_colour(avatar: &[u8]) -> Option<usize> {
     })
 }
 
+/// Reuse the `Inter-SemiBold.ttf` bytes that `ui/theme/typography.slint`
+/// already registers into Slint's shared font collection instead of embedding
+/// a duplicate 410 KiB copy in `.rodata`.
+fn inter_semibold_font() -> Option<FontArc> {
+    static CACHED: std::sync::OnceLock<FontArc> = std::sync::OnceLock::new();
+    if let Some(font) = CACHED.get() {
+        return Some(font.clone());
+    }
+    let loaded = i_slint_core::context::with_global_context(
+        || Err(i_slint_core::platform::PlatformError::NoPlatform),
+        |ctx| {
+            let mut font_ctx = ctx.font_context().borrow_mut();
+            let family = font_ctx.inner.collection.family_by_name("Inter")?;
+            let font_info = family
+                .fonts()
+                .iter()
+                .find(|font| {
+                    font.weight().value().round() as i32 == 600
+                        && font.style() == Default::default()
+                })
+                .or_else(|| family.default_font())?;
+            let blob = font_info.load(None)?;
+            FontArc::try_from_vec(blob.as_ref().to_vec()).ok()
+        },
+    )
+    .ok()
+    .flatten()?;
+    let _ = CACHED.set(loaded.clone());
+    Some(loaded)
+}
+
 // Render the same initials shown by Avatar into real image bytes. Registration
 // uploads these bytes, so friends and linked surfaces see the chosen identity.
 pub fn registration_avatar(name: &str, color: [u8; 3]) -> Option<Vec<u8>> {
     const SIZE: u32 = 256;
-    let font = FontArc::try_from_slice(include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/fonts/Inter-SemiBold.ttf"
-    )))
-    .ok()?;
+    let font = inter_semibold_font()?;
     let initials = chatter_core::ui::message_row::initials_from_name(name);
     let text = if initials.is_empty() {
         "?"
@@ -154,4 +181,49 @@ pub fn registration_avatar(name: &str, color: [u8; 3]) -> Option<Vec<u8>> {
         .write_to(&mut output, image::ImageFormat::Png)
         .ok()?;
     Some(output.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_avatar_reuses_slint_registered_inter_semibold() {
+        const CHILD: &str = "CHATTER_REG_AVATAR_FONT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let test = format!(
+                "{}::registration_avatar_reuses_slint_registered_inter_semibold",
+                module_path!().split_once("::").unwrap().1
+            );
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let _w = crate::MainWindow::new().unwrap();
+        let bytes = registration_avatar("Alice Bob", DEFAULT_INITIALS_COLOR)
+            .expect("must render avatar from Slint's registered Inter-SemiBold font");
+        let img = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (256, 256));
+        let bg = [
+            DEFAULT_INITIALS_COLOR[0],
+            DEFAULT_INITIALS_COLOR[1],
+            DEFAULT_INITIALS_COLOR[2],
+            255,
+        ];
+        assert_eq!(img.get_pixel(0, 0).0, bg);
+        assert!(
+            img.pixels().any(|p| p.0 != bg),
+            "initials glyphs must actually be rasterized onto background"
+        );
+    }
 }

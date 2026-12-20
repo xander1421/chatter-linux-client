@@ -148,6 +148,17 @@ fn set_stack(w: &MainWindow, stack: Vec<SharedString>) {
     {
         crate::platform::android::share_in::discard_offered();
     }
+    let was_licenses = w
+        .global::<crate::ModalHostState>()
+        .get_modal_stack()
+        .iter()
+        .any(|s| s == "licenses");
+    let is_licenses = stack.iter().any(|s| s == "licenses");
+    if !was_licenses && is_licenses {
+        crate::bin_ui::features::modals::settings::populate_third_party_notices(w);
+    } else if was_licenses && !is_licenses {
+        crate::bin_ui::features::modals::settings::clear_third_party_notices(w);
+    }
     // Settings stays mounted under what it opens, so Slint needs "anywhere on
     // the stack", which it cannot compute from an array itself.
     w.global::<crate::ModalHostState>()

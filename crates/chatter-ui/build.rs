@@ -1,4 +1,112 @@
+fn compress_lz77(src: &[u8]) -> Vec<u8> {
+    const HASH_BITS: usize = 15;
+    const HASH_SIZE: usize = 1 << HASH_BITS;
+    const HASH_MASK: usize = HASH_SIZE - 1;
+    const WINDOW: usize = 65_535;
+    const PREV_MASK: usize = 65_535;
+    const MAX_MATCH: usize = 130;
+    const MAX_CHAIN: usize = 8;
+
+    let mut out = Vec::with_capacity(src.len() / 4 + 16);
+    out.extend_from_slice(&(src.len() as u32).to_le_bytes());
+
+    let mut head = vec![u32::MAX; HASH_SIZE];
+    let mut prev = vec![u32::MAX; PREV_MASK + 1];
+
+    let hash3 = |i: usize| -> usize {
+        (((src[i] as usize) << 10) ^ ((src[i + 1] as usize) << 5) ^ (src[i + 2] as usize))
+            & HASH_MASK
+    };
+
+    let flush_literals = |out: &mut Vec<u8>, mut start: usize, end: usize| {
+        while start < end {
+            let chunk = (end - start).min(128);
+            out.push((chunk - 1) as u8);
+            out.extend_from_slice(&src[start..start + chunk]);
+            start += chunk;
+        }
+    };
+
+    let mut i = 0usize;
+    let mut lit_start = 0usize;
+    let n = src.len();
+    while i < n {
+        let mut best_len = 0usize;
+        let mut best_dist = 0usize;
+        if i + 4 <= n {
+            let h = hash3(i);
+            let mut cand = head[h];
+            let mut steps = 0usize;
+            let max_ml = MAX_MATCH.min(n - i);
+            while cand != u32::MAX && steps < MAX_CHAIN {
+                let p = cand as usize;
+                let dist = i.saturating_sub(p);
+                if dist == 0 || dist > WINDOW {
+                    break;
+                }
+                if src[p + best_len] == src[i + best_len] && src[p..p + 3] == src[i..i + 3] {
+                    let mut ml = 3usize;
+                    while ml < max_ml && src[p + ml] == src[i + ml] {
+                        ml += 1;
+                    }
+                    if ml > best_len {
+                        best_len = ml;
+                        best_dist = dist;
+                        if ml == max_ml {
+                            break;
+                        }
+                    }
+                }
+                let next = prev[p & PREV_MASK];
+                if next >= cand {
+                    break;
+                }
+                cand = next;
+                steps += 1;
+            }
+        }
+        if best_len >= 4 {
+            flush_literals(&mut out, lit_start, i);
+            out.push(0x80 | ((best_len - 3) as u8));
+            out.extend_from_slice(&(best_dist as u16).to_le_bytes());
+            let end_insert = (i + best_len).min(n.saturating_sub(2));
+            for j in i..end_insert {
+                let h = hash3(j);
+                prev[j & PREV_MASK] = head[h];
+                head[h] = j as u32;
+            }
+            i += best_len;
+            lit_start = i;
+        } else {
+            if i + 3 <= n {
+                let h = hash3(i);
+                prev[i & PREV_MASK] = head[h];
+                head[h] = i as u32;
+            }
+            i += 1;
+        }
+    }
+    flush_literals(&mut out, lit_start, n);
+    out
+}
+
+fn generate_compressed_notices() {
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let notices_path = manifest_dir.join("../../assets/licenses/THIRD_PARTY_NOTICES.txt");
+    println!("cargo:rerun-if-changed={}", notices_path.display());
+    let raw = std::fs::read(&notices_path).unwrap_or_else(|e| {
+        panic!("Failed to read {}: {e}", notices_path.display());
+    });
+    let compressed = compress_lz77(&raw);
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let out_path = out_dir.join("third_party_notices.lz77");
+    std::fs::write(&out_path, &compressed).unwrap_or_else(|e| {
+        panic!("Failed to write {}: {e}", out_path.display());
+    });
+}
+
 fn main() {
+    generate_compressed_notices();
     // Keep the About page tied to the source revision compiled into this app.
     let commit = std::process::Command::new("git")
         .args(["rev-parse", "--short=8", "HEAD"])
