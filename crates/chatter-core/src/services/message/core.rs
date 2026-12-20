@@ -170,16 +170,28 @@ impl MessageService {
             ));
         }
 
-        // Server-visible content is the text-only placeholder — the server
-        // never sees plaintext on encrypted channels anyway, and unencrypted
-        // channels only ever ship text.
-        let content = chat_v1::message::Content {
-            r#type: Some(chat_v1::message::content::Type::Text(
-                trimmed_text.to_string(),
-            )),
-        };
-
         let require_encryption = self.channel_send_requires_encryption(channel_id)?;
+
+        // Server-visible content for public channels carries CDN attachment
+        // pointers in MixedContent (world-readable by design; private channels
+        // ignore this placeholder and wrap DataMessage in sender-key ciphertext).
+        let content = if !require_encryption && !attachment_pointers.is_empty() {
+            chat_v1::message::Content {
+                r#type: Some(chat_v1::message::content::Type::Mixed(
+                    chat_v1::message::MixedContent {
+                        text: trimmed_text.to_string(),
+                        files: Vec::new(),
+                        attachments: attachment_pointers.clone(),
+                    },
+                )),
+            }
+        } else {
+            chat_v1::message::Content {
+                r#type: Some(chat_v1::message::content::Type::Text(
+                    trimmed_text.to_string(),
+                )),
+            }
+        };
 
         // Sender-key channel: every key decision reads the VERIFIED membership.
         // No verified state, a failed verification or a fork blocks the send

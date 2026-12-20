@@ -393,6 +393,7 @@ impl MessageService {
                         chat_v1::message::content::Type::Mixed(chat_v1::message::MixedContent {
                             text: dm.body.clone(),
                             files,
+                            attachments: Vec::new(),
                         })
                     };
                     let mut patched = proto_msg.clone();

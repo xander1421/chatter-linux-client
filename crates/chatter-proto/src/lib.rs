@@ -23,6 +23,7 @@ pub mod google {
 /// Note: chat.v1.rs already includes chat.v1.tonic.rs via include!
 #[allow(clippy::all, missing_docs, unused_imports, non_camel_case_types)]
 pub mod chat_v1 {
+    pub use crate::content_v1 as content;
     include!(concat!(env!("OUT_DIR"), "/chat.v1.rs"));
 }
 

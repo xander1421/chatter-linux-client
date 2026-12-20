@@ -420,3 +420,160 @@ async fn reingesting_a_deleted_message_keeps_it_deleted() {
         "a re-fetched copy resurrected a deleted message"
     );
 }
+
+#[tokio::test]
+async fn public_channel_mixed_attachments_persist_and_private_refuses() {
+    static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+    MOCK_KEYRING.call_once(|| {
+        keyring::set_default_store(crate::system::keyring::test_credential_store());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let client = ChatterClient::builder()
+        .server_url("https://localhost:1")
+        .data_dir(dir.path().to_str().unwrap())
+        .build()
+        .unwrap();
+    bind_test_owner(&client);
+    let inbound = ChannelInbound::new(
+        client.messages().clone(),
+        client.attachments().clone(),
+        client.users().clone(),
+    );
+
+    let owner = UserId::new();
+    let public_channel_id = ChannelId::new();
+    let private_channel_id = ChannelId::new();
+    let pub_channel = crate::domain::channel::Channel::new(
+        public_channel_id,
+        "public-media".into(),
+        crate::domain::channel::ChannelType::Public,
+        owner,
+    );
+    let priv_channel = crate::domain::channel::Channel::new(
+        private_channel_id,
+        "private-media".into(),
+        crate::domain::channel::ChannelType::Private,
+        owner,
+    );
+    client.messages().channel_repo.insert(&pub_channel).unwrap();
+    client
+        .messages()
+        .channel_repo
+        .insert(&priv_channel)
+        .unwrap();
+    {
+        let conn = client.messages().database.connection().unwrap();
+        crate::storage::repositories::channel_repo::ChannelRepository::pin_type_in(
+            &conn,
+            &public_channel_id,
+            crate::domain::channel::ChannelType::Public,
+        )
+        .unwrap();
+        crate::storage::repositories::channel_repo::ChannelRepository::pin_type_in(
+            &conn,
+            &private_channel_id,
+            crate::domain::channel::ChannelType::Private,
+        )
+        .unwrap();
+    }
+
+    let pointer = chatter_proto::content_v1::AttachmentPointer {
+        cdn_key: "FtmBjqOpHgQ4UqISm6kh9w".to_string(),
+        encryption_key: vec![0x11; 64],
+        digest: vec![0x22; 32],
+        plaintext_size: 482_110,
+        content_type: "image/png".to_string(),
+        file_name: "scene.png".to_string(),
+        thumbnail_cdn_key: "dw0JeZFp3gt7J9xlmTR2Cg".to_string(),
+        thumbnail_key: vec![0x33; 64],
+        thumbnail_digest: vec![0x44; 32],
+        thumbnail_width: 320,
+        thumbnail_height: 180,
+        thumbnail_plaintext_size: 12_345,
+        width: 1920,
+        height: 1080,
+        ..Default::default()
+    };
+    let expected_att_id = crate::domain::ids::AttachmentId::from_cdn_key(&pointer.cdn_key);
+
+    // Public channel: captionless MixedContent with CDN pointer stores message + attachment record.
+    let pub_msg_id = crate::domain::ids::MessageId::new();
+    let pub_proto = chat_v1::Message {
+        id: pub_msg_id.to_string(),
+        channel_id: public_channel_id.to_string(),
+        author_id: UserId::new().to_string(),
+        timestamp: 2_000,
+        content: Some(chat_v1::message::Content {
+            r#type: Some(chat_v1::message::content::Type::Mixed(
+                chat_v1::message::MixedContent {
+                    text: String::new(),
+                    files: Vec::new(),
+                    attachments: vec![pointer.clone()],
+                },
+            )),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        inbound.ingest(&pub_proto, public_channel_id, false).await,
+        Ingested::Stored
+    );
+    let stored_msg = client
+        .messages()
+        .get_message_local(&pub_msg_id)
+        .unwrap()
+        .expect("public channel mixed message stored");
+    assert_eq!(stored_msg.attachments, vec![expected_att_id]);
+    let stored_att = client
+        .attachments()
+        .get(&expected_att_id)
+        .unwrap()
+        .expect("attachment pointer persisted locally");
+    assert_eq!(
+        stored_att.remote_url.as_deref(),
+        Some("FtmBjqOpHgQ4UqISm6kh9w")
+    );
+    assert_eq!(stored_att.encryption_key.as_deref(), Some(&[0x11; 64][..]));
+    assert_eq!(stored_att.encryption_iv.as_deref(), Some(&[0x22; 32][..]));
+    assert_eq!(
+        stored_att.metadata.thumbnail_cdn_key.as_deref(),
+        Some("dw0JeZFp3gt7J9xlmTR2Cg")
+    );
+    assert_eq!(stored_att.metadata.name, "scene.png");
+
+    // Private channel: unencrypted MixedContent with CDN pointer is refused fail-closed.
+    let priv_pointer = chatter_proto::content_v1::AttachmentPointer {
+        cdn_key: "ShCcRhSg-MSaCAgSMFfujA".to_string(),
+        ..pointer
+    };
+    let priv_att_id = crate::domain::ids::AttachmentId::from_cdn_key(&priv_pointer.cdn_key);
+    let priv_msg_id = crate::domain::ids::MessageId::new();
+    let priv_proto = chat_v1::Message {
+        id: priv_msg_id.to_string(),
+        channel_id: private_channel_id.to_string(),
+        author_id: UserId::new().to_string(),
+        timestamp: 3_000,
+        content: Some(chat_v1::message::Content {
+            r#type: Some(chat_v1::message::content::Type::Mixed(
+                chat_v1::message::MixedContent {
+                    text: String::new(),
+                    files: Vec::new(),
+                    attachments: vec![priv_pointer],
+                },
+            )),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        inbound.ingest(&priv_proto, private_channel_id, false).await,
+        Ingested::Dropped
+    );
+    assert!(
+        client
+            .messages()
+            .get_message_local(&priv_msg_id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(client.attachments().get(&priv_att_id).unwrap().is_none());
+}

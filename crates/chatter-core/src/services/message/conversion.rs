@@ -151,6 +151,23 @@ pub fn proto_to_domain_message_with_sender(
     })
 }
 
+fn mixed_attachment_ids(mixed: &chat_v1::message::MixedContent) -> Vec<AttachmentId> {
+    let mut ids: Vec<AttachmentId> = mixed
+        .files
+        .iter()
+        .filter_map(|f| f.id.parse().ok())
+        .collect();
+    for ptr in &mixed.attachments {
+        if !ptr.cdn_key.is_empty() {
+            let id = AttachmentId::from_cdn_key(&ptr.cdn_key);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 /// Extract attachment IDs from proto message content.
 fn extract_attachment_ids_from_content(
     proto_content: Option<&chat_v1::message::Content>,
@@ -172,14 +189,7 @@ fn extract_attachment_ids_from_content(
                 Vec::new()
             }
         }
-        chat_v1::message::content::Type::Mixed(mixed) => {
-            // Multiple file attachments
-            mixed
-                .files
-                .iter()
-                .filter_map(|f| f.id.parse().ok())
-                .collect()
-        }
+        chat_v1::message::content::Type::Mixed(mixed) => mixed_attachment_ids(mixed),
         _ => Vec::new(),
     }
 }
@@ -217,12 +227,9 @@ pub fn proto_content_to_domain(
             ])))
         }
         Some(chat_v1::message::content::Type::Mixed(mixed)) => {
-            // Text + attachments (how encrypted channel messages arrive post-refactor).
-            let attachment_ids: Vec<AttachmentId> = mixed
-                .files
-                .iter()
-                .filter_map(|f| f.id.parse().ok())
-                .collect();
+            // Text + attachments (private channel decrypted messages and public
+            // channel messages carrying CDN attachment pointers).
+            let attachment_ids = mixed_attachment_ids(mixed);
             let text = mixed.text.clone();
             let content = match (text.is_empty(), attachment_ids.is_empty()) {
                 (false, false) => MixedContent::new(text, attachment_ids),
@@ -455,5 +462,56 @@ mod tests {
 
         let result = proto_content_to_domain(Some(&proto_content));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_proto_mixed_cdn_attachment_pointers_extracted() {
+        use chat_v1::message::{Content, MixedContent, content::Type};
+        use chatter_proto::content_v1::AttachmentPointer;
+
+        let ptr = AttachmentPointer {
+            cdn_key: "FtmBjqOpHgQ4UqISm6kh9w".to_string(),
+            encryption_key: vec![0x11; 64],
+            digest: vec![0x22; 32],
+            plaintext_size: 1024,
+            content_type: "image/png".to_string(),
+            file_name: "photo.png".to_string(),
+            ..Default::default()
+        };
+        let expected_id = AttachmentId::from_cdn_key(&ptr.cdn_key);
+
+        let captionless = Content {
+            r#type: Some(Type::Mixed(MixedContent {
+                text: String::new(),
+                files: Vec::new(),
+                attachments: vec![ptr.clone()],
+            })),
+        };
+        assert_eq!(
+            extract_attachment_ids_from_content(Some(&captionless)),
+            vec![expected_id]
+        );
+        match proto_content_to_domain(Some(&captionless)).unwrap() {
+            MessageContent::Mixed(m) => {
+                assert!(m.text.is_none());
+                assert_eq!(m.attachment_ids, vec![expected_id]);
+            }
+            other => panic!("Expected Mixed, got {other:?}"),
+        }
+
+        let captioned = Content {
+            r#type: Some(Type::Mixed(MixedContent {
+                text: "look".to_string(),
+                files: Vec::new(),
+                attachments: vec![ptr],
+            })),
+        };
+        match proto_content_to_domain(Some(&captioned)).unwrap() {
+            MessageContent::Mixed(m) => {
+                assert_eq!(m.text.as_deref(), Some("look"));
+                assert_eq!(m.attachment_ids, vec![expected_id]);
+            }
+            other => panic!("Expected Mixed, got {other:?}"),
+        }
     }
 }

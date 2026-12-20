@@ -374,6 +374,7 @@ impl ChannelInbound {
                         chat_v1::message::content::Type::Mixed(chat_v1::message::MixedContent {
                             text: dm.body.clone(),
                             files,
+                            attachments: Vec::new(),
                         })
                     };
                     let mut patched = proto_msg.clone();
@@ -493,6 +494,37 @@ impl ChannelInbound {
                 }
             }
         } else {
+            if let Some(chat_v1::message::content::Type::Mixed(mixed)) =
+                proto_msg.content.as_ref().and_then(|c| c.r#type.as_ref())
+                && !mixed.attachments.is_empty()
+            {
+                if !self.messages.is_public_channel(&channel_id) {
+                    tracing::warn!(
+                        %channel_id,
+                        message_id = %proto_msg.id,
+                        "Unencrypted mixed attachments on non-public channel; dropping"
+                    );
+                    return Err(Ingested::Dropped);
+                }
+                let attachments = self.attachments.clone();
+                let pointers = mixed.attachments.clone();
+                let admitted = session.clone();
+                if let Err(error) = self
+                    .messages
+                    .database
+                    .run_blocking(move || {
+                        attachments
+                            .for_conversation(&crate::state::ActiveConversation::Channel(
+                                channel_id,
+                            ))
+                            .create_from_pointers_admitted(&pointers, Some(&admitted))
+                    })
+                    .await
+                {
+                    tracing::warn!(%error, "Failed to store public channel attachment records");
+                }
+                session.check().map_err(|_| Ingested::RetryableFailure)?;
+            }
             proto_msg.clone()
         };
 
