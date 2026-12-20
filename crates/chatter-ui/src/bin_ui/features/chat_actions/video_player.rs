@@ -22,7 +22,10 @@ pub fn wire_video_player_callbacks(window: &MainWindow) {
             if let Some(w) = weak_window.upgrade() {
                 w.global::<crate::ChatPane>()
                     .set_video_player_visible(false);
+                w.global::<crate::ChatPane>()
+                    .set_video_player_frame(slint::Image::default());
             }
+            crate::trim_allocator_memory();
             tracing::debug!("Video player closed");
         });
 

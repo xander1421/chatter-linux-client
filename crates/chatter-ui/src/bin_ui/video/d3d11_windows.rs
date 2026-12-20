@@ -21,6 +21,7 @@ use crate::MainWindow;
 
 /// Global D3D11 video state (must be thread_local for rendering notifier).
 thread_local! {
+    static VIDEO_WINDOW: RefCell<Option<slint::Weak<MainWindow>>> = const { RefCell::new(None) };
     static D3D11_VIDEO_STATE: RefCell<Option<D3D11VideoState>> = const { RefCell::new(None) };
 }
 
@@ -50,8 +51,17 @@ struct FrameData {
     rgba_data: Vec<u8>,
 }
 
-/// Check if D3D11 video is available on Windows.
+/// Record the main window at startup without installing a rendering notifier
+/// or initializing GStreamer.
+pub fn register_window(window: &MainWindow) {
+    VIDEO_WINDOW.with(|slot| *slot.borrow_mut() = Some(window.as_weak()));
+}
+
+/// Check if D3D11 video is available on Windows (lazily initializes GStreamer).
 pub fn is_d3d11_available() -> bool {
+    if !crate::ensure_gstreamer_initialized() {
+        return false;
+    }
     // Check for D3D11 video decoder (hardware decoding on Windows)
     gst::ElementFactory::find("d3d11h264dec").is_some()
         || gst::ElementFactory::find("d3d11h265dec").is_some()
@@ -63,10 +73,15 @@ pub fn is_d3d11_available() -> bool {
 /// Check if D3D11 context is connected (ready to play video).
 pub fn is_d3d11_connected() -> bool {
     D3D11_VIDEO_STATE.with(|cell| cell.borrow().as_ref().map(|s| s.connected).unwrap_or(false))
+        || VIDEO_WINDOW.with(|slot| slot.borrow().is_some())
 }
 
-/// Initialize D3D11 video rendering for the window on Windows.
-pub fn init_d3d11_video(window: &MainWindow) -> bool {
+/// Lazily initialize D3D11 video rendering for the window on first playback.
+pub fn ensure_d3d11_initialized(window: &MainWindow) -> bool {
+    if D3D11_VIDEO_STATE.with(|cell| cell.borrow().is_some()) {
+        return true;
+    }
+    register_window(window);
     if !is_d3d11_available() {
         tracing::info!("D3D11 video not available (no D3D11 decoders found)");
         return false;
@@ -159,6 +174,12 @@ fn fetch_next_frame_d3d11(state: &mut D3D11VideoState) -> Option<slint::Image> {
 
 /// Start playing video from memory using D3D11 hardware decoding on Windows.
 pub fn start_d3d11_video(data: Vec<u8>) -> Option<f64> {
+    if !D3D11_VIDEO_STATE.with(|cell| cell.borrow().is_some()) {
+        let window = VIDEO_WINDOW.with(|slot| slot.borrow().as_ref().and_then(|w| w.upgrade()))?;
+        if !ensure_d3d11_initialized(&window) {
+            return None;
+        }
+    }
     D3D11_VIDEO_STATE.with(|cell| {
         let mut state_ref = cell.borrow_mut();
         let state = state_ref.as_mut()?;
@@ -188,7 +209,9 @@ pub fn start_d3d11_video(data: Vec<u8>) -> Option<f64> {
         appsrc.set_callbacks(
             gst_app::AppSrcCallbacks::builder()
                 .need_data(move |appsrc, hint| {
-                    let mut pos = read_pos_need.lock().unwrap();
+                    let mut pos = read_pos_need
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let data = data_for_need.as_ref();
 
                     if *pos >= data.len() {
@@ -206,8 +229,7 @@ pub fn start_d3d11_video(data: Vec<u8>) -> Option<f64> {
                     let offset = *pos as u64;
 
                     let mut buffer = gst::Buffer::from_slice(slice.to_vec());
-                    {
-                        let buffer_ref = buffer.get_mut().unwrap();
+                    if let Some(buffer_ref) = buffer.get_mut() {
                         buffer_ref.set_offset(offset);
                         buffer_ref.set_offset_end(offset + chunk_size as u64);
                     }
@@ -223,7 +245,9 @@ pub fn start_d3d11_video(data: Vec<u8>) -> Option<f64> {
                     if offset_usize > data_arc.len() {
                         return false;
                     }
-                    *read_pos_seek.lock().unwrap() = offset_usize;
+                    *read_pos_seek
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = offset_usize;
                     true
                 })
                 .build()
@@ -256,7 +280,9 @@ pub fn start_d3d11_video(data: Vec<u8>) -> Option<f64> {
                     let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                     let rgba_data = map.as_slice().to_vec();
 
-                    *next_frame.lock().unwrap() = Some(FrameData {
+                    *next_frame
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(FrameData {
                         width: info.width(),
                         height: info.height(),
                         rgba_data,

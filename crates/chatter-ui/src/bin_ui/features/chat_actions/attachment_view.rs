@@ -45,7 +45,7 @@ fn viewer_dimensions(width: u32, height: u32) -> (u32, u32) {
 fn decode_static_image_for_viewer(
     data: &[u8],
 ) -> Result<(Vec<u8>, u32, u32), chatter_core::error::MediaError> {
-    let image = ImageProcessor::load_from_memory(data)?;
+    let image = ImageProcessor::decode_untrusted(data)?;
     let (display_width, display_height) = viewer_dimensions(image.width(), image.height());
     let rgba = image.thumbnail(display_width, display_height).to_rgba8();
     let width = rgba.width();
@@ -55,13 +55,38 @@ fn decode_static_image_for_viewer(
 
 #[cfg(test)]
 mod viewer_dimension_tests {
-    use super::viewer_dimensions;
+    use super::{decode_static_image_for_viewer, viewer_dimensions};
 
     #[test]
     fn bounds_both_orientations_without_upscaling() {
         assert_eq!(viewer_dimensions(4000, 3000), (2560, 1920));
         assert_eq!(viewer_dimensions(3000, 4000), (1920, 2560));
         assert_eq!(viewer_dimensions(800, 600), (800, 600));
+    }
+
+    #[test]
+    fn viewer_decoder_rejects_forged_image_bomb_headers() {
+        // Valid 1x1 PNG whose IHDR dimensions are forged to 20000x20000 (1.6 GiB RGBA).
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // IHDR width/height live at bytes 16..24 (big-endian u32 each).
+        png[16..20].copy_from_slice(&20_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&20_000u32.to_be_bytes());
+        assert!(decode_static_image_for_viewer(&png).is_err());
+
+        // Valid small PNG still decodes cleanly.
+        let mut ok_png = Vec::new();
+        image::DynamicImage::new_rgba8(32, 16)
+            .write_to(
+                &mut std::io::Cursor::new(&mut ok_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let (rgba, w, h) = decode_static_image_for_viewer(&ok_png).unwrap();
+        assert_eq!((w, h), (32, 16));
+        assert_eq!(rgba.len(), 32 * 16 * 4);
     }
 }
 
@@ -1025,9 +1050,12 @@ fn display_image_from_buffer(
                     tracing::warn!(
                         "CLICK: start_gif_animation_and_inline returned None, trying static"
                     );
-                    // Not animated, decode as static image
-                    match crate::bin_ui::slint_conversions::memory_to_slint_image(&data) {
-                        Ok(img) => {
+                    // Not animated, decode as bounded static image
+                    match decode_static_image_for_viewer(&data) {
+                        Ok((rgba, width, height)) => {
+                            let img = crate::bin_ui::slint_conversions::rgba_to_slint_image(
+                                &rgba, width, height,
+                            );
                             w.global::<crate::ChatPane>().set_image_viewer_source(img);
                             w.global::<crate::ChatPane>()
                                 .set_image_viewer_filename(filename_for_ui.into());

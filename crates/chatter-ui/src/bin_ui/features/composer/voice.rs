@@ -20,8 +20,14 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
     let cancel_generation = generation.clone();
     window.global::<VoiceRecording>().on_cancel(move || {
         cancel_generation.fetch_add(1, Ordering::SeqCst);
-        cancel_session.lock().unwrap().take();
-        cancel_ready.lock().unwrap().take();
+        cancel_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        cancel_ready
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(w) = weak.upgrade() {
             let g = w.global::<VoiceRecording>();
             g.set_active(false);
@@ -39,7 +45,10 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         if g.get_busy() {
             return;
         }
-        let retry = finish_ready.lock().unwrap().clone();
+        let retry = finish_ready
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         if let Some((ticket, note)) = retry {
             g.set_busy(true);
             g.set_status(chatter_i18n::tr("Preparing voice message…").into());
@@ -53,7 +62,11 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
             ));
             return;
         }
-        if let Some((_, recording)) = finish_session.lock().unwrap().take() {
+        if let Some((_, recording)) = finish_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             g.set_busy(true);
             g.set_status(chatter_i18n::tr("Preparing voice message…").into());
             recording.finish();
@@ -135,7 +148,9 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
             }
             let (recording, mut events) = client.start_voice_recording(conversation);
             {
-                let mut slot = session.lock().unwrap();
+                let mut slot = session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if generation.load(Ordering::SeqCst) != ticket {
                     return;
                 }
@@ -156,7 +171,9 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                             Ok(note) => {
                                 let note = Arc::new(note);
                                 {
-                                    let mut slot = ready.lock().unwrap();
+                                    let mut slot = ready
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                                     if generation.load(Ordering::SeqCst) != ticket { return; }
                                     *slot = Some((ticket, note.clone()));
                                 }
@@ -263,7 +280,9 @@ fn show_error(w: &MainWindow, text: &str) {
 }
 
 fn clear_session(session: &Mutex<Option<(u64, RecordingSession)>>, ticket: u64) {
-    let mut slot = session.lock().unwrap();
+    let mut slot = session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if slot.as_ref().is_some_and(|(id, _)| *id == ticket) {
         slot.take();
     }
@@ -307,7 +326,10 @@ async fn send_recording(
         };
         match result {
             Ok(pending) => {
-                ready.lock().unwrap().take();
+                ready
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
                 g.set_active(false);
                 if let Some(root) = thread_root {
                     client.add_thread_pending_attachment_for(

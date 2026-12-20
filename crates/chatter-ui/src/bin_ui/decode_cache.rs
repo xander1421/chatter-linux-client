@@ -32,9 +32,9 @@ pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 /// lossless WebP, ~4.5 ms to decode on desktop and ~1 MB of RGBA per copy.
 pub const AVATAR_PX: u32 = 128;
 
-const AVATAR_BUDGET: usize = 6 << 20;
-const THUMBNAIL_BUDGET: usize = 32 << 20;
-const GIF_BUDGET: usize = 24 << 20;
+const AVATAR_BUDGET: usize = 4 << 20;
+const THUMBNAIL_BUDGET: usize = 16 << 20;
+const GIF_BUDGET: usize = 12 << 20;
 
 /// Every frame of one inline GIF, with its delays in ms.
 #[derive(Clone)]
@@ -369,6 +369,7 @@ pub fn wipe() {
     let _wipe = trace::section(c"chatter.media.ram.wipe");
     chatter_core::media::static_preview::wipe();
     caches().wipe();
+    crate::trim_allocator_memory();
 }
 
 /// The app was hidden (Android Activity pause: screen locked, backgrounded).

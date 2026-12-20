@@ -436,6 +436,9 @@ pub fn start_video_frame_timer(
                 let first_inner = first_for_cb.clone();
                 let dispatch = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_invoke.upgrade() {
+                        // Lazily install the GL rendering notifier only once
+                        // call video actually starts delivering frames.
+                        crate::bin_ui::video::ensure_hw_video_notifier(&w);
                         if !first_inner.swap(true, Ordering::Relaxed) {
                             tracing::info!(
                                 "Video subscriber: first frames received, publishing {} remote video frames (GL path)",

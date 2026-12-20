@@ -170,3 +170,10 @@ could grow vectors3.125%larger. This is allocation evidence, not an established
 end-to-end latency improvement.
 
 The bounded EGL collector also queries optional DEQUEUE_READY and READS_DONE fields (support-mask bits 5 and 6), retaining the first five field positions. It packs all supported names into one query per retained record, with independent pending/invalid retirement and explicit generation/frame identity per result. Neither endpoint proves GPU busy time or the cause of a blocked call; runtime support must be measured. Nine collector policy tests, all 127 nonempty support subsets, delayed identity, closed-label and Android metadata checks pass. Full Android/device verification is recorded in the S9 audit report.
+
+## Desktop GPU cache cap, desktop purge & lazy notifier setup
+
+- `lib.rs`, `opengl_surface.rs`, `wgpu_29_surface.rs`, `wgpu_30_surface.rs`:
+  - Desktop Skia `DirectContext` resource cache is capped to 48 MiB (`DESKTOP_SKIA_RESOURCE_CACHE_LIMIT`) instead of the 256 MiB upstream default.
+  - `gpu_cleanup_pending` (`ctx.purge_unlocked_resources`) is enabled on desktop as well as Android when components free graphics resources (keeping `renderer_trace::Section` Android-only).
+  - `notifier_setup_done` tracks per-surface `RenderingSetup` delivery independently of `rendering_first_time` so a rendering notifier installed lazily after the first frame (when video/call playback starts) still receives `RenderingSetup` and `RenderingTeardown`, keeping `partial_rendering_state()` enabled at boot when idle.

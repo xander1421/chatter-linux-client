@@ -1,18 +1,22 @@
 //! Linux GL-accelerated video rendering.
 //!
-//! Uses EGL context sharing between Slint and GStreamer's GL elements
-//! (glupload + glcolorconvert) for zero-copy GPU video rendering.
+//! Decodes media frames to system-memory RGBA via GStreamer (`decodebin3 ->
+//! videoconvert -> videoscale -> appsink`) and uploads them on the render
+//! thread into persistent OpenGL textures via `gl_call` (shared with call
+//! video). Both GStreamer initialization and the Slint rendering notifier are
+//! deferred until the first video playback or call-video frame so Skia partial
+//! rendering stays active at boot and GStreamer/CUDA are never loaded while
+//! idle.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use gstreamer_gl as gst_gl;
-use gstreamer_gl::prelude::*;
-use gstreamer_gl_egl as gst_gl_egl;
 use gstreamer_video as gst_video;
+use gstreamer_video::prelude::*;
 
 use chatter_core::media::CbcRangeDecryptor;
 use slint::ComponentHandle;
@@ -22,13 +26,12 @@ use crate::MainWindow;
 
 // Global GL video state (must be thread_local for rendering notifier).
 thread_local! {
+    static VIDEO_WINDOW: RefCell<Option<slint::Weak<MainWindow>>> = const { RefCell::new(None) };
     static GL_VIDEO_STATE: RefCell<Option<GLVideoState>> = const { RefCell::new(None) };
 }
 
-/// Snapshot of the wrapped GStreamer GL context so background pipeline
-/// preparation can inspect GL readiness and pass the context to `NeedContext`
-/// without blocking or touching `GL_VIDEO_STATE` on the Slint UI thread.
-static SHARED_GL_CONTEXT: Mutex<Option<gst_gl::GLContext>> = Mutex::new(None);
+/// Whether `register_window` has captured a live window for lazy GL upload.
+static HAS_WINDOW: AtomicBool = AtomicBool::new(false);
 
 /// State for GL video playback (UI/render thread only).
 struct GLVideoState {
@@ -38,10 +41,6 @@ struct GLVideoState {
     pipeline: Option<gst::Pipeline>,
     /// Next frame ready for rendering.
     next_frame: Arc<Mutex<Option<(gst_video::VideoInfo, gst::Buffer)>>>,
-    /// GStreamer GL context (wrapped from Slint's EGL context).
-    gst_gl_context: Option<gst_gl::GLContext>,
-    /// Whether GL is connected.
-    connected: bool,
     /// Video duration in ms.
     duration_ms: u64,
     /// Whether playing.
@@ -80,39 +79,38 @@ impl Drop for PreparedGlVideo {
     }
 }
 
-/// Check if GL video is available.
+/// Record the main window at startup without installing a rendering notifier
+/// or initializing GStreamer.
+pub fn register_window(window: &MainWindow) {
+    VIDEO_WINDOW.with(|slot| *slot.borrow_mut() = Some(window.as_weak()));
+    HAS_WINDOW.store(true, Ordering::Release);
+}
+
+/// Check if Linux GStreamer video playback is available (lazily initializes GStreamer).
 pub fn is_gl_available() -> bool {
-    gst::ElementFactory::find("glupload").is_some()
-        && gst::ElementFactory::find("glcolorconvert").is_some()
+    HAS_WINDOW.load(Ordering::Acquire)
+        && crate::ensure_gstreamer_initialized()
+        && gst::ElementFactory::find("decodebin3").is_some()
 }
 
-/// Check if GL context is connected (ready to play video). Safe from any thread.
+/// Check if a window is registered for video upload. Safe from any thread.
 pub fn is_gl_connected() -> bool {
-    let connected = SHARED_GL_CONTEXT
-        .lock()
-        .map(|ctx| ctx.is_some())
-        .unwrap_or(false);
-    tracing::debug!("is_gl_connected() = {}", connected);
-    connected
+    HAS_WINDOW.load(Ordering::Acquire)
 }
 
-/// Initialize GL video rendering for the window.
-///
-/// Sets up the rendering notifier to fetch GL textures during render.
-/// Returns true if GL video was successfully initialized.
-pub fn init_gl_video(window: &MainWindow) -> bool {
-    // Check for required GL elements
-    if !is_gl_available() {
-        tracing::info!("GL video not available (glupload/glcolorconvert not found)");
-        return false;
+/// Lazily install the rendering notifier for GL texture uploads (both media
+/// player and call video) on first use. Idempotent on the UI thread.
+pub fn ensure_notifier_installed(window: &MainWindow) -> bool {
+    let already = GL_VIDEO_STATE.with(|cell| cell.borrow().is_some());
+    if already {
+        return true;
     }
+    register_window(window);
 
     let state = GLVideoState {
         appsink: None,
         pipeline: None,
         next_frame: Arc::new(Mutex::new(None)),
-        gst_gl_context: None,
-        connected: false,
         duration_ms: 0,
         is_playing: false,
         audio_elements: Arc::new(Mutex::new(Vec::new())),
@@ -126,7 +124,7 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
         *cell.borrow_mut() = Some(state);
     });
 
-    // Set up rendering notifier
+    // Set up rendering notifier lazily when video or call rendering activates.
     let weak = window.as_weak();
     if let Err(e) = window
         .window()
@@ -134,19 +132,7 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
             crate::record_startup_frame(&state);
             match state {
                 slint::RenderingState::RenderingSetup => {
-                    tracing::info!("RenderingSetup callback fired - connecting GL context");
-                    // Connect GL context when rendering is set up
-                    GL_VIDEO_STATE.with(|cell| {
-                        if let Some(ref mut video_state) = *cell.borrow_mut() {
-                            if let Err(e) = connect_gl_context(video_state, graphics_api) {
-                                tracing::warn!("Failed to connect GL context: {}", e);
-                            }
-                        } else {
-                            tracing::warn!("GL_VIDEO_STATE is None in RenderingSetup");
-                        }
-                    });
-                    // Multiplex the single rendering notifier: also load the
-                    // call-video GL texture uploader's function table.
+                    tracing::info!("RenderingSetup callback fired - loading GL texture uploader");
                     super::gl_call::on_rendering_setup(graphics_api);
                 }
                 slint::RenderingState::BeforeRendering => {
@@ -216,18 +202,10 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
                     }
                 }
                 slint::RenderingState::RenderingTeardown => {
-                    // Clean up GL resources
-                    if let Ok(mut shared) = SHARED_GL_CONTEXT.lock() {
-                        *shared = None;
-                    }
                     GL_VIDEO_STATE.with(|cell| {
                         if let Some(ref mut video_state) = *cell.borrow_mut() {
-                            video_state.connected = false;
                             if let Ok(mut next) = video_state.next_frame.lock() {
                                 *next = None;
-                            }
-                            if let Some(ctx) = video_state.gst_gl_context.take() {
-                                let _ = ctx.activate(false);
                             }
                         }
                     });
@@ -239,95 +217,28 @@ pub fn init_gl_video(window: &MainWindow) -> bool {
         })
     {
         tracing::error!(
-            "Failed to set rendering notifier: {:?} - this prevents hardware video",
+            "Failed to set rendering notifier: {:?} - falling back to software video",
             e
         );
+        GL_VIDEO_STATE.with(|cell| *cell.borrow_mut() = None);
         return false;
     }
 
-    tracing::info!(
-        "GL video rendering initialized - waiting for first render to connect GL context"
-    );
+    // Trigger a frame so RenderingSetup initializes `gl_call` before the first video frame.
+    window.window().request_redraw();
+    tracing::info!("GL video rendering notifier lazily installed");
     true
 }
 
-/// Connect the GL context from Slint to GStreamer.
-fn connect_gl_context(
-    state: &mut GLVideoState,
-    graphics_api: &slint::GraphicsAPI<'_>,
-) -> Result<(), String> {
-    tracing::info!(
-        "connect_gl_context called, already connected: {}",
-        state.connected
-    );
-    if state.connected {
-        return Ok(());
+fn ensure_registered_window_notifier() -> bool {
+    if GL_VIDEO_STATE.with(|cell| cell.borrow().is_some()) {
+        return true;
     }
-
-    // Load EGL functions
-    let egl = match graphics_api {
-        slint::GraphicsAPI::NativeOpenGL { get_proc_address } => {
-            tracing::info!("Graphics API is NativeOpenGL - loading EGL functions");
-            glutin_egl_sys::egl::Egl::load_with(|symbol| {
-                std::ffi::CString::new(symbol)
-                    .map_or(std::ptr::null(), |name| get_proc_address(&name))
-            })
-        }
-        _ => {
-            tracing::error!("Graphics API is NOT NativeOpenGL - cannot use hardware video");
-            return Err("Unsupported graphics API - requires OpenGL".to_string());
-        }
-    };
-
-    // Wrap Slint's EGL context for GStreamer
-    let (gst_gl_context, _gst_gl_display) = unsafe {
-        let platform = gst_gl::GLPlatform::EGL;
-        let egl_display = egl.GetCurrentDisplay();
-        let native_context = egl.GetCurrentContext();
-
-        tracing::info!(
-            "EGL display: {:?}, context: {:?}",
-            egl_display,
-            native_context
-        );
-
-        if egl_display.is_null() {
-            return Err("EGL display is null - no current display".to_string());
-        }
-        if native_context.is_null() {
-            return Err("EGL context is null - no current context".to_string());
-        }
-
-        let display = gst_gl_egl::GLDisplayEGL::with_egl_display(egl_display as usize)
-            .map_err(|e| format!("Failed to wrap EGL display: {}", e))?;
-
-        let gl_api = gst_gl::GLContext::current_gl_api(platform);
-        tracing::info!("Current GL API: {:?}", gl_api);
-
-        let context =
-            gst_gl::GLContext::new_wrapped(&display, native_context as _, platform, gl_api.0)
-                .ok_or_else(|| {
-                    "Failed to wrap GL context - GLContext::new_wrapped returned None".to_string()
-                })?;
-
-        (context, display)
-    };
-
-    // Activate and fill context info
-    gst_gl_context
-        .activate(true)
-        .map_err(|e| format!("Failed to activate GL context: {}", e))?;
-    gst_gl_context
-        .fill_info()
-        .map_err(|e| format!("Failed to fill GL info: {}", e))?;
-
-    state.gst_gl_context = Some(gst_gl_context.clone());
-    state.connected = true;
-    if let Ok(mut shared) = SHARED_GL_CONTEXT.lock() {
-        *shared = Some(gst_gl_context);
+    let window = VIDEO_WINDOW.with(|slot| slot.borrow().as_ref().and_then(|w| w.upgrade()));
+    match window {
+        Some(w) => ensure_notifier_installed(&w),
+        None => false,
     }
-    tracing::info!("GL context connected successfully - hardware video ready");
-    Ok(())
 }
 
 /// Fetch the next frame and upload it to a GL texture for rendering.
@@ -335,7 +246,8 @@ fn connect_gl_context(
 /// Runs on the render thread (Slint's BeforeRendering notifier). Maps the
 /// system-memory RGBA buffer the appsink delivered, repacks it tightly (the
 /// buffer may carry stride padding), and uploads it via the proven `gl_call`
-/// manual uploader, returning a `BorrowedOpenGLTexture` Slint image.
+/// manual uploader, returning a `BorrowedOpenGLTexture` Slint image (or a
+/// CPU `slint::Image` if the active backend is not OpenGL).
 fn fetch_next_frame(state: &mut GLVideoState) -> Option<slint::Image> {
     // Track frame statistics for debugging
     static FRAME_FETCH_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -361,7 +273,15 @@ fn fetch_next_frame(state: &mut GLVideoState) -> Option<slint::Image> {
     let row_bytes = (width as usize) * 4;
     let required = row_bytes.checked_mul(height as usize)?;
     if src_stride == row_bytes && src.len() >= required {
-        return super::gl_call::upload_media_player_frame(&src[..required], width, height);
+        return super::gl_call::upload_media_player_frame(&src[..required], width, height).or_else(
+            || {
+                Some(crate::bin_ui::slint_conversions::rgba_to_slint_image(
+                    &src[..required],
+                    width,
+                    height,
+                ))
+            },
+        );
     }
     state.staging.resize(required, 0);
     let tight = &mut state.staging;
@@ -374,7 +294,11 @@ fn fetch_next_frame(state: &mut GLVideoState) -> Option<slint::Image> {
         tight[d..d + row_bytes].copy_from_slice(&src[s..s + row_bytes]);
     }
 
-    super::gl_call::upload_media_player_frame(tight, width, height)
+    super::gl_call::upload_media_player_frame(tight, width, height).or_else(|| {
+        Some(crate::bin_ui::slint_conversions::rgba_to_slint_image(
+            tight, width, height,
+        ))
+    })
 }
 
 /// Start playing video from memory using GL rendering.
@@ -520,17 +444,16 @@ pub fn discard_prepared_gl_video(mut prepared: PreparedGlVideo) {
 /// thread) and transitions the new pipeline to `Playing`.
 pub fn commit_prepared_gl_video(mut prepared: PreparedGlVideo) -> Option<f64> {
     let inner = prepared.inner.take()?;
+    if !ensure_registered_window_notifier() {
+        spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
+        return None;
+    }
     GL_VIDEO_STATE.with(|cell| {
         let mut state_ref = cell.borrow_mut();
         let Some(state) = state_ref.as_mut() else {
             spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
             return None;
         };
-        if !state.connected {
-            tracing::warn!("GL context disconnected before prepared video could be committed");
-            spawn_pipeline_teardown(inner.pipeline, inner.audio_elements);
-            return None;
-        }
 
         // Stop any existing pipeline off the UI thread.
         if let Some(old_pipeline) = state.pipeline.take() {
@@ -578,11 +501,9 @@ fn prepare_gl_video_source(
     source: VideoSource,
     still_current: impl Fn() -> bool,
 ) -> Option<PreparedGlVideo> {
-    if !still_current() {
+    if !still_current() || !crate::ensure_gstreamer_initialized() {
         return None;
     }
-
-    let gst_gl_context = SHARED_GL_CONTEXT.lock().ok()?.clone()?;
 
     // Per-pipeline appsink delivering CPU-side RGBA system memory. videoconvert
     // does the YUV->RGBA conversion (correct colorimetry for every stream), and
@@ -922,38 +843,6 @@ fn prepare_gl_video_source(
             }
         }
     });
-
-    // Set up bus handler for GL context messages
-    if let Some(bus) = pipeline.bus() {
-        bus.set_sync_handler(move |_, msg| {
-            if let gst::MessageView::NeedContext(ctx) = msg.view() {
-                let ctx_type = ctx.context_type();
-
-                if let Some(element) = msg.src().and_then(|s| s.downcast_ref::<gst::Element>()) {
-                    if ctx_type == "gst.gl.app_context" {
-                        let mut gst_context = gst::Context::new(ctx_type, true);
-                        if let Some(gst_context) = gst_context.get_mut() {
-                            gst_context.structure_mut().set("context", &gst_gl_context);
-                        }
-                        element.set_context(&gst_context);
-                        tracing::debug!("Provided gst.gl.app_context to {}", element.name());
-                    } else if ctx_type == "gst.gl.GLDisplay" {
-                        let display = gst_gl_context.display();
-                        let mut gst_context = gst::Context::new(ctx_type, true);
-                        if let Some(gst_context) = gst_context.get_mut() {
-                            gst_context
-                                .structure_mut()
-                                .set("gst.gl.GLDisplay", &display);
-                        }
-                        element.set_context(&gst_context);
-                        tracing::debug!("Provided gst.gl.GLDisplay to {}", element.name());
-                    }
-                }
-                return gst::BusSyncReply::Drop;
-            }
-            gst::BusSyncReply::Pass
-        });
-    }
 
     // Start pipeline in PAUSED to allow preroll off the UI thread.
     if pipeline.set_state(gst::State::Paused).is_err() {

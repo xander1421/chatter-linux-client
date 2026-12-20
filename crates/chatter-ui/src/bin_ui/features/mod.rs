@@ -35,7 +35,7 @@ pub mod modals;
 pub mod navigation;
 pub mod server_records;
 pub mod sidebar;
-mod static_images;
+pub(crate) mod static_images;
 pub mod status;
 pub mod thread;
 pub mod unified_search;

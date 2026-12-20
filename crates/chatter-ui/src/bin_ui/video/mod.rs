@@ -21,25 +21,44 @@ mod d3d11_windows;
 
 use crate::MainWindow;
 
-/// Initialize hardware-accelerated video for the window.
-/// Returns true if hardware video was successfully initialized.
-pub fn init_hw_video(window: &MainWindow) -> bool {
+/// Register the main window for lazy hardware video / call-video GL notifier
+/// activation on first playback without installing a rendering notifier or
+/// initializing GStreamer at boot.
+pub fn register_window(window: &MainWindow) {
+    #[cfg(target_os = "linux")]
+    gl_linux::register_window(window);
+
+    #[cfg(target_os = "windows")]
+    d3d11_windows::register_window(window);
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let _ = window;
+}
+
+/// Lazily install the rendering notifier needed for GL texture upload once
+/// video playback or call video actually starts.
+pub fn ensure_hw_video_notifier(window: &MainWindow) -> bool {
     #[cfg(target_os = "linux")]
     {
-        gl_linux::init_gl_video(window)
+        gl_linux::ensure_notifier_installed(window)
     }
 
     #[cfg(target_os = "windows")]
     {
-        d3d11_windows::init_d3d11_video(window)
+        d3d11_windows::ensure_d3d11_initialized(window)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = window;
-        tracing::info!("Hardware video not supported on this platform");
         false
     }
+}
+
+/// Initialize hardware-accelerated video for the window.
+/// Returns true if hardware video was successfully initialized.
+pub fn init_hw_video(window: &MainWindow) -> bool {
+    ensure_hw_video_notifier(window)
 }
 
 /// Check if hardware video is available.

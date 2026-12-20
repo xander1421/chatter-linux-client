@@ -120,7 +120,9 @@ fn wire_paste(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pending
             let Some(w) = weak.upgrade() else { return };
             let s = text.to_string();
             if s.is_empty() {
-                *pending.lock().unwrap() = None;
+                *pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 w.global::<crate::AuthFlow>()
                     .set_link_approve_preview_ready(false);
                 w.global::<crate::AuthFlow>()
@@ -148,10 +150,14 @@ fn wire_paste(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pending
                         .set_link_approve_verification_code(preview.verification_code().into());
                     w.global::<crate::AuthFlow>()
                         .set_link_approve_error("".into());
-                    *pending.lock().unwrap() = Some(preview);
+                    *pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(preview);
                 }
                 Err(e) => {
-                    *pending.lock().unwrap() = None;
+                    *pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                     w.global::<crate::AuthFlow>()
                         .set_link_approve_preview_ready(false);
                     w.global::<crate::AuthFlow>()
@@ -182,7 +188,11 @@ fn wire_submit(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pendin
 
             // Consume the pending link. If it's already been taken (double-
             // submit, or paste was never successful), bail with a clear error.
-            let token = match pending.lock().unwrap().take() {
+            let token = match pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
                 Some(t) => t,
                 None => {
                     if let Some(w) = weak.upgrade() {
@@ -243,7 +253,9 @@ fn wire_submit(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pendin
 }
 
 fn reset(w: &MainWindow, pending: &PendingSlot) {
-    *pending.lock().unwrap() = None;
+    *pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     w.global::<crate::AuthFlow>()
         .set_link_approve_url("".into());
     w.global::<crate::AuthFlow>()

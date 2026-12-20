@@ -253,6 +253,7 @@ pub(super) async fn handle_message_received(
                 w.as_weak(),
                 ui_ctx_ui.clone(),
             );
+            crate::bin_ui::features::static_images::wake();
 
             if was_at_bottom && !w.global::<crate::ChatPane>().get_history_has_newer() {
                 w.global::<crate::ChatPane>().set_is_at_bottom(true);

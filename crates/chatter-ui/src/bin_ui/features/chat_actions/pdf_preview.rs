@@ -17,6 +17,7 @@ pub(super) fn discard_content() {
     preview_state::clear_pdf_preview();
     #[cfg(feature = "desktop")]
     pdf_renderer::clear();
+    crate::trim_allocator_memory();
 }
 
 /// Wire PDF preview callbacks.
@@ -335,7 +336,7 @@ mod pdf_renderer {
     use crate::bin_ui::slint_conversions::rgba_to_slint_image;
 
     const RENDER_WIDTH: u32 = 800;
-    const CACHE_BYTES: usize = 16 * 1024 * 1024;
+    const CACHE_BYTES: usize = 8 * 1024 * 1024;
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     static WORKER: OnceLock<mpsc::Sender<Command>> = OnceLock::new();
     static PAGE: Mutex<(i32, i32)> = Mutex::new((0, 0));
@@ -378,6 +379,7 @@ mod pdf_renderer {
                     document = None;
                     cache.clear();
                     cache_bytes = 0;
+                    crate::trim_allocator_memory();
                     continue;
                 }
                 Command::Load(generation, bytes, weak) => {

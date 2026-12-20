@@ -30,9 +30,14 @@ fn call_picker(method: &str) -> Result<(), String> {
 
 pub async fn create() -> Result<bool, String> {
     let (tx, rx) = oneshot::channel();
-    *CREATE_PENDING.lock().unwrap() = Some(tx);
+    *CREATE_PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
     if let Err(e) = call_picker("launchBackupCreate") {
-        CREATE_PENDING.lock().unwrap().take();
+        CREATE_PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         return Err(e);
     }
     Ok(rx.await.unwrap_or(false))
@@ -40,9 +45,14 @@ pub async fn create() -> Result<bool, String> {
 
 pub async fn open() -> Result<Option<PathBuf>, String> {
     let (tx, rx) = oneshot::channel();
-    *OPEN_PENDING.lock().unwrap() = Some(tx);
+    *OPEN_PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
     if let Err(e) = call_picker("launchBackupOpen") {
-        OPEN_PENDING.lock().unwrap().take();
+        OPEN_PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         return Err(e);
     }
     Ok(rx.await.unwrap_or(None))
@@ -77,7 +87,11 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnBackupDestin
     selected: jni::sys::jboolean,
 ) {
     env.with_env(|_| -> jni::errors::Result<()> {
-        if let Some(tx) = CREATE_PENDING.lock().unwrap().take() {
+        if let Some(tx) = CREATE_PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = tx.send(selected);
         }
         Ok(())
@@ -93,7 +107,11 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnBackupDocume
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         let path: String = path.try_to_string(&env)?.into();
-        if let Some(tx) = OPEN_PENDING.lock().unwrap().take() {
+        if let Some(tx) = OPEN_PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = tx.send((!path.is_empty()).then(|| PathBuf::from(path)));
         }
         Ok(())

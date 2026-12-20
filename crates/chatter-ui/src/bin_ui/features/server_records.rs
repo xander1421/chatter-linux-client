@@ -18,7 +18,9 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         .global::<ServerRecordsGlobal>()
         .on_open(move |kind, channel| {
             if let Some(w) = weak.upgrade() {
-                *loaded_on_open.lock().unwrap() = Default::default();
+                *loaded_on_open
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
                 let g = w.global::<ServerRecordsGlobal>();
                 g.set_kind(kind);
                 g.set_channel(channel);
@@ -158,11 +160,19 @@ fn request(
             match result {
                 Ok(next) => {
                     let page = if more {
-                        chatter_core::ui::merge_pages(loaded.lock().unwrap().clone(), next)
+                        chatter_core::ui::merge_pages(
+                            loaded
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .clone(),
+                            next,
+                        )
                     } else {
                         next
                     };
-                    *loaded.lock().unwrap() = page.clone();
+                    *loaded
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = page.clone();
                     let notifications = page
                         .notifications
                         .into_iter()

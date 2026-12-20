@@ -4,7 +4,11 @@
 //! Subsumes the former `quick_switcher.rs` and the search half of `header.rs`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -192,7 +196,7 @@ fn wire_calendar(window: &MainWindow) {
         .global::<crate::SearchPane>()
         .on_unified_search_calendar_shift(move |delta| {
             let Some(w) = weak.upgrade() else { return };
-            let mut current = month.lock().unwrap();
+            let mut current = lock_unpoisoned(&month);
             if delta != 0 {
                 let index = current.year() * 12 + current.month0() as i32 + delta;
                 let year = index.div_euclid(12);
@@ -351,7 +355,7 @@ fn wire_opened(
                 let mode = ui_ctx.anon_mode_enabled();
                 w.global::<crate::SearchPane>()
                     .set_unified_search_page_limits(ModelRc::new(VecModel::from(vec![50; 7])));
-                let mut previous_mode = recent_mode.lock().unwrap();
+                let mut previous_mode = lock_unpoisoned(&recent_mode);
                 if previous_mode.is_some_and(|previous| previous != mode) {
                     w.global::<crate::SearchPane>()
                         .set_unified_search_recents(ModelRc::new(VecModel::default()));
@@ -366,10 +370,7 @@ fn wire_opened(
                 }
                 *previous_mode = Some(mode);
                 set_recents(&w, ui_ctx.recent_searches());
-                requests
-                    .lock()
-                    .unwrap()
-                    .invalidate(ui_ctx.auth_snapshot().session_revision, "");
+                lock_unpoisoned(&requests).invalidate(ui_ctx.auth_snapshot().session_revision, "");
                 clear_search_rows(&w);
                 w.global::<crate::SearchPane>()
                     .invoke_unified_search_changed(
@@ -404,7 +405,7 @@ fn wire_session(
             }
             revision = next;
             // Invalidate immediately, even before the UI processes the reset.
-            requests.lock().unwrap().invalidate(next, "");
+            lock_unpoisoned(&requests).invalidate(next, "");
             let requests = requests.clone();
             let weak = weak.clone();
             let auth = auth.clone();
@@ -413,7 +414,7 @@ fn wire_session(
                     return;
                 }
                 if let Some(w) = weak.upgrade() {
-                    requests.lock().unwrap().invalidate(next, "");
+                    lock_unpoisoned(&requests).invalidate(next, "");
                     clear_search_rows(&w);
                     w.global::<crate::SearchPane>()
                         .set_unified_search_conversations(ModelRc::new(VecModel::default()));
@@ -448,10 +449,7 @@ fn wire_closed(
     window
         .global::<crate::SearchPane>()
         .on_unified_search_closed(move || {
-            requests
-                .lock()
-                .unwrap()
-                .invalidate(ui_ctx.auth_snapshot().session_revision, "");
+            lock_unpoisoned(&requests).invalidate(ui_ctx.auth_snapshot().session_revision, "");
             if let Some(w) = weak.upgrade() {
                 let query = w
                     .global::<crate::SearchPane>()
@@ -525,14 +523,12 @@ fn wire_changed(
         .on_unified_search_changed(move |query: SharedString| {
             let query_str = query.to_string();
             if let Some(w) = weak.upgrade() {
-                if !requests.lock().unwrap().same_query(&query_str) {
+                if !lock_unpoisoned(&requests).same_query(&query_str) {
                     w.global::<crate::SearchPane>()
                         .set_unified_search_page_limits(ModelRc::new(VecModel::from(vec![50; 7])));
                 }
             }
-            let ticket = requests
-                .lock()
-                .unwrap()
+            let ticket = lock_unpoisoned(&requests)
                 .invalidate(ui_ctx.auth_snapshot().session_revision, &query_str);
 
             // People: flag handle-shaped queries (enables the resolve-on-Enter
@@ -557,9 +553,7 @@ fn wire_changed(
             let conversations_query = query_str.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(160));
-                if !conversations_requests
-                    .lock()
-                    .unwrap()
+                if !lock_unpoisoned(&conversations_requests)
                     .pending(ticket, conversations_ctx.auth_snapshot().session_revision)
                 {
                     return;
@@ -570,9 +564,7 @@ fn wire_changed(
                         return;
                     };
                     if !w.global::<crate::SearchPane>().get_unified_search_open()
-                        || !conversations_requests
-                            .lock()
-                            .unwrap()
+                        || !lock_unpoisoned(&conversations_requests)
                             .pending(ticket, conversations_ctx.auth_snapshot().session_revision)
                     {
                         return;
@@ -620,9 +612,7 @@ fn wire_changed(
                 let channels_query = query_str.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    if !channels_requests
-                        .lock()
-                        .unwrap()
+                    if !lock_unpoisoned(&channels_requests)
                         .pending(ticket, channels_ctx.auth_snapshot().session_revision)
                     {
                         return;
@@ -651,9 +641,7 @@ fn wire_changed(
                             return;
                         };
                         if !w.global::<crate::SearchPane>().get_unified_search_open()
-                            || !channels_requests
-                                .lock()
-                                .unwrap()
+                            || !lock_unpoisoned(&channels_requests)
                                 .pending(ticket, channels_ctx.auth_snapshot().session_revision)
                         {
                             return;
@@ -745,9 +733,7 @@ fn wire_changed(
             };
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(160));
-                if !requests
-                    .lock()
-                    .unwrap()
+                if !lock_unpoisoned(&requests)
                     .pending(ticket, ui_ctx.auth_snapshot().session_revision)
                 {
                     return;
@@ -768,7 +754,7 @@ fn wire_changed(
                             .iter()
                             .map(|row| row.message_id.to_string())
                             .collect();
-                        requests.lock().unwrap().complete_messages(
+                        lock_unpoisoned(&requests).complete_messages(
                             ticket,
                             ui_ctx.auth_snapshot().session_revision,
                             w.global::<crate::SearchPane>().get_unified_search_open(),
@@ -858,9 +844,7 @@ fn wire_resolve(
             {
                 return;
             }
-            let ticket = requests
-                .lock()
-                .unwrap()
+            let ticket = lock_unpoisoned(&requests)
                 .begin_person(ui_ctx.auth_snapshot().session_revision, &query);
             {
                 w.global::<crate::SearchPane>()
@@ -927,7 +911,7 @@ fn wire_resolve(
                             status,
                             error,
                         };
-                        requests.lock().unwrap().complete_person(
+                        lock_unpoisoned(&requests).complete_person(
                             ticket,
                             ui_ctx.auth_snapshot().session_revision,
                             w.global::<crate::SearchPane>().get_unified_search_open(),
@@ -968,7 +952,7 @@ fn wire_person_selected(
         .global::<crate::SearchPane>()
         .on_unified_search_person_selected(move |uid: SharedString| {
             let Some(w) = weak.upgrade() else { return };
-            if !requests.lock().unwrap().person_selectable(
+            if !lock_unpoisoned(&requests).person_selectable(
                 uid.as_str(),
                 ui_ctx.auth_snapshot().session_revision,
                 w.global::<crate::SearchPane>().get_unified_search_open(),
@@ -999,7 +983,7 @@ fn wire_conversation_selected(
         .on_unified_search_conversation_selected(
             move |id: SharedString, conv_type: SharedString| {
                 if let Some(w) = weak.upgrade() {
-                    if !requests.lock().unwrap().session_current(
+                    if !lock_unpoisoned(&requests).session_current(
                         ui_ctx.auth_snapshot().session_revision,
                         w.global::<crate::SearchPane>().get_unified_search_open(),
                     ) || !w
@@ -1107,7 +1091,7 @@ fn wire_message_selected(
         .on_unified_search_message_selected(move |message_id: SharedString| {
             let Some(w) = weak.upgrade() else { return };
             let session = ui_ctx.auth_snapshot().session_revision;
-            if !requests.lock().unwrap().message_selectable(
+            if !lock_unpoisoned(&requests).message_selectable(
                 message_id.as_str(),
                 session,
                 w.global::<crate::SearchPane>().get_unified_search_open(),

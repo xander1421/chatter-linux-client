@@ -403,11 +403,18 @@ struct SkiaSharedContextInner {
 #[derive(Clone, Default)]
 pub struct SkiaSharedContext(#[allow(dead_code)] Rc<SkiaSharedContextInner>);
 
+/// Cap Skia's desktop GPU resource cache to 48 MiB instead of the 256 MiB
+/// upstream default so dismissed viewers and scroll history do not hold
+/// hundreds of megabytes of unlocked textures and scratch surfaces.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) const DESKTOP_SKIA_RESOURCE_CACHE_LIMIT: usize = 48 * 1024 * 1024;
+
 /// Use the SkiaRenderer when implementing a custom Slint platform where you deliver events to
 /// Slint and want the scene to be rendered using Skia as underlying graphics library.
 pub struct SkiaRenderer {
     maybe_window_adapter: RefCell<Option<Weak<dyn WindowAdapter>>>,
     rendering_notifier: RefCell<Option<Box<dyn RenderingNotifier>>>,
+    notifier_setup_done: Cell<bool>,
     image_cache: ItemCache<Option<skia_safe::Image>>,
     layer_cache: ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
     path_cache: ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
@@ -481,6 +488,7 @@ impl SkiaRenderer {
         Self {
             maybe_window_adapter: Default::default(),
             rendering_notifier: Default::default(),
+            notifier_setup_done: Cell::new(false),
             image_cache: Default::default(),
             layer_cache: Default::default(),
             path_cache: Default::default(),
@@ -624,6 +632,7 @@ impl SkiaRenderer {
     pub fn set_surface(&self, surface: Box<dyn Surface + 'static>) {
         self.clear_graphics_caches();
         self.rendering_first_time.set(true);
+        self.notifier_setup_done.set(false);
         *self.surface.borrow_mut() = Some(surface);
     }
 
@@ -637,8 +646,8 @@ impl SkiaRenderer {
         #[cfg(feature = "painted-scroll-probe")]
         i_slint_core::painted_scroll_probe::cancel();
 
-        // If we've rendered a frame before, then we need to invoke the RenderingTearDown notifier.
-        if !self.rendering_first_time.get()
+        // Invoke RenderingTeardown whenever RenderingSetup has been delivered for this surface.
+        if self.notifier_setup_done.replace(false)
             && let Some(callback) = self.rendering_notifier.borrow_mut().as_mut()
         {
             surface
@@ -751,12 +760,15 @@ impl SkiaRenderer {
                     surface.name(),
                     surface.bits_per_pixel()?
                 ));
+        }
 
-            if let Some(callback) = self.rendering_notifier.borrow_mut().as_mut() {
-                surface.with_graphics_api(&mut |api| {
-                    callback.notify(RenderingState::RenderingSetup, &api)
-                })
-            }
+        if !self.notifier_setup_done.get()
+            && let Some(callback) = self.rendering_notifier.borrow_mut().as_mut()
+        {
+            self.notifier_setup_done.set(true);
+            surface.with_graphics_api(&mut |api| {
+                callback.notify(RenderingState::RenderingSetup, &api)
+            });
         }
         Ok(())
     }
@@ -1075,8 +1087,8 @@ impl SkiaRenderer {
             ctx.flush(None);
             #[cfg(target_os = "android")]
             drop(flush_trace);
-            #[cfg(target_os = "android")]
             if self.gpu_cleanup_pending.replace(false) {
+                #[cfg(target_os = "android")]
                 let _cleanup_trace =
                     renderer_trace::Section::new(c"Chatter Skia GPU cache cleanup");
                 // A dismissed full-screen component can leave its offscreen layers
@@ -1154,6 +1166,7 @@ impl i_slint_core::renderer::RendererSealed for SkiaRenderer {
         if notifier.replace(callback).is_some() {
             Err(SetRenderingNotifierError::AlreadySet)
         } else {
+            self.notifier_setup_done.set(false);
             Ok(())
         }
     }
@@ -1171,7 +1184,6 @@ impl i_slint_core::renderer::RendererSealed for SkiaRenderer {
         self.path_cache.component_destroyed(component);
         self.text_layout_cache.component_destroyed(component);
 
-        #[cfg(target_os = "android")]
         self.gpu_cleanup_pending.set(true);
 
         if let Some(partial_rendering_state) = self.partial_rendering_state() {

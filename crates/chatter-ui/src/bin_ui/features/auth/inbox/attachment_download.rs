@@ -233,6 +233,8 @@ fn handle_video(
     let revision = ui_ctx.auth_snapshot().session_revision;
 
     tokio::task::spawn_blocking(move || {
+        // Ensure GStreamer nvcodec features are ranked NONE before video thumbnail decode.
+        let _ = crate::ensure_gstreamer_initialized();
         let thumb = match ui_ctx_video.decrypt_and_extract_video_thumbnail(&att_id) {
             Ok(result) => result,
             Err(e) => {
@@ -253,7 +255,9 @@ fn handle_video(
                 return;
             }
             if let Some(window) = weak.upgrade() {
-                match crate::bin_ui::slint_conversions::memory_to_slint_image(&thumb_bytes) {
+                match chatter_core::media::ImageProcessor::decode_untrusted(&thumb_bytes)
+                    .map(|img| crate::bin_ui::slint_conversions::dynamic_image_to_slint(&img))
+                {
                     Ok(image) => {
                         update_attachment_thumbnail_with_dims(
                             &window,

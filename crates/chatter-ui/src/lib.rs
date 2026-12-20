@@ -23,6 +23,118 @@ mod tor_stage_trace;
 
 mod app_log;
 
+/// Configure glibc malloc arenas and mmap/trim thresholds BEFORE spawning the
+/// Tokio thread pool or initializing Skia/SQLCipher/WebRTC/GStreamer.
+/// Covers both Rust and C/C++ glibc allocations on Linux desktop.
+pub fn configure_allocator_for_desktop() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_TRIM_THRESHOLD: core::ffi::c_int = -1;
+        const M_MMAP_THRESHOLD: core::ffi::c_int = -3;
+        const M_ARENA_MAX: core::ffi::c_int = -8;
+        unsafe extern "C" {
+            fn mallopt(param: core::ffi::c_int, value: core::ffi::c_int) -> core::ffi::c_int;
+        }
+        // SAFETY: `mallopt` is part of the stable Linux glibc ABI and is
+        // called once at process startup before worker threads are spawned.
+        unsafe {
+            let _ = mallopt(M_ARENA_MAX, 2);
+            let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+            let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+        }
+    }
+}
+
+/// Ask glibc to return freed top-of-heap pages to the OS after large media
+/// viewers, PDF previews, or GIF pickers drop their buffers.
+pub fn trim_allocator_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> core::ffi::c_int;
+        }
+        // SAFETY: `malloc_trim(0)` is thread-safe and part of the Linux glibc ABI.
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
+#[cfg(feature = "desktop-gstreamer")]
+fn is_nvcodec_feature_name(name: &str) -> bool {
+    name == "nvcodec"
+        || (name.starts_with("nv")
+            && (name.ends_with("dec")
+                || name.ends_with("enc")
+                || name.contains("cuda")
+                || name.contains("nvcodec")))
+}
+
+#[cfg(feature = "desktop-gstreamer")]
+fn disable_nvcodec_features() {
+    use gstreamer::prelude::*;
+    if std::env::var_os("CHATTER_ALLOW_NVCODEC").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    let registry = gstreamer::Registry::get();
+    let mut disabled = 0usize;
+    if let Some(plugin) = registry.find_plugin("nvcodec") {
+        for feature in registry.features_by_plugin(&plugin.plugin_name()) {
+            feature.set_rank(gstreamer::Rank::NONE);
+            disabled += 1;
+        }
+    }
+    for feature in registry.features(gstreamer::ElementFactory::static_type()) {
+        if is_nvcodec_feature_name(feature.name().as_str())
+            && feature.rank() != gstreamer::Rank::NONE
+        {
+            feature.set_rank(gstreamer::Rank::NONE);
+            disabled += 1;
+        }
+    }
+    if disabled > 0 {
+        tracing::info!(
+            disabled,
+            "Disabled GStreamer nvcodec features (set CHATTER_ALLOW_NVCODEC=1 to opt in)"
+        );
+    }
+}
+
+/// Lazily initialize GStreamer on first video/media playback or decode rather
+/// than at app startup, and rank `nvcodec` features to `Rank::NONE` (unless
+/// `CHATTER_ALLOW_NVCODEC=1` is set) so `libgstnvcodec.so` never pulls
+/// `libcuda.so`/`libnvrtc.so`/`/dev/nvidia-uvm` into the chat process.
+#[cfg(feature = "desktop-gstreamer")]
+pub fn ensure_gstreamer_initialized() -> bool {
+    static INIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INIT.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        crate::platform::macos::prepare_bundled_gstreamer();
+        match gstreamer::init() {
+            Ok(()) => {
+                disable_nvcodec_features();
+                tracing::info!(
+                    "GStreamer initialized lazily: {}",
+                    gstreamer::version_string()
+                );
+                true
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "GStreamer initialization failed: {} (media features may not work)",
+                    e
+                );
+                false
+            }
+        }
+    })
+}
+
+#[cfg(not(feature = "desktop-gstreamer"))]
+pub fn ensure_gstreamer_initialized() -> bool {
+    false
+}
+
 /// Global tokio runtime handle for use in Slint callbacks.
 /// On Android, Slint's event loop doesn't preserve the tokio runtime context,
 /// so tokio::spawn silently fails from callbacks. This handle is set once at
@@ -76,6 +188,9 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeSetAppVisible(
                         crate::bin_ui::features::app_lock::refresh(&window, &client);
                     }
                 });
+                if visible {
+                    crate::bin_ui::features::static_images::wake();
+                }
             });
         }
         Ok(())
@@ -664,20 +779,6 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
         );
     }
 
-    #[cfg(feature = "desktop-gstreamer")]
-    {
-        #[cfg(target_os = "macos")]
-        crate::platform::macos::prepare_bundled_gstreamer();
-        if let Err(e) = gstreamer::init() {
-            tracing::warn!(
-                "GStreamer initialization failed: {} (media features may not work)",
-                e
-            );
-        } else {
-            tracing::info!("GStreamer initialized: {}", gstreamer::version_string());
-        }
-    }
-
     // Only Linux's hardware video path (gl_linux.rs) needs a GLES/EGL context.
     // Windows uses D3D11 and macOS has no hw video path at all (see
     // video/mod.rs), so forcing GLES there just risks the platform's default,
@@ -879,18 +980,10 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
     // Touch feedback. One binding site for the whole app — see the module docs.
     bin_ui::haptics::install(&window);
 
-    if bin_ui::video::init_hw_video(&window) {
-        tracing::info!("Hardware-accelerated video enabled");
-    } else {
-        tracing::info!("Using software video rendering");
-    }
-
-    // On desktop without a video notifier, install the timing-only notifier.
-    // Android's launch-cover notifier owns the fallback and records the same event.
-    #[cfg(not(target_os = "android"))]
-    let _ = window
-        .window()
-        .set_rendering_notifier(|state, _| record_startup_frame(&state));
+    // Record the window for lazy video/call GL texture upload without
+    // installing a rendering notifier or initializing GStreamer at boot,
+    // keeping Skia partial rendering enabled while idle.
+    bin_ui::video::register_window(&window);
 
     // The mesh comes up regardless of login. It is serverless by design — no
     // RPC, no account, no internet required — and the situations it exists for
@@ -1305,7 +1398,7 @@ fn app_run(state: AppState) {
     std::process::exit(0);
 }
 
-/// Desktop entry point. Runs init then event loop inside tokio::main's block_on.
+/// Desktop entry point. Runs init then event loop inside tokio runtime's block_on.
 /// On desktop, tokio worker threads keep the reactor alive while window.run() blocks.
 pub async fn app_main() {
     loop {
@@ -1316,6 +1409,43 @@ pub async fn app_main() {
             }
             Err(error) if show_startup_error(error) => continue,
             Err(_) => break,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "desktop-gstreamer"))]
+mod gstreamer_nvcodec_tests {
+    use super::*;
+    use gstreamer::prelude::*;
+
+    #[test]
+    fn nvcodec_feature_matcher_catches_nvidia_decoders_without_false_positives() {
+        assert!(is_nvcodec_feature_name("nvcodec"));
+        assert!(is_nvcodec_feature_name("nvh264dec"));
+        assert!(is_nvcodec_feature_name("nvav1dec"));
+        assert!(is_nvcodec_feature_name("nvh265enc"));
+        assert!(is_nvcodec_feature_name("nvcudascale"));
+        assert!(!is_nvcodec_feature_name("avdec_h264"));
+        assert!(!is_nvcodec_feature_name("decodebin3"));
+        assert!(!is_nvcodec_feature_name("videoconvert"));
+    }
+
+    #[test]
+    fn lazy_gstreamer_init_ranks_nvcodec_features_none_by_default() {
+        if std::env::var_os("CHATTER_ALLOW_NVCODEC").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        assert!(ensure_gstreamer_initialized());
+        let registry = gstreamer::Registry::get();
+        if let Some(plugin) = registry.find_plugin("nvcodec") {
+            for feature in registry.features_by_plugin(&plugin.plugin_name()) {
+                assert_eq!(
+                    feature.rank(),
+                    gstreamer::Rank::NONE,
+                    "nvcodec feature {} must be ranked NONE by default",
+                    feature.name()
+                );
+            }
         }
     }
 }

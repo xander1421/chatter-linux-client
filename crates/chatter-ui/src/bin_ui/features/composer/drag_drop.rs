@@ -71,6 +71,9 @@ pub(crate) fn wire_drag_drop(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     }
                 }
                 ui_ctx.set_app_visible(*focused);
+                if *focused {
+                    crate::bin_ui::features::static_images::wake();
+                }
                 if let Some(w) = weak.upgrade() {
                     crate::bin_ui::features::app_lock::refresh(&w, &ui_ctx);
                 }

@@ -319,6 +319,7 @@ fn start_video_source_guarded_async<G, F>(
     let Some(request) = begin_request(Arc::new(still_current)) else {
         return;
     };
+    let _ = crate::ensure_gstreamer_initialized();
     if hw_video::is_hw_available() {
         #[cfg(target_os = "linux")]
         {

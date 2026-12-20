@@ -34,11 +34,15 @@ static NEXT_REQUEST: AtomicI64 = AtomicI64::new(1);
 pub async fn pick_files(mime_types: &[&str]) -> Vec<PathBuf> {
     let (tx, rx) = oneshot::channel();
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-    *PENDING.lock().unwrap() = Some((request, tx));
+    *PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((request, tx));
 
     if let Err(e) = launch(mime_types, request) {
         tracing::error!("Android file picker: failed to launch chooser: {e}");
-        let mut pending = PENDING.lock().unwrap();
+        let mut pending = PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.as_ref().is_some_and(|(id, _)| *id == request) {
             pending.take();
         }
@@ -56,11 +60,15 @@ pub async fn pick_files(mime_types: &[&str]) -> Vec<PathBuf> {
 pub async fn pick_source(source: i32) -> Vec<PathBuf> {
     let (tx, rx) = oneshot::channel();
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-    *PENDING.lock().unwrap() = Some((request, tx));
+    *PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((request, tx));
 
     if let Err(e) = launch_source(request, source) {
         tracing::error!("Android attachment source {source}: failed to launch: {e}");
-        let mut pending = PENDING.lock().unwrap();
+        let mut pending = PENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.as_ref().is_some_and(|(id, _)| *id == request) {
             pending.take();
         }
@@ -138,10 +146,13 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnFilesPicked(
                 });
 
             tracing::info!("Android file picker: {} file(s) returned", files.len());
-            let mut pending = PENDING.lock().unwrap();
+            let mut pending = PENDING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if pending.as_ref().is_some_and(|(id, _)| *id == request) {
-                let (_, tx) = pending.take().unwrap();
-                return tx.send(files).is_ok() as jni::sys::jboolean;
+                if let Some((_, tx)) = pending.take() {
+                    return tx.send(files).is_ok() as jni::sys::jboolean;
+                }
             }
             jni::sys::JNI_FALSE
         })())

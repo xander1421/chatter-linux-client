@@ -42,7 +42,7 @@ pub fn register_picker_gif(
 
     PICKER_GIFS.with(|gifs| {
         let mut gifs = gifs.borrow_mut();
-        const BUDGET: usize = 16 * 1024 * 1024;
+        const BUDGET: usize = 8 * 1024 * 1024;
         let bytes = state.bytes();
         gifs.remove(&gif_id);
         while gifs.values().map(InlineGifState::bytes).sum::<usize>() > BUDGET.saturating_sub(bytes)
@@ -66,6 +66,7 @@ pub fn clear_picker_gifs() {
     PICKER_GIFS.with(|gifs| {
         gifs.borrow_mut().clear();
     });
+    crate::trim_allocator_memory();
 }
 
 pub(super) fn has_picker_gifs() -> bool {

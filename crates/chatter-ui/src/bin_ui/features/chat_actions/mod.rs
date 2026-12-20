@@ -78,6 +78,7 @@ pub fn close_media_overlays(window: &MainWindow) {
     crate::bin_ui::preview_state::clear_code_preview();
     pdf_preview::discard_content();
     viewer_image_cache::clear();
+    crate::trim_allocator_memory();
 }
 
 /// Wire message action callbacks.

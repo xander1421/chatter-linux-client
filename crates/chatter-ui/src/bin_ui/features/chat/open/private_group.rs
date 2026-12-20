@@ -141,6 +141,7 @@ pub fn load_private_group_messages(
                 w.global::<crate::ChatPane>().set_messages(ModelRc::new(
                     crate::bin_ui::message_model::MessageModel::from(slint_messages),
                 ));
+                crate::bin_ui::features::static_images::wake();
                 w.global::<crate::ChatPane>().set_loading_messages(false);
                 crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
                 crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);
@@ -329,6 +330,7 @@ async fn load_private_group_messages_internal(
         w.global::<crate::ChatPane>().set_messages(ModelRc::new(
             crate::bin_ui::message_model::MessageModel::from(slint_messages),
         ));
+        crate::bin_ui::features::static_images::wake();
         w.global::<crate::ChatPane>().set_loading_messages(false);
         crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
         crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);

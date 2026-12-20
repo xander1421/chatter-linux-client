@@ -430,6 +430,7 @@ pub(crate) async fn load_channel_into_ui_owned(
         }
         w.global::<crate::ChatPane>()
             .set_messages(ModelRc::new(model));
+        crate::bin_ui::features::static_images::wake();
         if let Some(started) = open_started {
             tracing::info!(
                 kind = "channel",

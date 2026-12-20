@@ -247,6 +247,7 @@ pub(super) fn load_history(w: &MainWindow, ui_ctx: &Arc<ChatterClient>, load: Hi
                     pane.set_messages(ModelRc::new(
                         crate::bin_ui::message_model::MessageModel::from(pending),
                     ));
+                    crate::bin_ui::features::static_images::wake();
                     pane.set_history_has_newer(false);
                     pane.set_is_at_bottom(true);
                 });

@@ -173,6 +173,7 @@ pub(super) fn install_and_jump(
     pane.set_messages(ModelRc::new(
         crate::bin_ui::message_model::MessageModel::from(rows),
     ));
+    crate::bin_ui::features::static_images::wake();
     let rows = pane.get_messages();
     if let Some(model) = rows
         .as_any()

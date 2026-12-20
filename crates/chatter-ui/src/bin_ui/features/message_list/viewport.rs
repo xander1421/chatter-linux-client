@@ -168,6 +168,7 @@ pub(crate) fn refresh_visible_media(
     // spawned future or its eventual event-loop publication callback.
     let _trace = viewport_trace::section(c"Chatter refresh_visible_media");
     crate::bin_ui::gif_state::auto_register_gifs_from_messages(window.as_weak(), ui_ctx.clone());
+    crate::bin_ui::features::static_images::wake();
     if window.global::<crate::ChatPane>().get_loading_messages() || last < first || last < 0 {
         return;
     }
@@ -304,14 +305,14 @@ pub(crate) fn refresh_visible_media(
                     }
                 });
                 if inserted {
-                    ids.push(id);
+                    ids.push((id, attachment.is_video));
                 }
             }
         }
     }
 
     viewport_trace::counter(c"Chatter viewport hydrate demands", ids.len() as i64);
-    for id in ids {
+    for (id, is_video) in ids {
         let weak = window.as_weak();
         let client = ui_ctx.clone();
         let owner = owner.clone();
@@ -322,6 +323,11 @@ pub(crate) fn refresh_visible_media(
         let queue = job.span(c"Chatter viewport hydrate queue");
         crate::rt_handle().spawn(viewport_trace::scope(job, async move {
             drop(queue);
+            if is_video {
+                // Ensure GStreamer nvcodec features are ranked NONE before
+                // core's video thumbnailer initializes GStreamer.
+                let _ = crate::ensure_gstreamer_initialized();
+            }
             // AsyncSection is safe across awaits; scope installs CurrentJob
             // only for each synchronous poll and restores it on Pending.
             let prepare = job.span(c"Chatter viewport hydrate prepare");

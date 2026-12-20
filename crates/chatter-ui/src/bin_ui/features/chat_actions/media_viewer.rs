@@ -602,11 +602,11 @@ pub(crate) fn export(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if copy {
-            // Image decoding is bounded by ImageProcessor, and encoded input is bounded too.
+            // Image decoding is bounded by ImageProcessor::decode_untrusted, and encoded input is bounded too.
             if reader.plaintext_size() > 32 * 1024 * 1024 {
                 return Err(chatter_i18n::tr("Image too large for clipboard"));
             }
-            let image = chatter_core::media::ImageProcessor::load_from_memory(
+            let image = chatter_core::media::ImageProcessor::decode_untrusted(
                 &reader.read_range(0, reader.plaintext_size()),
             )
             .map_err(|_| chatter_i18n::tr("Image decoding failed"))?

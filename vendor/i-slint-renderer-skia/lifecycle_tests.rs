@@ -257,3 +257,55 @@ fn lost_activation_still_drops_surface_and_unrendered_surface_needs_no_teardown(
     probe.window_valid.set(false);
     drop(renderer); // Already suspended: no further callbacks or surface access.
 }
+
+#[test]
+fn partial_rendering_active_without_notifier_and_lazy_notifier_receives_setup_after_first_frame() {
+    let probe = PROBE.with(Clone::clone);
+    probe.events.borrow_mut().clear();
+    probe.window_valid.set(true);
+    probe.fail_creation.set(false);
+    probe.fail_activation.set(false);
+    let renderer = SkiaRenderer::new_with_surface_factory(
+        &SkiaSharedContext::default(),
+        surface_factory::<FakeSurface>,
+        Some(PartialRenderingState::default()),
+    );
+    associate(&renderer, 1).unwrap();
+    // Without a rendering notifier, partial rendering stays enabled.
+    assert!(renderer.partial_rendering_state().is_some());
+    // First frame runs without any notifier installed.
+    setup(&renderer);
+    assert!(!renderer.rendering_first_time.get());
+    assert!(probe.events.borrow().iter().all(|(ev, _)| *ev != "setup"));
+
+    // Lazily install a rendering notifier AFTER the first frame has already rendered.
+    let observer = probe.clone();
+    i_slint_core::renderer::RendererSealed::set_rendering_notifier(
+        &renderer,
+        Box::new(move |state, _: &GraphicsAPI<'_>| {
+            let event = match state {
+                RenderingState::RenderingSetup => "setup",
+                RenderingState::RenderingTeardown => "teardown",
+                _ => panic!("unexpected notification"),
+            };
+            observer.events.borrow_mut().push((event, 0));
+        }),
+    )
+    .unwrap();
+    assert!(renderer.partial_rendering_state().is_none());
+
+    // Next render delivers RenderingSetup once even though rendering_first_time is already false.
+    setup(&renderer);
+    setup(&renderer);
+    renderer.suspend().unwrap();
+    assert_eq!(
+        &*probe.events.borrow(),
+        &[
+            ("create", 1),
+            ("setup", 0),
+            ("activate", 1),
+            ("teardown", 0),
+            ("drop", 1),
+        ]
+    );
+}

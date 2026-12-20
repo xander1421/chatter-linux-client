@@ -122,9 +122,16 @@ impl WGPUSurface {
 
         let backend = Backend::new(adapter, device)?;
 
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut gr_context = backend
+            .make_context(adapter, device, queue)
+            .ok_or_else(|| PlatformError::from("Failed to create Skia context from WGPU"))?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let gr_context = backend
             .make_context(adapter, device, queue)
             .ok_or_else(|| PlatformError::from("Failed to create Skia context from WGPU"))?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        gr_context.set_resource_cache_limit(crate::DESKTOP_SKIA_RESOURCE_CACHE_LIMIT);
 
         Ok(Self {
             gr_context: gr_context.into(),
