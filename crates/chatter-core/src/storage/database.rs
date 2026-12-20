@@ -21,6 +21,54 @@ use zeroize::Zeroizing;
 /// Number of reader connections in the pool.
 const READER_POOL_SIZE: usize = 2;
 
+/// Restrict the main database file and its WAL/SHM sidecars to owner-only
+/// (`0600`) permissions on Unix. Missing sidecar files are ignored cleanly.
+#[cfg(unix)]
+fn harden_db_file_permissions(path: &Path) {
+    use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
+
+    if path.as_os_str() == ":memory:" {
+        return;
+    }
+
+    let mut wal = OsString::from(path.as_os_str());
+    wal.push("-wal");
+    let mut shm = OsString::from(path.as_os_str());
+    shm.push("-shm");
+
+    for file_path in [path, Path::new(&wal), Path::new(&shm)] {
+        match std::fs::set_permissions(file_path, std::fs::Permissions::from_mode(0o600)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                tracing::warn!(
+                    path = %file_path.display(),
+                    error = %err,
+                    "Failed to restrict database file permissions to 0600"
+                );
+            }
+        }
+    }
+}
+
+/// Pre-create a brand-new database file with `0600` permissions on Unix so it
+/// is never briefly world-readable under a default `022` umask.
+#[cfg(unix)]
+fn precreate_db_file_0600(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if path.as_os_str() == ":memory:" {
+        return;
+    }
+
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path);
+}
+
 /// SQLCipher database connection pool.
 pub struct Database {
     /// Bound outstanding blocking jobs to the existing readers plus one writer.
@@ -33,6 +81,8 @@ pub struct Database {
     path: PathBuf,
     /// One core consumer of committed message inserts, independent of UI events.
     message_stores: Arc<tokio::sync::Notify>,
+    /// Wake the DM bootstrap reply retry loop whenever a new reply is retained.
+    bootstrap_replies: Arc<tokio::sync::Notify>,
     /// Earliest retry time per owner for retained anonymous submissions.
     pub(crate) retained_retry_due: Mutex<HashMap<String, Option<i64>>>,
 }
@@ -152,8 +202,10 @@ impl ReaderPool {
             .map_err(|e| StorageError::Encryption(format!("Invalid reader key: {}", e)))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "busy_timeout", "5000")?;
-        // A reader has its own page cache; keep each one to 8 MiB.
-        conn.pragma_update(None, "cache_size", "-8192")?;
+        // Keep temporary B-trees in RAM so plaintext never spills to /tmp.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        // Bound each reader's private SQLCipher page cache to 2 MiB.
+        conn.pragma_update(None, "cache_size", "-2048")?;
         // mmap intentionally not set: SQLCipher ignores on encrypted DBs.
 
         Ok(conn)
@@ -216,6 +268,14 @@ impl Database {
         self.message_stores.notify_one();
     }
 
+    pub(crate) fn subscribe_bootstrap_replies(&self) -> Arc<tokio::sync::Notify> {
+        self.bootstrap_replies.clone()
+    }
+
+    pub(crate) fn notify_bootstrap_reply(&self) {
+        self.bootstrap_replies.notify_one();
+    }
+
     /// Open an encrypted SQLCipher database.
     ///
     /// Creates the database file if it doesn't exist. The passphrase is used
@@ -235,6 +295,9 @@ impl Database {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+
+        #[cfg(unix)]
+        precreate_db_file_0600(path);
 
         let conn = Connection::open_with_flags(path, flags)?;
 
@@ -282,9 +345,17 @@ impl Database {
         // Signal Desktop uses the same setting.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
 
+        // Keep temporary B-trees in RAM so plaintext never spills to /tmp, and
+        // overwrite deleted pages so disappearing messages do not linger in freelist.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
+
         // Negative cache_size values are KiB. Bound the writer's private
-        // SQLCipher page cache to 16 MiB; readers have separate 8 MiB caches.
-        conn.pragma_update(None, "cache_size", "-16384")?;
+        // SQLCipher page cache to 4 MiB; readers have separate 2 MiB caches.
+        conn.pragma_update(None, "cache_size", "-4096")?;
+
+        #[cfg(unix)]
+        harden_db_file_permissions(path);
 
         // Intentionally NOT setting `mmap_size`: SQLCipher disables
         // mmap-based I/O on encrypted databases (see
@@ -302,6 +373,7 @@ impl Database {
         Ok(Self {
             blocking_jobs: Arc::new(tokio::sync::Semaphore::new(READER_POOL_SIZE + 1)),
             message_stores: Arc::new(tokio::sync::Notify::new()),
+            bootstrap_replies: Arc::new(tokio::sync::Notify::new()),
             retained_retry_due: Mutex::new(HashMap::new()),
             writer: Arc::new(Mutex::new(conn)),
             readers,
@@ -373,10 +445,13 @@ impl Database {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "busy_timeout", "5000")?;
 
+        // Keep temporary B-trees in RAM so plaintext never spills to /tmp.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+
         // Performance optimizations for large BLOB streaming.
         // Intentionally NOT setting `mmap_size` - SQLCipher refuses mmap
         // on encrypted databases; see writer-side comment.
-        conn.pragma_update(None, "cache_size", "-8192")?; // 8 MiB reader cache
+        conn.pragma_update(None, "cache_size", "-2048")?; // 2 MiB reader cache
 
         Ok(conn)
     }
@@ -421,6 +496,8 @@ impl Database {
         let runner = default_migrations();
         runner.run(&conn)?;
         drop(conn);
+        #[cfg(unix)]
+        harden_db_file_permissions(&self.path);
         if let Err(error) = crate::storage::repositories::attachment_repo::AttachmentRepository::retry_pending_cleanup(self) {
             tracing::warn!(%error, "pending attachment cleanup will be retried");
         }
@@ -490,5 +567,98 @@ mod blocking_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn database_hardening_pragmas_cache_sizes_and_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("chatter.db");
+        let db = Database::open(&db_path, "hardening-fixture").unwrap();
+
+        {
+            let writer = db.connection().unwrap();
+            let temp_store: i64 = writer
+                .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                .unwrap();
+            let secure_delete: i64 = writer
+                .query_row("PRAGMA secure_delete;", [], |r| r.get(0))
+                .unwrap();
+            let cache_size: i64 = writer
+                .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(temp_store, 2, "writer PRAGMA temp_store must be MEMORY (2)");
+            assert_eq!(
+                secure_delete, 1,
+                "writer PRAGMA secure_delete must be ON (1)"
+            );
+            assert_eq!(cache_size, -4096, "writer cache_size must be 4 MiB (-4096)");
+
+            // Materialize WAL/SHM sidecars so we can verify permissions on reopen.
+            writer
+                .execute_batch("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1);")
+                .unwrap();
+        }
+
+        {
+            let reader = db.read_connection().unwrap();
+            let temp_store: i64 = reader
+                .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                .unwrap();
+            let cache_size: i64 = reader
+                .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(temp_store, 2, "reader PRAGMA temp_store must be MEMORY (2)");
+            assert_eq!(cache_size, -2048, "reader cache_size must be 2 MiB (-2048)");
+        }
+
+        {
+            let streaming_reader = db.open_reader_connection().unwrap();
+            let temp_store: i64 = streaming_reader
+                .query_row("PRAGMA temp_store;", [], |r| r.get(0))
+                .unwrap();
+            let cache_size: i64 = streaming_reader
+                .query_row("PRAGMA cache_size;", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                temp_store, 2,
+                "streaming reader PRAGMA temp_store must be MEMORY (2)"
+            );
+            assert_eq!(
+                cache_size, -2048,
+                "streaming reader cache_size must be 2 MiB (-2048)"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let wal_path = dir.path().join("chatter.db-wal");
+            let shm_path = dir.path().join("chatter.db-shm");
+
+            // Widen permissions on the DB and any existing WAL/SHM sidecars,
+            // then reopen to verify `Database::open` tightens all of them to 0600.
+            for path in [&db_path, &wal_path, &shm_path] {
+                if path.exists() {
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+                }
+            }
+            drop(db);
+
+            let _reopened = Database::open(&db_path, "hardening-fixture").unwrap();
+            let db_mode = std::fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(db_mode, 0o600, "chatter.db must have 0600 permissions");
+            for sidecar in [&wal_path, &shm_path] {
+                if sidecar.exists() {
+                    let mode = std::fs::metadata(sidecar).unwrap().permissions().mode() & 0o777;
+                    assert_eq!(
+                        mode,
+                        0o600,
+                        "{} must have 0600 permissions",
+                        sidecar.display()
+                    );
+                }
+            }
+        }
     }
 }

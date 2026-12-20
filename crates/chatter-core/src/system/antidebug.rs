@@ -165,9 +165,39 @@ fn check_windows_debugger() -> DebuggerStatus {
     DebuggerStatus::NotDetected
 }
 
+/// Disable core dumps and ptrace attachment on Linux (`PR_SET_DUMPABLE=0`
+/// and `RLIMIT_CORE=0`). Logs a warning on failure and never panics.
+#[cfg(target_os = "linux")]
+pub fn disable_core_dumps() {
+    // SAFETY: `PR_SET_DUMPABLE` takes a single integer flag (0 = non-dumpable).
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(
+            target: "security",
+            %error,
+            "Failed to set PR_SET_DUMPABLE=0"
+        );
+    }
+
+    let limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is a valid initialized `libc::rlimit`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } != 0 {
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(
+            target: "security",
+            %error,
+            "Failed to set RLIMIT_CORE=0"
+        );
+    }
+}
+
 /// Initialize anti-debugging protection.
 ///
 /// Should be called early in application startup (e.g., in main()).
+/// On Linux release builds, disables core dumps and non-root ptrace attachment.
 /// Performs an initial debugger check and logs the result.
 ///
 /// # Returns
@@ -175,6 +205,9 @@ fn check_windows_debugger() -> DebuggerStatus {
 /// `true` if no debugger detected (safe to proceed)
 /// `false` if debugger detected (app may choose to exit or continue with warnings)
 pub fn init_protection() -> bool {
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    disable_core_dumps();
+
     let status = check_debugger();
 
     match status {
@@ -254,5 +287,34 @@ mod tests {
         let second = check_debugger();
         // Cached results should be consistent
         assert_eq!(first, second);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_disable_core_dumps_sets_rlimit_core_zero() {
+        // SAFETY: `PR_GET_DUMPABLE` takes no pointer arguments and queries process state.
+        let prev_dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+
+        disable_core_dumps();
+
+        // SAFETY: `PR_GET_DUMPABLE` queries the dumpable flag we just set.
+        let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+        assert_eq!(dumpable, 0, "PR_SET_DUMPABLE=0 should take effect");
+
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        // SAFETY: `limit` is a valid mutable `libc::rlimit`.
+        let rc = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
+        assert_eq!(rc, 0, "getrlimit(RLIMIT_CORE) should succeed");
+        assert_eq!(limit.rlim_cur, 0, "RLIMIT_CORE soft limit must be 0");
+        assert_eq!(limit.rlim_max, 0, "RLIMIT_CORE hard limit must be 0");
+
+        if prev_dumpable > 0 {
+            // Restore dumpable flag so other tests in this binary see normal state.
+            // SAFETY: `prev_dumpable` was returned by `PR_GET_DUMPABLE`.
+            let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, prev_dumpable, 0, 0, 0) };
+        }
     }
 }

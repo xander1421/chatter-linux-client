@@ -1,7 +1,7 @@
 //! Cryptographic operations for attachments.
 
 use crate::media::performance_trace as trace;
-use memmap2::Mmap;
+use zeroize::Zeroizing;
 
 use crate::domain::attachment::ContentLocation;
 use crate::domain::ids::AttachmentId;
@@ -15,8 +15,8 @@ use super::{AttachmentError, AttachmentService, attachment_file_path};
 impl AttachmentService {
     /// Decrypt attachment content to memory.
     ///
-    /// Reads encrypted content from filesystem via mmap and decrypts it to a
-    /// `SecureBuffer` that auto-zeroizes when dropped.
+    /// Reads encrypted content from filesystem safely via `std::fs::read` and
+    /// decrypts it to a `SecureBuffer` that auto-zeroizes when dropped.
     ///
     /// **Security**: The decrypted plaintext exists ONLY in memory
     /// and is automatically wiped when the buffer goes out of scope.
@@ -61,36 +61,25 @@ impl AttachmentService {
             )));
         }
 
-        // Read from filesystem using mmap
+        // Read ciphertext safely from filesystem without unsafe mmap.
         let file_path = attachment_file_path(attachment_id);
         tracing::debug!(
             file_path = %file_path.display(),
-            "Reading ciphertext from filesystem via mmap"
+            "Reading ciphertext from filesystem"
         );
 
-        let open = trace::section(c"chatter.media.io.open");
-        let file = std::fs::File::open(&file_path).map_err(|e| {
+        let read = trace::section(c"chatter.media.io.read");
+        let ciphertext = std::fs::read(&file_path).map_err(|e| {
             AttachmentError::FileError(format!(
-                "Failed to open attachment file {}: {}",
+                "Failed to read attachment file {}: {}",
                 file_path.display(),
                 e
             ))
         })?;
-        drop(open);
+        drop(read);
 
-        // SAFETY: File is read-only and not modified while mapped
-        let mapping = trace::section(c"chatter.media.io.mmap");
-        let mmap = unsafe { Mmap::map(&file) }.map_err(|e| {
-            AttachmentError::FileError(format!(
-                "Failed to mmap attachment file {}: {}",
-                file_path.display(),
-                e
-            ))
-        })?;
-        drop(mapping);
-
-        // Convert keys to fixed-size arrays
-        let mut key = [0u8; KEY_SET_LENGTH];
+        // Convert keys to fixed-size arrays (zeroized on drop).
+        let mut key = Zeroizing::new([0u8; KEY_SET_LENGTH]);
         key.copy_from_slice(encryption_key);
         let mut digest_arr = [0u8; 32];
         if digest.len() >= 32 {
@@ -100,16 +89,10 @@ impl AttachmentService {
         }
 
         tracing::debug!(
-            ciphertext_len = mmap.len(),
+            ciphertext_len = ciphertext.len(),
             plaintext_size = attachment.metadata.size,
             "Decrypting attachment to memory"
         );
-
-        // Convert to owned Vec for decrypt_zero_copy (which decrypts in-place)
-        let read = trace::section(c"chatter.media.io.mmap_copy");
-        let ciphertext = mmap.to_vec();
-        drop(mmap);
-        drop(read);
 
         let crypto = trace::section(c"chatter.media.crypto.auth_decrypt");
         let plaintext = decrypt_zero_copy(
@@ -191,8 +174,8 @@ impl AttachmentService {
             )));
         }
 
-        // Convert keys to fixed-size arrays
-        let mut key = [0u8; KEY_SET_LENGTH];
+        // Convert keys to fixed-size arrays (zeroized on drop).
+        let mut key = Zeroizing::new([0u8; KEY_SET_LENGTH]);
         key.copy_from_slice(encryption_key);
         let mut digest_arr = [0u8; 32];
         if digest.len() >= 32 {
@@ -262,9 +245,10 @@ impl AttachmentService {
     /// Open a random-access decryptor for streaming playback (e.g. video).
     ///
     /// Verifies the whole-file HMAC/digest up front (streaming, no plaintext
-    /// materialized), then returns a [`CbcRangeDecryptor`] over an mmap of the
-    /// ciphertext. The caller (media pipeline) pulls decrypted ranges on demand,
-    /// so playback starts without decrypting the whole file into memory.
+    /// materialized), then returns a [`CbcRangeDecryptor`] backed by safe
+    /// positioned file reads (`pread`/`seek_read`). The caller (media pipeline)
+    /// pulls decrypted ranges on demand, so playback starts without decrypting
+    /// the whole file into memory.
     ///
     /// **Security**: authentication happens here, before any range is served.
     pub fn open_range_decryptor(
@@ -304,7 +288,7 @@ impl AttachmentService {
             )));
         }
 
-        let mut key = [0u8; KEY_SET_LENGTH];
+        let mut key = Zeroizing::new([0u8; KEY_SET_LENGTH]);
         key.copy_from_slice(encryption_key);
         let mut digest_arr = [0u8; 32];
         if digest.len() >= 32 {
@@ -342,7 +326,8 @@ impl AttachmentService {
                 .map_err(|e| AttachmentError::DecryptionError(e.to_string()))?;
         }
 
-        // mmap the (now authenticated) ciphertext for on-demand range reads.
+        // Open a read-only handle to the (now authenticated) ciphertext for
+        // safe on-demand positioned range reads (zero unsafe mmap).
         let open = trace::section(c"chatter.media.io.open");
         let file = std::fs::File::open(&file_path).map_err(|e| {
             AttachmentError::FileError(format!(
@@ -352,14 +337,10 @@ impl AttachmentService {
             ))
         })?;
         drop(open);
-        let mapping = trace::section(c"chatter.media.io.mmap");
-        let mmap = unsafe { Mmap::map(&file) }
-            .map_err(|e| AttachmentError::FileError(format!("Failed to mmap attachment: {}", e)))?;
-        drop(mapping);
 
-        let mut aes_key = [0u8; 32];
+        let mut aes_key = Zeroizing::new([0u8; 32]);
         aes_key.copy_from_slice(&key[..32]);
-        super::CbcRangeDecryptor::new(mmap, &aes_key, plaintext_size)
+        super::CbcRangeDecryptor::new(file, &aes_key, plaintext_size)
             .map_err(AttachmentError::DecryptionError)
     }
 
@@ -389,5 +370,57 @@ impl AttachmentService {
         } else {
             self.decrypt_to_memory(attachment_id)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::attachment::{Attachment, FileMetadata};
+    use crate::storage::{AttachmentRepository, Database};
+    use chatter_attachment_crypto::AttachmentCrypto;
+    use std::sync::Arc;
+
+    #[test]
+    fn decrypt_to_memory_and_open_range_decryptor_roundtrip_without_mmap() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("att.db"), "fixture").unwrap());
+        db.run_migrations().unwrap();
+        let repo = Arc::new(AttachmentRepository::new(db));
+        let svc = AttachmentService::new_local(repo.clone());
+
+        let plaintext = b"chatter attachment plaintext payload without unsafe mmap!".to_vec();
+        let encrypted = AttachmentCrypto::encrypt(&plaintext).unwrap();
+
+        let id = AttachmentId::new();
+        super::super::ensure_attachments_dir().unwrap();
+        let file_path = attachment_file_path(&id);
+        std::fs::write(&file_path, &encrypted.ciphertext).unwrap();
+
+        let mut att = Attachment::new(
+            id,
+            FileMetadata::new(
+                "note.txt".into(),
+                "text/plain".into(),
+                plaintext.len() as u64,
+            ),
+        );
+        att.content_location = ContentLocation::OnFilesystem;
+        att.encryption_key = Some(encrypted.key.to_vec());
+        att.encryption_iv = Some(encrypted.digest.to_vec());
+        repo.insert(&att).unwrap();
+
+        let decrypted = svc.decrypt_to_memory(&id).unwrap();
+        assert_eq!(decrypted.as_slice(), plaintext.as_slice());
+
+        let streamed = svc.decrypt_streaming(&id).unwrap();
+        assert_eq!(streamed.as_slice(), plaintext.as_slice());
+
+        let range = svc.open_range_decryptor(&id).unwrap();
+        assert_eq!(range.plaintext_size(), plaintext.len());
+        assert_eq!(range.read_range(8, 10), &plaintext[8..18]);
+        assert_eq!(range.read_range(0, plaintext.len()), plaintext);
+
+        let _ = std::fs::remove_file(&file_path);
     }
 }

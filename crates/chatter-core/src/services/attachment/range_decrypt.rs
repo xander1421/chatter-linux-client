@@ -6,7 +6,8 @@
 //!
 //! File layout: `IV(16) ‖ AES-256-CBC ciphertext (block-aligned, raw/no padding) ‖ HMAC-SHA256(32)`.
 //! The AES block loop is [`chatter_attachment_crypto::CbcRangeCipher`]; this
-//! type owns the mmap, the size checks and the trace probe.
+//! type owns the read-only file handle, positioned `pread`/`seek_read` I/O
+//! (no `unsafe` mmap / no SIGBUS on truncation), the size checks and the trace probe.
 //!
 //! ## Security
 //!
@@ -14,27 +15,65 @@
 //! whole-file HMAC (via [`chatter_attachment_crypto::StreamingDecryptor::verify`])
 //! before constructing this — see `AttachmentService::open_range_decryptor`.
 
+use std::fs::File;
+use std::io;
+
 use chatter_attachment_crypto::CbcRangeCipher;
-use memmap2::Mmap;
 
 const IV_LEN: usize = 16;
 const HMAC_LEN: usize = 32;
 const AES_BLOCK: usize = 16;
+/// Bounded ciphertext pull window per positioned read (64 KiB of ciphertext
+/// blocks + 16-byte CBC chaining prefix).
+const RANGE_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Decrypts plaintext byte-ranges of a CBC attachment on demand.
+#[cfg(unix)]
+fn read_exact_at_offset(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn read_exact_at_offset(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        match file.seek_read(buf, offset) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "unexpected EOF during range read",
+                ));
+            }
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset = offset.saturating_add(n as u64);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Decrypts plaintext byte-ranges of a CBC attachment on demand via safe
+/// positioned reads (`pread` on Unix, `seek_read` on Windows).
 pub struct CbcRangeDecryptor {
-    mmap: Mmap,
+    file: File,
     cipher: CbcRangeCipher,
     plaintext_size: usize,
 }
 
 impl CbcRangeDecryptor {
-    /// Build from an mmap of the on-disk ciphertext and the 32-byte AES key.
+    /// Build from a read-only handle to the on-disk ciphertext and the 32-byte AES key.
     ///
     /// `plaintext_size` is the true decrypted length (raw CBC leaves the last
     /// block zero-padded up to a 16-byte boundary; we never read past this).
-    pub fn new(mmap: Mmap, aes_key: &[u8; 32], plaintext_size: usize) -> Result<Self, String> {
-        let total = mmap.len();
+    pub fn new(file: File, aes_key: &[u8; 32], plaintext_size: usize) -> Result<Self, String> {
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("failed to stat ciphertext file: {e}"))?;
+        let total = usize::try_from(meta.len())
+            .map_err(|_| format!("ciphertext file too large: {} bytes", meta.len()))?;
         if total < IV_LEN + HMAC_LEN {
             return Err(format!("ciphertext too small: {total} bytes"));
         }
@@ -51,7 +90,7 @@ impl CbcRangeDecryptor {
         }
         let cipher = CbcRangeCipher::new(aes_key);
         Ok(Self {
-            mmap,
+            file,
             cipher,
             plaintext_size,
         })
@@ -71,17 +110,67 @@ impl CbcRangeDecryptor {
             return Vec::new();
         }
         let mut result = vec![0; len.min(self.plaintext_size - off)];
-        self.read_range_into(off, &mut result);
+        let n = self.read_range_into(off, &mut result);
+        result.truncate(n);
         result
     }
 
     /// Fill a caller-owned buffer from an authenticated attachment range.
+    ///
+    /// Reads only the covering ciphertext blocks plus the single preceding
+    /// chaining block (or IV) using safe positioned I/O. If the file is
+    /// truncated or unreadable on disk, returns the bytes decrypted before
+    /// the error (0 on immediate EOF) instead of crashing with SIGBUS.
     pub fn read_range_into(&self, off: usize, output: &mut [u8]) -> usize {
         // One probe per caller range, never one per AES block or byte.
         let _read =
             crate::media::performance_trace::section(c"chatter.media.crypto.range_read_decrypt");
-        self.cipher
-            .decrypt_range_into(&self.mmap, self.plaintext_size, off, output)
+        if off >= self.plaintext_size || output.is_empty() {
+            return 0;
+        }
+        let end = off.saturating_add(output.len()).min(self.plaintext_size);
+        let mut written = 0usize;
+        let mut cur = off;
+        let mut buf = Vec::new();
+
+        while cur < end {
+            let chunk_end = cur.saturating_add(RANGE_CHUNK_BYTES).min(end);
+            let chunk_len = chunk_end - cur;
+            let start_block = cur / AES_BLOCK;
+            let rel_off = cur % AES_BLOCK;
+            let end_block = (chunk_end - 1) / AES_BLOCK;
+            let num_blocks = end_block - start_block + 1;
+            let disk_offset = (start_block as u64) * (AES_BLOCK as u64);
+            let read_len = IV_LEN + num_blocks * AES_BLOCK;
+
+            if buf.len() < read_len {
+                buf.resize(read_len, 0);
+            }
+            if let Err(error) = read_exact_at_offset(&self.file, &mut buf[..read_len], disk_offset)
+            {
+                tracing::warn!(
+                    %error,
+                    offset = disk_offset,
+                    read_len,
+                    "Range read failed on attachment ciphertext file"
+                );
+                break;
+            }
+
+            let decrypted = self.cipher.decrypt_range_into(
+                &buf[..read_len],
+                rel_off + chunk_len,
+                rel_off,
+                &mut output[written..written + chunk_len],
+            );
+            written += decrypted;
+            cur += decrypted;
+            if decrypted < chunk_len {
+                break;
+            }
+        }
+
+        written
     }
 }
 
@@ -150,10 +239,10 @@ mod tests {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(&encrypted.ciphertext).unwrap();
         file.flush().unwrap();
-        let mmap = unsafe { Mmap::map(file.as_file()).unwrap() };
-        let mut aes_key = [0u8; 32];
+        let handle = file.reopen().unwrap();
+        let mut aes_key = zeroize::Zeroizing::new([0u8; 32]);
         aes_key.copy_from_slice(&encrypted.key[..32]);
-        let dec = CbcRangeDecryptor::new(mmap, &aes_key, encrypted.plaintext_size).unwrap();
+        let dec = CbcRangeDecryptor::new(handle, &aes_key, encrypted.plaintext_size).unwrap();
         (std::sync::Arc::new(dec), file)
     }
 
@@ -168,11 +257,11 @@ mod tests {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(&encrypted.ciphertext).unwrap();
         file.flush().unwrap();
-        let mmap = unsafe { Mmap::map(file.as_file()).unwrap() };
+        let handle = file.reopen().unwrap();
 
-        let mut aes_key = [0u8; 32];
+        let mut aes_key = zeroize::Zeroizing::new([0u8; 32]);
         aes_key.copy_from_slice(&encrypted.key[..32]);
-        let dec = CbcRangeDecryptor::new(mmap, &aes_key, encrypted.plaintext_size).unwrap();
+        let dec = CbcRangeDecryptor::new(handle, &aes_key, encrypted.plaintext_size).unwrap();
 
         assert_eq!(dec.plaintext_size(), plaintext.len());
 
@@ -268,5 +357,24 @@ mod tests {
         assert_eq!(reader.read(&mut b).unwrap(), 0);
         assert!(reader.seek(SeekFrom::Current(i64::MAX)).is_err());
         assert!(reader.seek(SeekFrom::End(i64::MIN)).is_err());
+    }
+
+    /// Truncating the backing file after construction must return 0 bytes
+    /// gracefully via `pread`/`seek_read` rather than raising SIGBUS UB.
+    #[test]
+    fn truncated_backing_file_returns_gracefully_without_sigbus() {
+        let plaintext: Vec<u8> = (0..4096usize).map(|i| (i % 251) as u8).collect();
+        let (dec, file) = make_decryptor(&plaintext);
+
+        // Sanity check: readable before truncation.
+        assert_eq!(dec.read_range(0, 32), &plaintext[..32]);
+
+        // Truncate the backing file to 0 bytes.
+        file.as_file().set_len(0).unwrap();
+
+        // Safe positioned read observes EOF instead of crashing with SIGBUS.
+        assert!(dec.read_range(0, 64).is_empty());
+        let mut buf = [0u8; 64];
+        assert_eq!(dec.read_range_into(0, &mut buf), 0);
     }
 }

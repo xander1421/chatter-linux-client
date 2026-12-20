@@ -33,16 +33,49 @@ use crate::error::SystemError;
 /// ```
 pub struct ExternalOpener;
 
+/// Validate an external URL before handing it to the OS browser opener.
+///
+/// Accepts ONLY `http` and `https` URLs with a valid host and rejects empty
+/// strings, whitespace, and control characters (including characters WHATWG
+/// URL parsing would otherwise silently strip such as `\t`, `\r`, `\n`).
+pub fn validate_external_url(raw: &str) -> Result<url::Url, SystemError> {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(SystemError::InvalidUrl(
+            "URL must not be empty or contain whitespace or control characters".into(),
+        ));
+    }
+
+    let parsed =
+        url::Url::parse(raw).map_err(|e| SystemError::InvalidUrl(format!("Invalid URL: {e}")))?;
+
+    match parsed.scheme() {
+        "http" | "https" => {}
+        scheme => {
+            return Err(SystemError::InvalidUrl(format!(
+                "URL scheme '{scheme}' is not allowed; only http and https are accepted"
+            )));
+        }
+    }
+
+    if !parsed.has_host() {
+        return Err(SystemError::InvalidUrl(
+            "URL must contain a valid host".into(),
+        ));
+    }
+
+    Ok(parsed)
+}
+
 impl ExternalOpener {
     /// Opens a URL in the default web browser.
     ///
     /// # Arguments
     ///
-    /// * `url` - The URL to open (must start with http://, https://, or mailto:)
+    /// * `url` - The URL to open (must be a valid `http://` or `https://` URL with a host)
     ///
     /// # Errors
     ///
-    /// Returns `SystemError::InvalidUrl` if the URL format is invalid.
+    /// Returns `SystemError::InvalidUrl` if the URL format or scheme is invalid.
     /// Returns `SystemError::OpenUrl` if the URL cannot be opened.
     ///
     /// # Example
@@ -52,22 +85,11 @@ impl ExternalOpener {
     ///
     /// let opener = ExternalOpener;
     /// opener.open_url("https://example.com")?;
-    /// opener.open_url("mailto:user@example.com")?;
     /// # Ok::<(), chatter_core::error::SystemError>(())
     /// ```
     pub fn open_url(&self, url: &str) -> Result<(), SystemError> {
-        // Validate URL scheme
-        if !url.starts_with("http://")
-            && !url.starts_with("https://")
-            && !url.starts_with("mailto:")
-        {
-            return Err(SystemError::InvalidUrl(format!(
-                "URL must start with http://, https://, or mailto:, got: {}",
-                url
-            )));
-        }
-
-        open::that(url).map_err(|e| SystemError::OpenUrl(e.to_string()))
+        let parsed = validate_external_url(url)?;
+        open::that(parsed.as_str()).map_err(|e| SystemError::OpenUrl(e.to_string()))
     }
 
     /// Opens a folder in the default file manager.
@@ -163,38 +185,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_invalid_url_scheme() {
+    fn test_invalid_url_scheme_and_control_chars_rejected() {
         let opener = ExternalOpener;
 
-        let result = opener.open_url("ftp://example.com");
-        assert!(result.is_err());
-        match result {
-            Err(SystemError::InvalidUrl(_)) => {}
-            _ => panic!("Expected InvalidUrl error"),
-        }
-
-        let result = opener.open_url("file:///etc/passwd");
-        assert!(result.is_err());
-        match result {
-            Err(SystemError::InvalidUrl(_)) => {}
-            _ => panic!("Expected InvalidUrl error"),
+        for bad in [
+            "",
+            "ftp://example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "mailto:user@example.com",
+            "data:text/html,<script>alert(1)</script>",
+            "https://",
+            "http://",
+            "https://example.com/path with space",
+            " https://example.com",
+            "https://example.com ",
+            "https://example.com/\r\ninjected",
+            "https://example.com/\tfoo",
+            "https://example.com/\0null",
+        ] {
+            let result = opener.open_url(bad);
+            assert!(
+                matches!(result, Err(SystemError::InvalidUrl(_))),
+                "Expected InvalidUrl for {bad:?}, got {result:?}"
+            );
         }
     }
 
     #[test]
-    fn test_valid_url_schemes() {
-        // Test URL scheme validation only - don't actually open URLs
-        // as that would have side effects (opening browser windows)
-        let valid_schemes = ["http://", "https://", "mailto:"];
-        let test_urls = [
+    fn test_valid_http_and_https_urls_accepted() {
+        for good in [
             "http://example.com",
             "https://example.com",
-            "mailto:test@example.com",
-        ];
-
-        for url in &test_urls {
-            let has_valid_scheme = valid_schemes.iter().any(|scheme| url.starts_with(scheme));
-            assert!(has_valid_scheme, "URL {} should have a valid scheme", url);
+            "https://example.com:8443/path/to/page?q=1&b=2#section",
+            "https://[2001:db8::1]/status",
+        ] {
+            let parsed = validate_external_url(good)
+                .unwrap_or_else(|e| panic!("Expected valid URL for {good:?}, got {e:?}"));
+            assert!(matches!(parsed.scheme(), "http" | "https"));
+            assert!(parsed.has_host());
         }
     }
 

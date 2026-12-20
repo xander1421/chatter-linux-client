@@ -604,7 +604,7 @@ impl ChatterClient {
             return Ok(raw.to_vec());
         }
 
-        let img = image::load_from_memory(raw).map_err(|e| {
+        let img = crate::media::ImageProcessor::decode_untrusted(raw).map_err(|e| {
             crate::services::channel::ChannelError::InvalidInput(format!("icon decode failed: {e}"))
         })?;
 
@@ -635,5 +635,32 @@ impl ChatterClient {
         Err(crate::services::channel::ChannelError::InvalidInput(
             "icon still too large after conversion to 64×64 WebP".into(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    /// Forged PNG claiming 5000x5000 dimensions (above `UNTRUSTED_IMAGE_MAX_EDGE`)
+    /// padded beyond `MAX_ICON_BYTES` so it enters the decoder path. Must fail
+    /// closed on header validation without allocating a 100 MB canvas.
+    #[test]
+    fn fit_icon_bytes_rejects_oversized_untrusted_image_header() {
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // Patch PNG IHDR width & height (offsets 16..24) to 5000x5000 and pad past 64 KiB.
+        png[16..20].copy_from_slice(&5000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&5000u32.to_be_bytes());
+        png.resize(ChatterClient::MAX_ICON_BYTES + 128, 0);
+
+        let err = ChatterClient::fit_icon_bytes(&png)
+            .expect_err("oversized untrusted PNG header must be rejected");
+        assert!(
+            err.to_string().contains("icon decode failed"),
+            "unexpected error: {err}"
+        );
     }
 }
