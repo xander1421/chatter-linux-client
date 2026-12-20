@@ -202,7 +202,8 @@ impl StaticPreviewLoader {
                 job.event(c"chatter.media.static.insert_invalid");
                 return None;
             }
-            remember(&mut cache, key, result.clone(), tick, 32 * 1024 * 1024);
+            // Keep a modest 8 MiB viewport cap since UI decode_cache already caches thumbnails.
+            remember(&mut cache, key, result.clone(), tick, 8 * 1024 * 1024);
             trace::counter(c"chatter.media.static.cache_entries", cache.len() as i64);
             Some(result)
         })

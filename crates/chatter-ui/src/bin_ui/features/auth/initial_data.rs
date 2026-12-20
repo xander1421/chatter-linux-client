@@ -294,17 +294,19 @@ pub async fn load_initial_data(window_weak: Weak<MainWindow>, ui_ctx: &Arc<Chatt
     // Load user's own avatar from settings (stored during registration)
     // Pre-decode before entering UI thread to avoid blocking
     let user_avatar_decoded: Option<(Vec<u8>, u32, u32)> = ui_ctx.my_avatar().and_then(|bytes| {
-        image::load_from_memory(&bytes).ok().map(|img| {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            tracing::info!(
-                avatar_size = bytes.len(),
-                width = w,
-                height = h,
-                "Loaded user's own avatar from settings"
-            );
-            (rgba.into_raw(), w, h)
-        })
+        chatter_core::media::ImageProcessor::decode_untrusted(&bytes)
+            .ok()
+            .map(|img| {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                tracing::info!(
+                    avatar_size = bytes.len(),
+                    width = w,
+                    height = h,
+                    "Loaded user's own avatar from settings"
+                );
+                (rgba.into_raw(), w, h)
+            })
     });
 
     // First channel to select (exclude DMs and SavedMessages) — rule in core.
