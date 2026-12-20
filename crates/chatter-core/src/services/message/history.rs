@@ -87,6 +87,7 @@ impl MessageService {
             receive_auth: Arc::new(std::sync::OnceLock::new()),
             channel_state_sync: Arc::new(parking_lot::RwLock::new(None)),
             group_send_tokens: Default::default(),
+            dm_outbox_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

@@ -231,14 +231,10 @@ impl GrpcClientPool {
         ))
     }
 
-    /// Get auth info (user_id, device_id, token) from the auth interceptor.
-    ///
-    /// # Panics
-    ///
-    /// Panics if not in Basic auth mode or credentials are malformed.
-    pub fn auth_info(&self) -> super::super::interceptors::AuthInfo {
-        self.auth
-            .get_auth_info()
-            .expect("GrpcClientPool: auth_info requires Basic auth mode")
+    /// Get auth info (user_id, device_id, token) from the auth interceptor,
+    /// if configured in Basic auth mode. Returns `None` for non-Basic modes
+    /// (such as Bearer or unauthenticated) instead of panicking.
+    pub fn auth_info(&self) -> Option<super::super::interceptors::AuthInfo> {
+        self.auth.get_auth_info()
     }
 }

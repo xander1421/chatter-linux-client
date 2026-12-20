@@ -218,7 +218,7 @@ impl GrpcClientPool {
                 .read()
                 .parse::<http::Uri>()
                 .ok()
-                .and_then(|uri| super::super::transport::build_quic(uri).ok())
+                .and_then(|uri| self.build_unidentified_quic(uri).ok())
             {
                 let channel = channel
                     .for_pool(self.transport_mode.clone(), mode)

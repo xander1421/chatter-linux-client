@@ -53,6 +53,39 @@ impl GrpcClientPool {
         *self.quic_probe.write() = QuicProbeState::Failed;
     }
 
+    /// Lazily bind and reuse one shared [`quinn::Endpoint`] for a transport class
+    /// (authenticated clearnet vs anonymous/private routes).
+    #[cfg(feature = "quic")]
+    pub(super) fn shared_quic_endpoint(
+        slot: &parking_lot::Mutex<Option<quinn::Endpoint>>,
+    ) -> Result<quinn::Endpoint, super::super::transport::BoxError> {
+        let mut guard = slot.lock();
+        if let Some(ep) = guard.as_ref() {
+            return Ok(ep.clone());
+        }
+        let ep = super::super::transport::new_client_endpoint()?;
+        *guard = Some(ep.clone());
+        Ok(ep)
+    }
+
+    #[cfg(feature = "quic")]
+    pub(super) fn build_direct_quic(
+        &self,
+        uri: http::Uri,
+    ) -> Result<GrpcTransport, super::super::transport::BoxError> {
+        let endpoint = Self::shared_quic_endpoint(&self.quic_endpoint)?;
+        super::super::transport::build_quic_with_endpoint(uri, endpoint)
+    }
+
+    #[cfg(feature = "quic")]
+    pub(super) fn build_unidentified_quic(
+        &self,
+        uri: http::Uri,
+    ) -> Result<GrpcTransport, super::super::transport::BoxError> {
+        let endpoint = Self::shared_quic_endpoint(&self.unidentified_quic_endpoint)?;
+        super::super::transport::build_quic_with_endpoint(uri, endpoint)
+    }
+
     /// Check if currently connected.
     pub fn is_connected(&self) -> bool {
         self.channel.read().is_some()
@@ -108,7 +141,7 @@ impl GrpcClientPool {
             if quic_ready {
                 let server_url = self.direct_url.read().clone();
                 if let Ok(uri) = server_url.parse::<http::Uri>() {
-                    match super::super::transport::build_quic(uri) {
+                    match self.build_direct_quic(uri) {
                         Ok(channel) => {
                             let channel = channel
                                 .for_pool(self.transport_mode.clone(), TransportMode::Direct);

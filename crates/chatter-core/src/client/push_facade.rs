@@ -50,121 +50,69 @@ impl ChatterClient {
         // and restore this exact config on exit.
         *self.push_url.lock() = Some(ntfy_url.to_string());
 
-        if self.auth_state().get().current_user_id.is_some() {
-            self.start_mailbox_wakes(ntfy_url.to_string());
-        }
+        let auth = self.services.auth_state.get();
+
         // ntfy SSE is direct private-CA HTTPS. In Shield — including a
-        // session that signed in with Shield on — only remember the URL;
-        // `rebuild_transport_loops` starts the listener when Shield goes off.
+        // session that signed in with Shield on — only remember the URL and
+        // run the Tor-only mailbox wake supervisor; `rebuild_transport_loops`
+        // starts direct wakes when Shield goes off.
         if self.anon_mode_enabled()
             || self.services.grpc_pool.transport_mode()
                 == crate::network::grpc::client_pool::TransportMode::Onion
         {
+            drop(push_slot);
+            if auth.current_user_id.is_some() {
+                self.start_mailbox_wakes(ntfy_url.to_string());
+            }
             tracing::info!("Push listener deferred: Shield is on (poll-only delivery)");
             return Ok(());
         }
 
-        let auth = self.services.auth_state.get();
         if auth.current_user_id.is_none() {
             return Err(ClientError::Validation(
                 "configure_push requires an authenticated user".into(),
             ));
         }
-        let push_revision = auth.session_revision;
 
-        // Use the opaque topic the server issued in AuthResponse (persisted at
-        // login), not a locally-derived chatter_{user_id}. Empty means push is
-        // disabled server-side (or we haven't logged in since the field was
-        // added) — nothing to subscribe to.
-        let topic = {
-            use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
-            SettingsRepository::new(self.services.database.clone())
-                .get_string(keys::PUSH_TOPIC)
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-        };
-        if topic.is_empty() {
-            tracing::info!("Push listener not started: no server-issued push topic");
+        // When UnifiedPush is enabled, a system distributor holds the push
+        // connection; do not open a direct `:8096` ntfy SSE socket. Still run
+        // the wake supervisor for secret Tor mailbox subscriptions.
+        if self.unified_push_active() {
+            drop(push_slot);
+            self.start_mailbox_wakes(ntfy_url.to_string());
+            tracing::info!("Direct ntfy push listener skipped: UnifiedPush is enabled");
             return Ok(());
         }
 
-        let mut config = crate::network::streaming::push_listener::PushListenerConfig::new(
-            ntfy_url.to_string(),
-            topic.clone(),
-        );
-        // Devices behind one NAT should not retry a throttled ntfy listener
-        // at exactly the same instant.
-        config.reconnect.jitter_ratio = 0.2;
+        // Use the opaque server-issued topics persisted at login. `start_mailbox_wakes`
+        // owns the single shared comma-joined `device_topic,push_topic` SSE socket
+        // (and linked-device topic refresh) rather than spawning a second socket here.
+        let has_direct_topic = {
+            use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+            let settings = SettingsRepository::new(self.services.database.clone());
+            let push_topic = settings
+                .get_string(keys::PUSH_TOPIC)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let device_topic = settings
+                .get_string(keys::DEVICE_WAKE_TOPIC)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            !push_topic.is_empty() || !device_topic.is_empty()
+        };
 
-        // Fresh shutdown channel for this listener instance.
-        let (shutdown_tx, shutdown_rx) = tokio::sync::broadcast::channel::<()>(1);
-        *push_slot = Some(shutdown_tx);
-
-        let listener = crate::network::streaming::push_listener::PushListener::new(config);
-        #[cfg(feature = "onion")]
-        let listener = listener
-            .with_tor(self.services.grpc_pool.onion_tor())
-            .with_onion_tls_origin(self.services.grpc_pool.update_origin());
-        let listener = std::sync::Arc::new(listener);
-        let wake_rx = listener.subscribe();
-        let client = Arc::downgrade(self);
-
-        // Task A: SSE consumer. Runs the listener's reconnect loop; exits
-        // when shutdown fires.
-        let listen_listener = listener.clone();
-        let listen_shutdown = shutdown_rx;
-        let listen_client = client.clone();
-        let h_sse = tokio::spawn(async move {
-            // A reconfigure racing sign-out must not open an old account's
-            // subscription after teardown. Admission waits for auth transitions.
-            {
-                let Some(client) = listen_client.upgrade() else {
-                    return;
-                };
-                let _lifecycle = client.auth_lifecycle_lock.lock().await;
-                if !client.push_wakeup_allowed(push_revision) {
-                    return;
-                }
-            }
-            listen_listener.listen(listen_shutdown).await;
-        });
-
-        // Task B: wake-event router. Bridges the listener's broadcast into
-        // the event bus + inbox-poller poke. A separate task so the SSE
-        // consumer's lifetime isn't tied to the inbox provider being ready.
-        let router_topic = topic.clone();
-        let mut wake_rx = wake_rx;
-        let h_router = tokio::spawn(async move {
-            loop {
-                match wake_rx.recv().await {
-                    Ok(event) => {
-                        let Some(client) = client.upgrade() else {
-                            break;
-                        };
-                        if !client
-                            .route_push_wakeup(push_revision, &router_topic, event.kind())
-                            .await
-                        {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        tracing::warn!(dropped = n, "Push wake-up router lagged — dropped events");
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
-
-        // Store handles so Drop / shutdown aborts them.
-        {
-            let mut tasks = self.tasks.lock();
-            tasks.push(h_sse);
-            tasks.push(h_router);
+        if has_direct_topic {
+            let (shutdown_tx, _shutdown_rx) = tokio::sync::broadcast::channel::<()>(1);
+            *push_slot = Some(shutdown_tx);
+        } else {
+            tracing::info!("Direct ntfy push listener deferred: no server-issued wake topic yet");
         }
+        drop(push_slot);
 
-        tracing::info!("Ntfy push listener configured");
+        self.start_mailbox_wakes(ntfy_url.to_string());
+        tracing::info!("Ntfy push listener configured (shared direct/mailbox supervisor)");
         Ok(())
     }
 }

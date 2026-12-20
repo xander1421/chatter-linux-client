@@ -144,6 +144,7 @@ mod v151_mesh_identity_upgrade;
 mod v152_message_order_indexes;
 mod v153_exclusion_rotation_marks;
 mod v154_device_receive_pending;
+mod v155_idle_poller_indexes;
 
 use crate::error::StorageError;
 use chrono::Utc;
@@ -562,4 +563,5 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v152_message_order_indexes::V152MessageOrderIndexes)
         .register(v153_exclusion_rotation_marks::V153ExclusionRotationMarks)
         .register(v154_device_receive_pending::V154DeviceReceivePending)
+        .register(v155_idle_poller_indexes::V155IdlePollerIndexes)
 }

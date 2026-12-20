@@ -17,7 +17,23 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const PREFIX: &str = "send.channel.predeposit.v1:";
+const UNRESOLVED_ADMISSION_PREFIX: &str = "send.unresolved.v1:";
+const IDLE_POLL_SECS: u64 = 60;
 const LEASE_SECONDS: i64 = 60;
+
+/// Half-open `[start, end)` range matching every `settings.key` starting with
+/// `prefix` (which must end in `':'`), so SQLite seeks the `settings` PRIMARY
+/// KEY B-tree instead of full-scanning on `LIKE ?1`.
+fn prefix_bounds(prefix: &str) -> (String, String) {
+    debug_assert!(prefix.ends_with(':'));
+    let mut end = prefix[..prefix.len() - 1].to_owned();
+    end.push(';'); // ASCII ':' (0x3A) + 1 = ';' (0x3B)
+    (prefix.to_owned(), end)
+}
+
+fn owner_prefix_bounds(owner: UserId) -> (String, String) {
+    prefix_bounds(&format!("{PREFIX}{owner}:"))
+}
 const MAX_EPOCH_REPREPARATIONS: usize = 3;
 /// Live journals per account (queued through deleting). A full queue refuses
 /// a new compose before it is bound, so the composer keeps the draft.
@@ -99,10 +115,11 @@ pub(crate) fn settle_cancelled_deposit_admitted(
         return Ok(false);
     };
     let prefix = format!("{PREFIX}{owner}:");
+    let (start, end) = prefix_bounds(&prefix);
     let journals: Vec<(String, u32)> = {
         let conn = db.read_connection()?;
-        let mut stmt = conn.prepare("SELECT key,json_extract(value,'$.device') FROM settings WHERE key LIKE ?1 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.server_id') IS NULL AND json_extract(value,'$.channel_id')=?2 AND json_extract(value,'$.device') IS NOT NULL")?;
-        let rows = stmt.query_map(params![format!("{prefix}%"), channel.to_string()], |r| {
+        let mut stmt = conn.prepare("SELECT key,json_extract(value,'$.device') FROM settings WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.server_id') IS NULL AND json_extract(value,'$.channel_id')=?3 AND json_extract(value,'$.device') IS NOT NULL")?;
+        let rows = stmt.query_map(params![start, end, channel.to_string()], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
         rows.collect::<Result<_, _>>()?
@@ -221,10 +238,10 @@ fn settle_admission(
     owner: UserId,
     ids: &[MessageId],
 ) -> Result<(), StorageError> {
-    let pattern = format!("send.unresolved.v1:{owner}:%");
+    let (start, end) = prefix_bounds(&format!("{UNRESOLVED_ADMISSION_PREFIX}{owner}:"));
     for id in ids {
-        conn.execute("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT key || ':confirmed:' || json_extract(value,'$.attempt_id'),json_object('attempt_id',json_extract(value,'$.attempt_id'),'message_id',json_extract(value,'$.message_id')),updated_at FROM settings WHERE key LIKE ?1 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?2 AND json_extract(value,'$.attempt_id') IS NOT NULL",params![pattern,id.to_string()])?;
-        conn.execute("DELETE FROM settings WHERE key LIKE ?1 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?2 AND json_extract(value,'$.attempt_id') IS NOT NULL",params![pattern,id.to_string()])?;
+        conn.execute("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT key || ':confirmed:' || json_extract(value,'$.attempt_id'),json_object('attempt_id',json_extract(value,'$.attempt_id'),'message_id',json_extract(value,'$.message_id')),updated_at FROM settings WHERE key >= ?1 AND key < ?2 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?3 AND json_extract(value,'$.attempt_id') IS NOT NULL",params![start,end,id.to_string()])?;
+        conn.execute("DELETE FROM settings WHERE key >= ?1 AND key < ?2 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?3 AND json_extract(value,'$.attempt_id') IS NOT NULL",params![start,end,id.to_string()])?;
     }
     Ok(())
 }
@@ -396,13 +413,14 @@ impl MessageService {
         owner: UserId,
         channel: ChannelId,
     ) -> Result<(), StorageError> {
+        let (start, end) = owner_prefix_bounds(owner);
         let changed = self.database.connection()?.execute(
             "UPDATE settings SET value=json_set(value,'$.next_at',0)
-             WHERE key LIKE ?1 AND json_extract(value,'$.phase')='queued'
-             AND json_extract(value,'$.entry.row.conversation_id')=?2
+             WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='queued'
+             AND json_extract(value,'$.entry.row.conversation_id')=?3
              AND json_extract(value,'$.credential_retry_at') IS NULL
              AND json_extract(value,'$.private_key_retry_at') IS NULL",
-            params![format!("{PREFIX}{owner}:%"), channel.to_string()],
+            params![start, end, channel.to_string()],
         )?;
         if changed != 0 {
             self.group_send_tokens.retry_ready.notify_one();
@@ -433,6 +451,8 @@ impl MessageService {
                 "UPDATE settings SET value=json_remove(value,'$.remote_delete') WHERE key=?1",
                 params![journal],
             )?;
+        } else {
+            self.group_send_tokens.retry_ready.notify_one();
         }
         result
     }
@@ -483,9 +503,10 @@ impl MessageService {
         let raw = serde_json::json!({"entry":entry,"phase":"preparing","generation":generation,"attempts":0,"next_at":now()+LEASE_SECONDS}).to_string();
         // The intent is durable before the first await, including before local
         // row creation. Recovery can materialize it via tombstone-aware insert.
+        let (start, end) = owner_prefix_bounds(owner);
         let inserted = self.database.connection()?.execute(
-            &format!("INSERT INTO settings(key,value,updated_at) SELECT ?1,?2,?3 WHERE (SELECT COUNT(*) FROM settings WHERE key LIKE ?4 AND json_extract(value,'$.phase') IN {LIVE})<?5"),
-            params![journal_key, raw, chrono::Utc::now().to_rfc3339(), format!("{PREFIX}{owner}:%"), MAX_PENDING],
+            &format!("INSERT INTO settings(key,value,updated_at) SELECT ?1,?2,?3 WHERE (SELECT COUNT(*) FROM settings WHERE key >= ?4 AND key < ?5 AND json_extract(value,'$.phase') IN {LIVE})<?6"),
+            params![journal_key, raw, chrono::Utc::now().to_rfc3339(), start, end, MAX_PENDING],
         )?;
         if inserted != 1 {
             return Err(MessageError::InvalidContent(
@@ -587,19 +608,22 @@ impl MessageService {
         row.failure_reason = Some("Waiting for connection".into());
         let entry = Entry { device, row, quote };
         let raw = serde_json::json!({"entry":entry,"phase":"queued","generation":uuid::Uuid::new_v4().to_string(),"attempts":0,"next_at":0}).to_string();
+        let (start, end) = owner_prefix_bounds(owner);
         let adopted = self.database.connection()?.execute(
-            &format!("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM messages WHERE id=?4 AND delivery_status='failed' AND failure_reason='Message not submitted' AND is_deleted=0) AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?4) AND (SELECT COUNT(*) FROM settings WHERE key LIKE ?5 AND json_extract(value,'$.phase') IN {LIVE})<?6"),
+            &format!("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM messages WHERE id=?4 AND delivery_status='failed' AND failure_reason='Message not submitted' AND is_deleted=0) AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE id=?4) AND (SELECT COUNT(*) FROM settings WHERE key >= ?5 AND key < ?6 AND json_extract(value,'$.phase') IN {LIVE})<?7"),
             params![
                 key(owner, entry.row.id),
                 raw,
                 chrono::Utc::now().to_rfc3339(),
                 entry.row.id.to_string(),
-                format!("{PREFIX}{owner}:%"),
+                start,
+                end,
                 MAX_PENDING
             ],
         )? == 1;
         if adopted {
             self.finish_retry_row(&entry.row.id, "sending", Some("Waiting for connection"))?;
+            self.group_send_tokens.retry_ready.notify_one();
         }
         Ok(adopted)
     }
@@ -641,6 +665,7 @@ impl MessageService {
                 conn.execute("UPDATE settings SET value=json_set(value,'$.next_at',0) WHERE key=?1 AND json_extract(value,'$.phase')='queued'",params![journal_key])?;
                 settle_admission(&conn, owner, &[row.id])?;
                 drop(conn);
+                self.group_send_tokens.retry_ready.notify_one();
                 Ok(self
                     .message_repo
                     .get(&row.id)?
@@ -1064,6 +1089,9 @@ impl MessageService {
                     tx.commit()?;
                 }
                 tracing::warn!(%error, message_id=%row.id, %phase, "Channel send retained");
+                if phase == "queued" {
+                    self.group_send_tokens.retry_ready.notify_one();
+                }
                 let result = self.finish_retry_row(&row.id, status, reason);
                 // A refresh may have completed while this journal was leased.
                 // Recheck after requeueing so either side can schedule its retry.
@@ -1183,6 +1211,81 @@ impl MessageService {
     }
 }
 
+/// Read-only pre-check before taking the SQLCipher writer lock in
+/// [`spawn_channel_send_recovery`]. Returns `(needs_writer, next_live_due_at)`
+/// using the `settings` PRIMARY KEY range `[start, end)`.
+fn read_channel_recovery_schedule(
+    db: &Database,
+    owner: UserId,
+    reconnected: bool,
+    key_updated: bool,
+) -> Result<(bool, Option<i64>), StorageError> {
+    let (start, end) = owner_prefix_bounds(owner);
+    let conn = db.read_connection()?;
+    let any: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key >= ?1 AND key < ?2)",
+        params![start, end],
+        |r| r.get(0),
+    )?;
+    if !any {
+        return Ok((false, None));
+    }
+    let current = now();
+    let needs_writer: bool = conn.query_row(
+        &format!(
+            "SELECT
+                EXISTS(SELECT 1 FROM settings WHERE key >= ?1 AND key < ?4 AND json_extract(value,'$.phase') IN {LIVE} AND json_extract(value,'$.next_at')<=?2 AND {RETRY_DEADLINES_MET})
+                OR (?5 AND EXISTS(SELECT 1 FROM settings WHERE key >= ?1 AND key < ?4 AND json_extract(value,'$.phase')='queued'))
+                OR EXISTS(SELECT 1 FROM settings WHERE key >= ?1 AND key < ?4 AND json_extract(value,'$.phase')='terminal' AND (EXISTS(SELECT 1 FROM deleted_messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id'))) OR EXISTS(SELECT 1 FROM messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id')) AND is_deleted=1)))
+                OR EXISTS(SELECT 1 FROM settings WHERE key >= ?1 AND key < ?4 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.prepared.request') IS NOT NULL AND (json_extract(value,'$.server_id') IS NOT NULL OR json_extract(value,'$.prepared.at')<?6))"
+        ),
+        params![
+            start,
+            current,
+            !key_updated,
+            end,
+            reconnected || key_updated,
+            current - REQUEST_WINDOW
+        ],
+        |r| r.get(0),
+    )?;
+    let next_due: Option<i64> = conn.query_row(
+        &format!(
+            "SELECT MIN(json_extract(value,'$.next_at')) FROM settings
+             WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase') IN {LIVE}"
+        ),
+        params![start, end],
+        |r| r.get(0),
+    )?;
+    Ok((needs_writer, next_due))
+}
+
+fn next_channel_recovery_wait(db: &Database, owner: UserId) -> std::time::Duration {
+    let (start, end) = owner_prefix_bounds(owner);
+    let next_due: Option<i64> = db
+        .read_connection()
+        .ok()
+        .and_then(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT MIN(json_extract(value,'$.next_at')) FROM settings
+                     WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase') IN {LIVE}"
+                ),
+                params![start, end],
+                |r| r.get(0),
+            )
+            .ok()
+        })
+        .flatten();
+    match next_due {
+        Some(due_at) => {
+            let secs = (due_at - now()).clamp(1, IDLE_POLL_SECS as i64) as u64;
+            std::time::Duration::from_secs(secs)
+        }
+        None => std::time::Duration::from_secs(IDLE_POLL_SECS),
+    }
+}
+
 /// One bounded, session-scoped worker. Leases survive restart; a new generation
 /// fences a suspended old future at the actual deposit boundary.
 pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
@@ -1193,15 +1296,27 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
     let mut keys = client.event_bus().subscribe_domain();
     let endorsements = client.messages().group_send_tokens.clone();
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut previous_session = None;
+        let mut next_wait = std::time::Duration::ZERO;
         loop {
-            let key_updated = tokio::select! {
-                _ = ticker.tick() => false,
-                _ = endorsements.retry_ready.notified() => false,
-                _ = super::core::wait_for_key_verification(&mut keys) => true,
+            let (key_updated, connectivity_reconnected) = if next_wait.is_zero() {
+                (false, false)
+            } else {
+                tokio::select! {
+                    _ = tokio::time::sleep(next_wait) => (false, false),
+                    _ = endorsements.retry_ready.notified() => (false, false),
+                    res = connectivity.recv() => (
+                        false,
+                        match res {
+                            Ok(state) => state.is_online,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                            Err(_) => false,
+                        },
+                    ),
+                    _ = super::core::wait_for_key_verification(&mut keys) => (true, false),
+                }
             };
+            next_wait = std::time::Duration::from_secs(IDLE_POLL_SECS);
             let Some(client) = weak.upgrade() else {
                 break;
             };
@@ -1212,7 +1327,7 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
             else {
                 continue;
             };
-            let mut reconnected = false;
+            let mut reconnected = connectivity_reconnected;
             loop {
                 match connectivity.try_recv() {
                     Ok(state) => reconnected |= state.is_online,
@@ -1229,16 +1344,36 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
             if let Err(error) = messages.adopt_proven_unsent_channels(owner) {
                 tracing::warn!(%error,"Legacy predeposit channel recovery awaits storage");
             }
+            let (needs_writer, scheduled_due) = match read_channel_recovery_schedule(
+                &messages.database,
+                owner,
+                reconnected,
+                key_updated,
+            ) {
+                Ok(schedule) => schedule,
+                Err(error) => {
+                    tracing::warn!(%error,"Channel recovery journal unavailable");
+                    continue;
+                }
+            };
+            if !needs_writer {
+                if let Some(due_at) = scheduled_due {
+                    next_wait = std::time::Duration::from_secs(
+                        (due_at - now()).clamp(1, IDLE_POLL_SECS as i64) as u64,
+                    );
+                }
+                continue;
+            }
             let due = (|| -> Result<Vec<(String, String, Due)>, StorageError> {
                 let mut conn = messages.database.connection()?;
                 let tx = conn.transaction()?;
-                let pattern = format!("{PREFIX}{owner}:%");
+                let (start, end) = owner_prefix_bounds(owner);
                 // A deleted refusal that never reached the server is forgotten;
                 // one holding a request or response is retired.
-                tx.execute("DELETE FROM settings WHERE key LIKE ?1 AND json_extract(value,'$.phase')='terminal' AND json_extract(value,'$.prepared') IS NULL AND json_extract(value,'$.response') IS NULL AND (EXISTS(SELECT 1 FROM deleted_messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id'))) OR EXISTS(SELECT 1 FROM messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id')) AND is_deleted=1))",params![pattern])?;
+                tx.execute("DELETE FROM settings WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='terminal' AND json_extract(value,'$.prepared') IS NULL AND json_extract(value,'$.response') IS NULL AND (EXISTS(SELECT 1 FROM deleted_messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id'))) OR EXISTS(SELECT 1 FROM messages WHERE id=COALESCE(json_extract(settings.value,'$.row_id'),json_extract(settings.value,'$.entry.row.id')) AND is_deleted=1))",params![start,end])?;
                 let refused: Vec<String> = {
-                    let mut stmt = tx.prepare("SELECT key FROM settings WHERE key LIKE ?1 AND json_extract(value,'$.phase')='terminal' AND (json_extract(value,'$.prepared') IS NOT NULL OR json_extract(value,'$.response') IS NOT NULL) AND (EXISTS(SELECT 1 FROM deleted_messages WHERE id=json_extract(settings.value,'$.entry.row.id')) OR EXISTS(SELECT 1 FROM messages WHERE id=json_extract(settings.value,'$.entry.row.id') AND is_deleted=1))")?;
-                    let mapped = stmt.query_map(params![pattern], |r| r.get(0))?;
+                    let mut stmt = tx.prepare("SELECT key FROM settings WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='terminal' AND (json_extract(value,'$.prepared') IS NOT NULL OR json_extract(value,'$.response') IS NOT NULL) AND (EXISTS(SELECT 1 FROM deleted_messages WHERE id=json_extract(settings.value,'$.entry.row.id')) OR EXISTS(SELECT 1 FROM messages WHERE id=json_extract(settings.value,'$.entry.row.id') AND is_deleted=1))")?;
+                    let mapped = stmt.query_map(params![start, end], |r| r.get(0))?;
                     mapped.collect::<Result<_, _>>()?
                 };
                 for key in refused {
@@ -1246,7 +1381,7 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                 }
                 // Bound retained metadata: request bytes are kept only while
                 // they could still resolve an unknown canonical id.
-                tx.execute("UPDATE settings SET value=json_remove(value,'$.prepared.request','$.prepared.state_hash','$.prepared.distribution','$.response') WHERE key LIKE ?1 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.prepared.request') IS NOT NULL AND (json_extract(value,'$.server_id') IS NOT NULL OR json_extract(value,'$.prepared.at')<?2)",params![pattern,now()-REQUEST_WINDOW])?;
+                tx.execute("UPDATE settings SET value=json_remove(value,'$.prepared.request','$.prepared.state_hash','$.prepared.distribution','$.response') WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='unresolved' AND json_extract(value,'$.prepared.request') IS NOT NULL AND (json_extract(value,'$.server_id') IS NOT NULL OR json_extract(value,'$.prepared.at')<?3)",params![start,end,now()-REQUEST_WINDOW])?;
                 if reconnected || key_updated {
                     if messages
                         .shield_mode
@@ -1254,23 +1389,23 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                     {
                         // An already parked private post may predate the
                         // independent retry schedule. Give it a deadline once.
-                        tx.execute("UPDATE settings SET value=json_set(value,'$.private_key_retry_at',?2+300+ABS(RANDOM()%601))
-                            WHERE key LIKE ?1 AND json_extract(value,'$.phase')='queued'
+                        tx.execute("UPDATE settings SET value=json_set(value,'$.private_key_retry_at',?3+300+ABS(RANDOM()%601))
+                            WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='queued'
                             AND json_extract(value,'$.private_key_retry_at') IS NULL
                             AND json_extract(value,'$.prepared.distribution') IS NOT NULL
                             AND EXISTS(SELECT 1 FROM messages m WHERE m.id=json_extract(settings.value,'$.entry.row.id')
-                                       AND m.failure_reason IN (?3,?4))",
-                            params![pattern, now(), super::core::VERIFYING_KEY, super::core::IDENTITY_CHANGED])?;
+                                       AND m.failure_reason IN (?4,?5))",
+                            params![start, end, now(), super::core::VERIFYING_KEY, super::core::IDENTITY_CHANGED])?;
                     }
                     tx.execute("UPDATE settings SET value=json_set(value,'$.next_at',0)
-                        WHERE key LIKE ?1 AND json_extract(value,'$.phase')='queued'
-                        AND (?2 OR EXISTS(SELECT 1 FROM messages m WHERE m.id=json_extract(settings.value,'$.entry.row.id')
-                        AND m.failure_reason IN (?3,?4)))",
-                        params![pattern, reconnected, super::core::VERIFYING_KEY, super::core::IDENTITY_CHANGED])?;
+                        WHERE key >= ?1 AND key < ?2 AND json_extract(value,'$.phase')='queued'
+                        AND (?3 OR EXISTS(SELECT 1 FROM messages m WHERE m.id=json_extract(settings.value,'$.entry.row.id')
+                        AND m.failure_reason IN (?4,?5)))",
+                        params![start, end, reconnected, super::core::VERIFYING_KEY, super::core::IDENTITY_CHANGED])?;
                 }
                 let rows: Vec<(String, Option<String>, String, Option<String>, Option<u32>)> = {
-                    let mut stmt = tx.prepare(&format!("SELECT key,json_extract(value,'$.entry'),json_extract(value,'$.phase'),COALESCE(json_extract(value,'$.channel_id'),json_extract(value,'$.entry.row.conversation_id')),COALESCE(json_extract(value,'$.device'),json_extract(value,'$.entry.device')) FROM settings WHERE key LIKE ?1 AND json_extract(value,'$.phase') IN {LIVE} AND json_extract(value,'$.next_at')<=?2 AND {RETRY_DEADLINES_MET} ORDER BY json_extract(value,'$.next_at'),key LIMIT 4"))?;
-                    let mapped = stmt.query_map(params![pattern, now(), !key_updated], |r| {
+                    let mut stmt = tx.prepare(&format!("SELECT key,json_extract(value,'$.entry'),json_extract(value,'$.phase'),COALESCE(json_extract(value,'$.channel_id'),json_extract(value,'$.entry.row.conversation_id')),COALESCE(json_extract(value,'$.device'),json_extract(value,'$.entry.device')) FROM settings WHERE key >= ?1 AND key < ?4 AND json_extract(value,'$.phase') IN {LIVE} AND json_extract(value,'$.next_at')<=?2 AND {RETRY_DEADLINES_MET} ORDER BY json_extract(value,'$.next_at'),key LIMIT 4"))?;
+                    let mapped = stmt.query_map(params![start, now(), !key_updated, end], |r| {
                         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                     })?;
                     mapped.collect::<Result<_, _>>()?
@@ -1397,6 +1532,7 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                     Err(error) => tracing::warn!(%error,"Channel recovery remains retained"),
                 }
             }
+            next_wait = next_channel_recovery_wait(&messages.database, owner);
         }
     })
 }
@@ -1710,5 +1846,63 @@ mod tests {
         };
         assert_eq!(phase(local), "unresolved");
         assert_eq!(phase(remote), "deleting");
+    }
+
+    #[test]
+    fn settings_prefix_bounds_use_primary_key_and_idle_schedule_skips_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("channel-idle.db"), "fixture").unwrap();
+        db.run_migrations().unwrap();
+        let owner = UserId::new();
+        let (start, end) = owner_prefix_bounds(owner);
+
+        // Verify range query seeks the `settings` PRIMARY KEY rather than full-scanning.
+        let plan: String = db
+            .read_connection()
+            .unwrap()
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT key FROM settings WHERE key >= ?1 AND key < ?2",
+                params![start, end],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("SEARCH settings USING"),
+            "expected PRIMARY KEY range seek on settings, got: {plan}"
+        );
+
+        // Empty queue: read-only schedule reports no writer work and full 60s idle wait.
+        let (needs_writer, next_due) =
+            read_channel_recovery_schedule(&db, owner, false, false).unwrap();
+        assert!(!needs_writer);
+        assert_eq!(next_due, None);
+        assert_eq!(
+            next_channel_recovery_wait(&db, owner),
+            std::time::Duration::from_secs(IDLE_POLL_SECS)
+        );
+
+        // Future queued entry: no writer needed yet, next_due is reported, wait is bounded.
+        let future_due = now() + 10;
+        let msg_id = MessageId::new();
+        db.connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?1,?2,'now')",
+                params![
+                    key(owner, msg_id),
+                    serde_json::json!({"phase":"queued","next_at":future_due}).to_string()
+                ],
+            )
+            .unwrap();
+        let (needs_writer, next_due) =
+            read_channel_recovery_schedule(&db, owner, false, false).unwrap();
+        assert!(!needs_writer);
+        assert_eq!(next_due, Some(future_due));
+        let wait = next_channel_recovery_wait(&db, owner);
+        assert!(wait.as_secs() <= 10 && wait.as_secs() >= 1);
+
+        // Reconnect wakes queued rows into writer work immediately.
+        let (needs_writer, _) = read_channel_recovery_schedule(&db, owner, true, false).unwrap();
+        assert!(needs_writer);
     }
 }

@@ -50,6 +50,8 @@ const RETENTION_SECONDS: i64 = 30 * 24 * 3600;
 const LEASE_SECONDS: i64 = 60;
 /// Attempts per worker tick.
 const BATCH: i64 = 4;
+/// Fallback poll cadence when the outbox has no pending rows.
+const IDLE_POLL_SECS: u64 = 60;
 /// How long after sealing a stored envelope may still be replayed. A sender
 /// certificate is used only until 12 h before its 24 h expiry
 /// (`internal/services/auth/service/sealed_sender.go:26-29`, refresh in
@@ -255,6 +257,7 @@ impl MessageService {
                 "too many unsent messages; wait for the connection to return".into(),
             ));
         }
+        self.dm_outbox_notify.notify_one();
         Ok(generation)
     }
 
@@ -477,11 +480,12 @@ impl MessageService {
             // The bound admission claim is resolved with the row. A sent
             // one is tombstoned like `send_attempt::release`, so its attempt
             // id stays spent; a failed one may be composed again.
-            let pattern = format!("send.unresolved.v1:{owner}:%");
+            let start = format!("send.unresolved.v1:{owner}:");
+            let end = format!("send.unresolved.v1:{owner};");
             if status == "sent" {
-                tx.execute("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT key || ':confirmed:' || json_extract(value,'$.attempt_id'),json_object('attempt_id',json_extract(value,'$.attempt_id'),'message_id',json_extract(value,'$.message_id')),updated_at FROM settings WHERE key LIKE ?1 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?2 AND json_extract(value,'$.attempt_id') IS NOT NULL", params![pattern, id.to_string()])?;
+                tx.execute("INSERT OR IGNORE INTO settings(key,value,updated_at) SELECT key || ':confirmed:' || json_extract(value,'$.attempt_id'),json_object('attempt_id',json_extract(value,'$.attempt_id'),'message_id',json_extract(value,'$.message_id')),updated_at FROM settings WHERE key >= ?1 AND key < ?2 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?3 AND json_extract(value,'$.attempt_id') IS NOT NULL", params![start, end, id.to_string()])?;
             }
-            tx.execute("DELETE FROM settings WHERE key LIKE ?1 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?2 AND json_extract(value,'$.attempt_id') IS NOT NULL", params![pattern, id.to_string()])?;
+            tx.execute("DELETE FROM settings WHERE key >= ?1 AND key < ?2 AND key NOT LIKE '%:confirmed:%' AND json_extract(value,'$.message_id')=?3 AND json_extract(value,'$.attempt_id') IS NOT NULL", params![start, end, id.to_string()])?;
             Ok(true)
         };
         let recorded = match result {
@@ -573,6 +577,7 @@ impl MessageService {
                 params![owner, id.to_string(), generation, now()],
             )?;
         }
+        self.dm_outbox_notify.notify_one();
         Ok(FirstAttempt::Queued)
     }
 }
@@ -585,6 +590,52 @@ fn expired_error(envelope_stored: bool, refused_only: bool) -> MessageError {
         unreplayable_error(refused_only)
     } else {
         MessageError::DmError("expired".into())
+    }
+}
+
+/// Read-only check so idle ticks never open an empty SQLCipher writer transaction.
+fn has_due_outbox_work(
+    db: &Database,
+    owner: &str,
+    key_updated: bool,
+) -> Result<bool, StorageError> {
+    let conn = db.read_connection()?;
+    if key_updated {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dm_outbox WHERE owner_id=?1 AND (next_attempt_at<=?2
+                OR EXISTS(SELECT 1 FROM messages m WHERE m.id=dm_outbox.message_id AND m.failure_reason=?3)))",
+            params![owner, now(), super::core::VERIFYING_KEY],
+            |r| r.get(0),
+        )?)
+    } else {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dm_outbox WHERE owner_id=?1 AND next_attempt_at<=?2)",
+            params![owner, now()],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+fn next_outbox_wait(db: &Database, owner: &UserId) -> std::time::Duration {
+    let owner_s = owner.to_string();
+    let next_due: Option<i64> = db
+        .read_connection()
+        .ok()
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT MIN(next_attempt_at) FROM dm_outbox WHERE owner_id=?1",
+                params![owner_s],
+                |r| r.get(0),
+            )
+            .ok()
+        })
+        .flatten();
+    match next_due {
+        Some(due_at) => {
+            let secs = (due_at - now()).clamp(1, IDLE_POLL_SECS as i64) as u64;
+            std::time::Duration::from_secs(secs)
+        }
+        None => std::time::Duration::from_secs(IDLE_POLL_SECS),
     }
 }
 
@@ -607,6 +658,9 @@ fn claim_due(
     let owner_s = owner.to_string();
     let device = service.current_device_id_or_zero();
     if device == 0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if !has_due_outbox_work(&service.database, &owner_s, key_updated)? {
         return Ok((Vec::new(), Vec::new()));
     }
     let mut conn = service.database.connection()?;
@@ -682,21 +736,29 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
 ) -> tokio::task::JoinHandle<()> {
     let weak = Arc::downgrade(client);
     let mut keys = client.event_bus().subscribe_domain();
+    let mut connectivity = client.offline_state().subscribe();
+    let outbox_notify = client.messages().dm_outbox_notify.clone();
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut visible_rx = crate::network::connection::subscribe_app_visible();
+        let mut next_wait = std::time::Duration::ZERO;
         loop {
             // Signal-mobile model: this is retry/replay of FAILED sends, not the
             // primary send path, so park it while backgrounded and resume on
-            // foreground rather than waking every 5s.
+            // foreground rather than waking while idle.
             if !crate::network::connection::await_foreground(&mut visible_rx).await {
                 break;
             }
-            let key_updated = tokio::select! {
-                _ = ticker.tick() => false,
-                _ = super::core::wait_for_key_verification(&mut keys) => true,
+            let key_updated = if next_wait.is_zero() {
+                false
+            } else {
+                tokio::select! {
+                    _ = tokio::time::sleep(next_wait) => false,
+                    _ = outbox_notify.notified() => false,
+                    _ = connectivity.recv() => false,
+                    _ = super::core::wait_for_key_verification(&mut keys) => true,
+                }
             };
+            next_wait = std::time::Duration::from_secs(IDLE_POLL_SECS);
             let Some(client) = weak.upgrade() else {
                 break;
             };
@@ -721,6 +783,10 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
                     continue;
                 }
             };
+            if due.is_empty() && expired.is_empty() {
+                next_wait = next_outbox_wait(&messages.database, &owner);
+                continue;
+            }
             let session = crate::state::send_session::SendSession::capture(client.auth_state());
             let fail = |id: &MessageId,
                         generation: &str,
@@ -810,6 +876,7 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
                     }
                 }
             }
+            next_wait = next_outbox_wait(&messages.database, &owner);
         }
     })
 }
@@ -1051,5 +1118,38 @@ mod tests {
             attempt("g2", peer.to_string(), "guid").await.is_err(),
             "deleted row is never sent"
         );
+    }
+
+    #[test]
+    fn idle_dm_outbox_skips_writer_and_uses_long_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("outbox-idle.db"), "test-only").unwrap();
+        db.run_migrations().unwrap();
+        let owner = UserId::new();
+        assert!(!has_due_outbox_work(&db, &owner.to_string(), false).unwrap());
+        assert!(!has_due_outbox_work(&db, &owner.to_string(), true).unwrap());
+        assert_eq!(
+            next_outbox_wait(&db, &owner),
+            std::time::Duration::from_secs(IDLE_POLL_SECS)
+        );
+
+        let future = now() + 12;
+        db.connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO dm_outbox(owner_id,message_id,peer_id,device_id,request_id,content,generation,next_attempt_at,created_at)
+                 VALUES (?1,?2,?3,1,'guid',x'00','g1',?4,0)",
+                params![owner.to_string(), MessageId::new().to_string(), UserId::new().to_string(), future],
+            )
+            .unwrap();
+        assert!(!has_due_outbox_work(&db, &owner.to_string(), false).unwrap());
+        let wait = next_outbox_wait(&db, &owner);
+        assert!(wait.as_secs() >= 1 && wait.as_secs() <= 12);
+
+        db.connection()
+            .unwrap()
+            .execute("UPDATE dm_outbox SET next_attempt_at = 0", [])
+            .unwrap();
+        assert!(has_due_outbox_work(&db, &owner.to_string(), false).unwrap());
     }
 }

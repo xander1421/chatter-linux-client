@@ -128,7 +128,7 @@ impl KeyStore {
     ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         if Self::enqueue_kt_in_at(&conn, peer, key, route, due_at)? {
-            self.kt_work.notify_one();
+            self.notify_kt_work(route);
         }
         Ok(())
     }
@@ -161,7 +161,7 @@ impl KeyStore {
     ) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
         if Self::enqueue_inbound_kt_in(&conn, peer, key, route, due_at)? {
-            self.kt_work.notify_one();
+            self.notify_kt_work(route);
         }
         Ok(())
     }
@@ -201,7 +201,7 @@ impl KeyStore {
         let queued = Self::enqueue_archived_kt_in(&tx, peer, pinned, archived, route, due_at)?;
         tx.commit()?;
         if queued {
-            self.kt_work.notify_one();
+            self.notify_kt_work(route);
         }
         Ok(())
     }
@@ -231,14 +231,72 @@ impl KeyStore {
                 params![peer, route as i64],
             )?;
             if added > 0 {
-                self.kt_work.notify_one();
+                self.notify_kt_work(route);
             }
         }
         Ok(pending)
     }
 
-    pub(crate) fn kt_work(&self) -> &tokio::sync::Notify {
-        &self.kt_work
+    pub(crate) fn kt_work(&self, route: KtRoute) -> &tokio::sync::Notify {
+        match route {
+            KtRoute::Normal => &self.kt_work_normal,
+            KtRoute::AnonymousTor => &self.kt_work_tor,
+        }
+    }
+
+    pub(crate) fn notify_kt_work(&self, route: KtRoute) {
+        self.kt_work(route).notify_one();
+    }
+
+    pub(crate) fn notify_all_kt_work(&self) {
+        self.kt_work_normal.notify_one();
+        self.kt_work_tor.notify_one();
+    }
+
+    /// Compute the next wakeup duration for the KT verifier on `route` using
+    /// the `(route, due_at)` indexes on `peer_kt_jobs` and `peer_kt_heads`.
+    /// Returns `idle_fallback` when neither queue has pending rows.
+    pub(crate) fn next_kt_wait(
+        &self,
+        route: KtRoute,
+        include_jobs: bool,
+        now: i64,
+        idle_fallback: std::time::Duration,
+    ) -> std::time::Duration {
+        let Ok(conn) = self.db.read_connection() else {
+            return idle_fallback;
+        };
+        let route_id = route as i64;
+        let next_job: Option<i64> = if include_jobs {
+            conn.query_row(
+                "SELECT MIN(due_at) FROM peer_kt_jobs WHERE route=?1",
+                [route_id],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        let next_head: Option<i64> = conn
+            .query_row(
+                "SELECT MIN(due_at) FROM peer_kt_heads WHERE route=?1 AND checked IS NOT head",
+                [route_id],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        let next_due = match (next_job, next_head) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match next_due {
+            Some(due_at) => {
+                let secs = (due_at - now).clamp(1, idle_fallback.as_secs() as i64) as u64;
+                std::time::Duration::from_secs(secs)
+            }
+            None => idle_fallback,
+        }
     }
 
     /// A sealed inbox message can commit its identity before the plaintext
@@ -420,5 +478,41 @@ mod receive_schedule_tests {
             0
         );
         assert_eq!(receive_key_due_at(None, |_| false), 0);
+    }
+
+    #[tokio::test]
+    async fn next_kt_wait_returns_idle_fallback_and_peer_head_wakes_route_notify() {
+        use crate::storage::Database;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("kt-wait.db"), "fixture").unwrap());
+        db.run_migrations().unwrap();
+        let store = KeyStore::new(db);
+        let idle = Duration::from_secs(60);
+        let now = 1_000_000i64;
+
+        assert_eq!(store.next_kt_wait(KtRoute::Normal, true, now, idle), idle);
+
+        // Recording a contact head notifies the matching route immediately and
+        // bounds next_kt_wait to its due time.
+        store
+            .record_peer_kt_head("peer-1", KtRoute::Normal, b"head-bytes", now + 15)
+            .unwrap();
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            store.kt_work(KtRoute::Normal).notified(),
+        )
+        .await
+        .expect("record_peer_kt_head must wake the route's KT worker");
+        assert_eq!(
+            store.next_kt_wait(KtRoute::Normal, true, now, idle),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            store.next_kt_wait(KtRoute::AnonymousTor, true, now, idle),
+            idle
+        );
     }
 }

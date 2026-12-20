@@ -16,7 +16,8 @@ use std::sync::Arc;
 /// Uses Arc<Database> for shared access to the encrypted database.
 pub struct KeyStore {
     pub(super) db: Arc<Database>,
-    pub(super) kt_work: tokio::sync::Notify,
+    pub(super) kt_work_normal: tokio::sync::Notify,
+    pub(super) kt_work_tor: tokio::sync::Notify,
     /// "Send anyway once" permits for unverified blocks, by account. `None`
     /// is unused; `Some(digest)` was spent on that message. Never persisted.
     pub(super) kt_permits: parking_lot::Mutex<std::collections::HashMap<String, Option<[u8; 32]>>>,
@@ -27,7 +28,8 @@ impl KeyStore {
     pub fn new(db: Arc<Database>) -> Self {
         Self {
             db,
-            kt_work: tokio::sync::Notify::new(),
+            kt_work_normal: tokio::sync::Notify::new(),
+            kt_work_tor: tokio::sync::Notify::new(),
             kt_permits: Default::default(),
         }
     }
@@ -235,7 +237,9 @@ impl KeyStore {
         };
         tx.commit()?;
         if queued {
-            self.kt_work.notify_one();
+            if let Some(route) = route {
+                self.notify_kt_work(route);
+            }
         }
         Ok(existing.is_some_and(|old| old != identity_key))
     }
@@ -1354,7 +1358,7 @@ impl KeyStore {
         }
         tx.commit()?;
         if queued_kt {
-            self.kt_work.notify_one();
+            self.notify_kt_work(KtRoute::AnonymousTor);
         }
         Ok(artifact.cloned())
     }
@@ -1482,7 +1486,7 @@ impl KeyStore {
             Self::apply_receive_changes(&tx, &key.local_account, changes, prekey_route, true)?;
         tx.commit()?;
         if queued_kt {
-            self.kt_work.notify_one();
+            self.notify_all_kt_work();
         }
         Ok(outcome)
     }

@@ -488,6 +488,8 @@ pub struct MessageService {
     /// Group send tokens per private channel, for the verified state they
     /// were made for (group_send.rs).
     pub(crate) group_send_tokens: Arc<group_send::TokenCache>,
+    /// Wake the sealed-DM outbox recovery worker immediately when work is queued.
+    pub(crate) dm_outbox_notify: Arc<tokio::sync::Notify>,
 }
 
 /// `(channel, sender, server sent_at in epoch millis)` of every group message

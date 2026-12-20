@@ -80,6 +80,10 @@ impl GrpcClientPool {
             quic_probe_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(feature = "quic")]
             quic_probe_task: Arc::new(parking_lot::Mutex::new(None)),
+            #[cfg(feature = "quic")]
+            quic_endpoint: Arc::new(parking_lot::Mutex::new(None)),
+            #[cfg(feature = "quic")]
+            unidentified_quic_endpoint: Arc::new(parking_lot::Mutex::new(None)),
             #[cfg(feature = "onion")]
             onion_tor: Arc::new(tokio::sync::OnceCell::new()),
             #[cfg(feature = "onion")]

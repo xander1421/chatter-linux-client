@@ -80,8 +80,8 @@ impl ChatterClient {
     }
 
     /// Enable UnifiedPush: persist the distributor endpoint, register it with the
-    /// server (which then POSTs content-free wakes there), and let the push
-    /// supervisor drop this device's own ntfy SSE socket on its next 2 s scan.
+    /// server (which then POSTs content-free wakes there), and drop this device's
+    /// own direct ntfy SSE socket immediately.
     pub async fn set_unified_push_endpoint(
         &self,
         endpoint: String,
@@ -90,6 +90,10 @@ impl ChatterClient {
         let settings = SettingsRepository::new(self.services.database.clone());
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, &endpoint);
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENABLED, "true");
+        self.unified_push_enabled.store(true, Ordering::Release);
+        if let Some(tx) = self.push_shutdown.lock().take() {
+            let _ = tx.send(());
+        }
         let mut auth = self.services.grpc_pool.auth_client();
         auth.register_push_endpoint(endpoint).await
     }
@@ -101,19 +105,14 @@ impl ChatterClient {
         let settings = SettingsRepository::new(self.services.database.clone());
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENABLED, "false");
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, "");
+        self.unified_push_enabled.store(false, Ordering::Release);
         let mut auth = self.services.grpc_pool.auth_client();
         auth.register_push_endpoint(String::new()).await
     }
 
     /// Whether UnifiedPush delivery is currently enabled on this device.
     pub fn unified_push_active(&self) -> bool {
-        use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
-        SettingsRepository::new(self.services.database.clone())
-            .get_string(keys::UNIFIED_PUSH_ENABLED)
-            .ok()
-            .flatten()
-            .as_deref()
-            == Some("true")
+        self.unified_push_enabled.load(Ordering::Acquire)
     }
 
     /// Handle a wake delivered by a UnifiedPush distributor: run the same
@@ -261,6 +260,41 @@ mod tests {
         assert!(client.push_shutdown.lock().is_none());
     }
 
+    #[tokio::test]
+    async fn configure_push_honors_unified_push_enabled_and_caches_atomic_flag() {
+        let (client, _dir) = client();
+        client
+            .auth_state()
+            .set_logged_in(crate::domain::ids::UserId::new(), 1, String::new());
+        crate::storage::repositories::settings_repo::SettingsRepository::new(
+            client.services.database.clone(),
+        )
+        .set_string(
+            crate::storage::repositories::settings_repo::keys::PUSH_TOPIC,
+            "fixture-topic",
+        )
+        .unwrap();
+
+        assert!(!client.unified_push_active());
+        client.unified_push_enabled.store(true, Ordering::Release);
+        assert!(client.unified_push_active());
+
+        client.configure_push("https://localhost:1").unwrap();
+        assert!(
+            client.push_shutdown.lock().is_none(),
+            "UnifiedPush enabled must skip direct ntfy SSE listener"
+        );
+        assert!(
+            client.mailbox_wake_task.lock().is_some(),
+            "mailbox wake supervisor must still run for Tor mailbox wakes"
+        );
+
+        // Disabling UnifiedPush lets configure_push activate the single shared direct wake listener.
+        client.unified_push_enabled.store(false, Ordering::Release);
+        client.configure_push("https://localhost:1").unwrap();
+        assert!(client.push_shutdown.lock().is_some());
+    }
+
     #[test]
     fn remembered_url_does_not_deadlock_on_shield_exit() {
         // A dedicated thread makes even a synchronous mutex regression fail
@@ -380,31 +414,14 @@ impl ChatterClient {
                     // Battery saver: when UnifiedPush is on, a distributor holds
                     // the socket and the server POSTs wakes to its registered
                     // endpoint, so this device keeps NO own ntfy SSE socket for
-                    // its account/device topic. Read each 2 s scan, so toggling
-                    // UnifiedPush drops or restores these listeners within one
-                    // cycle; mailbox/secret Tor subscriptions are unaffected.
-                    let unified_push =
-                        crate::storage::repositories::settings_repo::SettingsRepository::new(
-                            owner.services.database.clone(),
-                        )
-                        .get_string(
-                            crate::storage::repositories::settings_repo::keys::UNIFIED_PUSH_ENABLED,
-                        )
-                        .ok()
-                        .flatten()
-                        .as_deref()
-                            == Some("true");
-                    let mut shared: Vec<&str> = Vec::new();
-                    if !unified_push {
-                        if !device_topic.is_empty() {
-                            shared.push(&device_topic);
+                    // its account/device topic. Cached in an AtomicBool so the
+                    // 2 s supervisor scan performs zero SQLCipher reads;
+                    // mailbox/secret Tor subscriptions are unaffected.
+                    if !owner.unified_push_active() {
+                        if let Some(combined) = shared_direct_wake_topic(&device_topic, &push_topic)
+                        {
+                            active.push((combined, false, PushSubscription::Account));
                         }
-                        if owner.push_shutdown.lock().is_none() && !push_topic.is_empty() {
-                            shared.push(&push_topic);
-                        }
-                    }
-                    if !shared.is_empty() {
-                        active.push((shared.join(","), false, PushSubscription::Account));
                     }
                 }
                 drop(owner);
@@ -426,8 +443,8 @@ impl ChatterClient {
                         // a doomed force_tor retry loop in builds compiled without `onion`.
                         continue;
                     }
-                    let direct_generation = if secret {
-                        None
+                    let (direct_generation, direct_shutdown) = if secret {
+                        (None, None)
                     } else {
                         let Some(owner) = client.upgrade() else { break };
                         let (mode, generation) =
@@ -437,7 +454,8 @@ impl ChatterClient {
                         {
                             continue;
                         }
-                        Some(generation)
+                        let shutdown = owner.push_shutdown.lock().as_ref().map(|tx| tx.subscribe());
+                        (Some(generation), shutdown)
                     };
                     let endpoint = if secret {
                         secret_push_url(&url)
@@ -475,8 +493,18 @@ impl ChatterClient {
                             }
                         };
                         tokio::pin!(route_retired);
+                        let shutdown_fired = async {
+                            match direct_shutdown {
+                                Some(mut rx) => {
+                                    let _ = rx.recv().await;
+                                }
+                                None => std::future::pending().await,
+                            }
+                        };
+                        tokio::pin!(shutdown_fired);
                         loop { tokio::select! {
                             biased;
+                            _=&mut shutdown_fired => break,
                             _=&mut route_retired => break,
                             _=&mut listen => break,
                             event=wakes.recv() => {
@@ -509,6 +537,17 @@ impl ChatterClient {
         *self.mailbox_wake_task.lock() = Some(handle.abort_handle());
         self.tasks.lock().push(handle);
     }
+}
+
+fn shared_direct_wake_topic(device_topic: &str, push_topic: &str) -> Option<String> {
+    let mut topics = Vec::with_capacity(2);
+    if !device_topic.is_empty() {
+        topics.push(device_topic);
+    }
+    if !push_topic.is_empty() && push_topic != device_topic {
+        topics.push(push_topic);
+    }
+    (!topics.is_empty()).then(|| topics.join(","))
 }
 
 fn secret_push_url(fallback: &str) -> String {
@@ -556,5 +595,26 @@ mod mailbox_subscription_tests {
             super::secret_push_url_with_pin("https://push.invalid", None),
             "https://push.invalid"
         );
+    }
+
+    #[test]
+    fn direct_wake_topics_merge_into_one_comma_joined_subscription() {
+        assert_eq!(
+            super::shared_direct_wake_topic("dev_topic", "push_topic"),
+            Some("dev_topic,push_topic".into())
+        );
+        assert_eq!(
+            super::shared_direct_wake_topic("same_topic", "same_topic"),
+            Some("same_topic".into())
+        );
+        assert_eq!(
+            super::shared_direct_wake_topic("dev_topic", ""),
+            Some("dev_topic".into())
+        );
+        assert_eq!(
+            super::shared_direct_wake_topic("", "push_topic"),
+            Some("push_topic".into())
+        );
+        assert_eq!(super::shared_direct_wake_topic("", ""), None);
     }
 }

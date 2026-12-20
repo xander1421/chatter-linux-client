@@ -30,7 +30,7 @@ impl ChatterClient {
             (chatter_i18n::tr("Off"), false)
         } else if self.anon_mode_enabled() {
             (chatter_i18n::tr("Paused in Shield"), false)
-        } else if self.push_shutdown.lock().is_some() {
+        } else if self.unified_push_active() || self.push_shutdown.lock().is_some() {
             (chatter_i18n::tr("Registered"), true)
         } else {
             (chatter_i18n::tr("Configured, not registered"), false)

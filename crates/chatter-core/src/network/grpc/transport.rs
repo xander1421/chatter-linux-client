@@ -20,7 +20,9 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(feature = "quic")]
 use quic_enabled::RawTransport;
 #[cfg(feature = "quic")]
-pub use quic_enabled::{build_quic, probe_quic};
+pub(crate) use quic_enabled::{
+    build_quic_with_endpoint, new_client_endpoint, probe_quic_with_endpoint,
+};
 
 #[cfg(not(feature = "quic"))]
 type RawTransport = tonic::transport::Channel;
@@ -666,24 +668,24 @@ mod quic_enabled {
     }
 
     /// Bind a local QUIC client endpoint trusting only the pinned chatter CA.
-    fn client_endpoint() -> Result<quinn::Endpoint, BoxError> {
+    pub(crate) fn new_client_endpoint() -> Result<quinn::Endpoint, BoxError> {
         let client_config = quic_client_config()?;
-        let mut endpoint =
-            quinn::Endpoint::client("[::]:0".parse().expect("valid unspecified addr"))?;
+        let bind_addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0));
+        let mut endpoint = quinn::Endpoint::client(bind_addr)?;
         endpoint.set_default_client_config(client_config);
         Ok(endpoint)
     }
 
-    /// Build a QUIC transport for `uri`. Binds a local UDP socket and
-    /// constructs the connector/channel but performs no network I/O — like
-    /// `Channel::connect_lazy()`, the real handshake happens on the first
-    /// RPC (`H3QuinnConnector::connect` resolves and dials then, retrying
-    /// each resolved address). Always succeeds even when nothing answers on
-    /// the other end; use [`probe_quic`] first to find that out.
-    pub fn build_quic(uri: http::Uri) -> Result<super::GrpcTransport, BoxError> {
+    /// Build a QUIC transport for `uri` reusing a caller-owned shared
+    /// [`quinn::Endpoint`], so channels in the same transport class multiplex
+    /// over one UDP socket + endpoint driver instead of binding a fresh socket
+    /// per channel.
+    pub(crate) fn build_quic_with_endpoint(
+        uri: http::Uri,
+        endpoint: quinn::Endpoint,
+    ) -> Result<super::GrpcTransport, BoxError> {
         let uri = quic_uri(uri)?;
         let host = quic_server_name(&uri)?.to_string();
-        let endpoint = client_endpoint()?;
         let connector = TrackedConnector(tonic_h3::quinn::H3QuinnConnector::new(
             uri.clone(),
             host,
@@ -700,17 +702,18 @@ mod quic_enabled {
         })
     }
 
-    /// Probe whether `uri` is reachable over QUIC/HTTP3: resolves and
-    /// performs a real handshake, then discards the connection. This is the
-    /// only trustworthy "QUIC works" signal — [`build_quic`] always succeeds
-    /// even when nothing answers, since it does no I/O. Callers wrap this in
-    /// their own timeout: QUIC/UDP is blocked on some networks (hotel wifi,
-    /// corporate firewalls) and a hung handshake must not block forever.
-    pub async fn probe_quic(uri: &http::Uri) -> Result<(), BoxError> {
-        let host = quic_server_name(&uri)?.to_string();
+    /// Probe whether `uri` is reachable over QUIC/HTTP3 using an existing
+    /// shared [`quinn::Endpoint`]: resolves, performs a real handshake, then
+    /// explicitly closes the probe connection so it does not linger on the
+    /// shared endpoint.
+    pub(crate) async fn probe_quic_with_endpoint(
+        uri: &http::Uri,
+        endpoint: quinn::Endpoint,
+    ) -> Result<(), BoxError> {
+        let host = quic_server_name(uri)?.to_string();
         let addr = resolve(uri).await?;
-        let endpoint = client_endpoint()?;
-        endpoint.connect(addr, &host)?.await?;
+        let conn = endpoint.connect(addr, &host)?.await?;
+        conn.close(0u32.into(), b"probe");
         Ok(())
     }
 }

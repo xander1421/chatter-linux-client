@@ -74,7 +74,7 @@ impl KeyStore {
         head: &[u8],
         due_at: i64,
     ) -> Result<(), StorageError> {
-        self.db.connection()?.execute(
+        let changed = self.db.connection()?.execute(
             "INSERT INTO peer_kt_heads (account,route,head,due_at) VALUES (?1,?2,?3,?4)
              ON CONFLICT(account,route) DO UPDATE SET
                  due_at=CASE WHEN peer_kt_heads.checked IS NOT peer_kt_heads.head
@@ -84,6 +84,9 @@ impl KeyStore {
                AND peer_kt_heads.checked IS NOT excluded.head",
             params![peer, route as i64, head, due_at],
         )?;
+        if changed > 0 {
+            self.notify_kt_work(route);
+        }
         Ok(())
     }
 

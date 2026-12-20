@@ -143,6 +143,16 @@ pub struct GrpcClientPool {
     quic_probe_generation: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(feature = "quic")]
     quic_probe_task: Arc<parking_lot::Mutex<Option<tokio::task::AbortHandle>>>,
+    /// Shared QUIC UDP endpoint for the authenticated clearnet transport class
+    /// (`channel`, `dial`, `probe`). Reused across channels instead of binding
+    /// a fresh UDP socket + Quinn driver per channel.
+    #[cfg(feature = "quic")]
+    quic_endpoint: Arc<parking_lot::Mutex<Option<quinn::Endpoint>>>,
+    /// Shared QUIC UDP endpoint for the unidentified / private-channel direct
+    /// transport class, kept separate from the authenticated clearnet socket
+    /// while avoiding per-channel UDP socket binds.
+    #[cfg(feature = "quic")]
+    unidentified_quic_endpoint: Arc<parking_lot::Mutex<Option<quinn::Endpoint>>>,
     /// Lazily-bootstrapped, pool-wide Tor client for the onion transport.
     /// Bootstrap is deferred to the first onion dial and cached thereafter.
     #[cfg(feature = "onion")]
@@ -795,6 +805,77 @@ mod tests {
             *pool.quic_probe.read(),
             QuicProbeState::Untried,
             "a new server_url must get a fresh QUIC probe, not inherit the old one's verdict"
+        );
+    }
+
+    #[cfg(feature = "quic")]
+    #[tokio::test]
+    async fn quic_channels_reuse_shared_endpoint_per_transport_class() {
+        let pool = GrpcClientPool::new("https://localhost:50051").unwrap();
+        *pool.quic_probe.write() = QuicProbeState::Working;
+
+        // Authenticated clearnet channels share one UDP socket/endpoint.
+        let ch1 = pool.channel();
+        assert!(ch1.is_http3());
+        let direct_addr_1 = pool
+            .quic_endpoint
+            .lock()
+            .as_ref()
+            .expect("direct QUIC endpoint bound")
+            .local_addr()
+            .unwrap();
+        *pool.channel.write() = None;
+        let ch2 = pool.channel();
+        assert!(ch2.is_http3());
+        let direct_addr_2 = pool
+            .quic_endpoint
+            .lock()
+            .as_ref()
+            .expect("direct QUIC endpoint retained")
+            .local_addr()
+            .unwrap();
+        assert_eq!(
+            direct_addr_1, direct_addr_2,
+            "direct clearnet channels must reuse one shared quinn::Endpoint"
+        );
+
+        // Unidentified and multiple private channels share one separate UDP endpoint.
+        let _unid = pool.unidentified_channel();
+        let unid_addr_1 = pool
+            .unidentified_quic_endpoint
+            .lock()
+            .as_ref()
+            .expect("unidentified QUIC endpoint bound")
+            .local_addr()
+            .unwrap();
+        let _priv_a = pool.one_shot_anonymous_channel();
+        let _priv_b = pool.fresh_anonymous_kt_client();
+        let unid_addr_2 = pool
+            .unidentified_quic_endpoint
+            .lock()
+            .as_ref()
+            .expect("unidentified QUIC endpoint retained")
+            .local_addr()
+            .unwrap();
+        assert_eq!(
+            unid_addr_1, unid_addr_2,
+            "anonymous/private channels must reuse one shared quinn::Endpoint"
+        );
+        assert_ne!(
+            direct_addr_1, unid_addr_1,
+            "authenticated clearnet and anonymous route classes must keep distinct endpoints"
+        );
+    }
+
+    #[test]
+    fn auth_info_returns_none_without_panicking_in_non_basic_modes() {
+        let pool = GrpcClientPool::new("https://localhost:50051").unwrap();
+        assert!(pool.auth_info().is_none());
+
+        pool.auth().set_bearer("bearer-token".to_string());
+        assert!(
+            pool.auth_info().is_none(),
+            "Bearer auth mode must return None instead of panicking"
         );
     }
 }

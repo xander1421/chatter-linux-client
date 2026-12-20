@@ -66,11 +66,14 @@ pub(crate) fn retain_bootstrap_reply(
             "Bootstrap receive owner changed".into(),
         ));
     }
-    conn.execute(
+    let inserted = conn.execute(
         "INSERT OR IGNORE INTO dm_bootstrap_replies(owner_id,envelope_id,peer_id,device_id,payload)
          VALUES (?1,?2,?3,?4,?5)",
         rusqlite::params![owner, envelope, peer.to_string(), device, payload],
     )?;
+    if inserted > 0 {
+        settings.database().notify_bootstrap_reply();
+    }
     Ok(true)
 }
 
@@ -99,13 +102,44 @@ fn bootstrap_replies_survive_reopening_the_database() {
     assert_eq!(jobs, vec![("device-message".into(), peer, 6, vec![])]);
 }
 
+/// Idle fallback poll cadence when `dm_bootstrap_replies` has no pending rows.
+const BOOTSTRAP_REPLY_IDLE_SECS: u64 = 60;
+
 async fn next_bootstrap_retry(
-    timer: &mut tokio::time::Interval,
+    wait: Duration,
+    notify: &tokio::sync::Notify,
     keys: &mut broadcast::Receiver<DomainEvent>,
 ) -> bool {
+    if wait.is_zero() {
+        return false;
+    }
     tokio::select! {
-        _ = timer.tick() => false,
+        _ = tokio::time::sleep(wait) => false,
+        _ = notify.notified() => false,
         _ = crate::services::message::core::wait_for_key_verification(keys) => true,
+    }
+}
+
+fn next_bootstrap_reply_wait(database: &Database, owner: &str) -> Duration {
+    let next_due: Option<i64> = database
+        .read_connection()
+        .ok()
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT MIN(next_attempt_at) FROM dm_bootstrap_replies WHERE owner_id=?1",
+                [owner],
+                |row| row.get(0),
+            )
+            .ok()
+        })
+        .flatten();
+    match next_due {
+        Some(due_at) => {
+            let now = chrono::Utc::now().timestamp();
+            let secs = (due_at - now).clamp(1, BOOTSTRAP_REPLY_IDLE_SECS as i64) as u64;
+            Duration::from_secs(secs)
+        }
+        None => Duration::from_secs(BOOTSTRAP_REPLY_IDLE_SECS),
     }
 }
 
@@ -114,6 +148,15 @@ fn due_bootstrap_replies(
     owner: &str,
 ) -> Result<Vec<(String, UserId, u32, Vec<u8>)>, crate::error::StorageError> {
     let now = chrono::Utc::now().timestamp();
+    // Read-only pre-check avoids opening empty SQLCipher writer transactions while idle.
+    let has_due: bool = database.read_connection()?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM dm_bootstrap_replies WHERE owner_id=?1 AND next_attempt_at<=?2)",
+        rusqlite::params![owner, now],
+        |row| row.get(0),
+    )?;
+    if !has_due {
+        return Ok(Vec::new());
+    }
     let mut conn = database.connection()?;
     let tx = conn.transaction()?;
     let rows = {
@@ -195,15 +238,12 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
     let peer_turns: Arc<Mutex<HashMap<UserId, Arc<Mutex<()>>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    // Get user ID from grpc_pool for UUID comparison
-    let auth_user_id = grpc_pool.auth_info().user_id.clone();
-
     tokio::spawn(async move {
         tracing::info!("DM bootstrap handler started");
         let pending_dms = PendingDmRepository::new(database.clone());
         let mut recovery = HashMap::<UserId, BootstrapWait>::new();
-        let mut reply_tick = tokio::time::interval(Duration::from_secs(5));
-        reply_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let bootstrap_notify = database.subscribe_bootstrap_replies();
+        let mut reply_wait = Duration::ZERO;
         let mut keys = event_bus.subscribe_domain();
         let mut recovery_tick = tokio::time::interval(Duration::from_secs(30));
         recovery_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -216,13 +256,28 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
 
         loop {
             tokio::select! {
-                key_updated = next_bootstrap_retry(&mut reply_tick, &mut keys), if bootstrap_tasks.len() < 24 => {
+                key_updated = next_bootstrap_retry(reply_wait, &bootstrap_notify, &mut keys), if bootstrap_tasks.len() < 24 => {
+                    reply_wait = Duration::from_secs(BOOTSTRAP_REPLY_IDLE_SECS);
                     if let Ok(Some(owner)) = message_service.settings_repo.get_string(
                         crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID
                     ) {
                         if key_updated {
-                            if let Ok(conn) = database.connection() {
-                                let _ = conn.execute("UPDATE dm_bootstrap_replies SET next_attempt_at=0 WHERE owner_id=?1", [&owner]);
+                            let has_any = database
+                                .read_connection()
+                                .ok()
+                                .and_then(|conn| {
+                                    conn.query_row(
+                                        "SELECT EXISTS(SELECT 1 FROM dm_bootstrap_replies WHERE owner_id=?1)",
+                                        [&owner],
+                                        |row| row.get::<_, bool>(0),
+                                    )
+                                    .ok()
+                                })
+                                .unwrap_or(false);
+                            if has_any {
+                                if let Ok(conn) = database.connection() {
+                                    let _ = conn.execute("UPDATE dm_bootstrap_replies SET next_attempt_at=0 WHERE owner_id=?1", [&owner]);
+                                }
                             }
                         }
                         match due_bootstrap_replies(&database, &owner) {
@@ -271,6 +326,7 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
                             },
                             Err(error) => tracing::warn!(%error, "Could not load retained mailbox bootstrap replies"),
                         }
+                        reply_wait = next_bootstrap_reply_wait(&database, &owner);
                     }
                 },
                 _ = recovery_tick.tick() => {
@@ -449,6 +505,27 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
                                 continue;
                             }
                         }
+
+                        let Some(auth_user_id) = grpc_pool
+                            .auth_info()
+                            .map(|info| info.user_id.clone())
+                            .or_else(|| {
+                                message_service
+                                    .settings_repo
+                                    .get_string(
+                                        crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                                    )
+                                    .ok()
+                                    .flatten()
+                            })
+                        else {
+                            tracing::warn!(
+                                peer = %sender_id,
+                                "BOOTSTRAP[2/4] SKIPPED - No local user ID available (non-Basic auth and no stored user ID)"
+                            );
+                            in_progress.lock().await.remove(&(sender_id, sender_device_id));
+                            continue;
+                        };
 
                         tracing::info!(
                             peer = %sender_id,

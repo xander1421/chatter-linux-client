@@ -42,6 +42,9 @@ pub(crate) fn spawn_peer_verifier(
     })
 }
 
+/// Idle fallback poll cadence when a KT route has no pending jobs or contact heads.
+const KT_IDLE_POLL: Duration = Duration::from_secs(60);
+
 async fn run_peer_verifier(
     service: &SignalService,
     pool: &GrpcClientPool,
@@ -52,13 +55,16 @@ async fn run_peer_verifier(
     last_history_warning: &Mutex<Option<(crate::domain::UserId, u64)>>,
 ) {
     let mut recovered_session = None;
-    let mut ticks = tokio::time::interval(Duration::from_secs(3));
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut next_wait = Duration::ZERO;
     loop {
-        tokio::select! {
-            _ = ticks.tick() => {}
-            _ = service.key_store.kt_work().notified() => {}
+        if !next_wait.is_zero() {
+            tokio::select! {
+                _ = tokio::time::sleep(next_wait) => {}
+                _ = service.key_store.kt_work(route).notified() => {}
+                _ = transport_epoch.changed() => {}
+            }
         }
+        next_wait = KT_IDLE_POLL;
         let state = auth.get();
         let Some(owner) = state.current_user_id.filter(|_| !state.session_ended) else {
             continue;
@@ -200,6 +206,14 @@ async fn run_peer_verifier(
             verify.await;
             reconcile.await;
         }
+        let include_jobs =
+            !(route == KtRoute::Normal && service.actor.kt_route() == KtRoute::AnonymousTor);
+        next_wait = service.key_store.next_kt_wait(
+            route,
+            include_jobs,
+            chrono::Utc::now().timestamp(),
+            KT_IDLE_POLL,
+        );
     }
 }
 

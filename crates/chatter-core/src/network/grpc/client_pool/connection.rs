@@ -9,12 +9,13 @@ impl GrpcClientPool {
     ) -> tokio::task::JoinHandle<()> {
         let state = self.quic_probe.clone();
         let generation = self.quic_probe_generation.clone();
+        let endpoint_slot = self.quic_endpoint.clone();
         let revision = crate::network::connection::server_evidence_revision();
         let task = tokio::spawn(async move {
-            let outcome = tokio::time::timeout(
-                QUIC_PROBE_TIMEOUT,
-                super::super::transport::probe_quic(&uri),
-            )
+            let outcome = tokio::time::timeout(QUIC_PROBE_TIMEOUT, async {
+                let endpoint = Self::shared_quic_endpoint(&endpoint_slot)?;
+                super::super::transport::probe_quic_with_endpoint(&uri, endpoint).await
+            })
             .await;
             let verdict = match outcome {
                 Ok(Ok(())) => QuicProbeState::Working,
@@ -214,7 +215,7 @@ impl GrpcClientPool {
                     // Already proven reachable — build the channel, no probe.
                     // Re-probing on every dial() was a real bug: under
                     // reconnect churn it became a flood of UDP/TLS handshakes.
-                    QuicProbeState::Working => match super::super::transport::build_quic(uri) {
+                    QuicProbeState::Working => match self.build_direct_quic(uri) {
                         Ok(transport) => return Ok((transport, false)),
                         Err(e) => {
                             tracing::warn!(error = %e, "cached-working QUIC channel build failed — falling back to TCP");
@@ -269,7 +270,7 @@ impl GrpcClientPool {
                     .load(std::sync::atomic::Ordering::Acquire)
                     == probe_generation
             {
-                if let Ok(transport) = super::super::transport::build_quic(uri) {
+                if let Ok(transport) = self.build_direct_quic(uri) {
                     tracing::info!("transport: QUIC (probe succeeded)");
                     return Ok((transport, true));
                 }
@@ -326,9 +327,16 @@ impl GrpcClientPool {
         #[cfg(feature = "quic")]
         {
             let quic = async {
+                let quic_endpoint =
+                    Self::shared_quic_endpoint(&self.quic_endpoint).map_err(|error| {
+                        NetworkError::ConnectionFailed(format!("QUIC endpoint failed: {error}"))
+                    })?;
                 tokio::time::timeout(
                     QUIC_PROBE_TIMEOUT,
-                    super::super::transport::probe_quic(endpoint.uri()),
+                    super::super::transport::probe_quic_with_endpoint(
+                        endpoint.uri(),
+                        quic_endpoint,
+                    ),
                 )
                 .await
                 .map_err(|_| NetworkError::Timeout)?

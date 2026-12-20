@@ -261,6 +261,16 @@ impl ClientBuilder {
             services.database.clone(),
         ));
         let anon_mode = services.message_service.shield_mode.clone();
+        let unified_push_enabled = AtomicBool::new(
+            crate::storage::repositories::settings_repo::SettingsRepository::new(
+                services.database.clone(),
+            )
+            .get_string(crate::storage::repositories::settings_repo::keys::UNIFIED_PUSH_ENABLED)
+            .ok()
+            .flatten()
+            .as_deref()
+                == Some("true"),
+        );
         let client = Arc::new(ChatterClient {
             ctx,
             services,
@@ -277,6 +287,7 @@ impl ClientBuilder {
             last_activity_ms: AtomicU64::new(0),
             presence_controller: presence::PresenceController::new(),
             push_shutdown: Mutex::new(None),
+            unified_push_enabled,
             call_signaling: std::sync::OnceLock::new(),
             svr_backup_service: std::sync::OnceLock::new(),
             message_backup_service: std::sync::OnceLock::new(),
@@ -631,10 +642,13 @@ pub struct ChatterClient {
     /// Epoch millis of last user activity (for idle detection).
     last_activity_ms: AtomicU64,
     presence_controller: presence::PresenceController,
-    /// Shutdown channel for the active ntfy push listener task, if any.
-    /// Reset / replaced on every `configure_push` call so the caller can
-    /// swap URLs (or disable push) idempotently.
+    /// Shutdown channel for the active direct ntfy account/device wake
+    /// listener, if any. Reset / replaced on every `configure_push` call so
+    /// the caller can swap URLs (or disable push) idempotently.
     push_shutdown: Mutex<Option<tokio::sync::broadcast::Sender<()>>>,
+    /// Cached `keys::UNIFIED_PUSH_ENABLED` flag, updated on toggle so the wake
+    /// supervisor never polls SQLCipher every 2s.
+    unified_push_enabled: AtomicBool,
     /// Cached call signaling service (persistent for pending state).
     call_signaling: std::sync::OnceLock<crate::services::call_signaling::CallSignalingService>,
     /// Outgoing typing-indicator state machine (Signal refresh/pause timers).
