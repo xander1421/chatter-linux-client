@@ -1,5 +1,4 @@
 import { Appearance } from "../theme/appearance.slint";
-import { DesktopChrome } from "../theme/desktop_chrome.slint";
 import { KeyFocus } from "../components/key_focus.slint";
 import { Materials } from "../theme/materials.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -11,7 +10,7 @@ import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
 
 export component SidebarHeader inherits Rectangle {
-    private property <bool> native-desktop: DesktopChrome.macos && !root.touch;
+    private property <bool> desktop-nav: !root.touch && !root.mobile-mode;
     in property <length> top-row-height;
     in property <length> quick-link-inset;
     in property <length> quick-link-slot;
@@ -35,10 +34,11 @@ export component SidebarHeader inherits Rectangle {
     opacity: root.search-overlay-open ? 0 : 1;
     animate opacity { duration: Materials.motion-quick; easing: Materials.glide; }
 
-    // macOS unified titlebar strip beside the traffic lights (y = 0..32px).
-    // `< · >` sits right-aligned so the middle stays a window drag zone,
-    // vertically centred on the traffic lights (y = 14..26pt in macos.rs).
-    if root.native-desktop && !root.mobile-mode: HorizontalLayout {
+    // Desktop navigation strip above Search + Create (y = 0..32px).
+    // Right-aligned so it clears macOS traffic lights (y = 14..26pt in macos.rs)
+    // and keeps the centre free as a drag zone, with identical geometry on
+    // Linux and Windows desktop.
+    if root.desktop-nav: HorizontalLayout {
         x: parent.width - self.preferred-width;
         y: 7px;
         width: self.preferred-width;
@@ -90,8 +90,8 @@ export component SidebarHeader inherits Rectangle {
     }
 
     HorizontalLayout {
-        y: root.native-desktop ? 32px : 0px;
-        height: root.native-desktop ? parent.height - self.y : parent.height;
+        y: root.desktop-nav ? 32px : 0px;
+        height: root.desktop-nav ? parent.height - self.y : parent.height;
         spacing: Spacing.panel-gutter;
 
         GlassSurface {

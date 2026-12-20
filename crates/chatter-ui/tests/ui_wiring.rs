@@ -8808,8 +8808,12 @@ fn fullscreen_call_uses_entire_chat_panel() {
     );
 
     let header = include_str!("../../../ui/sidebar/sidebar_header.slint");
+    assert!(
+        !header.contains("DesktopChrome.macos"),
+        "sidebar `< · >` navigation must render on all desktop platforms, not only macOS"
+    );
     for token in [
-        "if root.native-desktop && !root.mobile-mode: HorizontalLayout {",
+        "if root.desktop-nav: HorizontalLayout {",
         "Icons.chevron-left",
         "Icons.chevron-right",
         "root.navigate-back()",

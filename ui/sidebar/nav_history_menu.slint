@@ -8,7 +8,7 @@ import { NavHistoryEntry } from "../app_sidebar_pane.slint";
 
 // Floating glass popover listing the full back/current/forward navigation path
 // (newest / forward at top, current highlighted, older / back below).
-// Anchored to the centre dot in `< · >` on the macOS sidebar titlebar.
+// Anchored to the centre dot in `< · >` in the desktop sidebar header strip.
 export component NavHistoryMenu inherits Rectangle {
     accessible-role: groupbox;
     accessible-id: root.show ? "modal-overlay" : "";

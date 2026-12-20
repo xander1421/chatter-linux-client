@@ -151,7 +151,7 @@ export component Sidebar inherits Rectangle {
     property <bool> desktop-rail: root.collapsed && !root.touch;
     private property <bool> expanded-cards: !root.mobile-mode && !root.collapsed;
     private property <length> card-top-clearance: root.top-row-height
-        + (DesktopChrome.macos ? Spacing.panel-gutter : 2 * Spacing.panel-gutter);
+        + (root.touch ? 2 * Spacing.panel-gutter : Spacing.panel-gutter);
     private property <length> expanded-frame-inset: max(0px, Spacing.panel-gutter - DesktopChrome.frame-inset);
     private property <bool> framed-archive: root.expanded-cards && root.archive-open;
     private property <bool> show-card-list: root.expanded-cards && !root.archive-open && root.active-tab != "mesh";
@@ -439,7 +439,7 @@ export component Sidebar inherits Rectangle {
     // plus the scroll's top padding they sat ~80dp apart (owner, 2026-09-26).
     // A two-pane tablet sits beside a touch-height conversation header.
     property <length> top-row-height: root.mobile-mode ? root.quick-link-height
-        : root.touch ? Spacing.header-height-touch : DesktopChrome.macos ? 72px : Spacing.header-height;
+        : root.touch ? Spacing.header-height-touch : 72px;
     property <length> quick-link-text-size: root.touch ? Typography.base : Typography.sm2;
     property <brush> quick-link-text-color: Colors.text-primary;
     property <length> quick-link-icon-size: root.touch ? 24px : 14px;
@@ -1147,7 +1147,7 @@ export component Sidebar inherits Rectangle {
         if !root.collapsed && root.active-tab != "mesh": SidebarHeader {
             x: root.expanded-cards ? root.expanded-frame-inset
                 : root.mobile-mode ? Spacing.sm : 0px;
-            y: root.expanded-cards && !DesktopChrome.macos ? Spacing.panel-gutter : 0px;
+            y: root.expanded-cards && root.touch ? Spacing.panel-gutter : 0px;
             width: root.expanded-cards ? root.width - self.x - Spacing.panel-gutter
                 : root.width - 2 * self.x;
             top-row-height: root.top-row-height;
