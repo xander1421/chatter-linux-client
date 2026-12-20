@@ -515,7 +515,7 @@ export component AppTopOverlays inherits Rectangle {
         entries: SidebarPane.nav-history-entries;
         card-x: max(Spacing.sm, min(root.width - self.card-width - Spacing.sm,
             root.sidebar-menu-width - self.card-width - Spacing.panel-gutter));
-        card-y: 34px;
+        card-y: 38px;
         close => {
             SidebarPane.nav-history-menu-open = false;
             if ModalHostState.modal-stack.length == 0 { root.refocus-composer(); }

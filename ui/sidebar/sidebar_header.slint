@@ -34,21 +34,23 @@ export component SidebarHeader inherits Rectangle {
     opacity: root.search-overlay-open ? 0 : 1;
     animate opacity { duration: Materials.motion-quick; easing: Materials.glide; }
 
-    // Desktop navigation strip above Search + Create (y = 0..32px).
+    // Desktop navigation strip above Search + Create (y = 0..38px).
     // Right-aligned so it clears macOS traffic lights (y = 14..26pt in macos.rs)
     // and keeps the centre free as a drag zone, with identical geometry on
-    // Linux and Windows desktop.
+    // Linux and Windows desktop. All three buttons share one square 32px box
+    // (shell == width == height) so `<`, `·` and `>` sit on the exact same
+    // vertical centre line.
     if root.desktop-nav: HorizontalLayout {
         x: parent.width - self.preferred-width;
-        y: 7px;
+        y: 3px;
         width: self.preferred-width;
-        height: 24px;
-        spacing: Spacing.xxs;
+        height: 32px;
+        spacing: 0px;
         HeaderButton {
-            width: 24px;
-            min-height: 24px;
-            shell: 24px;
-            glyph: 14px;
+            width: 32px;
+            min-height: 32px;
+            shell: 32px;
+            glyph: 20px;
             plain: true;
             control-radius: Spacing.radius-control;
             icon: Icons.chevron-left;
@@ -57,9 +59,9 @@ export component SidebarHeader inherits Rectangle {
             clicked => { root.navigate-back(); }
         }
         HeaderButton {
-            width: 18px;
-            min-height: 24px;
-            shell: 18px;
+            width: 32px;
+            min-height: 32px;
+            shell: 32px;
             plain: true;
             control-radius: Spacing.radius-control;
             label: @tr("Recent");
@@ -67,19 +69,19 @@ export component SidebarHeader inherits Rectangle {
             enabled: !root.search-overlay-open && root.has-nav-history;
             clicked => { root.toggle-nav-history(); }
             Rectangle {
-                width: 5px;
-                height: 5px;
-                border-radius: 2.5px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: root.nav-history-open ? Colors.glass-accent : Colors.text-secondary;
             }
         }
         HeaderButton {
-            width: 24px;
-            min-height: 24px;
-            shell: 24px;
-            glyph: 14px;
+            width: 32px;
+            min-height: 32px;
+            shell: 32px;
+            glyph: 20px;
             plain: true;
             control-radius: Spacing.radius-control;
             icon: Icons.chevron-right;
@@ -90,7 +92,7 @@ export component SidebarHeader inherits Rectangle {
     }
 
     HorizontalLayout {
-        y: root.desktop-nav ? 32px : 0px;
+        y: root.desktop-nav ? 38px : 0px;
         height: root.desktop-nav ? parent.height - self.y : parent.height;
         spacing: Spacing.panel-gutter;
 

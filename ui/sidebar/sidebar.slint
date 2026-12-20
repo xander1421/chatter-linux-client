@@ -439,7 +439,7 @@ export component Sidebar inherits Rectangle {
     // plus the scroll's top padding they sat ~80dp apart (owner, 2026-09-26).
     // A two-pane tablet sits beside a touch-height conversation header.
     property <length> top-row-height: root.mobile-mode ? root.quick-link-height
-        : root.touch ? Spacing.header-height-touch : 72px;
+        : root.touch ? Spacing.header-height-touch : 78px;
     property <length> quick-link-text-size: root.touch ? Typography.base : Typography.sm2;
     property <brush> quick-link-text-color: Colors.text-primary;
     property <length> quick-link-icon-size: root.touch ? 24px : 14px;

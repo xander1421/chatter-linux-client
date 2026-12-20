@@ -200,6 +200,39 @@ fn main_view_renders_its_columns_and_they_cover_the_window() {
         "BLANK SCREEN: ChatLayout rendered with no MessageComposer in it"
     );
 
+    // ---- 3b. Desktop `< · >` nav buttons share one 32px row & centre -----
+    let nav_box = |label: &str| {
+        let e = testing::ElementHandle::find_by_accessible_label(&w, label)
+            .find(|e| e.size().width > 0.0 && e.size().height > 0.0)
+            .unwrap_or_else(|| panic!("desktop nav button {label:?} missing"));
+        let p = e.absolute_position();
+        let s = e.size();
+        (p.x, p.y, s.width, s.height)
+    };
+    let back = nav_box("Back");
+    let recent = nav_box("Recent");
+    let forward = nav_box("Forward");
+    assert!(
+        (back.2 - 32.0).abs() <= 0.5
+            && (back.3 - 32.0).abs() <= 0.5
+            && (recent.2 - 32.0).abs() <= 0.5
+            && (recent.3 - 32.0).abs() <= 0.5
+            && (forward.2 - 32.0).abs() <= 0.5
+            && (forward.3 - 32.0).abs() <= 0.5,
+        "desktop nav buttons must be 32x32: back={back:?} recent={recent:?} forward={forward:?}"
+    );
+    assert!(
+        (back.1 - recent.1).abs() <= 0.5 && (recent.1 - forward.1).abs() <= 0.5,
+        "desktop `< · >` buttons must share one vertical axis: back={back:?} recent={recent:?} forward={forward:?}"
+    );
+    let back_cx = back.0 + back.2 / 2.0;
+    let recent_cx = recent.0 + recent.2 / 2.0;
+    let forward_cx = forward.0 + forward.2 / 2.0;
+    assert!(
+        ((back_cx + forward_cx) / 2.0 - recent_cx).abs() <= 0.5,
+        "Recent dot must sit centred between Back and Forward: back_cx={back_cx} recent_cx={recent_cx} forward_cx={forward_cx}"
+    );
+
     // ---- 4. Mobile shows the conversation LIST and nothing else ----------
     // Mobile is single-pane now: there is no rail beside the chat, so exactly
     // one of the two panes is in the tree and it covers the window. Both
