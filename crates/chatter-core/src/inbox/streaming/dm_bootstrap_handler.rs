@@ -333,7 +333,7 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
                     // Reissue of stuck OUTGOING bootstraps is retry work: skip it
                     // while backgrounded (Signal-mobile model). Incoming bootstrap
                     // events (event_rx arm below) stay live for push-driven delivery.
-                    if !crate::network::connection::app_is_visible() {
+                    if !crate::network::connection::streams_are_active() {
                         continue;
                     }
                     match pending_dms.active_peers() {

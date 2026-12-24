@@ -1,5 +1,6 @@
 use super::reactions::accept_reaction_action;
 use super::*;
+use crate::util::time::server_row_clock;
 
 const INSERT_MESSAGE_SQL: &str = "INSERT INTO messages (
                 id, conversation_id, conversation_type, sender_id, device_id,
@@ -191,7 +192,8 @@ impl UnifiedMessageRepository {
 
     /// Replay can fill missing transport/quote data, never replace local or
     /// edit-owned state. `existing` was read under the same writer transaction.
-    fn merge_channel_row(
+    pub(super) fn merge_channel_row(
+        &self,
         tx: &rusqlite::Connection,
         incoming: &Message,
         mut existing: Message,
@@ -199,6 +201,9 @@ impl UnifiedMessageRepository {
         Self::validate_channel_identity(incoming, &existing)?;
         if existing.is_deleted {
             return Ok(existing);
+        }
+        if existing.sent_at != incoming.sent_at {
+            existing = self.adopt_server_clock(tx, &existing, incoming.sent_at)?;
         }
         let mut changed = false;
         macro_rules! fill {
@@ -247,13 +252,85 @@ impl UnifiedMessageRepository {
             || existing.conversation_id != incoming.conversation_id
             || existing.sender_id != incoming.sender_id
             || existing.thread_id != incoming.thread_id
-            || existing.sent_at != incoming.sent_at
+            || (existing.sent_at != incoming.sent_at
+                && !(existing.conversation_type == ConversationType::Channel
+                    && server_row_clock(existing.sent_at) == incoming.sent_at))
         {
-            return Err(StorageError::InvalidData(
-                "Channel dedup identity mismatch".into(),
-            ));
+            return Err(StorageError::ChannelIdentityConflict);
         }
         Ok(())
+    }
+
+    /// Move a row stored at the nanosecond clock of a live response to the
+    /// microsecond clock the server keeps, with everything keyed by it.
+    fn adopt_server_clock(
+        &self,
+        tx: &rusqlite::Connection,
+        existing: &Message,
+        clock: u64,
+    ) -> Result<Message, StorageError> {
+        let id = existing.id.to_string();
+        let moved = tx.execute(
+            "UPDATE OR IGNORE messages SET sent_at=?2, timestamp_quote_key=?3 WHERE id=?1",
+            params![
+                id,
+                clock as i64,
+                MessageId::from_timestamp(clock).to_string()
+            ],
+        )?;
+        if moved != 1 {
+            // Another message of this sender already holds that clock.
+            return Err(StorageError::ChannelIdentityConflict);
+        }
+        for table in ["shared_content", "channel_delivery_outbox"] {
+            tx.execute(
+                &format!("UPDATE {table} SET sent_at=?2 WHERE message_id=?1"),
+                params![id, clock as i64],
+            )?;
+        }
+        if let Some(author) = existing.sender_id {
+            for (table, author_column, clock_column) in [
+                ("unified_reactions", "sender_id", "sent_at_ns"),
+                ("reaction_action_versions", "author_id", "target_sent_at"),
+                ("reaction_actor_selections", "author_id", "target_sent_at"),
+            ] {
+                tx.execute(
+                    &format!(
+                        "UPDATE OR IGNORE {table} SET {clock_column}=?5
+                         WHERE conversation_id=?1 AND conversation_type=?2
+                           AND {author_column}=?3 AND {clock_column}=?4"
+                    ),
+                    params![
+                        existing.conversation_id.to_string(),
+                        existing.conversation_type.as_str(),
+                        author.to_string(),
+                        existing.sent_at as i64,
+                        clock as i64
+                    ],
+                )?;
+            }
+            tx.execute(
+                "UPDATE message_receipt_targets SET message_id=NULL WHERE message_id=?1",
+                params![id],
+            )?;
+            super::super::message_receipt_repo::MessageReceiptRepository::bind_send_timestamp_in(
+                tx,
+                existing.conversation_id,
+                existing.conversation_type.clone(),
+                author,
+                existing.sent_at,
+                clock,
+            )?;
+            // Reactions that named the server's clock were waiting for it.
+            self.apply_held_reaction_scope_with_conn(
+                tx,
+                &ReactionScope::of(existing),
+                &author,
+                clock,
+            )?;
+        }
+        self.get_with_connection(tx, &existing.id)?
+            .ok_or_else(|| StorageError::NotFound(id))
     }
 
     fn channel_dedup_winner(
@@ -334,7 +411,7 @@ impl UnifiedMessageRepository {
                 return Ok((false, None));
             }
             if known_present && let Some(existing) = self.get_with_connection(&tx, &message.id)? {
-                let stored = Self::merge_channel_row(&tx, message, existing)?;
+                let stored = self.merge_channel_row(&tx, message, existing)?;
                 session.check()?;
                 tx.commit()?;
                 return Ok((false, Some(stored)));
@@ -556,7 +633,7 @@ impl UnifiedMessageRepository {
                         "Channel insert ignored without a dedup winner".into(),
                     )
                 })?;
-                Some(Self::merge_channel_row(&tx, message, existing)?)
+                Some(self.merge_channel_row(&tx, message, existing)?)
             } else {
                 self.get_with_connection(&tx, &message.id)?
             }

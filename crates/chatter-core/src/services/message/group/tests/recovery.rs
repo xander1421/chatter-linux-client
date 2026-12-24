@@ -502,7 +502,8 @@ async fn deferred_resync_requires_retry_while_later_messages_remain_ingestible()
     use crate::domain::ids::MessageId;
     use crate::services::message::channel_inbound::ChannelInbound;
 
-    let t = two_members();
+    // Public: the readable message after it would be refused in a private one.
+    let t = two_public_members();
     let m = t.bob.messages();
     let inbound = ChannelInbound::new(
         m.clone(),

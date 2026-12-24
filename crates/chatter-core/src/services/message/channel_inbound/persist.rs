@@ -41,6 +41,12 @@ impl ChannelInbound {
             }
             Ok((false, None)) => Some(Persisted::Suppressed),
             Ok((true, None)) => None,
+            // The stored row wins, as in a resync. Retrying a permanent
+            // conflict would hold the channel's sync checkpoint forever.
+            Err(crate::error::StorageError::ChannelIdentityConflict) => {
+                tracing::warn!(%channel_id, message_id = %message.id, "Channel row conflicts with the stored message; kept the stored one");
+                Some(Persisted::Suppressed)
+            }
             Err(error) => {
                 tracing::warn!(%channel_id, message_id = %message.id, %error, "Channel transactional persistence failed");
                 None

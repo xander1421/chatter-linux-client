@@ -685,7 +685,7 @@ impl DeviceInboxProvider {
                     settings_repo.clone(),
                     event_bus.as_ref().map(|bus| bus.domain_sender()),
                     shutdown_rx.clone(),
-                    crate::network::connection::subscribe_app_visible(),
+                    crate::network::connection::subscribe_streams_active(),
                 )
                 .await;
                 // Track the handle and abort any prior-generation stream so its

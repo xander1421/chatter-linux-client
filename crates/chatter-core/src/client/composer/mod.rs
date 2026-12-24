@@ -84,6 +84,10 @@ pub struct ComposerSend {
     pub(crate) queue_ticket: Option<std::sync::Arc<queue::QueueTicket>>,
 }
 
+/// `MixedContent.attachments` allows ten (`message.proto`); the server refuses
+/// a larger public post, after every file was already uploaded.
+const MAX_PUBLIC_ATTACHMENTS: usize = 10;
+
 /// Keep encoded text below half the sealed inbox cap. The other half is for
 /// encryption, profile keys, quote metadata, and attachment pointers.
 fn split_composer_text(text: &str) -> Vec<String> {
@@ -142,15 +146,17 @@ impl ComposerSend {
 
     /// Normal messages, in wire order. Attachments and the quote belong to the
     /// first part; each later part receives its own send identity.
-    pub fn ordered_parts(self) -> Vec<Self> {
-        let texts = split_composer_text(&self.text);
-        if texts.len() == 1 {
-            return vec![self];
-        }
-        texts
-            .into_iter()
+    fn ordered_parts(self, max_files: usize) -> Vec<Self> {
+        let mut texts = split_composer_text(&self.text);
+        let mut albums = self.attachments.chunks(max_files);
+        let first = albums.next().unwrap_or_default();
+        let first_text = texts.remove(0);
+        // Further albums follow the first one, before the rest of a long text.
+        std::iter::once((first_text, first))
+            .chain(albums.map(|album| (String::new(), album)))
+            .chain(texts.into_iter().map(|text| (text, &[][..])))
             .enumerate()
-            .map(|(index, text)| Self {
+            .map(|(index, (text, attachments))| Self {
                 attempt_id: if index == 0 {
                     self.attempt_id
                 } else {
@@ -160,11 +166,7 @@ impl ComposerSend {
                 conversation: self.conversation,
                 text,
                 reply: if index == 0 { self.reply.clone() } else { None },
-                attachments: if index == 0 {
-                    self.attachments.clone()
-                } else {
-                    vec![]
-                },
+                attachments: attachments.to_vec(),
                 queue_ticket: self.queue_ticket.clone(),
             })
             .collect()
@@ -624,6 +626,19 @@ impl ChatterClient {
         })
     }
 
+    /// The messages one composer send becomes, in order.
+    pub fn composer_parts(&self, send: ComposerSend) -> Vec<ComposerSend> {
+        let public = send
+            .conversation
+            .channel_id()
+            .is_some_and(|channel| self.messages().is_public_channel(&channel));
+        send.ordered_parts(if public {
+            MAX_PUBLIC_ATTACHMENTS
+        } else {
+            usize::MAX
+        })
+    }
+
     pub fn composer_session_is_current(&self, revision: u64) -> bool {
         self.auth_state().get().session_revision == revision
     }
@@ -670,7 +685,7 @@ impl ChatterClient {
             .channel_id()
             .ok_or_else(|| "The conversation changed. Nothing was sent.".to_string())?;
         let mut result = None;
-        for (index, part) in send.clone().ordered_parts().into_iter().enumerate() {
+        for (index, part) in self.composer_parts(send.clone()).into_iter().enumerate() {
             let uploaded = super::upload_attachments(
                 &part.attachments,
                 &self.attachments().for_conversation(&part.conversation),

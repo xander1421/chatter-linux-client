@@ -494,6 +494,20 @@ impl ChannelInbound {
                 }
             }
         } else {
+            // Private posts only ever travel as sender-key ciphertext, so
+            // readable content there is the server speaking for a member.
+            let messages = self.messages.clone();
+            let private = self
+                .messages
+                .database
+                .run_blocking(move || Ok(messages.is_private_channel(&channel_id)))
+                .await
+                .map_err(|_| Ingested::RetryableFailure)?;
+            if private {
+                tracing::warn!(%channel_id, message_id = %proto_msg.id,
+                    "Unencrypted content on a private channel; dropping");
+                return Err(Ingested::Dropped);
+            }
             if let Some(chat_v1::message::content::Type::Mixed(mixed)) =
                 proto_msg.content.as_ref().and_then(|c| c.r#type.as_ref())
                 && !mixed.attachments.is_empty()
@@ -525,7 +539,12 @@ impl ChannelInbound {
                 }
                 session.check().map_err(|_| Ingested::RetryableFailure)?;
             }
-            proto_msg.clone()
+            let mut row = proto_msg.clone();
+            // Only the live stream serves the clock Postgres has not cut yet.
+            if skip_own {
+                row.timestamp = crate::util::time::server_row_clock(row.timestamp);
+            }
+            row
         };
 
         let channels = self.messages.channel_repo.clone();

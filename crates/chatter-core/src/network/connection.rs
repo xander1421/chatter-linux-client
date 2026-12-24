@@ -108,26 +108,36 @@ pub fn push_is_connected() -> bool {
 
 /// Process-global app foreground/background state (true = visible/foreground).
 ///
-/// The single source of truth for the Signal-mobile background model: driven by
-/// `ChatterClient::set_app_visible`, read and awaited by every background loop
-/// (inbox poll pacing, user-events stream, channel stream, recovery tickers) so
-/// they go quiet when backgrounded and resume on foreground — without threading
-/// a receiver through each service's constructor. Defaults visible so desktop,
-/// tests, and headless startup behave as before until Android reports otherwise.
+/// Driven by `ChatterClient::set_app_visible`. On desktop this is window focus,
+/// so it says whether the user is looking, not whether work may run: see
+/// [`subscribe_streams_active`]. Defaults visible so tests and headless startup
+/// run until a platform reports otherwise.
 static APP_VISIBLE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::channel(true).0);
 
+/// Whether live streams and retry loops may run: the single source of truth
+/// for the Signal-mobile background model, awaited by every background loop
+/// (user-events stream, channel stream, recovery tickers) so they go quiet when
+/// a phone backgrounds the app and resume on foreground.
+static STREAMS_ACTIVE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(true).0);
+
+/// A phone suspends a hidden app and ntfy wakes it. A desktop window that lost
+/// focus is still running, often still on screen, and has no such wake.
+fn streams_run(visible: bool, mobile: bool) -> bool {
+    visible || !mobile
+}
+
 /// Set the process-global app visibility (foreground = true). Only an actual
-/// edge marks the watch changed, so parked subscribers wake once per transition.
+/// edge marks a watch changed, so parked subscribers wake once per transition.
 pub fn set_app_visible(visible: bool) {
-    APP_VISIBLE.send_if_modified(|current| {
-        if *current != visible {
-            *current = visible;
-            true
-        } else {
-            false
-        }
-    });
+    let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+    for (watch, value) in [
+        (&APP_VISIBLE, visible),
+        (&STREAMS_ACTIVE, streams_run(visible, mobile)),
+    ] {
+        watch.send_if_modified(|current| std::mem::replace(current, value) != value);
+    }
 }
 
 /// A receiver that tracks app foreground/background transitions.
@@ -135,9 +145,14 @@ pub fn subscribe_app_visible() -> tokio::sync::watch::Receiver<bool> {
     APP_VISIBLE.subscribe()
 }
 
-/// Whether the app is currently in the foreground.
-pub fn app_is_visible() -> bool {
-    *APP_VISIBLE.borrow()
+/// A receiver that tracks when live streams and retry loops may run.
+pub fn subscribe_streams_active() -> tokio::sync::watch::Receiver<bool> {
+    STREAMS_ACTIVE.subscribe()
+}
+
+/// Whether live streams and retry loops may run right now.
+pub fn streams_are_active() -> bool {
+    *STREAMS_ACTIVE.borrow()
 }
 
 /// Park the caller while the app is backgrounded; return once it is foreground.
@@ -405,6 +420,13 @@ impl ConnectionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_hidden_phone_app_stops_its_streams() {
+        assert!(streams_run(true, true) && streams_run(true, false));
+        assert!(!streams_run(false, true));
+        assert!(streams_run(false, false), "desktop blur keeps streaming");
+    }
 
     #[test]
     fn monitor_evidence_revision_advances_only_for_reachable_observations() {

@@ -364,6 +364,109 @@ async fn sender_key_request_is_answered_for_members_only() {
     ));
 }
 
+/// Files posted to a private channel: the pointers (CDN key and file key) are
+/// inside the sender-key ciphertext only, and the member gets every one back.
+#[tokio::test]
+async fn private_channel_files_travel_encrypted_and_arrive_whole() {
+    use crate::domain::{AttachmentId, MessageId};
+    use crate::services::message::channel_inbound::{ChannelInbound, Ingested};
+    use chatter_proto::content_v1;
+    use prost::Message as _;
+    let t = two_members();
+    let skdm = t
+        .alice
+        .signal()
+        .create_sender_key(&t.channel_id)
+        .await
+        .unwrap();
+    t.bob
+        .signal()
+        .process_sender_key(&t.alice_id, 1, &skdm)
+        .await
+        .unwrap();
+    let inbound = ChannelInbound::new(
+        t.bob.messages().clone(),
+        t.bob.attachments().clone(),
+        t.bob.users().clone(),
+    );
+    for (caption, count) in [("", 1usize), ("caption", 1), ("album", 12)] {
+        let pointers: Vec<_> = (0..count)
+            .map(|n| content_v1::AttachmentPointer {
+                cdn_key: format!("private{caption:_<7}File{n:02}"),
+                encryption_key: vec![0x11; 64],
+                digest: vec![0x22; 32],
+                plaintext_size: 1,
+                content_type: "image/png".into(),
+                file_name: format!("{n}.png"),
+                ..Default::default()
+            })
+            .collect();
+        let ids: Vec<_> = pointers
+            .iter()
+            .map(|p| AttachmentId::from_cdn_key(&p.cdn_key))
+            .collect();
+        let sent = TimestampNanos::now().as_u64();
+        let mut content =
+            crate::services::build_data_message_content(caption, pointers.clone(), sent);
+        let Some(content_v1::content::Content::DataMessage(dm)) = &mut content.content else {
+            panic!("a data message");
+        };
+        dm.channel_id = t.channel_id.to_string();
+        let (sealed, _) = t
+            .alice
+            .messages()
+            .prepare_encrypted_content(
+                &t.channel_id,
+                &content.encode_to_vec(),
+                chatter_proto::chat_v1::message::Content {
+                    r#type: Some(chatter_proto::chat_v1::message::content::Type::Mixed(
+                        chatter_proto::chat_v1::message::MixedContent {
+                            text: caption.into(),
+                            files: vec![],
+                            attachments: pointers.clone(),
+                        },
+                    )),
+                },
+                true,
+                sent,
+            )
+            .await
+            .unwrap();
+        let wire = sealed.encode_to_vec();
+        for pointer in &pointers {
+            assert!(
+                !wire
+                    .windows(pointer.cdn_key.len())
+                    .any(|w| w == pointer.cdn_key.as_bytes()),
+                "the server can read a private file pointer"
+            );
+        }
+        let Some(chatter_proto::chat_v1::message::content::Type::Encrypted(data)) = sealed.r#type
+        else {
+            panic!("a private post must be ciphertext");
+        };
+        let ge = content_v1::GroupEncrypted::decode(data.ciphertext.as_slice()).unwrap();
+        let id = MessageId::new();
+        assert_eq!(
+            inbound
+                .ingest(&server_copy(&t, &id, sent + 5, &ge), t.channel_id, false)
+                .await,
+            Ingested::Stored
+        );
+        let row = t.bob.messages().get_message_local(&id).unwrap().unwrap();
+        assert_eq!(
+            row.sent_at, sent,
+            "the sender's clock keeps its nanoseconds"
+        );
+        assert_eq!(row.as_text().unwrap_or_default(), caption);
+        assert_eq!(row.attachments, ids);
+        for id in &ids {
+            let stored = t.bob.attachments().get(id).unwrap().unwrap();
+            assert_eq!(stored.encryption_key.as_deref(), Some(&[0x11; 64][..]));
+        }
+    }
+}
+
 /// Connected production send conversion -> delayed server envelope ->
 /// missing SKDM -> authenticated retry -> controls in both directions.
 #[tokio::test]
@@ -437,7 +540,8 @@ async fn delayed_channel_receive_preserves_authenticated_reaction_identity() {
         .message_repo
         .insert_outgoing(&outgoing)
         .unwrap();
-    // Plain public messages already use the server's accepted row clock.
+    // Plain public messages use the server's accepted row clock, at the
+    // microsecond precision every later fetch of that row returns.
     let plain = super::super::conversion::proto_to_outgoing_channel_message(
         &chatter_proto::chat_v1::Message {
             content: Some(chatter_proto::chat_v1::message::Content {
@@ -453,7 +557,7 @@ async fn delayed_channel_receive_preserves_authenticated_reaction_identity() {
         false,
     )
     .unwrap();
-    assert_eq!(plain.sent_at, transport);
+    assert_eq!(plain.sent_at, transport - transport % 1_000);
     let inbound = ChannelInbound::new(
         t.bob.messages().clone(),
         t.bob.attachments().clone(),

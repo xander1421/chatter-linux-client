@@ -203,6 +203,20 @@ impl MessageReceiptRepository {
     ) -> Result<(), StorageError> {
         let mut conn = self.db.connection()?;
         let tx = conn.transaction()?;
+        Self::bind_send_timestamp_in(&tx, conversation, kind, author, provisional, actual)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// [`bind_send_timestamp`](Self::bind_send_timestamp) in the caller's transaction.
+    pub(super) fn bind_send_timestamp_in(
+        tx: &rusqlite::Connection,
+        conversation: ChannelId,
+        kind: ConversationType,
+        author: UserId,
+        provisional: u64,
+        actual: u64,
+    ) -> Result<(), StorageError> {
         tx.execute("UPDATE message_receipt_targets SET sent_at=?5 WHERE conversation_id=?1 AND conversation_type=?2 AND author_id=?3 AND sent_at=?4 AND message_id IS NULL",
             params![conversation.to_string(), kind.as_str(), author.to_string(), provisional as i64, actual as i64])?;
         tx.execute("UPDATE OR IGNORE own_device_send_targets SET sent_at=?5 WHERE conversation_id=?1 AND conversation_type=?2 AND author_id=?3 AND sent_at=?4",
@@ -235,7 +249,6 @@ impl MessageReceiptRepository {
             params![conversation.to_string(), kind.as_str(), author.to_string(), actual as i64])?;
         tx.execute("DELETE FROM pending_message_receipts WHERE conversation_id=?1 AND conversation_type=?2 AND author_id=?3 AND sent_at=?4",
             params![conversation.to_string(), kind.as_str(), author.to_string(), actual as i64])?;
-        tx.commit()?;
         Ok(())
     }
 

@@ -8,7 +8,7 @@ use crate::domain::ids::{AttachmentId, ChannelId, IntegrationId, MessageId};
 use crate::domain::message::{
     ConversationType, Message, MessageContent, MixedContent, ReactionCount,
 };
-use crate::util::time::TimestampNanos;
+use crate::util::time::{TimestampNanos, server_row_clock};
 use chatter_proto::chat_v1;
 
 use super::MessageError;
@@ -30,7 +30,8 @@ pub fn proto_to_domain_message(
 }
 
 /// Materialize the accepted channel send using the same target clock as receive:
-/// plaintext is identified by the accepted server row; ciphertext by its
+/// plaintext is identified by the accepted server row, at the precision that
+/// row keeps; ciphertext by its
 /// authenticated DataMessage, whose clock the sender retained before sending.
 pub(crate) fn proto_to_outgoing_channel_message(
     proto: &chat_v1::Message,
@@ -40,9 +41,11 @@ pub(crate) fn proto_to_outgoing_channel_message(
     encrypted: bool,
 ) -> Result<Message, MessageError> {
     let mut message = proto_to_domain_message(proto, sender, kind)?;
-    if encrypted {
-        message.sent_at = sender_clock;
-    }
+    message.sent_at = if encrypted {
+        sender_clock
+    } else {
+        server_row_clock(proto.timestamp)
+    };
     Ok(message)
 }
 

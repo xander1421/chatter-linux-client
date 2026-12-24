@@ -691,3 +691,169 @@ async fn reaction_toggle_does_not_invent_success_for_missing_target() {
     let handle = client.conversation(ActiveConversation::Channel(ChannelId::new()));
     assert!(handle.toggle_reaction("👍", &own, 700).await.is_err());
 }
+
+/// A streaming response that says nothing and counts when it is let go.
+struct OpenStream(Arc<std::sync::atomic::AtomicUsize>);
+
+impl http_body::Body for OpenStream {
+    type Data = bytes::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        std::task::Poll::Pending
+    }
+}
+
+impl Drop for OpenStream {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Clicking another desktop window stops read marks, not delivery: both live
+/// streams stay the ones already open. (They were closed and reopened on each
+/// focus change, with a friend list fetch every time.)
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn desktop_focus_loss_stops_read_marks_but_not_live_streams() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::time::Duration;
+    use tonic::body::Body;
+
+    async fn until(what: &str, count: &AtomicUsize, expected: usize) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while count.load(SeqCst) != expected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{what}: {} not {expected}", count.load(SeqCst)));
+    }
+
+    let (channel_opens, user_opens, closes) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let incoming = futures::stream::unfold(listener, |listener| async {
+        Some((listener.accept().await.map(|(s, _)| s), listener))
+    });
+    let counts = (channel_opens.clone(), user_opens.clone(), closes.clone());
+    let service = tower::service_fn(move |request: http::Request<Body>| {
+        let (channel_opens, user_opens, closes) = counts.clone();
+        async move {
+            let path = request.uri().path();
+            let opens = if path.ends_with("/StreamGlobalEvents") {
+                channel_opens
+            } else if path.ends_with("/StreamUserEvents") {
+                user_opens
+            } else {
+                return Ok::<_, std::convert::Infallible>(
+                    tonic::Status::unimplemented("fixture").into_http::<Body>(),
+                );
+            };
+            opens.fetch_add(1, SeqCst);
+            Ok(http::Response::builder()
+                .header("content-type", "application/grpc")
+                .body(Body::new(OpenStream(closes)))
+                .unwrap())
+        }
+    });
+    let server =
+        tokio::spawn(tonic::transport::Server::builder().serve_with_incoming(service, incoming));
+
+    let (_unused, _keyring) = test_client();
+    let dir = tempfile::tempdir().unwrap();
+    let client = ChatterClient::builder()
+        .server_url(&url)
+        .data_dir(dir.path().to_str().unwrap())
+        .build()
+        .unwrap();
+    client.set_read_receipts_enabled(false).unwrap();
+    let me = UserId::new();
+    let settings = client.messages().settings_repo.clone();
+    settings
+        .set_string(
+            crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+            &me.to_string(),
+        )
+        .unwrap();
+    client.auth_state().set_logged_in(me, 1, "fixture".into());
+
+    client.set_app_visible(true);
+    let channel_stream = client
+        .services
+        .channel_stream_service
+        .clone()
+        .start_channel_message_stream();
+    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+    let user_stream = |running| {
+        crate::inbox::streaming::spawn_user_events_stream(
+            me.to_string(),
+            client.services.grpc_pool.clone(),
+            tokio::sync::broadcast::channel(8).0,
+            client.messages().user_repo.clone(),
+            settings.clone(),
+            None,
+            shutdown_rx.clone(),
+            running,
+        )
+    };
+    let user_events = user_stream(crate::network::connection::subscribe_streams_active()).await;
+    until("channel stream", &channel_opens, 1).await;
+    until("user events", &user_opens, 1).await;
+
+    let peer = UserId::new();
+    let id: ChannelId = peer.into();
+    store_peer_message(&client, id, ConversationType::ServerDm, peer, 1);
+    let message = client
+        .messages()
+        .message_repo
+        .list_for_conversation(&id, &ConversationType::ServerDm, None, 1)
+        .unwrap()
+        .remove(0);
+    client
+        .chat_state()
+        .set_active_conversation(ActiveConversation::ServerDm { peer_id: peer });
+
+    client.set_app_visible(false);
+    ConversationHandle::mark_received_as_read(&client, &message)
+        .await
+        .unwrap();
+    assert_eq!(unread(&client, &id, &ConversationType::ServerDm), 1);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(closes.load(SeqCst), 0, "a blur closed a live stream");
+
+    client.set_app_visible(true);
+    ConversationHandle::mark_received_as_read(&client, &message)
+        .await
+        .unwrap();
+    assert_eq!(unread(&client, &id, &ConversationType::ServerDm), 0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        (
+            channel_opens.load(SeqCst),
+            user_opens.load(SeqCst),
+            closes.load(SeqCst)
+        ),
+        (1, 1, 0),
+        "focus changes reopened a live stream"
+    );
+
+    // The same stream told to suspend, as on a phone, is seen closing here.
+    let (running, running_rx) = tokio::sync::watch::channel(true);
+    let phone = user_stream(running_rx).await;
+    until("second user events", &user_opens, 2).await;
+    running.send(false).unwrap();
+    until("suspended stream", &closes, 1).await;
+
+    for task in [channel_stream, user_events, phone] {
+        task.abort();
+    }
+    server.abort();
+}
