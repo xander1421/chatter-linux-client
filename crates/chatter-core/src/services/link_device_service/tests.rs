@@ -52,6 +52,60 @@ fn parses_round_trip_link_url() {
 }
 
 #[test]
+fn parses_chat_wrapped_link_url() {
+    let pub_key = base64_url(&[0xAB; 32]);
+    let psk = base64_url(&[0xCD; 32]);
+    let url = build_link_url("session", &pub_key, &psk, None, None);
+    let wrapped = format!(" \n <\"{url}\">\r\n ");
+    let request = LinkDeviceService::parse_link(&wrapped).expect("wrapped link parses");
+    assert_eq!(request.uuid, "session");
+    assert_eq!(request.peer_pub, [0xAB; 32]);
+    assert_eq!(*request.psk, [0xCD; 32]);
+}
+
+#[test]
+fn rejects_malformed_wrapped_link_url() {
+    let error = LinkDeviceService::parse_link(" \n <\"chatter://link?uuid=missing-key\"> ")
+        .expect_err("missing key rejected");
+    assert!(matches!(error, LinkDeviceError::InvalidLinkUrl(_)));
+}
+
+#[test]
+fn poll_retries_transport_failures_but_not_terminal_server_errors() {
+    for error in [
+        NetworkError::Timeout,
+        NetworkError::ConnectionFailed("closed".into()),
+        NetworkError::Unavailable,
+        NetworkError::TransportChanged,
+        NetworkError::RateLimited,
+        NetworkError::Unknown("transport closed".into()),
+    ] {
+        assert!(super::new_device::retryable_provisioning_error(&error));
+    }
+    assert!(!super::new_device::retryable_provisioning_error(
+        &NetworkError::InvalidRequest("bad session".into())
+    ));
+}
+
+#[tokio::test]
+async fn poll_stops_without_network_after_session_deadline() {
+    let (service, _db) = setup_service("alice", None);
+    let session = NewDeviceSession {
+        uuid: "expired-session".into(),
+        qr_url: String::new(),
+        expires_at: 0,
+        ephemeral: ProvisioningKeypair::generate(),
+        psk: Zeroizing::new([0; 32]),
+        device_info: "test device".into(),
+        device_name: "test".into(),
+    };
+    assert!(matches!(
+        service.poll_until_envelope(&session).await,
+        Err(LinkDeviceError::SessionEnded(_))
+    ));
+}
+
+#[test]
 fn rejects_wrong_scheme() {
     let err = LinkDeviceService::parse_link("https://link?uuid=x&pub_key=y").expect_err("bad");
     assert!(matches!(err, LinkDeviceError::InvalidLinkUrl(_)));
