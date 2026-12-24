@@ -63,6 +63,30 @@ fn write_arboard_text(text: &str) -> Result<(), String> {
     }
 }
 
+/// Run a clipboard tool with `text` on stdin, never in its arguments: any local
+/// process can read those from `/proc/<pid>/cmdline`.
+#[cfg(all(target_os = "linux", not(feature = "ui-test-debug")))]
+fn pipe_text(program: &str, args: &[&str], text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // `take` closes the pipe after the write, so the tool sees end of input.
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && written
+}
+
 /// Write text to the system clipboard. Recovery codes use `secret = true`.
 pub fn set_text(label: &str, text: &str, secret: bool) -> Result<(), String> {
     #[cfg(feature = "ui-test-debug")]
@@ -92,25 +116,9 @@ fn system_set_text(label: &str, text: &str, secret: bool) -> Result<(), String> 
         let _ = label;
         #[cfg(target_os = "linux")]
         {
-            if std::process::Command::new("wl-copy")
-                .arg(text)
-                .status()
-                .is_ok_and(|status| status.success())
-            {
-                return Ok(());
-            }
-            if std::process::Command::new("xclip")
-                .args(["-selection", "clipboard"])
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .and_then(|mut child| {
-                    use std::io::Write;
-                    if let Some(stdin) = child.stdin.as_mut() {
-                        stdin.write_all(text.as_bytes())?;
-                    }
-                    child.wait()
-                })
-                .is_ok_and(|status| status.success())
+            // The explicit type stops wl-copy guessing one from piped content.
+            if pipe_text("wl-copy", &["--type", "text/plain"], text)
+                || pipe_text("xclip", &["-selection", "clipboard"], text)
             {
                 return Ok(());
             }
@@ -177,5 +185,22 @@ fn ios_set_text(text: &str, secret: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err("UIPasteboard rejected clipboard text".into())
+    }
+}
+
+#[cfg(all(test, target_os = "linux", not(feature = "ui-test-debug")))]
+mod tests {
+    use super::pipe_text;
+
+    #[test]
+    fn text_reaches_the_tool_on_stdin_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let text = "--clear\nfixture 'code'";
+        let script = format!("cat > '{}'", out.display());
+        assert!(pipe_text("sh", &["-c", &script], text));
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+        assert!(!pipe_text("sh", &["-c", "cat >/dev/null; exit 1"], text));
+        assert!(!pipe_text("chatter-no-such-tool", &[], text));
     }
 }

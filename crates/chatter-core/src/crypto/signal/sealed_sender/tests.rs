@@ -240,6 +240,16 @@ async fn sealed_sender_decrypt_labels_unratcheted_plaintext() {
     let recipient_identity = IdentityKeyPair::generate(&mut rng);
     let mut recipient_store =
         InMemSignalProtocolStore::new(recipient_identity, 1234).expect("recipient store");
+    // A second recipient that already pinned another key for this sender.
+    let sender_address = ProtocolAddress::new(sender_uuid.to_string(), sender_device);
+    let mut pinned_store = recipient_store.clone();
+    pinned_store
+        .save_identity(
+            &sender_address,
+            IdentityKeyPair::generate(&mut rng).identity_key(),
+        )
+        .await
+        .expect("pin another sender identity");
 
     // Sender-side store, just to hand the recipient's identity to encrypt.
     let mut sender_store =
@@ -283,6 +293,31 @@ async fn sealed_sender_decrypt_labels_unratcheted_plaintext() {
         msg_type,
         CiphertextMessageType::Plaintext,
         "decrypt must label unratcheted bytes so non-DEM callers can refuse them"
+    );
+
+    let mut s2 = pinned_store.clone();
+    let mut s3 = pinned_store.clone();
+    let mut s4 = pinned_store.clone();
+    let s6 = pinned_store.clone();
+    let refused = SealedSenderManager::decrypt(
+        &sealed,
+        &TRUST_ROOT_PUBLIC_KEY,
+        Timestamp::from_epoch_millis(0),
+        None,
+        recipient_uuid.to_string(),
+        recipient_device,
+        &mut pinned_store,
+        &mut s2,
+        &mut s3,
+        &s6,
+        &mut s4,
+        |_, _, _| {},
+    )
+    .await
+    .err();
+    assert!(
+        matches!(refused, Some(CryptoError::UntrustedIdentity { ref peer_id, .. }) if peer_id == sender_uuid),
+        "a certificate key other than the pinned one must be refused, got {refused:?}"
     );
 }
 

@@ -9,7 +9,7 @@ use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -321,6 +321,17 @@ async fn fetch_optional(
     Ok(Some(body))
 }
 
+/// Create an update directory readable by its owner only.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 fn checkpoint_path(data_dir: &Path) -> PathBuf {
     data_dir.join("updates").join("rekor-checkpoint.json")
 }
@@ -337,9 +348,7 @@ async fn load_checkpoint(data_dir: &Path) -> Option<rekor::Checkpoint> {
 async fn store_checkpoint(data_dir: &Path, checkpoint: &rekor::Checkpoint) -> Result<(), String> {
     let path = checkpoint_path(data_dir);
     let staging = path.with_extension("json.staging");
-    tokio::fs::create_dir_all(path.parent().expect("updates dir"))
-        .await
-        .map_err(|_| "cannot create update directory")?;
+    create_private_dir(&data_dir.join("updates")).map_err(|_| "cannot create update directory")?;
     let bytes = serde_json::to_vec(checkpoint).map_err(|_| "cannot encode Rekor checkpoint")?;
     tokio::fs::write(&staging, bytes)
         .await
@@ -472,9 +481,7 @@ pub(crate) async fn download_verified_with_progress(
     }
     validate_artifact_url(&pool.update_origin(), manifest)?;
     let folder = data_dir.join("updates");
-    tokio::fs::create_dir_all(&folder)
-        .await
-        .map_err(|_| "cannot create update staging directory")?;
+    create_private_dir(&folder).map_err(|_| "cannot create update staging directory")?;
     let file_name = format!("{}-{}.download", manifest.platform, manifest.version_code);
     prune_staged_downloads(data_dir, Some(&file_name)).await;
     let path = folder.join(&file_name);
@@ -634,18 +641,25 @@ pub fn stage_linux_archive(
     if manifest.platform != "linux" {
         return Err("update is not a Linux bundle".into());
     }
-    let input = std::fs::File::open(archive_path).map_err(|_| "update archive cannot be opened")?;
-    verify_artifact(input, manifest)?;
-    let input =
-        std::fs::File::open(archive_path).map_err(|_| "update archive cannot be reopened")?;
-    let versions = data_dir.join("updates").join("versions");
-    std::fs::create_dir_all(&versions).map_err(|_| "cannot create update versions directory")?;
+    // One handle for verify and extract: reopening the path would let the file
+    // be swapped after its hash was checked.
+    let mut input =
+        std::fs::File::open(archive_path).map_err(|_| "update archive cannot be opened")?;
+    verify_artifact(&mut input, manifest)?;
+    input
+        .rewind()
+        .map_err(|_| "update archive cannot be rewound")?;
+    let updates = data_dir.join("updates");
+    let versions = updates.join("versions");
+    create_private_dir(&updates)
+        .and_then(|()| create_private_dir(&versions))
+        .map_err(|_| "cannot create update versions directory")?;
     let final_dir = versions.join(manifest.version_code.to_string());
     let stage = versions.join(format!("{}.staging", manifest.version_code));
     if stage.exists() {
         std::fs::remove_dir_all(&stage).map_err(|_| "stale update staging cannot be removed")?;
     }
-    std::fs::create_dir(&stage).map_err(|_| "cannot create update archive staging")?;
+    create_private_dir(&stage).map_err(|_| "cannot create update archive staging")?;
     let outcome = (|| {
         let decoder = flate2::read::GzDecoder::new(input);
         let mut archive = tar::Archive::new(decoder);
@@ -1219,6 +1233,11 @@ mod tests {
         std::fs::write(previous.join("chatter-ui"), b"old executable").unwrap();
         let staged = stage_linux_archive(&archive_path, &manifest, temp.path()).unwrap();
         assert_eq!(std::fs::read(&staged).unwrap(), bytes);
+        for dir in ["updates", "updates/versions", "updates/versions/122"] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(temp.path().join(dir)).unwrap();
+            assert_eq!(mode.permissions().mode() & 0o777, 0o700, "{dir}");
+        }
         assert_eq!(
             std::fs::read(previous.join("chatter-ui")).unwrap(),
             b"old executable"

@@ -39,10 +39,13 @@ pub const MAX_TOKENS_PER_REQUEST: u32 = 10;
 ///
 /// Contains the ephemeral Ed25519 keypair and its blind signature.
 /// The signature proves the right to create an ephemeral mailbox.
+#[derive(zeroize::ZeroizeOnDrop)]
 pub struct MailboxToken {
     /// Unique token identifier.
+    #[zeroize(skip)]
     pub id: String,
     /// Ed25519 public key (32 bytes).
+    #[zeroize(skip)]
     pub public_key: Vec<u8>,
     /// Ed25519 private key (64 bytes) for signing challenges.
     pub private_key: Vec<u8>,

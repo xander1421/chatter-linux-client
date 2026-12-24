@@ -105,6 +105,8 @@ pub struct MessageGateway {
         Option<Arc<crate::storage::repositories::ephemeral_repo::EphemeralRepository>>,
     /// Shared with `MessageService`: the group resends this device asked for.
     pub(crate) solicited_resends: crate::services::message::SolicitedResends,
+    /// Decryption-error reports already answered.
+    dem_seen: decryption::DemSeen,
 }
 
 impl MessageGateway {
@@ -126,6 +128,7 @@ impl MessageGateway {
             settings_repo,
             ephemeral_repo: None,
             solicited_resends,
+            dem_seen: Default::default(),
         }
     }
 
@@ -148,6 +151,7 @@ impl MessageGateway {
             channel_repo,
             ephemeral_repo: Some(ephemeral_repo),
             solicited_resends,
+            dem_seen: Default::default(),
         }
     }
 

@@ -165,7 +165,7 @@ impl AnonymousGifClient {
             self.restore_credential(&token.id);
             return Err(NetworkError::from_status(&status));
         }
-        Ok((request, token.id))
+        Ok((request, token.id.clone()))
     }
 
     fn restore_credential(&self, token_id: &str) {

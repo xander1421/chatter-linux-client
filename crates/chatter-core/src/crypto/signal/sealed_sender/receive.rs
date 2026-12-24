@@ -1,8 +1,8 @@
 use libsignal_protocol::{
-    CiphertextMessageType, DeviceId, IdentityKeyStore, KyberPreKeyStore, PreKeySignalMessage,
-    PreKeyStore, ProtocolAddress, PublicKey, SessionStore, SignalMessage, SignalProtocolError,
-    SignedPreKeyStore, Timestamp, message_decrypt_prekey, message_decrypt_signal,
-    sealed_sender_decrypt_to_usmc,
+    CiphertextMessageType, DeviceId, Direction, IdentityKey, IdentityKeyStore, KyberPreKeyStore,
+    PreKeySignalMessage, PreKeyStore, ProtocolAddress, PublicKey, SessionStore, SignalMessage,
+    SignalProtocolError, SignedPreKeyStore, Timestamp, message_decrypt_prekey,
+    message_decrypt_signal, sealed_sender_decrypt_to_usmc,
 };
 // SECURITY: each ephemeral-key draw must hit the OS directly so a process
 // memory disclosure cannot rewind the RNG.
@@ -51,11 +51,12 @@ impl SealedSenderManager {
     /// paired with the inner `CiphertextMessageType`.
     ///
     /// The type is NOT incidental. `Plaintext` means the bytes never went
-    /// through the Double Ratchet — no `is_trusted_identity`, no replay
-    /// protection, no forward secrecy — and is legitimate only for a
-    /// `DecryptionErrorMessage` ride-along. Every other caller must refuse it;
-    /// without the label, unratcheted attacker-chosen bytes look exactly like
-    /// ratchet-authenticated plaintext.
+    /// through the Double Ratchet — no replay protection, no forward secrecy —
+    /// and is legitimate only for a `DecryptionErrorMessage` ride-along. Every
+    /// other caller must refuse it; without the label, unratcheted
+    /// attacker-chosen bytes look exactly like ratchet-authenticated plaintext.
+    /// Only the pinned-identity check is made here, against the sender
+    /// certificate's key.
     #[allow(clippy::too_many_arguments)]
     pub async fn decrypt<I, S, P, SP, K>(
         ciphertext: &[u8],
@@ -134,17 +135,18 @@ impl SealedSenderManager {
             .map_err(map_envelope_err)?;
 
         let sender_ok =
-            (|| -> Result<(bool, String, Option<String>, DeviceId), SignalProtocolError> {
+            (|| -> Result<(bool, String, Option<String>, DeviceId, IdentityKey), SignalProtocolError> {
                 let sender = usmc.sender()?;
                 Ok((
                     sender.validate(trust_root, timestamp)?,
                     sender.sender_uuid()?.to_string(),
                     sender.sender_e164()?.map(|s| s.to_string()),
                     sender.sender_device_id()?,
+                    IdentityKey::new(sender.key()?),
                 ))
             })()
             .map_err(map_envelope_err)?;
-        let (cert_valid, sender_uuid, sender_e164, sender_device_id) = sender_ok;
+        let (cert_valid, sender_uuid, sender_e164, sender_device_id, cert_identity) = sender_ok;
 
         if !cert_valid {
             return Err(map_envelope_err(
@@ -230,7 +232,33 @@ impl SealedSenderManager {
             // ciphertext. Return it verbatim — the gateway extracts the DEM.
             // The `Plaintext` type travels back with it so every caller that
             // is NOT the DEM handler can refuse these unratcheted bytes.
-            CiphertextMessageType::Plaintext => contents.to_vec(),
+            //
+            // The ratchet arms compare the sender's key with the pinned one
+            // inside libsignal; this arm never gets there. The certificate only
+            // proves the SERVER vouches for the key, so without this check a
+            // certificate for another key could make us archive a healthy
+            // session and resend.
+            CiphertextMessageType::Plaintext => {
+                if !identity_store
+                    .is_trusted_identity(&remote_address, &cert_identity, Direction::Receiving)
+                    .await
+                    .map_err(map_inner_err)?
+                {
+                    tracing::warn!(
+                        target: "chatter::crypto::decrypt_failure",
+                        kind = "identity_changed",
+                        sender = %sender_uuid,
+                        sender_device = ?sender_device_id,
+                        "unratcheted sealed message from a key other than the pinned one; refused"
+                    );
+                    return Err(super::super::untrusted_identity(
+                        &remote_address,
+                        Some(cert_identity.serialize().to_vec()),
+                        IdentityChangeSource::SenderCertificate,
+                    ));
+                }
+                contents.to_vec()
+            }
             // An anonymous private-channel send: the contents are the
             // sender-key GroupEncrypted, decrypted by the group path with the
             // sender this (authenticated) certificate names.

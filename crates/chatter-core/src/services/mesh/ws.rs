@@ -30,6 +30,20 @@ use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+/// Largest relay message we buffer (tungstenite allows 64 MiB by default).
+/// Exceeding it closes the connection, so it sits above what relays usually
+/// accept: a lower cap would let one stored oversized event close the socket
+/// again after every reconnect. The frame cap is the same because relays
+/// normally send an event as a single frame.
+const MAX_RELAY_MESSAGE_BYTES: usize = 1024 * 1024;
+
+fn relay_websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_RELAY_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_RELAY_MESSAGE_BYTES))
+}
 
 /// Read half of an upgraded connection.
 pub struct WsStream<S> {
@@ -55,9 +69,10 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let url = format!("wss://{authority}{path}");
-    let (socket, _response) = tokio_tungstenite::client_async(&url, stream)
-        .await
-        .map_err(|error| NostrError::Relay(format!("websocket upgrade failed: {error}")))?;
+    let (socket, _response) =
+        tokio_tungstenite::client_async_with_config(&url, stream, Some(relay_websocket_config()))
+            .await
+            .map_err(|error| NostrError::Relay(format!("websocket upgrade failed: {error}")))?;
 
     let (sink, source) = socket.split();
     Ok((WsSink { inner: sink }, WsStream { inner: source }))
@@ -115,5 +130,34 @@ where
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn an_oversized_relay_message_is_refused() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let client =
+            WebSocketStream::from_raw_socket(client, Role::Client, Some(relay_websocket_config()))
+                .await;
+        let mut stream = WsStream {
+            inner: client.split().1,
+        };
+        let mut relay = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let sender = tokio::spawn(async move {
+            for size in [MAX_RELAY_MESSAGE_BYTES, MAX_RELAY_MESSAGE_BYTES + 1] {
+                // The second send fails once the client hangs up.
+                let _ = relay.send(Message::Text("a".repeat(size).into())).await;
+            }
+        });
+        let largest = stream.recv().await.unwrap().unwrap();
+        assert_eq!(largest.len(), MAX_RELAY_MESSAGE_BYTES);
+        assert!(stream.recv().await.is_err());
+        drop(stream);
+        sender.await.unwrap();
     }
 }
