@@ -494,6 +494,9 @@ mod quic_enabled {
 
     use super::quic_lifecycle::TrackedConnector;
 
+    pub(super) const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+    pub(super) const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(25);
+
     pub type QuicChannel = tonic_h3::H3Channel<TrackedConnector>;
 
     /// Unified gRPC transport: plain TCP/HTTP2 or QUIC/HTTP3.
@@ -549,8 +552,9 @@ mod quic_enabled {
     /// Build a quinn client config trusting ONLY the pinned chatter CA, with
     /// post-quantum key exchange only — the same `network::pq_tls` config as
     /// the TCP gRPC connector, storage HTTP and the Tor-tunnelled TLS.
-    fn quic_client_config() -> Result<quinn::ClientConfig, BoxError> {
-        let mut tls_config = crate::network::pq_tls::pinned_client_config()?;
+    fn quic_client_config(
+        mut tls_config: rustls::ClientConfig,
+    ) -> Result<quinn::ClientConfig, BoxError> {
         // Required for QUIC/h3 protocol negotiation — without it the peer has
         // nothing to select and the handshake fails.
         tls_config.alpn_protocols = vec![b"h3".to_vec()];
@@ -559,18 +563,15 @@ mod quic_enabled {
             .map_err(|e| BoxError::from(e.to_string()))?;
         let mut config = quinn::ClientConfig::new(Arc::new(quic_crypto));
 
-        // Without this, quinn's default TransportConfig sends no keepalive
-        // at all, and the server's QUIC listener (quic-go, http3.Server)
-        // uses its default MaxIdleTimeout of 30s with KeepAlivePeriod
-        // disabled — an idle long-lived stream (the message/notification
-        // inbox streams sit quiet between events) gets dropped by the
-        // server every ~30s. The TCP/HTTP2 path already keeps its
-        // connections alive the same way (http2_keep_alive_interval(30s) in
-        // client_pool.rs); this is the QUIC-side equivalent. 10s, safely
-        // under the server's 30s idle timeout so a PING always lands before
-        // the peer would otherwise close it.
+        // quinn defaults to a 30s idle timeout and no keepalive. The server
+        // (`newHTTP3Server`) sets the same 60s and 25s; QUIC uses the smaller
+        // idle timeout of the two. 60s carries a connection through the CPU
+        // suspends of a phone with its screen off; 25s stays under the 30s
+        // after which common NATs forget a UDP mapping. A dead connection is
+        // noticed sooner than 60s, by `quic_lifecycle::Liveness`.
         let mut transport = quinn::TransportConfig::default();
-        transport.keep_alive_interval(Some(Duration::from_secs(10)));
+        transport.max_idle_timeout(Some(MAX_IDLE_TIMEOUT.try_into()?));
+        transport.keep_alive_interval(Some(KEEP_ALIVE_INTERVAL));
         config.transport_config(Arc::new(transport));
 
         Ok(config)
@@ -652,6 +653,17 @@ mod quic_enabled {
             assert!(address.ip().is_loopback());
         }
 
+        #[tokio::test]
+        async fn client_sets_its_own_idle_timeout_and_keepalive() {
+            let tls = crate::network::pq_tls::pinned_client_config().unwrap();
+            let config = format!("{:?}", quic_client_config(tls).unwrap());
+            assert!(config.contains("max_idle_timeout: Some(60000)"), "{config}");
+            assert!(
+                config.contains("keep_alive_interval: Some(25s)"),
+                "{config}"
+            );
+        }
+
         #[test]
         fn ipv6_tls_name_does_not_include_uri_brackets() {
             let uri = quic_uri("https://[::1]".parse().unwrap()).unwrap();
@@ -669,7 +681,13 @@ mod quic_enabled {
 
     /// Bind a local QUIC client endpoint trusting only the pinned chatter CA.
     pub(crate) fn new_client_endpoint() -> Result<quinn::Endpoint, BoxError> {
-        let client_config = quic_client_config()?;
+        client_endpoint(crate::network::pq_tls::pinned_client_config()?)
+    }
+
+    pub(super) fn client_endpoint(
+        tls_config: rustls::ClientConfig,
+    ) -> Result<quinn::Endpoint, BoxError> {
+        let client_config = quic_client_config(tls_config)?;
         let bind_addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0));
         let mut endpoint = quinn::Endpoint::client(bind_addr)?;
         endpoint.set_default_client_config(client_config);
@@ -679,18 +697,26 @@ mod quic_enabled {
     /// Build a QUIC transport for `uri` reusing a caller-owned shared
     /// [`quinn::Endpoint`], so channels in the same transport class multiplex
     /// over one UDP socket + endpoint driver instead of binding a fresh socket
-    /// per channel.
+    /// per channel. `on_connect_failure` runs when a connection attempt fails.
     pub(crate) fn build_quic_with_endpoint(
         uri: http::Uri,
         endpoint: quinn::Endpoint,
+        on_connect_failure: impl Fn() + Send + Sync + 'static,
     ) -> Result<super::GrpcTransport, BoxError> {
         let uri = quic_uri(uri)?;
         let host = quic_server_name(&uri)?.to_string();
-        let connector = TrackedConnector(tonic_h3::quinn::H3QuinnConnector::new(
-            uri.clone(),
+        transport_over(TrackedConnector::new(
+            uri,
             host,
             endpoint,
-        ));
+            Arc::new(on_connect_failure),
+        ))
+    }
+
+    pub(super) fn transport_over(
+        connector: TrackedConnector,
+    ) -> Result<super::GrpcTransport, BoxError> {
+        let uri = connector.uri.clone();
         Ok(super::RecordingTransport {
             inner: super::Connection::Fixed(RawTransport::Quic(tonic_h3::H3Channel::new(
                 connector, uri, None,

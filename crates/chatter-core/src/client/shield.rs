@@ -40,6 +40,7 @@ impl ChatterClient {
         let presence = Arc::clone(self);
         tokio::spawn(async move { presence.record_presence_activity().await });
         self.refresh_onion_routes();
+        self.services.grpc_pool.reprobe_failed_quic();
         let active = self.chat_state().active_conversation();
         if !active.is_active() {
             return;
@@ -73,6 +74,9 @@ impl ChatterClient {
         }
         let pool = self.services.grpc_pool.clone();
         self.services.runtime_handle.spawn(async move {
+            if available {
+                pool.reprobe_quic();
+            }
             // A cached HTTP/3 channel alone says nothing about this route.
             if let Err(error) = pool.probe_for_confirmation().await {
                 tracing::debug!(%error, "network change probe failed");

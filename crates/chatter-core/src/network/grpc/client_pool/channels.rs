@@ -27,24 +27,71 @@ impl GrpcClientPool {
     /// out a QUIC channel forever (`build_quic()` is pure local
     /// construction, no I/O, so it never itself errors). A transport
     /// failure on the channel actually in use is proof enough to stop
-    /// trying QUIC for the rest of this pool's life — deliberately
-    /// `Failed`, not `Untried`: `Untried` would re-probe on every
+    /// trying QUIC until the network changes or the app returns to the
+    /// screen ([`Self::reprobe_quic`]) — deliberately `Failed`, not
+    /// `Untried`: `Untried` would re-probe on every
     /// reconnect and reintroduce the handshake-storm shape 96a77c45
     /// already fixed once. Only demotes from `Working`; leaves `Untried`
     /// (never got a chance yet) and `Failed` (already terminal) alone.
     #[cfg(feature = "quic")]
     pub(super) fn note_transport_error(&self) {
-        let mut probe = self.quic_probe.write();
+        Self::demote_quic(&self.quic_probe);
+    }
+
+    #[cfg(feature = "quic")]
+    fn demote_quic(probe: &RwLock<QuicProbeState>) {
+        let mut probe = probe.write();
         if *probe == QuicProbeState::Working {
-            tracing::info!(
-                "QUIC channel failed in use — falling back to TCP for the rest of this session"
-            );
+            tracing::info!("QUIC failed in use — using TCP until the next probe");
             *probe = QuicProbeState::Failed;
             tracing::event!(target: "network_transport::quic_demoted", tracing::Level::INFO, {});
         }
     }
     #[cfg(not(feature = "quic"))]
     pub(super) fn note_transport_error(&self) {}
+
+    /// Whether QUIC works is a fact about the network, so a new default network
+    /// gets a new probe. Live connections stay: QUIC migrates to the new
+    /// address by itself where the path allows it.
+    pub(crate) fn reprobe_quic(&self) {
+        #[cfg(feature = "quic")]
+        {
+            // `swap_endpoint` holds this lock while it changes the route.
+            let _route = self.channel.read();
+            let uri = self.direct_url.read().parse::<http::Uri>().ok();
+            let Some(uri) = uri.filter(|uri| {
+                uri.scheme_str() == Some("https") && self.transport_mode() == TransportMode::Direct
+            }) else {
+                return;
+            };
+            self.reset_quic_probe();
+            *self.quic_probe.write() = QuicProbeState::Probing;
+            let generation = self
+                .quic_probe_generation
+                .load(std::sync::atomic::Ordering::Acquire);
+            self.spawn_quic_probe(uri, generation);
+        }
+    }
+
+    /// Doze blocks an app's network without a default-network change, so a
+    /// QUIC failure from that time says nothing once the app is back on screen.
+    pub(crate) fn reprobe_failed_quic(&self) {
+        #[cfg(feature = "quic")]
+        if *self.quic_probe.read() == QuicProbeState::Failed {
+            self.reprobe_quic();
+        }
+    }
+
+    #[cfg(feature = "quic")]
+    pub(super) fn reset_quic_probe(&self) {
+        let mut probe = self.quic_probe.write();
+        self.quic_probe_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if let Some(task) = self.quic_probe_task.lock().take() {
+            task.abort();
+        }
+        *probe = QuicProbeState::Untried;
+    }
 
     /// Keep a newly created pool on TCP for transport comparisons.
     #[cfg(all(feature = "quic", feature = "testing"))]
@@ -68,13 +115,28 @@ impl GrpcClientPool {
         Ok(ep)
     }
 
+    /// A failed connection attempt sent no request, so it is safe to move to
+    /// TCP at once. Without this, streams (which reconnect outside
+    /// `call_with_retry`) would retry QUIC forever on a network that blocks UDP.
+    #[cfg(feature = "quic")]
+    fn build_quic(
+        &self,
+        uri: http::Uri,
+        slot: &parking_lot::Mutex<Option<quinn::Endpoint>>,
+    ) -> Result<GrpcTransport, super::super::transport::BoxError> {
+        let endpoint = Self::shared_quic_endpoint(slot)?;
+        let probe = self.quic_probe.clone();
+        super::super::transport::build_quic_with_endpoint(uri, endpoint, move || {
+            Self::demote_quic(&probe);
+        })
+    }
+
     #[cfg(feature = "quic")]
     pub(super) fn build_direct_quic(
         &self,
         uri: http::Uri,
     ) -> Result<GrpcTransport, super::super::transport::BoxError> {
-        let endpoint = Self::shared_quic_endpoint(&self.quic_endpoint)?;
-        super::super::transport::build_quic_with_endpoint(uri, endpoint)
+        self.build_quic(uri, &self.quic_endpoint)
     }
 
     #[cfg(feature = "quic")]
@@ -82,8 +144,7 @@ impl GrpcClientPool {
         &self,
         uri: http::Uri,
     ) -> Result<GrpcTransport, super::super::transport::BoxError> {
-        let endpoint = Self::shared_quic_endpoint(&self.unidentified_quic_endpoint)?;
-        super::super::transport::build_quic_with_endpoint(uri, endpoint)
+        self.build_quic(uri, &self.unidentified_quic_endpoint)
     }
 
     /// Check if currently connected.
@@ -100,7 +161,7 @@ impl GrpcClientPool {
     pub fn channel(&self) -> GrpcTransport {
         // Fast path: already connected.
         if let Some(ch) = self.channel.read().clone() {
-            if !self.quic_promotion_ready(&ch) {
+            if !self.quic_route_changed(&ch) {
                 return ch;
             }
         }
@@ -109,7 +170,7 @@ impl GrpcClientPool {
         let mut guard = self.channel.write();
         // Double-check after acquiring write lock.
         if let Some(ch) = guard.clone() {
-            if !self.quic_promotion_ready(&ch) {
+            if !self.quic_route_changed(&ch) {
                 return ch;
             }
         }
@@ -191,13 +252,18 @@ impl GrpcClientPool {
     }
 
     /// A late successful probe upgrades future calls, rather than remaining
-    /// HTTP/2 until a disconnect. Existing streams keep their own channel.
-    fn quic_promotion_ready(&self, channel: &GrpcTransport) -> bool {
+    /// HTTP/2 until a disconnect, and a failed QUIC route moves them back to
+    /// HTTP/2. Existing streams keep their own channel.
+    fn quic_route_changed(&self, channel: &GrpcTransport) -> bool {
         #[cfg(feature = "quic")]
         {
-            !channel.is_http3()
-                && *self.transport_mode.read() == TransportMode::Direct
-                && *self.quic_probe.read() == QuicProbeState::Working
+            let outdated = if channel.is_http3() {
+                QuicProbeState::Failed
+            } else {
+                QuicProbeState::Working
+            };
+            *self.transport_mode.read() == TransportMode::Direct
+                && *self.quic_probe.read() == outdated
         }
         #[cfg(not(feature = "quic"))]
         {

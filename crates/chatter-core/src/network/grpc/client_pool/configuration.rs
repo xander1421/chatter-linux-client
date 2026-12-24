@@ -316,16 +316,9 @@ impl GrpcClientPool {
         {
             return Err(NetworkError::ShieldBlockedByActiveCall);
         }
+        // Stop direct UDP work before changing origin or entering Tor.
         #[cfg(feature = "quic")]
-        {
-            // Stop direct UDP work before changing origin or entering Tor.
-            self.quic_probe_generation
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-            if let Some(task) = self.quic_probe_task.lock().take() {
-                task.abort();
-            }
-            *self.quic_probe.write() = QuicProbeState::Untried;
-        }
+        self.reset_quic_probe();
         *self.endpoint.write() = endpoint;
         *self.transport_mode.write() = mode;
         {

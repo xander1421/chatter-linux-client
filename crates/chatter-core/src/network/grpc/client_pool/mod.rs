@@ -773,6 +773,42 @@ mod tests {
         );
     }
 
+    /// Streams never pass through `call_with_retry`, so the cached channel
+    /// itself has to leave QUIC, and a new network has to bring it back.
+    #[cfg(feature = "quic")]
+    #[tokio::test]
+    async fn failed_quic_moves_the_cached_channel_to_tcp_until_a_new_probe() {
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let pool =
+            GrpcClientPool::new(&format!("https://{}", silent.local_addr().unwrap())).unwrap();
+        pool.reprobe_failed_quic();
+        assert_eq!(*pool.quic_probe.read(), QuicProbeState::Untried);
+
+        *pool.quic_probe.write() = QuicProbeState::Working;
+        assert!(pool.channel().is_http3());
+        pool.note_transport_error();
+        assert!(!pool.channel().is_http3());
+
+        pool.reprobe_failed_quic();
+        assert_eq!(*pool.quic_probe.read(), QuicProbeState::Probing);
+        *pool.quic_probe.write() = QuicProbeState::Working;
+        assert!(pool.channel().is_http3());
+
+        // A new network re-checks a route that worked on the old one, without
+        // dropping its connection before there is a verdict.
+        pool.reprobe_quic();
+        assert_eq!(*pool.quic_probe.read(), QuicProbeState::Probing);
+        assert!(pool.channel().is_http3());
+
+        pool.swap_endpoint(
+            Endpoint::from_static("http://example.onion:443"),
+            TransportMode::Onion,
+        )
+        .unwrap();
+        pool.reprobe_quic();
+        assert_eq!(*pool.quic_probe.read(), QuicProbeState::Untried);
+    }
+
     /// note_transport_error() must be a no-op for Untried (hasn't had its
     /// probe chance yet — demoting it would skip straight to TCP without
     /// ever trying QUIC) and for Failed (already terminal).
