@@ -10,6 +10,13 @@ use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
 
+/// Bounds of every "user_id:device_id" address of one user, for
+/// `address >= ?1 AND address < ?2` (';' follows ':' in ASCII). Unlike `LIKE`,
+/// this uses the primary-key index.
+fn device_address_range(user_id: &str) -> [String; 2] {
+    [format!("{user_id}:"), format!("{user_id};")]
+}
+
 /// Signal key store.
 ///
 /// Provides CRUD operations for all Signal Protocol key material.
@@ -660,9 +667,10 @@ impl KeyStore {
             if old.as_ref().is_some_and(|old| old != identity) {
                 tx.execute("UPDATE peer_verification SET is_verified = 0, verified_at = NULL WHERE peer_user_id = ?1", [account])?;
                 let records = {
-                    let mut stmt =
-                        tx.prepare("SELECT address, record FROM sessions WHERE address LIKE ?1")?;
-                    let rows = stmt.query_map([format!("{account}:%")], |row| {
+                    let mut stmt = tx.prepare(
+                        "SELECT address, record FROM sessions WHERE address >= ?1 AND address < ?2",
+                    )?;
+                    let rows = stmt.query_map(device_address_range(account), |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
                     })?;
                     rows.collect::<Result<Vec<_>, _>>()?
@@ -748,17 +756,16 @@ impl KeyStore {
 
     /// List all sessions for a user (all devices) as `(address, record)` pairs.
     ///
-    /// Address format is "user_id:device_id", so we match on "user_id:%". Used
-    /// to archive every device session when the account's identity key changes.
+    /// Used to archive every device session when the account's identity key
+    /// changes.
     pub fn list_sessions_for_user(
         &self,
         user_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StorageError> {
         let conn = self.db.connection()?;
-        let pattern = format!("{}:%", user_id);
-        let mut stmt =
-            conn.prepare("SELECT address, record FROM sessions WHERE address LIKE ?1")?;
-        let rows = stmt.query_map(params![pattern], |row| {
+        let mut stmt = conn
+            .prepare("SELECT address, record FROM sessions WHERE address >= ?1 AND address < ?2")?;
+        let rows = stmt.query_map(device_address_range(user_id), |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
         let mut out = Vec::new();
@@ -1187,8 +1194,8 @@ impl KeyStore {
             params![peer_user_id],
         )?;
         let dropped = tx.execute(
-            "DELETE FROM sessions WHERE address LIKE ?1",
-            params![format!("{}:%", peer_user_id)],
+            "DELETE FROM sessions WHERE address >= ?1 AND address < ?2",
+            device_address_range(peer_user_id),
         )?;
         tx.execute(
             "DELETE FROM pending_identity_changes WHERE peer_user_id = ?1",
@@ -1517,6 +1524,28 @@ mod staged_send_tests {
         db.run_migrations().unwrap();
         let keys = KeyStore::new(db.clone());
         (file, db, keys)
+    }
+
+    #[test]
+    fn device_address_range_covers_one_user_and_uses_the_index() {
+        let (_file, db, keys) = setup();
+        for address in ["peer:1", "peer:12", "peer", "peer2:1", "pee:1", "peer;1"] {
+            keys.store_session(address, &[1]).unwrap();
+        }
+        let listed = keys.list_sessions_for_user("peer").unwrap();
+        let mut found: Vec<_> = listed.into_iter().map(|(address, _)| address).collect();
+        found.sort();
+        assert_eq!(found, ["peer:1", "peer:12"]);
+        let plan: String = db
+            .connection()
+            .unwrap()
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT record FROM sessions WHERE address >= ?1 AND address < ?2",
+                device_address_range("peer"),
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.starts_with("SEARCH"), "{plan}");
     }
 
     #[test]

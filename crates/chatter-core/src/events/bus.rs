@@ -18,7 +18,7 @@ use crate::inbox::handlers::DomainEvent;
 /// Channel capacity for domain events.
 ///
 /// Higher capacity to handle bursts of incoming messages.
-const DOMAIN_CHANNEL_CAPACITY: usize = 64;
+const DOMAIN_CHANNEL_CAPACITY: usize = 512;
 
 /// Event bus for domain events from inbox handlers (message received,
 /// typing, etc.).
@@ -48,7 +48,7 @@ pub struct EventBus {
 }
 
 impl EventBus {
-    /// Create a new event bus (domain channel: 64 events).
+    /// Create a new event bus.
     #[must_use]
     pub fn new() -> Self {
         let (domain_tx, _) = broadcast::channel(DOMAIN_CHANNEL_CAPACITY);

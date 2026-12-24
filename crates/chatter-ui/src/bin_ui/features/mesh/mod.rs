@@ -400,9 +400,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         global.on_invite_private_channel(move |id, peer| {
             let Some(w) = weak.upgrade() else { return };
             match ui_ctx.mesh_private_channel_invite_png(id.as_str(), peer.as_str()) {
-                Ok(png) => match image::load_from_memory(&png) {
+                Ok(png) => match chatter_core::media::ImageProcessor::decode_untrusted(&png) {
                     Ok(decoded) => {
-                        let rgba = decoded.to_rgba8();
+                        let rgba = decoded.into_rgba8();
                         let (width, height) = rgba.dimensions();
                         let mut pixels =
                             slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
@@ -657,9 +657,9 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         global.on_show_binding_qr(move |peer| {
             let Some(w) = weak.upgrade() else { return };
             match core_api::identity_qr_png(&ui_ctx, peer.as_str()) {
-                Ok(png) => match image::load_from_memory(&png) {
+                Ok(png) => match chatter_core::media::ImageProcessor::decode_untrusted(&png) {
                     Ok(decoded) => {
-                        let rgba = decoded.to_rgba8();
+                        let rgba = decoded.into_rgba8();
                         let (width, height) = rgba.dimensions();
                         let mut pixels =
                             slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);

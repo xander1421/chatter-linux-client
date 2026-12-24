@@ -267,8 +267,7 @@ impl GStreamerDecoder {
                     let offset = *pos as u64;
 
                     let mut buffer = gst::Buffer::from_slice(bytes);
-                    {
-                        let buffer_ref = buffer.get_mut().unwrap();
+                    if let Some(buffer_ref) = buffer.get_mut() {
                         buffer_ref.set_offset(offset);
                         buffer_ref.set_offset_end(offset + chunk_size as u64);
                     }

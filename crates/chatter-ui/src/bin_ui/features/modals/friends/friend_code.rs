@@ -356,8 +356,11 @@ fn wire_generate_qr_code(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 match result {
                     Ok(png_bytes) => {
                         // Decode PNG outside UI thread - this is image processing work
-                        let decoded = image::load_from_memory(&png_bytes).map(|img| {
-                            let rgba = img.to_rgba8();
+                        let decoded = chatter_core::media::ImageProcessor::decode_untrusted(
+                            &png_bytes,
+                        )
+                        .map(|img| {
+                            let rgba = img.into_rgba8();
                             let (width, height) = rgba.dimensions();
                             let pixels = rgba.into_raw();
                             (pixels, width, height)
