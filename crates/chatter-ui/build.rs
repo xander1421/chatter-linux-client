@@ -195,6 +195,9 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,--export-dynamic-symbol=Java_livekit_org_webrtc_*");
 
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    // Both paths are baked into the link args below.
+    println!("cargo:rerun-if-env-changed=ANDROID_NDK_HOME");
+    println!("cargo:rerun-if-env-changed=GSTREAMER_ROOT_ANDROID");
     let ndk = std::env::var("ANDROID_NDK_HOME").unwrap_or_default();
     let gst_root = std::env::var("GSTREAMER_ROOT_ANDROID").unwrap_or_default();
 
