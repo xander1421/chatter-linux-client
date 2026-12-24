@@ -35,4 +35,14 @@ class UnifiedPushConsentTest {
         assertEquals(emptyList<String>(), pickableDistributors(null, listOf("io.heckel.ntfy"), declined))
         assertEquals(listOf("org.other"), pickableDistributors(null, listOf("io.heckel.ntfy", "org.other"), declined))
     }
+
+    @Test
+    fun onlyTheDistributorOrOurselvesMaySendEvents() {
+        assertEquals(true, trustedSender("io.heckel.ntfy", "io.heckel.ntfy", "com.chatter.client"))
+        assertEquals(true, trustedSender("com.chatter.client", null, "com.chatter.client"))
+        // Not shared: the connector's token decides.
+        assertEquals(true, trustedSender(null, "io.heckel.ntfy", "com.chatter.client"))
+        assertEquals(false, trustedSender("org.evil", "io.heckel.ntfy", "com.chatter.client"))
+        assertEquals(false, trustedSender("org.evil", null, "com.chatter.client"))
+    }
 }

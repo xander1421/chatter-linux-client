@@ -53,29 +53,21 @@ pub extern "system" fn Java_com_chatter_client_UnifiedPushReceiver_nativeOnMessa
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// The distributor unregistered (or registration failed). Clear the server-side
-/// endpoint and fall back to this device's own SSE socket.
+/// Whether Shield is on. False while the core is not up: Shield is never on in
+/// a process that has not started it.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chatter_client_UnifiedPushReceiver_nativeOnUnregistered(
+pub extern "system" fn Java_com_chatter_client_UnifiedPushReceiver_nativeShieldEnabled(
     mut env: jni::EnvUnowned<'_>,
     _class: JClass,
-) {
+) -> jni::sys::jboolean {
     env.with_env(|_env| -> jni::errors::Result<_> {
-        if let Some(client) = crate::android_client() {
-            crate::rt_handle().spawn(async move {
-                if let Err(e) = client.disable_unified_push().await {
-                    tracing::warn!(error = %e, "UnifiedPush disable failed");
-                }
-            });
-        }
-        Ok(())
+        Ok(crate::android_client().is_some_and(|client| client.anon_mode_enabled()))
     })
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// A distributor was saved without the user's consent and has just been
-/// unregistered (`UnifiedPushReceiver.chosenDistributor`). Clear the server
-/// endpoint and this device's flag so the core's own socket comes back. Returns
+/// The distributor unregistered this device, registration failed, or one saved
+/// without the user's consent was unregistered. Clear the server endpoint and this device's flag so the core's own socket comes back. Returns
 /// false while the core is not up yet; Kotlin keeps the reset pending.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chatter_client_UnifiedPushReceiver_nativeResetEndpoint(
@@ -88,7 +80,7 @@ pub extern "system" fn Java_com_chatter_client_UnifiedPushReceiver_nativeResetEn
         };
         crate::rt_handle().spawn(async move {
             if let Err(e) = client.disable_unified_push().await {
-                tracing::warn!(error = %e, "UnifiedPush consent reset failed");
+                tracing::warn!(error = %e, "UnifiedPush reset failed");
             }
         });
         Ok(true)
