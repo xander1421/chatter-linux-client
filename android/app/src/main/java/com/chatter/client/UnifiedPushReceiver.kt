@@ -1,6 +1,8 @@
 package com.chatter.client
 
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.util.Log
 import org.unifiedpush.android.connector.MessagingReceiver
 import org.unifiedpush.android.connector.UnifiedPush
@@ -18,34 +20,48 @@ import org.unifiedpush.android.connector.UnifiedPush
  * poll, and the distributor re-emits the endpoint on the next registration.
  */
 class UnifiedPushReceiver : MessagingReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (Build.VERSION.SDK_INT >= 34 &&
+            !trustedSender(sentFromPackage, UnifiedPush.getSavedDistributor(context), context.packageName)
+        ) {
+            Log.w(TAG, "UnifiedPush broadcast from another app ignored")
+            return
+        }
+        // Shield uses neither the endpoint nor its wakes. The rest still goes to
+        // the connector, and flushReset waits for Shield to end.
+        if (intent.action in SHIELD_BLOCKED && shieldEnabled()) return
+        super.onReceive(context, intent)
+    }
+
     override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
         Log.i(TAG, "UnifiedPush endpoint received")
         // Make sure the core is running so it can register the endpoint and
         // suppress its own socket.
         MessagingService.start(context)
-        nativeOnEndpoint(endpoint)
+        // A reset still waiting would clear this new endpoint.
+        prefs(context).edit().remove(RESET_PENDING).apply()
+        withNative { nativeOnEndpoint(endpoint) }
     }
 
     override fun onMessage(context: Context, message: ByteArray, instance: String) {
         // Boot the core (if the process was killed) so its inbox poll runs; the
         // native nudge coalesces with it when the core is already up.
         MessagingService.start(context)
-        nativeOnMessage()
+        withNative { nativeOnMessage() }
     }
 
     override fun onRegistrationFailed(context: Context, instance: String) {
         Log.w(TAG, "UnifiedPush registration failed")
-        nativeOnUnregistered()
+        reset(context)
     }
 
     override fun onUnregistered(context: Context, instance: String) {
         Log.i(TAG, "UnifiedPush unregistered")
-        nativeOnUnregistered()
+        reset(context)
     }
 
     private external fun nativeOnEndpoint(endpoint: String)
     private external fun nativeOnMessage()
-    private external fun nativeOnUnregistered()
 
     companion object {
         private const val TAG = "UnifiedPushReceiver"
@@ -54,6 +70,30 @@ class UnifiedPushReceiver : MessagingReceiver() {
         private const val DECLINED = "declined_distributors"
         private const val CONSENTED = "consented_distributor"
         private const val RESET_PENDING = "reset_pending"
+        private val SHIELD_BLOCKED = setOf(
+            "org.unifiedpush.android.connector.MESSAGE",
+            "org.unifiedpush.android.connector.NEW_ENDPOINT",
+        )
+
+        /**
+         * Run a native call from a broadcast that may have started the process,
+         * where nothing has loaded the library yet. Null if it is unavailable.
+         */
+        private fun <T> withNative(call: () -> T): T? = try {
+            System.loadLibrary("chatter_ui")
+            call()
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "UnifiedPush native bridge unavailable", e)
+            null
+        }
+
+        private fun shieldEnabled(): Boolean = withNative { nativeShieldEnabled() } ?: true
+
+        /** Clear the server endpoint now, or as soon as [flushReset] can. */
+        private fun reset(context: Context) {
+            prefs(context).edit().putBoolean(RESET_PENDING, true).commit()
+            flushReset(context)
+        }
 
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -89,13 +129,14 @@ class UnifiedPushReceiver : MessagingReceiver() {
         }
 
         /**
-         * After a consent reset, have the core clear the server endpoint and go
-         * back to its own socket. Kept pending until the core is up to take it.
+         * After a reset, have the core clear the server endpoint and go back to
+         * its own socket. Kept pending until the core is up and out of Shield.
          */
         fun flushReset(context: Context) {
             val prefs = prefs(context)
             if (!prefs.getBoolean(RESET_PENDING, false)) return
-            if (nativeResetEndpoint()) prefs.edit().remove(RESET_PENDING).apply()
+            if (shieldEnabled()) return
+            if (withNative { nativeResetEndpoint() } == true) prefs.edit().remove(RESET_PENDING).apply()
         }
 
         /** Installed distributors the user has not been asked about yet. */
@@ -136,6 +177,9 @@ class UnifiedPushReceiver : MessagingReceiver() {
         @JvmStatic
         private external fun nativeResetEndpoint(): Boolean
 
+        @JvmStatic
+        private external fun nativeShieldEnabled(): Boolean
+
         /** Stop using UnifiedPush and fall back to the own-SSE socket. */
         fun disable(context: Context) {
             try {
@@ -160,3 +204,11 @@ internal fun pickableDistributors(
 /** [saved] counts as chosen only if it is the distributor the user consented to. */
 internal fun consentedDistributor(saved: String?, consented: String?): String? =
     saved?.takeIf { it == consented }
+
+/**
+ * [sender] is null when the distributor does not share its identity; the
+ * connector's registration token is then the only check. The connector also
+ * broadcasts UNREGISTERED from our [own] package, after dropping the distributor.
+ */
+internal fun trustedSender(sender: String?, distributor: String?, own: String): Boolean =
+    sender == null || sender == distributor || sender == own

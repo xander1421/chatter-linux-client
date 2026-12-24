@@ -4,6 +4,7 @@
 //! EmbeddingGenerator (Ollama) and VectorStore (SQLite) to provide
 //! semantic search for E2E encrypted channels.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::ai_protocol::BackendError;
@@ -297,16 +298,15 @@ fn rrf_merge(
 ) -> Vec<VectorSearchResult> {
     const K: f32 = 60.0;
     let mut merged: Vec<(f32, VectorSearchResult)> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
 
     for list in [a, b] {
         for (rank, hit) in list.into_iter().enumerate() {
             let contribution = 1.0 / (K + rank as f32 + 1.0);
-            if let Some(entry) = merged
-                .iter_mut()
-                .find(|(_, h)| h.source_id == hit.source_id)
-            {
-                entry.0 += contribution;
+            if let Some(&index) = index_by_id.get(&hit.source_id) {
+                merged[index].0 += contribution;
             } else {
+                index_by_id.insert(hit.source_id.clone(), merged.len());
                 merged.push((contribution, hit));
             }
         }

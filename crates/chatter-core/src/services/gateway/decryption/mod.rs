@@ -49,6 +49,8 @@ mod group;
 mod identified;
 mod self_heal;
 
+pub(super) use self_heal::DemSeen;
+
 impl MessageGateway {
     /// Process an incoming sealed sender message.
     ///

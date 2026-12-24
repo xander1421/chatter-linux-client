@@ -120,8 +120,9 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         match std::fs::read(&path) {
                             Ok(bytes) => {
                                 // Decode image BEFORE invoke_from_event_loop (already in tokio::spawn)
-                                let decoded = image::load_from_memory(&bytes).ok().map(|img| {
-                                    let rgba = img.to_rgba8();
+                                use chatter_core::media::ImageProcessor;
+                                let decoded = ImageProcessor::load_from_memory(&bytes).ok().map(|img| {
+                                    let rgba = ImageProcessor::inline_pixels(img);
                                     let (w_img, h_img) = rgba.dimensions();
                                     (rgba.into_raw(), w_img, h_img)
                                 });

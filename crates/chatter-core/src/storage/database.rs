@@ -21,6 +21,56 @@ use zeroize::Zeroizing;
 /// Number of reader connections in the pool.
 const READER_POOL_SIZE: usize = 2;
 
+/// SQLCipher 4's PBKDF2-HMAC-SHA512 iteration count.
+const KDF_ITER: u32 = 256_000;
+
+/// Derive the key SQLCipher 4 would derive from `passphrase`, as its raw
+/// key-plus-salt form `x'<64 hex><32 hex>'`, so the slow KDF runs once per
+/// [`Database::open`] instead of once per connection.
+fn derive_raw_key(path: &Path, passphrase: &str) -> Result<Zeroizing<String>, StorageError> {
+    use std::io::Read;
+
+    // In-memory databases have no salt on disk; an empty key means no
+    // encryption; an `x'..'` key is raw already.
+    let is_raw = passphrase
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x'"));
+    if path.as_os_str() == ":memory:" || passphrase.is_empty() || is_raw {
+        return Ok(Zeroizing::new(passphrase.to_string()));
+    }
+
+    // The salt is the first 16 bytes of the file. A new database gets a random
+    // one here, which SQLCipher then writes to that header.
+    let mut salt = [0u8; 16];
+    match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut salt)) {
+        Ok(()) => {}
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            use rand::TryRngCore;
+            rand::rngs::OsRng
+                .try_fill_bytes(&mut salt)
+                .map_err(|e| StorageError::Encryption(format!("No random database salt: {e}")))?;
+        }
+        Err(e) => {
+            return Err(StorageError::Encryption(format!(
+                "Failed to read the database salt: {e}"
+            )));
+        }
+    }
+
+    let key = chatter_attachment_crypto::pbkdf2_hmac_sha512(passphrase.as_bytes(), &salt, KDF_ITER);
+    let mut raw = Zeroizing::new(String::with_capacity(99));
+    raw.push_str("x'");
+    raw.push_str(&Zeroizing::new(hex::encode(&key[..32])));
+    raw.push_str(&hex::encode(salt));
+    raw.push('\'');
+    Ok(raw)
+}
+
 /// Restrict the main database file and its WAL/SHM sidecars to owner-only
 /// (`0600`) permissions on Unix. Missing sidecar files are ignored cleanly.
 #[cfg(unix)]
@@ -95,20 +145,20 @@ struct ReaderPool {
     returned: Condvar,
     /// Path for creating new connections.
     path: PathBuf,
-    /// Passphrase for new connections.
-    /// Wrapped in Zeroizing to ensure memory is cleared on drop.
-    passphrase: Mutex<Zeroizing<String>>,
+    /// SQLCipher key for new connections, already derived (see
+    /// [`derive_raw_key`]). Zeroizing clears it on drop.
+    key: Zeroizing<String>,
     /// Current number of connections (available + in-use). Atomic for race-free creation.
     count: AtomicUsize,
 }
 
 impl ReaderPool {
-    fn new(path: PathBuf, passphrase: Zeroizing<String>) -> Self {
+    fn new(path: PathBuf, key: Zeroizing<String>) -> Self {
         Self {
             available: Mutex::new(VecDeque::with_capacity(READER_POOL_SIZE)),
             returned: Condvar::new(),
             path,
-            passphrase: Mutex::new(passphrase),
+            key,
             count: AtomicUsize::new(0),
         }
     }
@@ -183,15 +233,14 @@ impl ReaderPool {
         let conn = Connection::open_with_flags(&self.path, flags)?;
 
         // Set SQLCipher encryption key using a reference to avoid heap copies
-        let passphrase = self.passphrase.lock();
-        conn.pragma_update(None, "key", &**passphrase)
+        conn.pragma_update(None, "key", self.key.as_str())
             .map_err(|e| StorageError::Encryption(format!("Failed to set reader key: {}", e)))?;
         // Pin KDF params (see writer-side comment).
         conn.pragma_update(None, "cipher_compatibility", "4")
             .map_err(|e| {
                 StorageError::Encryption(format!("Failed to pin cipher_compatibility: {}", e))
             })?;
-        conn.pragma_update(None, "kdf_iter", "256000")
+        conn.pragma_update(None, "kdf_iter", KDF_ITER)
             .map_err(|e| StorageError::Encryption(format!("Failed to pin kdf_iter: {}", e)))?;
         conn.pragma_update(None, "cipher_page_size", "4096")
             .map_err(|e| {
@@ -299,11 +348,14 @@ impl Database {
         #[cfg(unix)]
         precreate_db_file_0600(path);
 
+        // Before SQLite opens the file: closing our own handle on it later
+        // would drop the POSIX locks SQLite holds in this process.
+        let key = derive_raw_key(path, passphrase)?;
         let conn = Connection::open_with_flags(path, flags)?;
 
         // Set SQLCipher encryption key
-        // The passphrase must be set before any other operations
-        conn.pragma_update(None, "key", passphrase).map_err(|e| {
+        // The key must be set before any other operations
+        conn.pragma_update(None, "key", key.as_str()).map_err(|e| {
             StorageError::Encryption(format!("Failed to set encryption key: {}", e))
         })?;
 
@@ -316,7 +368,7 @@ impl Database {
             .map_err(|e| {
                 StorageError::Encryption(format!("Failed to pin cipher_compatibility: {}", e))
             })?;
-        conn.pragma_update(None, "kdf_iter", "256000")
+        conn.pragma_update(None, "kdf_iter", KDF_ITER)
             .map_err(|e| StorageError::Encryption(format!("Failed to pin kdf_iter: {}", e)))?;
         conn.pragma_update(None, "cipher_page_size", "4096")
             .map_err(|e| {
@@ -365,10 +417,7 @@ impl Database {
         // OS page cache. Don't set it.
 
         // Create reader pool for concurrent read access
-        let readers = Arc::new(ReaderPool::new(
-            path.to_path_buf(),
-            Zeroizing::new(passphrase.to_string()),
-        ));
+        let readers = Arc::new(ReaderPool::new(path.to_path_buf(), key));
 
         Ok(Self {
             blocking_jobs: Arc::new(tokio::sync::Semaphore::new(READER_POOL_SIZE + 1)),
@@ -417,43 +466,7 @@ impl Database {
 
     /// Open a fresh read-only connection for streaming BLOB access.
     pub fn open_reader_connection(&self) -> Result<Connection, StorageError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-
-        let conn = Connection::open_with_flags(&self.path, flags)?;
-
-        // Set SQLCipher encryption key using a reference from the reader pool
-        let passphrase = self.readers.passphrase.lock();
-        conn.pragma_update(None, "key", &**passphrase)
-            .map_err(|e| StorageError::Encryption(format!("Failed to set reader key: {}", e)))?;
-        // Pin KDF params (see writer-side comment).
-        conn.pragma_update(None, "cipher_compatibility", "4")
-            .map_err(|e| {
-                StorageError::Encryption(format!("Failed to pin cipher_compatibility: {}", e))
-            })?;
-        conn.pragma_update(None, "kdf_iter", "256000")
-            .map_err(|e| StorageError::Encryption(format!("Failed to pin kdf_iter: {}", e)))?;
-        conn.pragma_update(None, "cipher_page_size", "4096")
-            .map_err(|e| {
-                StorageError::Encryption(format!("Failed to pin cipher_page_size: {}", e))
-            })?;
-
-        // Verify the key
-        conn.execute_batch("SELECT count(*) FROM sqlite_master;")
-            .map_err(|e| StorageError::Encryption(format!("Invalid reader key: {}", e)))?;
-
-        // Set WAL mode for reads
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-
-        // Keep temporary B-trees in RAM so plaintext never spills to /tmp.
-        conn.pragma_update(None, "temp_store", "MEMORY")?;
-
-        // Performance optimizations for large BLOB streaming.
-        // Intentionally NOT setting `mmap_size` - SQLCipher refuses mmap
-        // on encrypted databases; see writer-side comment.
-        conn.pragma_update(None, "cache_size", "-2048")?; // 2 MiB reader cache
-
-        Ok(conn)
+        self.readers.open_reader()
     }
 
     /// Explicitly close the database connection.
@@ -567,6 +580,41 @@ mod blocking_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    /// The derived key must be the one SQLCipher derives itself, or every
+    /// existing database would stop opening.
+    #[test]
+    fn derived_key_matches_sqlcipher_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let read =
+            |conn: &Connection| conn.query_row("SELECT x FROM t", [], |r| r.get::<_, i64>(0));
+
+        // Written by SQLCipher from the passphrase, opened by us.
+        let old = dir.path().join("old.db");
+        let conn = Connection::open(&old).unwrap();
+        conn.pragma_update(None, "key", "it's a fixture").unwrap();
+        conn.execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (7);")
+            .unwrap();
+        drop(conn);
+        let db = Database::open(&old, "it's a fixture").unwrap();
+        assert_eq!(read(&db.connection().unwrap()).unwrap(), 7);
+        assert_eq!(read(&db.read_connection().unwrap()).unwrap(), 7);
+        assert_eq!(read(&db.open_reader_connection().unwrap()).unwrap(), 7);
+        drop(db);
+        assert!(Database::open(&old, "wrong").is_err());
+
+        // Created by us, opened by SQLCipher from the passphrase.
+        let new = dir.path().join("new.db");
+        let db = Database::open(&new, "it's a fixture").unwrap();
+        db.connection()
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (9);")
+            .unwrap();
+        drop(db);
+        let conn = Connection::open(&new).unwrap();
+        conn.pragma_update(None, "key", "it's a fixture").unwrap();
+        assert_eq!(read(&conn).unwrap(), 9);
     }
 
     #[test]

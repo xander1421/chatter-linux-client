@@ -142,6 +142,10 @@ impl AnthropicBackend {
         method: reqwest::Method,
         path: &str,
     ) -> Result<reqwest::RequestBuilder, BackendError> {
+        // This client dials directly, so in Shield it would expose the real IP.
+        if crate::network::anon_http::ANON_HTTP_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(BackendError::Unavailable("disabled in Shield mode".into()));
+        }
         Ok(self
             .client
             .request(method, Self::endpoint(path)?)
@@ -335,6 +339,18 @@ impl LocalAIBackend for AnthropicBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_is_refused_in_shield() {
+        use crate::network::anon_http::ANON_HTTP_ACTIVE;
+        use std::sync::atomic::Ordering;
+
+        let backend = AnthropicBackend::new("fixture-key", Duration::from_secs(1));
+        let previous = ANON_HTTP_ACTIVE.swap(true, Ordering::AcqRel);
+        let refused = backend.request(reqwest::Method::GET, "/v1/models");
+        ANON_HTTP_ACTIVE.store(previous, Ordering::Release);
+        assert!(matches!(refused, Err(BackendError::Unavailable(_))));
+    }
 
     fn msg(role: ChatRole, content: &str) -> ChatMessage {
         ChatMessage {

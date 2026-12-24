@@ -357,14 +357,26 @@ impl Keyring {
         Err(SystemError::Keyring("Failed to store in keyring".into()))
     }
 
-    /// Removes the database passphrase from the keyring. An absent entry is
+    /// Removes the database passphrase from wherever
+    /// [`set_passphrase`](Self::set_passphrase) stores it. An absent entry is
     /// already removed.
     ///
     /// # Errors
     ///
     /// Returns `SystemError::Keyring` if the keyring service is unavailable or
-    /// access is denied.
+    /// access is denied, or if the local file cannot be deleted.
     pub fn delete_passphrase(&self) -> Result<(), SystemError> {
+        if dev_env_key("CHATTER_DB_PASSPHRASE").is_some() {
+            return Ok(());
+        }
+        if self.use_local_file() {
+            return match std::fs::remove_file(&self.local_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SystemError::Keyring(
+                    format!("Failed to delete local passphrase: {e}"),
+                )),
+                _ => Ok(()),
+            };
+        }
         match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(map_keyring_error(e)),
@@ -596,6 +608,18 @@ mod tests {
         assert_eq!(retrieved, test_pass);
 
         assert!(keyring.local_path.exists());
+    }
+
+    #[test]
+    fn delete_passphrase_removes_the_local_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(NO_KEYRING_MARKER), b"").unwrap();
+        let keyring = Keyring::new(dir.path().join("chatter.db"));
+        keyring.write_local_file("fixture").unwrap();
+        keyring.delete_passphrase().unwrap();
+        assert!(!keyring.local_path.exists());
+        // Already gone counts as removed.
+        keyring.delete_passphrase().unwrap();
     }
 
     #[test]

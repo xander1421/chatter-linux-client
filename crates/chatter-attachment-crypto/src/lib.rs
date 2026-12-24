@@ -8,6 +8,7 @@
 mod attachment_crypto;
 mod attachment_crypto_fast;
 mod hmac_compat;
+mod pbkdf2;
 mod range_cipher;
 mod secure_buffer;
 mod streaming_decrypt;
@@ -19,6 +20,7 @@ pub use attachment_crypto::{
 #[cfg(any(test, feature = "test-support"))]
 pub use attachment_crypto::{MaxAttachmentSizeOverride, override_max_attachment_size};
 pub use attachment_crypto_fast::decrypt_zero_copy;
+pub use pbkdf2::pbkdf2_hmac_sha512;
 pub use range_cipher::CbcRangeCipher;
 pub use secure_buffer::{SecureBuffer, SecureCursor};
 pub use streaming_decrypt::StreamingDecryptor;

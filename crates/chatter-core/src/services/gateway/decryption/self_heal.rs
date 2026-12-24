@@ -1,5 +1,44 @@
 use super::*;
 
+/// How long a report stays answered: a redelivered or replayed one inside this
+/// window neither archives a session nor draws a resend.
+const DEM_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Reports remembered at most, in memory only.
+const DEM_SEEN_MAX: usize = 4096;
+
+/// Peer, its device, and the timestamp its report names.
+type DemKey = (UserId, u32, u64);
+
+/// Inbound `DecryptionErrorMessage`s already acted on.
+#[derive(Default)]
+pub(crate) struct DemSeen(
+    parking_lot::Mutex<std::collections::HashMap<DemKey, std::time::Instant>>,
+);
+
+impl DemSeen {
+    /// True when this report was not seen inside the cooldown; records it.
+    fn first_sighting(&self, key: DemKey, now: std::time::Instant) -> bool {
+        let fresh = |at: &std::time::Instant| now.saturating_duration_since(*at) < DEM_COOLDOWN;
+        let mut seen = self.0.lock();
+        if seen.get(&key).is_some_and(fresh) {
+            return false;
+        }
+        if seen.len() >= DEM_SEEN_MAX {
+            seen.retain(|_, at| fresh(at));
+            if seen.len() >= DEM_SEEN_MAX {
+                seen.clear();
+            }
+        }
+        seen.insert(key, now);
+        true
+    }
+
+    /// Handling failed: let a redelivery try again.
+    fn forget(&self, key: &DemKey) {
+        self.0.lock().remove(key);
+    }
+}
+
 impl MessageGateway {
     /// RECEIVER side of the 1:1 self-heal: we could not decrypt an inner
     /// Whisper/PreKey message from an authenticated sender. Build a
@@ -112,6 +151,23 @@ impl MessageGateway {
             return Ok(SealedSenderResult::MessageStored);
         }
 
+        // The envelope is not ratchet output, so the server (or anyone holding a
+        // copy) can deliver it again at will, and each answer costs an encrypt,
+        // a deposit and possibly one of the peer's one-time prekeys.
+        let timestamp_ms = dem.timestamp().epoch_millis();
+        let report = (peer_id, peer_device_id, timestamp_ms);
+        if !self
+            .dem_seen
+            .first_sighting(report, std::time::Instant::now())
+        {
+            tracing::debug!(
+                peer_id = %peer_id,
+                peer_device_id,
+                "GATEWAY: repeated DecryptionErrorMessage inside its cooldown — ignored"
+            );
+            return Ok(SealedSenderResult::MessageStored);
+        }
+
         // No ratchet key = the failed message was sender-key (group) content.
         // Our 1:1 session with the reporter is not what broke, so it must not
         // be archived (Signal-Desktop `archiveSessionOnMatch` refuses without a
@@ -122,14 +178,15 @@ impl MessageGateway {
             return Ok(SealedSenderResult::ResendRequested {
                 peer_id,
                 peer_device_id,
-                timestamp_ms: dem.timestamp().epoch_millis(),
+                timestamp_ms,
             });
         };
         let archived = self
             .signal_service
             .actor
             .archive_session_for_resend(peer_id.to_string(), peer_device_id, Some(dem_ratchet_key))
-            .await?;
+            .await
+            .inspect_err(|_| self.dem_seen.forget(&report))?;
 
         // Split by outcome, because the two branches mean opposite things and only
         // one is worth waking anyone for.
@@ -161,7 +218,37 @@ impl MessageGateway {
             peer_id,
             peer_device_id,
             archived,
-            timestamp_ms: dem.timestamp().epoch_millis(),
+            timestamp_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_report_is_ignored_until_its_cooldown_ends() {
+        let seen = DemSeen::default();
+        let (peer, t0) = (UserId::new(), std::time::Instant::now());
+        assert!(seen.first_sighting((peer, 1, 7), t0));
+        assert!(!seen.first_sighting((peer, 1, 7), t0 + DEM_COOLDOWN / 2));
+        // Another device, or another message, is its own report.
+        assert!(seen.first_sighting((peer, 2, 7), t0));
+        assert!(seen.first_sighting((peer, 1, 8), t0));
+        assert!(seen.first_sighting((peer, 1, 7), t0 + DEM_COOLDOWN));
+        // A report whose handling failed is answered on redelivery.
+        seen.forget(&(peer, 1, 8));
+        assert!(seen.first_sighting((peer, 1, 8), t0));
+    }
+
+    #[test]
+    fn remembered_reports_are_bounded() {
+        let seen = DemSeen::default();
+        let (peer, t0) = (UserId::new(), std::time::Instant::now());
+        for ts in 0..(DEM_SEEN_MAX as u64 + 10) {
+            assert!(seen.first_sighting((peer, 1, ts), t0));
+        }
+        assert!(seen.0.lock().len() <= DEM_SEEN_MAX);
     }
 }
