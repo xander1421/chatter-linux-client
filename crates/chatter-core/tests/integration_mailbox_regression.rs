@@ -467,8 +467,12 @@ async fn test_server_rejects_wrong_credentials() {
             )
             .await,
     );
-    let correct_pk: [u8; 32] = token.public_key.try_into().expect("32-byte mailbox key");
-    let correct_private_key = token.private_key;
+    let correct_pk: [u8; 32] = token
+        .public_key
+        .clone()
+        .try_into()
+        .expect("32-byte mailbox key");
+    let correct_private_key = token.private_key.clone();
     tracing::info!(mailbox_id = %mailbox.mailbox_id, "Created real mailbox for testing");
 
     // Test 1: Challenge request with non-existent public key

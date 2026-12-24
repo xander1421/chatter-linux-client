@@ -12,7 +12,6 @@ use chatter_core::crypto::device_name::{decrypt_device_name, encrypt_device_name
 use chatter_core::crypto::{
     ProvisioningKeypair, decrypt_provision_envelope, encrypt_provision_envelope,
 };
-use chatter_core::network::grpc::auth_client::AuthClient;
 use chatter_core::testing::network::grpc::provisioning_client::{
     ProvisioningClient, ProvisioningPollResult,
 };
@@ -499,8 +498,8 @@ fn test_provision_envelope_roundtrip_with_real_proto() {
         provisioning_user_agent: "chatter-test/0.0".into(),
         primary_device_registration_id: 1234,
         ephemeral_backup_key: None,
-        svr_salt_username: primary.username.clone(),
-        full_username: primary.full_username.clone(),
+        svr_salt_username: "testuser".into(),
+        full_username: "testuser.01".into(),
     };
 
     // Primary encrypts to new device's pub + PSK.
@@ -627,11 +626,11 @@ async fn test_full_link_flow_with_real_envelope_crypto() {
         "Linked device should have device_id > 1, got {}",
         complete.device_id
     );
-    let mut linked_auth = AuthClient::new(pool.channel(), pool.auth_clone());
     pool.auth().set_basic(
         format!("{}.{}", primary.user_id, complete.device_id),
         BASE64.encode(device_auth_token),
     );
+    let mut linked_auth = pool.auth_client();
     let devices = assert_ok(linked_auth.list_devices().await);
     let linked = devices
         .devices
@@ -666,7 +665,7 @@ async fn test_full_link_flow_with_real_envelope_crypto() {
                 .as_nanos() as u64,
         });
     }
-    let mut linked_auth = AuthClient::new(pool.channel(), pool.auth_clone());
+    let mut linked_auth = pool.auth_client();
     assert_ok(
         linked_auth
             .refresh_pre_keys_with_kyber_otpk(Vec::new(), pq_opks)
