@@ -91,9 +91,46 @@ impl LinkDeviceService {
         // A primary export of up to 1 GiB plus the upload can take a while;
         // 3 minutes is generous without hanging a linked device indefinitely.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
-        let mut client = self.provisioning_client()?;
+        let mut delay = Duration::from_secs(1);
         loop {
-            match client.get_transfer_archive(uuid).await? {
+            let mut client =
+                ProvisioningClient::new(self.grpc_pool.channel(), self.grpc_pool.auth_clone());
+            let poll = match client.get_transfer_archive(uuid).await {
+                Ok(poll) => {
+                    delay = Duration::from_secs(1);
+                    poll
+                }
+                Err(error)
+                    if matches!(
+                        error,
+                        NetworkError::Timeout
+                            | NetworkError::ConnectionFailed(_)
+                            | NetworkError::Unavailable
+                            | NetworkError::TransportChanged
+                            | NetworkError::RateLimited
+                            | NetworkError::Unknown(_)
+                            | NetworkError::RequestNotSent(_)
+                            | NetworkError::ServerError(_)
+                    ) =>
+                {
+                    if error.is_transport_error()
+                        || matches!(error, NetworkError::ConnectionFailed(_))
+                    {
+                        self.grpc_pool.disconnect();
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Ok(None);
+                    }
+                    tokio::time::sleep(
+                        delay.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
+                    )
+                    .await;
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            match poll {
                 TransferArchivePoll::Ready { download_url, .. } => {
                     return Ok(Some(download_url));
                 }
@@ -106,8 +143,11 @@ impl LinkDeviceService {
                         tracing::warn!("transfer archive poll timed out; linking without history");
                         return Ok(None);
                     }
-                    let delay = retry_after_ms.clamp(1_000, 10_000);
-                    tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+                    let delay = Duration::from_millis(retry_after_ms.clamp(1_000, 5_000) as u64);
+                    tokio::time::sleep(
+                        delay.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
+                    )
+                    .await;
                 }
             }
         }

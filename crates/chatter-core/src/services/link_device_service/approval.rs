@@ -6,7 +6,12 @@ impl LinkDeviceService {
     /// `pub(crate)` — external callers use [`Self::prepare_link_from_url`]
     /// which wraps this in a [`PendingDeviceLink`] gated by `approve_link`.
     pub(crate) fn parse_link(url: &str) -> Result<LinkRequest, LinkDeviceError> {
-        let parsed = Url::parse(url).map_err(|e| LinkDeviceError::InvalidLinkUrl(e.to_string()))?;
+        let trimmed = url
+            .trim()
+            .trim_matches(|c| matches!(c, '<' | '>' | '\'' | '"'))
+            .trim();
+        let parsed =
+            Url::parse(trimmed).map_err(|e| LinkDeviceError::InvalidLinkUrl(e.to_string()))?;
         if parsed.scheme() != LINK_URL_SCHEME {
             return Err(LinkDeviceError::InvalidLinkUrl(format!(
                 "expected scheme {LINK_URL_SCHEME}, got {}",

@@ -49,18 +49,76 @@ impl LinkDeviceService {
         &self,
         session: &NewDeviceSession,
     ) -> Result<ProvisionMessage, LinkDeviceError> {
-        let mut client = self.provisioning_client()?;
-
+        let mut delay = Duration::from_secs(1);
+        let deadline = std::time::SystemTime::UNIX_EPOCH
+            + Duration::from_nanos(session.expires_at)
+            + Duration::from_secs(5);
         loop {
-            let result = client.poll_provisioning_message(&session.uuid).await?;
+            if std::time::SystemTime::now() > deadline {
+                return Err(LinkDeviceError::SessionEnded(
+                    "Provisioning session expired".into(),
+                ));
+            }
+            // Recreate the lazy RPC handle each time: transport changes retire
+            // old channels, and a backgrounded mobile app may resume on a new route.
+            let mut client = match self.provisioning_client() {
+                Ok(client) => client,
+                Err(LinkDeviceError::Network(error)) if retryable_provisioning_error(&error) => {
+                    if error.is_transport_error()
+                        || matches!(error, NetworkError::ConnectionFailed(_))
+                    {
+                        self.grpc_pool.disconnect();
+                    }
+                    let _ = self.grpc_pool.channel();
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let result = match client.poll_provisioning_message(&session.uuid).await {
+                Ok(result) => {
+                    delay = Duration::from_secs(1);
+                    result
+                }
+                Err(error) if retryable_provisioning_error(&error) => {
+                    if error.is_transport_error()
+                        || matches!(error, NetworkError::ConnectionFailed(_))
+                    {
+                        self.grpc_pool.disconnect();
+                        let _ = self.grpc_pool.channel();
+                    }
+                    tracing::info!(error = %error, "provisioning poll will reconnect and retry");
+                    let remaining = deadline
+                        .duration_since(std::time::SystemTime::now())
+                        .unwrap_or_default();
+                    if remaining.is_zero() {
+                        return Err(LinkDeviceError::SessionEnded(
+                            "Provisioning session expired".into(),
+                        ));
+                    }
+                    tokio::time::sleep(delay.min(remaining)).await;
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             match result {
                 ProvisioningPollResult::Envelope(env) => {
                     return decrypt_envelope(&session.ephemeral, &session.psk, &env)
                         .map_err(LinkDeviceError::Crypto);
                 }
                 ProvisioningPollResult::Pending { retry_after_ms } => {
-                    let delay = retry_after_ms.clamp(1_000, 10_000);
-                    tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+                    let delay = Duration::from_millis(retry_after_ms.clamp(1_000, 5_000) as u64);
+                    let remaining = deadline
+                        .duration_since(std::time::SystemTime::now())
+                        .unwrap_or_default();
+                    if remaining.is_zero() {
+                        return Err(LinkDeviceError::SessionEnded(
+                            "Provisioning session expired".into(),
+                        ));
+                    }
+                    tokio::time::sleep(delay.min(remaining)).await;
                 }
                 ProvisioningPollResult::Expired { message }
                 | ProvisioningPollResult::Cancelled { message } => {
@@ -343,17 +401,37 @@ impl LinkDeviceService {
             &identity_pair,
         )?;
 
-        let mut client = self.provisioning_client()?;
-        let response = client
-            .complete_device_linking(
-                &provision.provisioning_code,
-                device_auth_token,
-                &session.device_info,
-                encrypted_name,
-                prekey_bundle,
-                initial_one_time,
-            )
-            .await?;
+        let mut completion = None;
+        for attempt in 0..2 {
+            let mut client =
+                ProvisioningClient::new(self.grpc_pool.channel(), self.grpc_pool.auth_clone());
+            match client
+                .complete_device_linking(
+                    &provision.provisioning_code,
+                    device_auth_token,
+                    &session.device_info,
+                    encrypted_name.clone(),
+                    prekey_bundle.clone(),
+                    initial_one_time.clone(),
+                )
+                .await
+            {
+                Ok(response) => {
+                    completion = Some(response);
+                    break;
+                }
+                Err(error) if error.is_provably_unsent() && attempt == 0 => {
+                    self.grpc_pool.disconnect();
+                    let _ = self.grpc_pool.channel();
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let response = completion.ok_or_else(|| {
+            LinkDeviceError::Network(NetworkError::RequestNotSent(
+                "completion request not sent".into(),
+            ))
+        })?;
 
         let device_id = response.device_id;
 
@@ -369,8 +447,25 @@ impl LinkDeviceService {
             linked_credentials.auth_username(&user_id.to_string()),
             linked_credentials.auth_token_base64(),
         );
-        let mut linked_client = AuthClient::new(self.grpc_pool.channel(), linked_auth);
-        let linked_identity = linked_client.get_my_identity().await;
+        let mut linked_client = AuthClient::new(self.grpc_pool.channel(), linked_auth.clone());
+        let mut linked_identity = Err(NetworkError::Unknown("identity lookup did not run".into()));
+        for attempt in 0..3 {
+            linked_client = AuthClient::new(self.grpc_pool.channel(), linked_auth.clone());
+            linked_identity = linked_client.get_my_identity().await;
+            match &linked_identity {
+                Ok(_) => break,
+                Err(error) if retryable_provisioning_error(error) && attempt < 2 => {
+                    if error.is_transport_error()
+                        || matches!(error, NetworkError::ConnectionFailed(_))
+                    {
+                        self.grpc_pool.disconnect();
+                        let _ = self.grpc_pool.channel();
+                    }
+                    tokio::time::sleep(Duration::from_millis(250 * (attempt + 1) as u64)).await;
+                }
+                Err(_) => break,
+            }
+        }
 
         // The server sends our display name encrypted with the provisioned
         // profile key. Decrypt before the local commit so its write is covered
@@ -531,26 +626,43 @@ impl LinkDeviceService {
         // replenisher refills both pools together on its next pass.
         if !initial_kyber_one_time.is_empty() {
             let pq_count = initial_kyber_one_time.len();
-            let mut auth_client = self.grpc_pool.auth_client();
-            match auth_client
-                .refresh_pre_keys_with_kyber_otpk(Vec::new(), initial_kyber_one_time)
-                .await
-            {
-                Ok(()) => {
-                    tracing::info!(
-                        device_id,
-                        pq_opk = pq_count,
-                        "Seeded PQOPK pool for linked device"
-                    );
+            let mut seeded = false;
+            for attempt in 0..3 {
+                let mut auth_client = self.grpc_pool.auth_client();
+                match auth_client
+                    .refresh_pre_keys_with_kyber_otpk(Vec::new(), initial_kyber_one_time.clone())
+                    .await
+                {
+                    Ok(()) => {
+                        seeded = true;
+                        break;
+                    }
+                    Err(error) if retryable_provisioning_error(&error) && attempt < 2 => {
+                        if error.is_transport_error()
+                            || matches!(error, NetworkError::ConnectionFailed(_))
+                        {
+                            self.grpc_pool.disconnect();
+                            let _ = self.grpc_pool.channel();
+                        }
+                        tokio::time::sleep(Duration::from_millis(250 * (attempt + 1) as u64)).await;
+                    }
+                    Err(e) => {
+                        tracing::error!(device_id, error = %e, "Failed to seed PQOPK pool for linked device — PQXDH will fall back to the last-resort PQSPK until the replenisher runs");
+                        break;
+                    }
                 }
-                Err(e) => {
-                    tracing::error!(
-                        device_id,
-                        error = %e,
-                        "Failed to seed PQOPK pool for linked device — PQXDH will fall back \
-                         to the last-resort PQSPK until the replenisher runs"
-                    );
-                }
+            }
+            if seeded {
+                tracing::info!(
+                    device_id,
+                    pq_opk = pq_count,
+                    "Seeded PQOPK pool for linked device"
+                );
+            } else {
+                tracing::error!(
+                    device_id,
+                    "Failed to seed PQOPK pool for linked device after retries — PQXDH will fall back to the last-resort PQSPK until the replenisher runs"
+                );
             }
         }
 
@@ -585,6 +697,20 @@ impl LinkDeviceService {
             display_name,
         })
     }
+}
+
+pub(super) fn retryable_provisioning_error(error: &NetworkError) -> bool {
+    matches!(
+        error,
+        NetworkError::Timeout
+            | NetworkError::ConnectionFailed(_)
+            | NetworkError::Unavailable
+            | NetworkError::TransportChanged
+            | NetworkError::RateLimited
+            | NetworkError::Unknown(_)
+            | NetworkError::RequestNotSent(_)
+            | NetworkError::ServerError(_)
+    )
 }
 
 /// Drive the full new-device flow: start → render QR → poll → complete.

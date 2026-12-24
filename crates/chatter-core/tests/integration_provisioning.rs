@@ -8,16 +8,20 @@ use crate::{common, skip_if_no_server};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use chatter_core::crypto::device_name::{decrypt_device_name, encrypt_device_name};
 use chatter_core::crypto::{
     ProvisioningKeypair, decrypt_provision_envelope, encrypt_provision_envelope,
 };
+use chatter_core::network::grpc::auth_client::AuthClient;
 use chatter_core::testing::network::grpc::provisioning_client::{
     ProvisioningClient, ProvisioningPollResult,
 };
 use chatter_proto::chat_v1::SignalPreKeyBundle;
-use chatter_proto::chat_v1::signal_pre_key_bundle::{PreKeyRecord, SignedPreKeyRecord};
+use chatter_proto::chat_v1::signal_pre_key_bundle::{
+    KyberPreKeyRecord, PreKeyRecord, SignedPreKeyRecord,
+};
 use chatter_proto::provisioning_v1::{ProvisionEnvelope, ProvisionMessage};
-use libsignal_protocol::{IdentityKeyPair, KeyPair};
+use libsignal_protocol::{IdentityKeyPair, KeyPair, kem};
 
 use common::*;
 
@@ -105,123 +109,127 @@ async fn test_poll_nonexistent_session_returns_expired() {
 async fn test_complete_provisioning_flow() {
     skip_if_no_server!();
 
-    // KNOWN-FLAKY in this dev environment: server's CreateLinkedDevice tx
-    // fails because the `device_auth_credentials` table is missing in the
-    // dev DB (`relation "device_auth_credentials" does not exist`). The
-    // tx aborts on the auth-token insert, the UAK update then fails with
-    // "current transaction is aborted", and the commit reports rollback.
-    // The provisioning flow itself is correct (envelope crypto, code
-    // consume, session lifecycle are all exercised by other tests in this
-    // file). Skip until the missing migration is applied.
-    eprintln!(
-        "test_complete_provisioning_flow: skipped (env missing device_auth_credentials migration)"
+    let pool = assert_ok(create_test_pool().await);
+
+    // Step 1: Register a primary user (this will be the "phone")
+    let primary_user = assert_ok(setup_authenticated_test(&pool).await);
+    println!(
+        "Primary user registered: user_id={}, device_id={}",
+        &primary_user.user_id[..8],
+        primary_user.device_id
     );
-    return;
 
-    #[allow(unreachable_code)]
-    {
-        let pool = assert_ok(create_test_pool().await);
+    // Step 2: New device starts provisioning (unauthenticated)
+    // Clear auth first to simulate new device
+    pool.auth().clear();
+    let mut new_device_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
 
-        // Step 1: Register a primary user (this will be the "phone")
-        let primary_user = assert_ok(setup_authenticated_test(&pool).await);
-        println!(
-            "Primary user registered: user_id={}, device_id={}",
-            &primary_user.user_id[..8],
-            primary_user.device_id
-        );
+    let start_response = assert_ok(new_device_client.start_provisioning("Linux x86_64").await);
+    let provisioning_uuid = start_response.provisioning_uuid.clone();
+    let new_device_kp = ProvisioningKeypair::generate();
+    let psk = chatter_core::crypto::provisioning::generate_psk().expect("PSK");
+    println!(
+        "New device started provisioning: uuid={}...",
+        &provisioning_uuid[..8]
+    );
 
-        // Step 2: New device starts provisioning (unauthenticated)
-        // Clear auth first to simulate new device
-        pool.auth().clear();
-        let mut new_device_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
+    // Step 3: Primary device scans QR and sends encrypted envelope
+    // Re-authenticate as primary
+    pool.auth().set_basic(
+        format!("{}.{}", primary_user.user_id, primary_user.device_id),
+        BASE64.encode(&primary_user.device_auth_token),
+    );
 
-        let start_response = assert_ok(new_device_client.start_provisioning("Linux x86_64").await);
-        let provisioning_uuid = start_response.provisioning_uuid.clone();
-        println!(
-            "New device started provisioning: uuid={}...",
-            &provisioning_uuid[..8]
-        );
+    let mut primary_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
 
-        // Step 3: Primary device scans QR and sends encrypted envelope
-        // Re-authenticate as primary
-        pool.auth().set_basic(
-            format!("{}.{}", primary_user.user_id, primary_user.device_id),
-            BASE64.encode(&primary_user.device_auth_token),
-        );
+    let primary_identity =
+        IdentityKeyPair::try_from(primary_user.identity_key_pair_bytes.as_slice())
+            .expect("registered identity key pair should deserialize");
+    let provisioning_code = "test-code-1234567890-123456789012";
+    let provision = ProvisionMessage {
+        aci_identity_key_private: primary_identity.private_key().serialize().to_vec(),
+        pni_identity_key_private: Vec::new(),
+        aci: primary_user.user_id.clone(),
+        pni: String::new(),
+        number: String::new(),
+        provisioning_code: provisioning_code.into(),
+        profile_key: primary_user.profile_key.to_vec(),
+        master_key: Vec::new(),
+        read_receipts: true,
+        typing_indicators: true,
+        delivery_receipts: true,
+        provisioning_user_agent: "integration-test".into(),
+        primary_device_registration_id: 42,
+        ephemeral_backup_key: None,
+        svr_salt_username: primary_user.username.clone(),
+        full_username: primary_user.full_username.clone(),
+    };
+    let envelope = encrypt_provision_envelope(&new_device_kp.public_bytes(), &psk, &provision)
+        .expect("encrypt real provisioning envelope");
 
-        let mut primary_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
+    assert_ok(
+        primary_client
+            .provision_device(&provisioning_uuid, envelope.clone(), &provisioning_code)
+            .await,
+    );
+    println!("Primary device sent encrypted envelope");
 
-        // Create a mock encrypted envelope (in real flow, this contains ECDH-encrypted keys)
-        let envelope = ProvisionEnvelope {
-            public_key: vec![0x05; 33], // Signal key format: 0x05 prefix + 32 bytes
-            body: vec![0u8; 80],        // Encrypted provision message
-        };
+    // Step 4: New device polls and receives the envelope
+    pool.auth().clear();
+    let poll_result = assert_ok(
+        new_device_client
+            .poll_provisioning_message(&provisioning_uuid)
+            .await,
+    );
 
-        assert_ok(
-            primary_client
-                .provision_device(
-                    &provisioning_uuid,
-                    envelope.clone(),
-                    "test-code-1234567890-123456789012",
-                )
-                .await,
-        );
-        println!("Primary device sent encrypted envelope");
+    let received_envelope = match poll_result {
+        ProvisioningPollResult::Envelope(env) => env,
+        other => panic!("Expected Envelope, got {:?}", other),
+    };
+    let decoded = decrypt_provision_envelope(&new_device_kp, &psk, &received_envelope)
+        .expect("new device decrypts provisioning envelope");
+    assert_eq!(decoded.provisioning_code, provisioning_code);
 
-        // Step 4: New device polls and receives the envelope
-        pool.auth().clear();
-        let poll_result = assert_ok(
-            new_device_client
-                .poll_provisioning_message(&provisioning_uuid)
-                .await,
-        );
+    assert_eq!(received_envelope.public_key, envelope.public_key);
+    assert_eq!(received_envelope.body, envelope.body);
 
-        let received_envelope = match poll_result {
-            ProvisioningPollResult::Envelope(env) => {
-                println!("New device received envelope");
-                env
-            }
-            other => panic!("Expected Envelope, got {:?}", other),
-        };
+    // Step 5: New device completes linking with its prekey bundle
+    let linked_identity =
+        IdentityKeyPair::try_from(primary_user.identity_key_pair_bytes.as_slice())
+            .expect("registered identity key pair should deserialize");
+    let prekey_bundle = generate_linked_prekey_bundle(&linked_identity, 1);
+    let encrypted_name = encrypt_device_name(
+        "Integration linked device",
+        &primary_user.profile_key,
+        &linked_identity,
+    )
+    .expect("device name v2 encryption");
+    let device_auth_token: [u8; 32] = rand::random();
 
-        assert_eq!(received_envelope.public_key, envelope.public_key);
-        assert_eq!(received_envelope.body, envelope.body);
+    // Server validates the code recovered from the decrypted envelope.
+    let complete_response = assert_ok(
+        new_device_client
+            .complete_device_linking(
+                &decoded.provisioning_code,
+                &device_auth_token,
+                "Linux x86_64",
+                encrypted_name,
+                prekey_bundle,
+                Vec::new(),
+            )
+            .await,
+    );
 
-        // Step 5: New device completes linking with its prekey bundle
-        let (prekey_bundle, _identity_key) = generate_prekey_bundle();
-        let device_auth_token: [u8; 32] = rand::random();
+    println!(
+        "Device linking completed: device_id={}, server_time={}",
+        complete_response.device_id, complete_response.server_time
+    );
 
-        // Server validates the provisioning code via strict equality against the
-        // value the primary device passed to `provision_device`. In production
-        // the new device decrypts the ECDH-sealed envelope to learn the code;
-        // here we just reuse the same string the primary device wrote, which is
-        // what `decrypt_provision_envelope` would produce on a real envelope.
-        let complete_response = assert_ok(
-            new_device_client
-                .complete_device_linking(
-                    "test-code-1234567890-123456789012",
-                    &device_auth_token,
-                    "Linux x86_64",
-                    // The server stores the name encrypted to the account identity
-                    // key (crypto/device_name.rs); this test links without one.
-                    Vec::new(),
-                    prekey_bundle,
-                    Vec::new(),
-                )
-                .await,
-        );
-
-        println!(
-            "Device linking completed: device_id={}, server_time={}",
-            complete_response.device_id, complete_response.server_time
-        );
-
-        // New device should have device_id > 1 (primary is always 1)
-        assert!(
-            complete_response.device_id > 1,
-            "Linked device should have device_id > 1"
-        );
-    }
+    // New device should have device_id > 1 (primary is always 1)
+    assert!(
+        complete_response.device_id > 1,
+        "Linked device should have device_id > 1"
+    );
 }
 
 #[tokio::test]
@@ -491,8 +499,8 @@ fn test_provision_envelope_roundtrip_with_real_proto() {
         provisioning_user_agent: "chatter-test/0.0".into(),
         primary_device_registration_id: 1234,
         ephemeral_backup_key: None,
-        svr_salt_username: "alice".into(),
-        full_username: "alice.1234".into(),
+        svr_salt_username: primary.username.clone(),
+        full_username: primary.full_username.clone(),
     };
 
     // Primary encrypts to new device's pub + PSK.
@@ -526,113 +534,151 @@ fn test_provision_envelope_roundtrip_with_real_proto() {
 #[tokio::test]
 async fn test_full_link_flow_with_real_envelope_crypto() {
     skip_if_no_server!();
+    let pool = assert_ok(create_test_pool().await);
 
-    // KNOWN-FLAKY in this dev environment: same root cause as
-    // `test_complete_provisioning_flow` — server's CreateLinkedDevice tx
-    // aborts because the `device_auth_credentials` table is missing in
-    // the dev DB. The envelope crypto half is exercised by
-    // `test_provision_envelope_roundtrip_with_real_proto` which does not
-    // call CompleteDeviceLinking.
-    eprintln!(
-        "test_full_link_flow_with_real_envelope_crypto: skipped (env missing device_auth_credentials migration)"
+    // Step 1: register the primary user.
+    let primary = assert_ok(setup_authenticated_test(&pool).await);
+
+    // Step 2: new device starts provisioning (unauthenticated).
+    pool.auth().clear();
+    let mut new_device_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
+    let start = assert_ok(new_device_client.start_provisioning("Linux x86_64").await);
+    let uuid = start.provisioning_uuid.clone();
+
+    // Step 3: new device generates ephemeral keypair + PSK.
+    let new_device_kp = ProvisioningKeypair::generate();
+    let psk = chatter_core::crypto::provisioning::generate_psk().expect("psk");
+
+    // Step 4: re-auth as primary, build + encrypt ProvisionMessage,
+    // upload envelope.
+    pool.auth().set_basic(
+        format!("{}.{}", primary.user_id, primary.device_id),
+        BASE64.encode(&primary.device_auth_token),
     );
-    return;
+    let mut primary_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
 
-    #[allow(unreachable_code)]
-    {
-        let pool = assert_ok(create_test_pool().await);
+    let provisioning_code = "TESTCODE123456789012345678901234".to_string();
+    let primary_identity = IdentityKeyPair::try_from(primary.identity_key_pair_bytes.as_slice())
+        .expect("registered identity key pair should deserialize");
+    let provision_msg = ProvisionMessage {
+        aci_identity_key_private: primary_identity.private_key().serialize().to_vec(),
+        pni_identity_key_private: vec![],
+        aci: primary.user_id.clone(),
+        pni: String::new(),
+        number: String::new(),
+        provisioning_code: provisioning_code.clone(),
+        profile_key: primary.profile_key.to_vec(),
+        master_key: vec![],
+        read_receipts: true,
+        typing_indicators: true,
+        delivery_receipts: true,
+        provisioning_user_agent: "primary-test/0.0".into(),
+        primary_device_registration_id: 42,
+        ephemeral_backup_key: None,
+        svr_salt_username: primary.username.clone(),
+        full_username: primary.full_username.clone(),
+    };
+    let envelope = encrypt_provision_envelope(&new_device_kp.public_bytes(), &psk, &provision_msg)
+        .expect("encrypt envelope");
+    assert_ok(
+        primary_client
+            .provision_device(&uuid, envelope, &provision_msg.provisioning_code)
+            .await,
+    );
 
-        // Step 1: register the primary user.
-        let primary = assert_ok(setup_authenticated_test(&pool).await);
-
-        // Step 2: new device starts provisioning (unauthenticated).
-        pool.auth().clear();
-        let mut new_device_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
-        let start = assert_ok(new_device_client.start_provisioning("Linux x86_64").await);
-        let uuid = start.provisioning_uuid.clone();
-
-        // Step 3: new device generates ephemeral keypair + PSK.
-        let new_device_kp = ProvisioningKeypair::generate();
-        let psk = chatter_core::crypto::provisioning::generate_psk().expect("psk");
-
-        // Step 4: re-auth as primary, build + encrypt ProvisionMessage,
-        // upload envelope.
-        pool.auth().set_basic(
-            format!("{}.{}", primary.user_id, primary.device_id),
-            BASE64.encode(&primary.device_auth_token),
-        );
-        let mut primary_client = ProvisioningClient::new(pool.channel(), pool.auth_clone());
-
-        let provisioning_code = "TESTCODE123456789012345678901234".to_string();
-        let primary_identity = IdentityKeyPair::generate(&mut rand::rng());
-        let provision_msg = ProvisionMessage {
-            aci_identity_key_private: primary_identity.private_key().serialize().to_vec(),
-            pni_identity_key_private: vec![],
-            aci: primary.user_id.clone(),
-            pni: String::new(),
-            number: String::new(),
-            provisioning_code: provisioning_code.clone(),
-            profile_key: vec![0xAA; 32],
-            master_key: vec![],
-            read_receipts: true,
-            typing_indicators: true,
-            delivery_receipts: true,
-            provisioning_user_agent: "primary-test/0.0".into(),
-            primary_device_registration_id: 42,
-            ephemeral_backup_key: None,
-            svr_salt_username: "alice".into(),
-            full_username: "alice.1234".into(),
+    // Step 5: new device polls + decrypts.
+    pool.auth().clear();
+    let received_envelope =
+        match assert_ok(new_device_client.poll_provisioning_message(&uuid).await) {
+            ProvisioningPollResult::Envelope(e) => e,
+            other => panic!("Expected Envelope, got {other:?}"),
         };
-        let envelope =
-            encrypt_provision_envelope(&new_device_kp.public_bytes(), &psk, &provision_msg)
-                .expect("encrypt envelope");
-        assert_ok(
-            primary_client
-                .provision_device(&uuid, envelope, &provision_msg.provisioning_code)
-                .await,
-        );
+    let decoded = decrypt_provision_envelope(&new_device_kp, &psk, &received_envelope)
+        .expect("decrypt envelope");
 
-        // Step 5: new device polls + decrypts.
-        pool.auth().clear();
-        let received_envelope =
-            match assert_ok(new_device_client.poll_provisioning_message(&uuid).await) {
-                ProvisioningPollResult::Envelope(e) => e,
-                other => panic!("Expected Envelope, got {other:?}"),
-            };
-        let decoded = decrypt_provision_envelope(&new_device_kp, &psk, &received_envelope)
-            .expect("decrypt envelope");
+    // Step 6: code from decrypted envelope matches what primary sent.
+    assert_eq!(decoded.provisioning_code, provisioning_code);
+    assert_eq!(decoded.aci, primary.user_id);
 
-        // Step 6: code from decrypted envelope matches what primary sent.
-        assert_eq!(decoded.provisioning_code, provisioning_code);
-        assert_eq!(decoded.aci, primary.user_id);
+    // Step 7: complete linking with the recovered code + a fresh prekey
+    // bundle.
+    let prekey_bundle = generate_linked_prekey_bundle(&primary_identity, 1);
+    let encrypted_name = encrypt_device_name(
+        "Integration linked device",
+        &primary.profile_key,
+        &primary_identity,
+    )
+    .expect("device name v2 encryption");
+    let device_auth_token: [u8; 32] = rand::random();
+    let complete = assert_ok(
+        new_device_client
+            .complete_device_linking(
+                &decoded.provisioning_code,
+                &device_auth_token,
+                "Linux x86_64",
+                encrypted_name,
+                prekey_bundle,
+                Vec::new(),
+            )
+            .await,
+    );
+    assert!(
+        complete.device_id > 1,
+        "Linked device should have device_id > 1, got {}",
+        complete.device_id
+    );
+    let mut linked_auth = AuthClient::new(pool.channel(), pool.auth_clone());
+    pool.auth().set_basic(
+        format!("{}.{}", primary.user_id, complete.device_id),
+        BASE64.encode(device_auth_token),
+    );
+    let devices = assert_ok(linked_auth.list_devices().await);
+    let linked = devices
+        .devices
+        .iter()
+        .find(|device| device.device_id == complete.device_id)
+        .expect("server stores linked device");
+    assert_eq!(
+        decrypt_device_name(
+            &linked.encrypted_name,
+            &primary.profile_key,
+            &primary_identity
+        )
+        .expect("device name v2 decrypts from server readback"),
+        "Integration linked device"
+    );
 
-        // Step 7: complete linking with the recovered code + a fresh prekey
-        // bundle.
-        let (prekey_bundle, _) = generate_prekey_bundle();
-        let device_auth_token: [u8; 32] = rand::random();
-        let complete = assert_ok(
-            new_device_client
-                .complete_device_linking(
-                    &decoded.provisioning_code,
-                    &device_auth_token,
-                    "Linux x86_64",
-                    Vec::new(),
-                    prekey_bundle,
-                    Vec::new(),
-                )
-                .await,
-        );
-        assert!(
-            complete.device_id > 1,
-            "Linked device should have device_id > 1, got {}",
-            complete.device_id
-        );
+    let mut rng = rand::rng();
+    let mut pq_opks = Vec::new();
+    for id in 2..=4 {
+        let pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
+        let signature = primary_identity
+            .private_key()
+            .calculate_signature(&pair.public_key.serialize(), &mut rng)
+            .expect("PQOPK signature");
+        pq_opks.push(KyberPreKeyRecord {
+            id,
+            public_key: pair.public_key.serialize().to_vec(),
+            signature: signature.into_vec(),
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64,
+        });
     }
+    let mut linked_auth = AuthClient::new(pool.channel(), pool.auth_clone());
+    assert_ok(
+        linked_auth
+            .refresh_pre_keys_with_kyber_otpk(Vec::new(), pq_opks)
+            .await,
+    );
 }
 
-/// Generate a valid Signal Protocol prekey bundle for testing.
-fn generate_prekey_bundle() -> (SignalPreKeyBundle, Vec<u8>) {
-    let identity_key_pair = IdentityKeyPair::generate(&mut rand::rng());
+/// Generate a valid linked-device prekey bundle under the registered account identity.
+fn generate_linked_prekey_bundle(
+    identity_key_pair: &IdentityKeyPair,
+    device_id: u32,
+) -> SignalPreKeyBundle {
     let identity_public_key = identity_key_pair.identity_key().serialize();
 
     let signed_prekey_pair = KeyPair::generate(&mut rand::rng());
@@ -643,16 +689,21 @@ fn generate_prekey_bundle() -> (SignalPreKeyBundle, Vec<u8>) {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
-        .as_millis() as u64;
+        .as_nanos() as u64;
 
     let one_time_prekey_pair = KeyPair::generate(&mut rand::rng());
+    let kyber_pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rand::rng());
+    let kyber_signature = identity_key_pair
+        .private_key()
+        .calculate_signature(&kyber_pair.public_key.serialize(), &mut rand::rng())
+        .expect("Kyber signature should succeed");
 
     let registration_id = rand::random::<u32>() % 16380 + 1;
 
     let prekey_bundle = SignalPreKeyBundle {
         identity_key: identity_public_key.as_ref().to_vec(),
         registration_id,
-        device_id: 0, // Will be assigned by server
+        device_id,
         signed_prekey: Some(SignedPreKeyRecord {
             id: 1,
             public_key: signed_prekey_pair.public_key.serialize().to_vec(),
@@ -663,9 +714,14 @@ fn generate_prekey_bundle() -> (SignalPreKeyBundle, Vec<u8>) {
             id: 1,
             public_key: one_time_prekey_pair.public_key.serialize().to_vec(),
         }),
-        kyber_prekey: None,
+        kyber_prekey: Some(KyberPreKeyRecord {
+            id: 1,
+            public_key: kyber_pair.public_key.serialize().to_vec(),
+            signature: kyber_signature.into_vec(),
+            timestamp,
+        }),
         unrestricted_unidentified_access: Some(false),
     };
 
-    (prekey_bundle, identity_public_key.as_ref().to_vec())
+    prekey_bundle
 }
