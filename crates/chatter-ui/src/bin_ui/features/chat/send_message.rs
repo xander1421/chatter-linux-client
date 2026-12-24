@@ -971,7 +971,7 @@ pub async fn deliver(
     if !ui_ctx.await_composer_turn(&send).await {
         return false;
     }
-    let mut parts = send.ordered_parts().into_iter();
+    let mut parts = ui_ctx.composer_parts(send).into_iter();
     let mut first = true;
     while let Some(part) = parts.next() {
         let frozen = part.clone();
@@ -981,16 +981,16 @@ pub async fn deliver(
                 continue;
             }
             PartOutcome::Retained => {
-                let mut remaining = String::new();
+                let mut unsent = frozen;
+                unsent.attempt_id = uuid::Uuid::new_v4();
+                unsent.text.clear();
+                unsent.reply = None;
+                unsent.attachments.clear();
                 for part in parts {
-                    remaining.push_str(&part.text);
+                    unsent.text.push_str(&part.text);
+                    unsent.attachments.extend(part.attachments);
                 }
-                if !remaining.is_empty() {
-                    let mut unsent = frozen;
-                    unsent.attempt_id = uuid::Uuid::new_v4();
-                    unsent.text = remaining;
-                    unsent.reply = None;
-                    unsent.attachments.clear();
+                if !unsent.text.is_empty() || !unsent.attachments.is_empty() {
                     let weak = weak.clone();
                     let ui_ctx = ui_ctx.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -1008,6 +1008,7 @@ pub async fn deliver(
                     let mut unsent = frozen.clone();
                     for part in parts {
                         unsent.text.push_str(&part.text);
+                        unsent.attachments.extend(part.attachments);
                     }
                     Some(unsent)
                 };

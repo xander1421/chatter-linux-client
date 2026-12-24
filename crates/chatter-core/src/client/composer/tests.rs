@@ -1290,3 +1290,81 @@ async fn parking_a_completed_failed_send_releases_the_next_batches_turn() {
     assert_eq!(parked.len(), 1);
     assert!(parked[0].queue_ticket.is_none());
 }
+
+/// The server refuses a public post of more than ten files, so a larger tray
+/// goes out as consecutive albums. A private channel has no such cap.
+#[tokio::test]
+async fn a_public_send_over_ten_files_becomes_consecutive_albums() {
+    use crate::domain::channel::{Channel, ChannelType};
+    let (client, _dir) = client();
+    let send = |channel, text: &str, files: usize| ComposerSend {
+        attempt_id: uuid::Uuid::new_v4(),
+        session_revision: 0,
+        conversation: ActiveConversation::Channel(channel),
+        text: text.into(),
+        reply: None,
+        attachments: (0..files).map(|n| staged(&n.to_string())).collect(),
+        queue_ticket: None,
+    };
+    let mut ids = Vec::new();
+    for kind in [ChannelType::Public, ChannelType::Private] {
+        let id = ChannelId::new();
+        let repo = &client.messages().channel_repo;
+        repo.insert(&Channel::new(
+            id,
+            "c".into(),
+            kind,
+            crate::domain::ids::UserId::new(),
+        ))
+        .unwrap();
+        let conn = client.messages().database.connection().unwrap();
+        crate::storage::repositories::channel_repo::ChannelRepository::pin_type_in(
+            &conn, &id, kind,
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    let names = |part: &ComposerSend| -> Vec<_> {
+        part.attachments
+            .iter()
+            .map(|a| a.filename.clone())
+            .collect()
+    };
+
+    let whole = send(ids[0], "caption", 23);
+    let expected = names(&whole);
+    let attempt = whole.attempt_id;
+    let parts = client.composer_parts(whole);
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| p.attachments.len())
+            .collect::<Vec<_>>(),
+        [10, 10, 3]
+    );
+    assert_eq!(parts.iter().flat_map(names).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+        ["caption", "", ""]
+    );
+    assert_eq!(parts[0].attempt_id, attempt);
+    assert!(parts[1..].iter().all(|p| p.attempt_id != attempt));
+
+    // Albums come before the rest of a long text; nothing is lost.
+    let long = "a".repeat(60_000);
+    let parts = client.composer_parts(send(ids[0], &long, 11));
+    assert_eq!(parts[1].attachments.len(), 1);
+    assert!(
+        parts[2..]
+            .iter()
+            .all(|p| p.attachments.is_empty() && !p.text.is_empty())
+    );
+    assert_eq!(
+        parts.iter().map(|p| p.text.as_str()).collect::<String>(),
+        long
+    );
+
+    assert_eq!(client.composer_parts(send(ids[0], "", 10)).len(), 1);
+    assert_eq!(client.composer_parts(send(ids[0], "text", 0)).len(), 1);
+    assert_eq!(client.composer_parts(send(ids[1], "", 23)).len(), 1);
+}
