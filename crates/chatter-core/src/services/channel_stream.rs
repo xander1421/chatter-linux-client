@@ -308,7 +308,7 @@ impl ChannelStreamService {
             // Set when a resubscribe nudge woke us, cleared once a stream has
             // actually run. See the `is_no_channels` arm for why it matters.
             let mut nudged = false;
-            let mut visible_rx = crate::network::connection::subscribe_app_visible();
+            let mut visible_rx = crate::network::connection::subscribe_streams_active();
             loop {
                 // Signal-mobile model: hold no persistent channel stream while
                 // backgrounded. Run one forced catch-up (covers whatever a ntfy
@@ -470,7 +470,7 @@ impl ChannelStreamService {
         let mut retry = tokio::time::interval(RECOVERY_INTERVAL);
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_stream_item = tokio::time::Instant::now();
-        let mut visible_rx = crate::network::connection::subscribe_app_visible();
+        let mut visible_rx = crate::network::connection::subscribe_streams_active();
         loop {
             tokio::select! {
                 _ = visible_rx.changed() => {

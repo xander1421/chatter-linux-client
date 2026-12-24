@@ -18,9 +18,9 @@ impl ChatterClient {
     /// on screen, is marked read (and receipted, subject to the user's
     /// receipt setting). Call from within the tokio runtime.
     pub fn set_app_visible(self: &Arc<Self>, visible: bool) {
-        // Single source of truth for the Signal-mobile background model: every
-        // background loop (user-events stream, channel stream, recovery tickers)
-        // reads/awaits this global to go quiet when backgrounded.
+        // On mobile this also parks every background loop (user-events stream,
+        // channel stream, recovery tickers); a desktop window losing focus
+        // does not.
         crate::network::connection::set_app_visible(visible);
         // The app lock's background timeout starts and ends here.
         self.services.app_lock.set_visible(visible);

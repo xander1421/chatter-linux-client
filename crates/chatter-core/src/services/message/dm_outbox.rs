@@ -739,7 +739,7 @@ pub(crate) fn spawn_dm_send_recovery<C: super::SendRecoveryClient>(
     let mut connectivity = client.offline_state().subscribe();
     let outbox_notify = client.messages().dm_outbox_notify.clone();
     tokio::spawn(async move {
-        let mut visible_rx = crate::network::connection::subscribe_app_visible();
+        let mut visible_rx = crate::network::connection::subscribe_streams_active();
         let mut next_wait = std::time::Duration::ZERO;
         loop {
             // Signal-mobile model: this is retry/replay of FAILED sends, not the
