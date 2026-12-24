@@ -368,6 +368,25 @@ impl ChatterClient {
         self.services.auth_state.invalidate_session();
     }
 
+    #[cfg(feature = "testing")]
+    pub fn testing_set_device_unlinked(&self) {
+        {
+            let (drafts, _) = self.composer_drafts_for_session();
+            self.persist_composer_drafts(&drafts);
+        }
+        self.persist_composer_recovery();
+        self.services.auth_state.invalidate_session();
+        let revision = self.services.auth_state.get().session_revision;
+        self.services
+            .auth_state
+            .set_device_unlinked_if_current(revision);
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn testing_set_login_verifying(&self, verifying: bool) {
+        self.services.auth_state.set_login_verifying(verifying);
+    }
+
     pub fn user_snapshot(&self) -> crate::state::UserStateData {
         self.services.user_state.get()
     }

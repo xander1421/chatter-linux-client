@@ -506,7 +506,9 @@ mod pdf_renderer {
     pub fn clear() {
         GENERATION.fetch_add(1, Ordering::AcqRel);
         *PAGE.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
-        let _ = worker().send(Command::Clear);
+        if let Some(tx) = WORKER.get() {
+            let _ = tx.send(Command::Clear);
+        }
     }
 
     fn render_page(document: &PdfDocument, page_index: u16) -> Result<CachedPage, String> {

@@ -758,6 +758,26 @@ impl ChatterClient {
         drop(drafts);
     }
 
+    /// Drop in-memory composer state and active selection after an automatic
+    /// session expiry or device unlink. Core already flushed persisted drafts
+    /// and recovery rows before retiring the session revision, so this leaves
+    /// those rows intact and does not bump `session_revision` again.
+    pub fn reset_composer_for_ended_session(&self) {
+        let mut drafts = self.composer_drafts.lock();
+        self.parked_sends.lock().clear();
+        drafts.clear();
+        self.composer_draft_owner.lock().take();
+        self.composer_drafts_dirty.store(false, Ordering::SeqCst);
+        self.composer_recovery_dirty.store(false, Ordering::SeqCst);
+        self.composer_drafts_unread.store(false, Ordering::SeqCst);
+        self.composer_recovery_unread.store(false, Ordering::SeqCst);
+        self.composer_owner.lock().clear();
+        self.chat_state().clear_attachment_trays();
+        self.chat_state()
+            .set_active_conversation(ActiveConversation::None);
+        drop(drafts);
+    }
+
     /// Hand a failed send back. `Some`: restore it now — its conversation is
     /// open and `composer_empty` (nothing typed, replied to, or edited since)
     /// with nothing staged. Otherwise it is kept, never written over newer

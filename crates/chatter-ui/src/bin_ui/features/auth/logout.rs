@@ -82,6 +82,10 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let mut auth_rx = ui_ctx.subscribe_auth_snapshots();
     let recovery_client = ui_ctx.clone();
     let recovery_window = window.as_weak();
+    // Deduplicate by session_revision so subsequent AuthState broadcasts while
+    // already on the login screen (e.g. `login_verifying` during PoW re-login)
+    // never re-run `clear_session_ui` for the same ended/unlinked session.
+    let handled_ended_revision = Arc::new(std::sync::atomic::AtomicU64::new(0));
     tokio::spawn(async move {
         loop {
             match auth_rx.recv().await {
@@ -92,9 +96,15 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             if state.current_user_id.is_some() {
                 continue;
             }
+            let revision = state.session_revision;
+            if state.session_ended
+                && handled_ended_revision.load(std::sync::atomic::Ordering::SeqCst) == revision
+            {
+                continue;
+            }
             let client = recovery_client.clone();
             let weak = recovery_window.clone();
-            let revision = state.session_revision;
+            let handled = handled_ended_revision.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let state = client.auth_snapshot();
                 if state.current_user_id.is_some() || state.session_revision != revision {
@@ -103,6 +113,9 @@ pub fn wire_logout(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 if let Some(w) = weak.upgrade() {
                     crate::bin_ui::features::sidebar::clear_saved_messages(&w);
                     if !state.session_ended {
+                        return;
+                    }
+                    if handled.swap(revision, std::sync::atomic::Ordering::SeqCst) == revision {
                         return;
                     }
                     super::session_tasks::abort_session_event_subscribers();
@@ -390,6 +403,132 @@ mod tests {
         // Also verify MainStatusNotices did not flash a stale Connection restored.
         assert!(!w.global::<crate::ActivityUi>().get_offline());
         assert!(!w.global::<crate::ActivityUi>().get_restored());
+
+        eprintln!("{FIXTURE_COMPLETED}");
+    }
+
+    #[test]
+    fn device_unlinked_routes_to_login_once_without_livelock_or_dropping_drafts() {
+        let test_name = format!(
+            "{}::device_unlinked_routes_to_login_once_without_livelock_or_dropping_drafts",
+            module_path!().split_once("::").unwrap().1
+        );
+        if std::env::var(CHILD_MARKER).ok().as_deref() != Some(test_name.as_str()) {
+            run_isolated_logout_test(&test_name);
+            return;
+        }
+        unsafe {
+            std::env::set_var("CHATTER_NO_KEYRING", "1");
+            std::env::set_var("CHATTER_DB_PASSPHRASE", "logout-unlink-fixture");
+            std::env::set_var("CHATTER_HEADLESS", "1");
+        }
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _entered = rt.enter();
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Directories::with_base_dir(dir.path().to_owned()).unwrap();
+        std::fs::write(
+            dirs.database_path()
+                .parent()
+                .unwrap()
+                .join(NO_KEYRING_MARKER),
+            b"",
+        )
+        .unwrap();
+        let client = ChatterClient::builder()
+            .data_dir(dir.path().to_string_lossy().into_owned())
+            .build()
+            .unwrap();
+        let user = UserId::new();
+        client.testing_set_logged_in(user, 2, "Linked Device".into());
+
+        // Enter the conversation and autosave a draft (exact UI flow) before unlink.
+        let channel = chatter_core::domain::ids::ChannelId::new();
+        let channel_key = channel.to_string();
+        client.select_conversation(chatter_core::state::ActiveConversation::Channel(channel));
+        client.swap_composer_draft(
+            "",
+            chatter_core::client::ComposerDraft::default(),
+            &channel_key,
+        );
+        client.autosave_composer_draft(chatter_core::client::ComposerDraft {
+            text: "keep me across unlink".into(),
+            reply: None,
+        });
+
+        let w = MainWindow::new().unwrap();
+        w.set_current_view("main".into());
+        w.global::<crate::AuthFlow>().set_is_signed_in(true);
+        w.global::<crate::ChatPane>()
+            .set_composer_text("keep me across unlink".into());
+        wire_logout(&w, &client);
+
+        // Trigger DeviceUnlinked and pump the event loop.
+        client.testing_set_device_unlinked();
+        let rev_after_unlink = client.session_revision();
+        for _ in 0..3 {
+            pump(&w);
+        }
+
+        assert_eq!(w.get_current_view().as_str(), "login");
+        assert!(!w.global::<crate::AuthFlow>().get_is_signed_in());
+        assert!(
+            w.global::<crate::AuthFlow>()
+                .get_login_error()
+                .contains("This device was unlinked"),
+            "expected unlinked banner, got {:?}",
+            w.global::<crate::AuthFlow>().get_login_error()
+        );
+        assert!(
+            w.global::<crate::ChatPane>().get_composer_text().is_empty(),
+            "UI composer text must be cleared on unlink"
+        );
+        assert_eq!(
+            client.active_conversation(),
+            chatter_core::state::ActiveConversation::None,
+            "in-memory active conversation must be cleared on unlink"
+        );
+        // Critical Bug #1 invariant: clear_session_ui must NOT bump session_revision
+        // and re-trigger wire_logout in a livelock.
+        assert_eq!(
+            client.session_revision(),
+            rev_after_unlink,
+            "DeviceUnlinked triggered repeated session_revision bumps (livelock)"
+        );
+
+        // Subsequent AuthState broadcasts while still on the login screen (e.g.
+        // login_verifying during PoW re-login) must not clear an in-progress login.
+        w.global::<crate::AuthFlow>().set_login_loading(true);
+        client.testing_set_login_verifying(true);
+        pump(&w);
+        assert!(
+            w.global::<crate::AuthFlow>().get_login_loading(),
+            "login_verifying broadcast while session_ended must not re-run clear_session_ui"
+        );
+        client.testing_set_login_verifying(false);
+
+        // Sign back in as the same account: preserved draft must still be loadable,
+        // and a second DeviceUnlinked must still route cleanly to login.
+        client.testing_set_logged_in(user, 3, "Relinked Device".into());
+        let restored = client.swap_composer_draft(
+            "",
+            chatter_core::client::ComposerDraft::default(),
+            &channel_key,
+        );
+        assert_eq!(
+            restored.text, "keep me across unlink",
+            "DeviceUnlinked must preserve persisted drafts flushed before teardown"
+        );
+
+        w.set_current_view("main".into());
+        w.global::<crate::AuthFlow>().set_is_signed_in(true);
+        client.testing_set_device_unlinked();
+        let rev_after_second = client.session_revision();
+        for _ in 0..3 {
+            pump(&w);
+        }
+        assert_eq!(w.get_current_view().as_str(), "login");
+        assert_eq!(client.session_revision(), rev_after_second);
 
         eprintln!("{FIXTURE_COMPLETED}");
     }

@@ -108,6 +108,57 @@ fn settings_route_opens_immediately_reports_missing_rows_and_discards_late_paint
         !w.global::<chatter_ui::ModalHostState>()
             .get_channel_settings_loading()
     );
+
+    // Owner on a 360x740 phone viewport: scrolling the overview ScrollView to
+    // the bottom must bring the "Archive or delete" manage-row card fully into
+    // view with its full touch target height (>= 48px).
+    let host = w.global::<chatter_ui::ModalHostState>();
+    host.set_channel_settings_is_owner(true);
+    host.set_channel_settings_can_archive(true);
+    host.set_channel_settings_can_delete(true);
+    host.set_channel_settings_can_leave(false);
+    pump(&w);
+    // Scroll the ChannelSettings overview ScrollView all the way to the bottom.
+    for _ in 0..8 {
+        w.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(300.0, 400.0),
+                delta_x: 0.0,
+                delta_y: -200.0,
+            });
+    }
+    pump(&w);
+    let manage_hits: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        &w,
+        "Archive or delete",
+    )
+    .map(|e| (e.absolute_position(), e.size()))
+    .collect();
+    let scroll_bounds: Vec<_> =
+        i_slint_backend_testing::ElementHandle::find_by_element_type_name(&w, "ScrollView")
+            .map(|e| (e.absolute_position(), e.size()))
+            .collect();
+    let (manage_pos, manage_size) = manage_hits
+        .iter()
+        .copied()
+        .max_by(|a, b| a.1.height.total_cmp(&b.1.height))
+        .expect("Archive or delete row must exist in overview after scrolling");
+    assert!(
+        manage_size.height >= 48.0,
+        "Archive or delete row must keep touch target height >= 48px on phone viewport, got {}",
+        manage_size.height
+    );
+    let scroll_bottom = scroll_bounds
+        .iter()
+        .map(|(p, s)| p.y + s.height)
+        .fold(0.0_f32, f32::max);
+    assert!(
+        manage_pos.y + manage_size.height <= scroll_bottom + 1.0,
+        "Archive or delete row (y={}..{}) must fit inside ScrollView bottom ({scroll_bottom}) when scrolled to bottom",
+        manage_pos.y,
+        manage_pos.y + manage_size.height
+    );
+
     back::close(&w, "channel-settings");
 
     let channel = ChannelId::new();

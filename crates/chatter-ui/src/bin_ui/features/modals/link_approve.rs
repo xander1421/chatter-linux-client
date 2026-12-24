@@ -186,6 +186,12 @@ fn wire_submit(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pendin
             let password = password.to_string();
             let pending = pending.clone();
 
+            if let Some(w) = weak.upgrade() {
+                if w.global::<crate::AuthFlow>().get_link_approve_busy() {
+                    return;
+                }
+            }
+
             // Consume the pending link. If it's already been taken (double-
             // submit, or paste was never successful), bail with a clear error.
             let token = match pending
@@ -240,10 +246,21 @@ fn wire_submit(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, pending: Pendin
                             w.set_toast_visible(true);
                         }
                         Err(e) => {
-                            w.global::<crate::AuthFlow>()
-                                .set_link_approve_status("".into());
-                            w.global::<crate::AuthFlow>()
-                                .set_link_approve_error(e.user_message().into());
+                            let auth = w.global::<crate::AuthFlow>();
+                            auth.set_link_approve_status("".into());
+                            auth.set_link_approve_error(e.user_message().into());
+                            // Restore the pending link on failure (e.g. wrong password/PIN
+                            // or transient network error) if the user kept the same preview
+                            // open and has not pasted a replacement URL while in-flight.
+                            if auth.get_link_approve_preview_ready() {
+                                let url = auth.get_link_approve_url().to_string();
+                                let mut slot = pending_for_ui
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if slot.is_none() {
+                                    *slot = ui_ctx.prepare_link_from_url(&url).ok();
+                                }
+                            }
                         }
                     }
                 });
@@ -273,4 +290,134 @@ fn reset(w: &MainWindow, pending: &PendingSlot) {
     w.global::<crate::AuthFlow>()
         .set_link_approve_status("".into());
     w.global::<crate::AuthFlow>().set_link_approve_busy(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chatter_core::system::{Directories, keyring::NO_KEYRING_MARKER};
+
+    const CHILD_MARKER: &str = "CHATTER_UI_LINK_APPROVE_TEST_CHILD";
+    const FIXTURE_COMPLETED: &str = "link_approve fixture completed";
+
+    fn run_isolated(test_name: &str) {
+        use std::io::{Read, Seek, SeekFrom};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let mut stdout = tempfile::tempfile().expect("create child stdout capture");
+        let mut stderr = tempfile::tempfile().expect("create child stderr capture");
+        let mut child = Command::new(std::env::current_exe().expect("locate UI test executable"))
+            .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+            .env(CHILD_MARKER, test_name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout.try_clone().unwrap()))
+            .stderr(Stdio::from(stderr.try_clone().unwrap()))
+            .spawn()
+            .expect("spawn isolated link_approve test");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => break Err("child exceeded 30-second timeout".to_owned()),
+                Err(error) => break Err(format!("polling child failed: {error}")),
+            }
+        };
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let mut stdout_text = String::new();
+        let mut stderr_text = String::new();
+        stdout.seek(SeekFrom::Start(0)).unwrap();
+        stderr.seek(SeekFrom::Start(0)).unwrap();
+        stdout.read_to_string(&mut stdout_text).unwrap();
+        stderr.read_to_string(&mut stderr_text).unwrap();
+        assert!(
+            matches!(&result, Ok(status) if status.success())
+                && stderr_text.lines().any(|line| line == FIXTURE_COMPLETED),
+            "isolated test {test_name}: {result:?}\nstdout:\n{stdout_text}\nstderr:\n{stderr_text}"
+        );
+    }
+
+    #[test]
+    fn failed_submit_preserves_pending_link_for_password_retry() {
+        let test_name = format!(
+            "{}::failed_submit_preserves_pending_link_for_password_retry",
+            module_path!().split_once("::").unwrap().1
+        );
+        if std::env::var(CHILD_MARKER).ok().as_deref() != Some(test_name.as_str()) {
+            run_isolated(&test_name);
+            return;
+        }
+        unsafe {
+            std::env::set_var("CHATTER_NO_KEYRING", "1");
+            std::env::set_var("CHATTER_DB_PASSPHRASE", "link-approve-ui-fixture");
+            std::env::set_var("CHATTER_HEADLESS", "1");
+        }
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _entered = rt.enter();
+        crate::init_rt_handle(rt.handle().clone());
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Directories::with_base_dir(dir.path().to_owned()).unwrap();
+        std::fs::write(
+            dirs.database_path()
+                .parent()
+                .unwrap()
+                .join(NO_KEYRING_MARKER),
+            b"",
+        )
+        .unwrap();
+        let client = ChatterClient::builder()
+            .data_dir(dir.path().to_string_lossy().into_owned())
+            .build()
+            .unwrap();
+        let w = MainWindow::new().unwrap();
+        wire(&w, &client);
+
+        // 32-byte URL-safe base64 (43 chars each, no padding) for pub_key and psk.
+        let url = "chatter://link?uuid=11111111-1111-4111-8111-111111111111\
+            &pub_key=q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\
+            &psk=zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0&name=Test+Desktop";
+        let auth = w.global::<crate::AuthFlow>();
+        auth.set_link_approve_url(url.into());
+        auth.invoke_link_approve_paste_changed(url.into());
+        assert!(
+            auth.get_link_approve_preview_ready(),
+            "valid link URL must populate preview"
+        );
+
+        // First submit fails (offline / wrong password).
+        auth.invoke_link_approve_submit("wrong-password".into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while auth.get_link_approve_busy() && std::time::Instant::now() < deadline {
+            slint::Timer::single_shot(std::time::Duration::from_millis(25), || {
+                slint::quit_event_loop().unwrap();
+            });
+            w.run().unwrap();
+        }
+        assert!(!auth.get_link_approve_busy(), "first submit should settle");
+        assert!(
+            !auth.get_link_approve_error().is_empty(),
+            "failed first submit must surface an error"
+        );
+
+        // Second submit with corrected password must NOT bounce with "Paste a link URL first.".
+        auth.invoke_link_approve_submit("corrected-password".into());
+        assert_ne!(
+            auth.get_link_approve_error().as_str(),
+            "Paste a link URL first.",
+            "failed approval must preserve pending link for password retry"
+        );
+        assert!(
+            auth.get_link_approve_busy(),
+            "retry submit must enter authorizing state"
+        );
+
+        eprintln!("{FIXTURE_COMPLETED}");
+    }
 }

@@ -234,9 +234,17 @@ fn wire_draft_autosave(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 /// Core clears the matching drafts, files and pending send intents.
 pub fn reset_session(window: &MainWindow, ui_ctx: &ChatterClient) {
     use slint::ComponentHandle;
-    // Invalidate old completions synchronously, before clearing presentation.
-    // This also removes any draft a queued navigation callback re-parked.
-    ui_ctx.clear_composer_session();
+    // On automatic session expiry or device unlink, core already flushed
+    // drafts/recovery and retired the session revision; deleting persisted rows
+    // or bumping session_revision again would both drop those drafts and
+    // re-trigger wire_logout.
+    if ui_ctx.auth_snapshot().session_ended {
+        ui_ctx.reset_composer_for_ended_session();
+    } else {
+        // Invalidate old completions synchronously, before clearing presentation.
+        // This also removes any draft a queued navigation callback re-parked.
+        ui_ctx.clear_composer_session();
+    }
     #[cfg(feature = "mesh")]
     crate::bin_ui::features::mesh::clear_active(window);
     window.global::<crate::VoiceRecording>().invoke_cancel();
