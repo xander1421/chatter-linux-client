@@ -14,6 +14,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 
+/// The clock a server-stored row keeps: Postgres `TIMESTAMPTZ` drops anything
+/// below a microsecond, so `SendMessage` responses and live events (served
+/// from memory) carry digits that no later fetch of the same row returns.
+pub(crate) fn server_row_clock(nanos: u64) -> u64 {
+    nanos - nanos % 1_000
+}
+
 /// Local clock label shown beside a sent message.
 pub fn format_message_time(sent_at: DateTime<Utc>) -> String {
     sent_at.with_timezone(&Local).format("%H:%M").to_string()

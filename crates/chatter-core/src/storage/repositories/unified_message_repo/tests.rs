@@ -584,3 +584,166 @@ fn test_like_pattern_escaping() {
     let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
     assert_eq!(pattern, "%100\\% done\\_now%");
 }
+
+/// `(repo, receipts, db, stored row)`: our own public post as an older build
+/// stored it, at the nanosecond clock of the live `SendMessage` response.
+fn row_at_live_clock(
+    kind: ConversationType,
+) -> (
+    tempfile::TempDir,
+    UnifiedMessageRepository,
+    Arc<Database>,
+    Message,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("clock.db"), "testpass").unwrap());
+    db.run_migrations().unwrap();
+    let repo = UnifiedMessageRepository::new(db.clone());
+    let row = Message::new_text(
+        ChannelId::new(),
+        kind,
+        Some(UserId::new()),
+        "post".into(),
+        1_766_000_000_123_385_917,
+    );
+    repo.insert(&row).unwrap();
+    (dir, repo, db, row)
+}
+
+/// Replay `incoming` over the stored row, as catch-up does.
+fn replay(
+    repo: &UnifiedMessageRepository,
+    db: &Database,
+    incoming: &Message,
+) -> Result<Message, StorageError> {
+    let conn = db.connection()?;
+    let tx = conn.unchecked_transaction()?;
+    let existing = repo.get_with_connection(&tx, &incoming.id)?.unwrap();
+    let merged = repo.merge_channel_row(&tx, incoming, existing)?;
+    tx.commit()?;
+    Ok(merged)
+}
+
+#[test]
+fn microsecond_server_clock_heals_the_row_and_everything_keyed_by_it() {
+    use super::super::message_receipt_repo::MessageReceiptRepository;
+    use crate::domain::ids::DeviceId;
+
+    let (_dir, repo, db, row) = row_at_live_clock(ConversationType::Channel);
+    let receipts = MessageReceiptRepository::new(db.clone());
+    let author = row.sender_id.unwrap();
+    let (early, late, reader) = (UserId::new(), UserId::new(), UserId::new());
+    let scope = ReactionScope::of(&row);
+    let clock = 1_766_000_000_123_385_000;
+    repo.add_reaction_at(&scope, &author, row.sent_at, &early, &author, "👍", 10)
+        .unwrap();
+    {
+        let conn = db.connection().unwrap();
+        conn.execute(
+            "INSERT INTO message_receipt_targets
+             (message_id,conversation_id,conversation_type,author_id,sent_at,recipient_id,device_id)
+             VALUES (?1,?2,'channel',?3,?4,?5,1)",
+            params![
+                row.id.to_string(),
+                row.conversation_id.to_string(),
+                author.to_string(),
+                row.sent_at as i64,
+                reader.to_string()
+            ],
+        )
+        .unwrap();
+    }
+    let mut incoming = row.clone();
+    incoming.sent_at = clock;
+
+    let healed = replay(&repo, &db, &incoming).unwrap();
+    assert_eq!(healed.sent_at, clock);
+    let stored = repo.get(&row.id).unwrap().unwrap();
+    assert_eq!(stored.sent_at, clock);
+    assert_eq!(stored.content, row.content);
+    // The reaction made before the heal is still there, and removable.
+    assert_eq!(stored.reaction_counts[0].count, 1);
+    // One made by a peer, who only ever knew the server's clock, now lands.
+    assert!(
+        repo.add_reaction_at(&scope, &author, clock, &late, &author, "👍", 11)
+            .unwrap()
+    );
+    assert_eq!(
+        repo.get(&row.id).unwrap().unwrap().reaction_counts[0].count,
+        2
+    );
+    // So does the peer's receipt.
+    assert_eq!(
+        receipts
+            .targets_for_send(
+                row.conversation_id,
+                ConversationType::Channel,
+                author,
+                clock
+            )
+            .unwrap(),
+        vec![(reader, DeviceId(1))]
+    );
+    assert_eq!(receipts.for_message(row.id).unwrap().len(), 1);
+    let quote_key: String = db
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT timestamp_quote_key FROM messages WHERE id=?1",
+            [row.id.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(quote_key, MessageId::from_timestamp(clock).to_string());
+    // Settled: the next fetch of the row has nothing left to move.
+    assert_eq!(replay(&repo, &db, &incoming).unwrap().sent_at, clock);
+}
+
+#[test]
+fn clocks_a_microsecond_or_more_apart_are_still_identity_conflicts() {
+    let (_dir, repo, db, row) = row_at_live_clock(ConversationType::Channel);
+    let truncated = 1_766_000_000_123_385_000u64;
+    for clock in [
+        truncated - 1_000,
+        truncated + 1_000,
+        truncated - 1_000_000,
+        truncated + 1_000_000,
+        truncated - 1_000_000_000,
+        // The same microsecond, but not what truncation yields.
+        truncated + 1,
+        row.sent_at + 1,
+    ] {
+        let mut incoming = row.clone();
+        incoming.sent_at = clock;
+        assert!(
+            matches!(
+                replay(&repo, &db, &incoming),
+                Err(StorageError::ChannelIdentityConflict)
+            ),
+            "{clock}"
+        );
+    }
+    assert_eq!(repo.get(&row.id).unwrap().unwrap().sent_at, row.sent_at);
+
+    // Another post of the same author already holds the truncated clock.
+    let mut other = row.clone();
+    other.id = MessageId::new();
+    other.sent_at = truncated;
+    repo.insert(&other).unwrap();
+    let mut incoming = row.clone();
+    incoming.sent_at = truncated;
+    assert!(matches!(
+        replay(&repo, &db, &incoming),
+        Err(StorageError::ChannelIdentityConflict)
+    ));
+    assert_eq!(repo.get(&row.id).unwrap().unwrap().sent_at, row.sent_at);
+
+    // Anonymous groups carry the sender's own clock, never a server row's.
+    let (_dir, repo, db, anon) = row_at_live_clock(ConversationType::AnonGroup);
+    let mut incoming = anon.clone();
+    incoming.sent_at = truncated;
+    assert!(matches!(
+        replay(&repo, &db, &incoming),
+        Err(StorageError::ChannelIdentityConflict)
+    ));
+}

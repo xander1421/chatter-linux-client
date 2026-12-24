@@ -45,7 +45,7 @@ impl UnifiedMessageRepository {
         Ok(changed)
     }
 
-    fn apply_held_reaction_scope_with_conn(
+    pub(super) fn apply_held_reaction_scope_with_conn(
         &self,
         tx: &rusqlite::Connection,
         scope: &ReactionScope,

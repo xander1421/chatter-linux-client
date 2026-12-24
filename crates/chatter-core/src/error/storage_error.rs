@@ -27,6 +27,11 @@ pub enum StorageError {
     #[error("Invalid data: {0}")]
     InvalidData(String),
 
+    /// A channel row names a stored message but disagrees on who sent it,
+    /// where or when. Permanent: fetching the row again cannot change it.
+    #[error("Channel dedup identity mismatch")]
+    ChannelIdentityConflict,
+
     /// Only the current history backup payload can be restored.
     #[error("Unsupported backup payload version {found} (expected {expected})")]
     UnsupportedBackupVersion { found: u32, expected: u32 },

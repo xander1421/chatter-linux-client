@@ -235,7 +235,8 @@ async fn first_insert_announces_once_before_encrypted_stream_duplicate() {
             channel_id: channel.to_string(),
             author_id: UserId::new().to_string(),
             author_device_id: 1,
-            timestamp: 12345,
+            // A whole microsecond: catch-up reads the row back from Postgres.
+            timestamp: 12_000,
             content: Some(chat_v1::message::Content {
                 r#type: Some(chat_v1::message::content::Type::Text(
                     "first live message".into(),
@@ -540,6 +541,62 @@ async fn public_channel_mixed_attachments_persist_and_private_refuses() {
         Some("dw0JeZFp3gt7J9xlmTR2Cg")
     );
     assert_eq!(stored_att.metadata.name, "scene.png");
+
+    // Captioned, and a captioned album: text and every file, in order.
+    for count in [1usize, 10] {
+        let album: Vec<_> = (0..count)
+            .map(|n| chatter_proto::content_v1::AttachmentPointer {
+                cdn_key: format!("albumOf{count:02}FileNumber{n:02}"),
+                ..pointer.clone()
+            })
+            .collect();
+        let album_ids: Vec<_> = album
+            .iter()
+            .map(|p| crate::domain::ids::AttachmentId::from_cdn_key(&p.cdn_key))
+            .collect();
+        let id = crate::domain::ids::MessageId::new();
+        let mut proto = pub_proto.clone();
+        proto.id = id.to_string();
+        proto.timestamp += count as u64 * 1_000;
+        proto.content = Some(chat_v1::message::Content {
+            r#type: Some(chat_v1::message::content::Type::Mixed(
+                chat_v1::message::MixedContent {
+                    text: "caption".into(),
+                    files: Vec::new(),
+                    attachments: album,
+                },
+            )),
+        });
+        assert_eq!(
+            inbound.ingest(&proto, public_channel_id, false).await,
+            Ingested::Stored
+        );
+        let stored = client.messages().get_message_local(&id).unwrap().unwrap();
+        assert_eq!(stored.as_text(), Some("caption"));
+        assert_eq!(stored.attachments, album_ids);
+        for id in &album_ids {
+            assert!(client.attachments().get(id).unwrap().is_some());
+        }
+    }
+
+    // Private channel: readable text is refused, whoever it names as author.
+    let mut plain = pub_proto.clone();
+    plain.id = crate::domain::ids::MessageId::new().to_string();
+    plain.channel_id = private_channel_id.to_string();
+    plain.content = Some(chat_v1::message::Content {
+        r#type: Some(chat_v1::message::content::Type::Text("forged".into())),
+    });
+    assert_eq!(
+        inbound.ingest(&plain, private_channel_id, false).await,
+        Ingested::Dropped
+    );
+    assert!(
+        client
+            .messages()
+            .get_message_local(&plain.id.parse().unwrap())
+            .unwrap()
+            .is_none()
+    );
 
     // Private channel: unencrypted MixedContent with CDN pointer is refused fail-closed.
     let priv_pointer = chatter_proto::content_v1::AttachmentPointer {

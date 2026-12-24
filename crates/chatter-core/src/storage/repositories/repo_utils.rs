@@ -177,6 +177,7 @@ pub(super) fn log_invalid_row(row: &rusqlite::Row<'_>, entity: &'static str, err
         StorageError::NotFound(_) => "not_found",
         StorageError::Encryption(_) => "encryption",
         StorageError::ReceiveJournalFull => "receive_journal_full",
+        StorageError::ChannelIdentityConflict => "channel_identity_conflict",
     };
     tracing::warn!(
         entity,

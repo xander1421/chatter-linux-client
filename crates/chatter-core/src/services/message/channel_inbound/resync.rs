@@ -1,4 +1,5 @@
 use super::*;
+use crate::util::time::server_row_clock;
 
 pub(super) fn ensure_resync_ingested(outcome: Ingested) -> Result<(), MessageError> {
     match outcome {
@@ -147,14 +148,19 @@ impl ChannelInbound {
         } else {
             false
         };
-        let existing = self.messages.get_message_local(&id)?;
+        let mut existing = self.messages.get_message_local(&id)?;
+        // Stored from a live response, before Postgres cut the clock.
+        let mut stale_clock = false;
         if let Some(local) = &existing {
+            stale_clock = !encrypted
+                && local.sent_at != proto_msg.timestamp
+                && server_row_clock(local.sent_at) == proto_msg.timestamp;
             // Encrypted envelopes carry a transport clock; the cached sent_at
             // is the authenticated DataMessage clock, so do not equate them.
             if local.conversation_type != crate::domain::message::ConversationType::Channel
                 || local.sender_id != author
                 || local.thread_id != envelope.thread_id
-                || (!encrypted && local.sent_at != proto_msg.timestamp)
+                || (!encrypted && !stale_clock && local.sent_at != proto_msg.timestamp)
             {
                 return Err(MessageError::InvalidContent(
                     "resync message identity mismatch".into(),
@@ -168,6 +174,13 @@ impl ChannelInbound {
             return Err(MessageError::InvalidContent(
                 "resync local channel mismatch".into(),
             ));
+        }
+        if stale_clock {
+            existing = self
+                .messages
+                .message_repo
+                .store_channel_received(&envelope, true, session)?
+                .1;
         }
         Ok(match existing {
             None => ResyncAction::Insert,
