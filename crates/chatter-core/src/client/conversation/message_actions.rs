@@ -308,19 +308,13 @@ impl ConversationHandle {
     }
 
     pub(super) fn emit_local_edit_event(&self, target_sent_timestamp: u64, new_text: &str) {
-        use crate::domain::ids::{ChannelId, MessageId};
-        use crate::domain::message::{ConversationType as CT, MessageContent};
+        use crate::domain::ids::ChannelId;
+        use crate::domain::message::ConversationType as CT;
         use crate::events::DomainEvent;
 
         let (channel_id, conversation_type) = match &self.conversation {
-            ActiveConversation::AnonDm(id) => {
-                let cid: ChannelId = (*id).into();
-                (cid, CT::AnonDm)
-            }
-            ActiveConversation::AnonGroup(id) => {
-                let cid: ChannelId = (*id).into();
-                (cid, CT::AnonGroup)
-            }
+            ActiveConversation::AnonDm(id) => (ChannelId::from(*id), CT::AnonDm),
+            ActiveConversation::AnonGroup(id) => (ChannelId::from(*id), CT::AnonGroup),
             ActiveConversation::ServerDm { peer_id } => (ChannelId::from(*peer_id), CT::ServerDm),
             ActiveConversation::Channel(channel_id) => (*channel_id, CT::Channel),
             ActiveConversation::None => return,
@@ -329,11 +323,40 @@ impl ConversationHandle {
             return;
         };
 
+        let stored = match &self.conversation {
+            ActiveConversation::AnonDm(id) => self
+                .client
+                .anon_dms()
+                .get_message_by_sender_timestamp(id, &author_id, target_sent_timestamp)
+                .ok()
+                .flatten(),
+            ActiveConversation::AnonGroup(id) => self
+                .client
+                .anon_groups()
+                .get_message_by_sender_timestamp(id, &author_id, target_sent_timestamp)
+                .ok()
+                .flatten(),
+            ActiveConversation::ServerDm { .. } | ActiveConversation::Channel(_) => {
+                self.lookup_message(&author_id, target_sent_timestamp).ok()
+            }
+            ActiveConversation::None => None,
+        };
+        let Some(stored) = stored else {
+            tracing::warn!(
+                %channel_id,
+                target_sent_timestamp,
+                "Local edit target message not found; skipping MessageEdited event"
+            );
+            return;
+        };
+
+        let new_content = stored.content.with_edited_text(new_text);
+
         self.client
             .event_bus()
             .emit_domain(DomainEvent::MessageEdited {
-                message_id: MessageId::new(),
-                new_content: MessageContent::Text(new_text.to_string()),
+                message_id: stored.id,
+                new_content,
                 channel_id,
                 conversation_type,
                 author_id,

@@ -320,7 +320,8 @@ impl UnifiedMessageRepository {
         Ok(rows > 0)
     }
 
-    /// Update message text by (conversation_id, sent_at) — for edits.
+    /// Update message text by (conversation_id, conversation_type, sent_at),
+    /// preserving `MessageContent::Mixed` attachments when editing a caption.
     pub fn update_text_by_timestamp(
         &self,
         conversation_id: &ChannelId,
@@ -328,34 +329,95 @@ impl UnifiedMessageRepository {
         sent_at: u64,
         new_text: &str,
     ) -> Result<bool, StorageError> {
-        let conn = self.db.connection()?;
-        let content = MessageContent::Text(new_text.to_string());
-        let content_json = serde_json::to_string(&content)
-            .map_err(|e| StorageError::InvalidData(format!("serialize content: {}", e)))?;
-        let rows = conn.execute(
-            "UPDATE messages SET content_json = ?1, is_edited = 1, updated_at = ?2
-             WHERE conversation_id = ?3 AND conversation_type = ?4 AND sent_at = ?5",
-            params![
-                content_json,
-                Utc::now().to_rfc3339(),
+        self.update_text_by_timestamp_inner(
+            conversation_id,
+            conversation_type,
+            None,
+            sent_at,
+            new_text,
+        )
+    }
+
+    /// Update message text by (conversation_id, conversation_type, sender_id,
+    /// sent_at), scoping the SQL update to `sender_id` and preserving
+    /// `MessageContent::Mixed` attachments when editing a caption.
+    pub fn update_text_by_sender_timestamp(
+        &self,
+        conversation_id: &ChannelId,
+        conversation_type: &ConversationType,
+        sender_id: &UserId,
+        sent_at: u64,
+        new_text: &str,
+    ) -> Result<bool, StorageError> {
+        self.update_text_by_timestamp_inner(
+            conversation_id,
+            conversation_type,
+            Some(sender_id),
+            sent_at,
+            new_text,
+        )
+    }
+
+    fn update_text_by_timestamp_inner(
+        &self,
+        conversation_id: &ChannelId,
+        conversation_type: &ConversationType,
+        sender_id: Option<&UserId>,
+        sent_at: u64,
+        new_text: &str,
+    ) -> Result<bool, StorageError> {
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        let sender_str = sender_id.map(ToString::to_string);
+        let targets = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {} FROM messages
+                 WHERE conversation_id = ?1
+                   AND conversation_type = ?2
+                   AND sent_at = ?3
+                   AND (?4 IS NULL OR sender_id = ?4)
+                   AND is_deleted = 0",
+                message_columns("messages")
+            ))?;
+            let mut rows = stmt.query(params![
                 conversation_id.to_string(),
                 conversation_type.as_str(),
                 sent_at as i64,
-            ],
-        )?;
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {} FROM messages WHERE conversation_id = ?1 AND conversation_type = ?2 AND sent_at = ?3",
-            message_columns("messages")
-        ))?;
-        let mut edited = stmt.query(params![
-            conversation_id.to_string(),
-            conversation_type.as_str(),
-            sent_at as i64,
-        ])?;
-        for parent in collect_messages(&mut edited)? {
-            refresh_reply_quotes_with(&conn, &parent)?;
+                sender_str.as_deref(),
+            ])?;
+            collect_messages(&mut rows)?
+        };
+        if targets.is_empty() {
+            return Ok(false);
         }
-        Ok(rows > 0)
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let mut updated = 0usize;
+        for mut parent in targets {
+            parent.content = parent.content.with_edited_text(new_text);
+            parent.is_edited = true;
+            parent.edited_at = Some(now);
+            parent.updated_at = now;
+            let content_json = serde_json::to_string(&parent.content)
+                .map_err(|e| StorageError::InvalidData(format!("serialize content: {}", e)))?;
+            let rows = tx.execute(
+                "UPDATE messages
+                 SET content_type = ?1, content_json = ?2, is_edited = 1, edited_at = ?3, updated_at = ?3
+                 WHERE id = ?4",
+                params![
+                    content_type_discriminant(&parent.content),
+                    content_json,
+                    now_str,
+                    parent.id.to_string(),
+                ],
+            )?;
+            if rows > 0 {
+                updated += rows;
+                refresh_reply_quotes_with(&tx, &parent)?;
+            }
+        }
+        tx.commit()?;
+        Ok(updated > 0)
     }
 
     /// Set pin state by (conversation_id, sent_at).

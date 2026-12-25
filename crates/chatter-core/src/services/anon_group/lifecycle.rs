@@ -140,6 +140,20 @@ impl AnonGroupService {
         self.avatar_pointer(&self.get_my_avatar()?).await
     }
 
+    /// Fail closed before spending tokens or writing local rows when Tor /
+    /// onion transport is unavailable.
+    fn require_secret_channel(&self) -> Result<(), AnonGroupError> {
+        self.grpc_pool
+            .secret_channel()
+            .map(|_| ())
+            .map_err(|e| match e {
+                crate::error::NetworkError::SecretChatNeedsTor(reason) => {
+                    AnonGroupError::TorUnavailable(reason)
+                }
+                other => AnonGroupError::MessageError(other.to_string()),
+            })
+    }
+
     /// Create a new anonymous group.
     ///
     /// The caller becomes the owner. Invites are sent to the specified users
@@ -149,68 +163,11 @@ impl AnonGroupService {
         name: String,
         invitees: Vec<UserId>,
     ) -> Result<AnonGroup, AnonGroupError> {
-        let current_user = self.current_user_id()?;
-
-        // 1. Create group locally
-        let group = AnonGroup::new_as_owner(name, current_user);
-        self.anon_group_repo.insert_group(&group)?;
-        // A new private group starts at the secret-chat default timer, like a
-        // secret 1:1 chat. Members adopt it from the first post, which states it.
-        crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo,
-            &self.message_service.message_repo,
-            crate::services::disappearing::SecretChat::Group(group.id),
-            &current_user,
-            TimestampNanos::now().as_u64(),
-        )?;
-
-        // 2. Create our mailbox for this group
-        let mailbox = self.create_group_mailbox(&group.id).await?;
-        self.anon_group_repo.insert_mailbox(&mailbox)?;
-
-        // 3. Add ourselves as owner member with our mailbox key and profile
-        let profile_key = self.get_my_profile_key();
-        let my_display_name = self.get_my_display_name();
-        let my_avatar = self.get_my_avatar();
-        let my_member = AnonGroupMember::with_mailbox(
-            group.id,
-            current_user,
-            AnonGroupRole::Owner,
-            mailbox.public_key,
-        )
-        .with_profile(profile_key, my_display_name, my_avatar);
-        self.anon_group_repo.add_member(&my_member)?;
-
-        // 4. Send invites with staggered delivery (0-30 seconds random delay)
-        let invitee_count = invitees.len();
-        for invitee in invitees {
-            // Add as pending member
-            let member = AnonGroupMember::new(group.id, invitee, AnonGroupRole::Member);
-            if !self.anon_group_repo.invite_ordered_member(
-                &member,
-                &current_user,
-                TimestampNanos::now().as_u64(),
-            )? {
-                continue;
-            }
-
-            // Send invite with small random delay to reduce traffic correlation
-            // Keep it short (100-500ms) to maintain good UX
-            let delay_ms = 100 + (rand::rng().next_u32() % 400);
-            sleep(Duration::from_millis(delay_ms as u64)).await;
-
-            let send_result = self
-                .send_invite(invitee, group.id, &group.name, &mailbox.public_key)
-                .await;
-
-            if let Err(e) = send_result {
-                tracing::error!("Failed to send invite to: {}", e);
-            }
-        }
-
-        tracing::info!("Created anonymous group with {} invites", invitee_count);
-
-        Ok(group)
+        let with_roles = invitees
+            .into_iter()
+            .map(|id| (id, AnonGroupRole::Member))
+            .collect();
+        self.create_group_with_roles(name, with_roles).await
     }
 
     /// Create a new anonymous group with specified roles for invitees.
@@ -222,26 +179,37 @@ impl AnonGroupService {
         name: String,
         invitees: Vec<(UserId, AnonGroupRole)>,
     ) -> Result<AnonGroup, AnonGroupError> {
+        // Verify Tor availability BEFORE touching SQLite or claiming a token.
+        self.require_secret_channel()?;
+        self.create_group_with_mailbox(name, invitees, |group_id| async move {
+            self.create_group_mailbox(&group_id).await
+        })
+        .await
+    }
+
+    /// Shared creation flow: remote mailbox registration completes BEFORE any
+    /// local DB row is written, and local writes either commit atomically or
+    /// roll back completely so a failed creation never leaks a ghost group.
+    pub(super) async fn create_group_with_mailbox<F, Fut>(
+        &self,
+        name: String,
+        invitees: Vec<(UserId, AnonGroupRole)>,
+        create_mailbox: F,
+    ) -> Result<AnonGroup, AnonGroupError>
+    where
+        F: FnOnce(AnonGroupId) -> Fut,
+        Fut: std::future::Future<Output = Result<AnonGroupMailbox, AnonGroupError>>,
+    {
         let current_user = self.current_user_id()?;
 
-        // 1. Create group locally
+        // 1. Construct the group in memory and create the remote mailbox FIRST.
+        //    If Tor is unavailable, blind tokens are missing, or remote mailbox
+        //    creation fails, return before writing a single row to SQLite.
         let group = AnonGroup::new_as_owner(name, current_user);
-        self.anon_group_repo.insert_group(&group)?;
-        // A new private group starts at the secret-chat default timer, like a
-        // secret 1:1 chat. Members adopt it from the first post, which states it.
-        crate::services::disappearing::initialize_secret_chat_timer(
-            &self.settings_repo,
-            &self.message_service.message_repo,
-            crate::services::disappearing::SecretChat::Group(group.id),
-            &current_user,
-            TimestampNanos::now().as_u64(),
-        )?;
+        let mailbox = create_mailbox(group.id).await?;
 
-        // 2. Create our mailbox for this group
-        let mailbox = self.create_group_mailbox(&group.id).await?;
-        self.anon_group_repo.insert_mailbox(&mailbox)?;
-
-        // 3. Add ourselves as owner member with our mailbox key and profile
+        // 2. Persist group, mailbox, and owner member atomically in one SQLite
+        //    transaction. Any write failure rolls back every row.
         let profile_key = self.get_my_profile_key();
         let my_display_name = self.get_my_display_name();
         let my_avatar = self.get_my_avatar();
@@ -252,7 +220,32 @@ impl AnonGroupService {
             mailbox.public_key,
         )
         .with_profile(profile_key, my_display_name, my_avatar);
-        self.anon_group_repo.add_member(&my_member)?;
+        self.anon_group_repo
+            .initialize_owned_group(&group, &mailbox, &my_member)?;
+
+        // 3. A new private group starts at the secret-chat default timer, like
+        //    a secret 1:1 chat. Members adopt it from the first post, which
+        //    states it. If initializing the timer fails, roll back the group so
+        //    no partial ghost group remains in local SQLite.
+        let secret_chat = crate::services::disappearing::SecretChat::Group(group.id);
+        if let Err(e) = crate::services::disappearing::initialize_secret_chat_timer(
+            &self.settings_repo,
+            &self.message_service.message_repo,
+            secret_chat,
+            &current_user,
+            TimestampNanos::now().as_u64(),
+        ) {
+            if let Err(rollback_err) = self
+                .anon_group_repo
+                .rollback_owned_group(&group.id, &secret_chat.key())
+            {
+                tracing::error!(
+                    error = %rollback_err,
+                    "Failed to roll back partial anonymous group after timer init error"
+                );
+            }
+            return Err(e.into());
+        }
 
         // 4. Send invites with staggered delivery
         let invitee_count = invitees.len();
@@ -294,9 +287,7 @@ impl AnonGroupService {
         group_id: &AnonGroupId,
     ) -> Result<AnonGroupMailbox, AnonGroupError> {
         // Over Tor or not at all; refuse before the token is spent.
-        self.grpc_pool
-            .secret_channel()
-            .map_err(|e| AnonGroupError::MessageError(e.to_string()))?;
+        self.require_secret_channel()?;
         // Atomically claim a blind-signed token (marks used in same SQL stmt)
         let token = self.claim_token()?;
 

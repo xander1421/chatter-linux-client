@@ -3,8 +3,9 @@
 //! Handles viewing attachments (images, audio, video, code, PDF, etc.)
 //! with secure in-memory decryption.
 
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use slint::{ComponentHandle, SharedString};
 
@@ -30,6 +31,60 @@ use super::transfer_status::update_attachment_transfer_status;
 
 const MAX_VIEWER_EDGE: u32 = 2560;
 const LOCAL_IMAGE_PREVIEW_GRACE_MS: u64 = 150;
+
+/// In-memory set of attachments with a live download task currently running in
+/// this process. Distinguishes a genuine in-flight transfer from a stale
+/// `AttachmentStatus::Downloading` persisted in SQLite after an interrupted
+/// task, logout, or crash.
+static ACTIVE_DOWNLOADS: LazyLock<Mutex<HashSet<AttachmentId>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn is_download_active(att_id: &AttachmentId) -> bool {
+    ACTIVE_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(att_id)
+}
+
+struct ActiveDownloadGuard {
+    att_id: AttachmentId,
+}
+
+impl ActiveDownloadGuard {
+    fn try_acquire(att_id: AttachmentId) -> Option<Self> {
+        let mut active = ACTIVE_DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        active.insert(att_id).then_some(Self { att_id })
+    }
+}
+
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        ACTIVE_DOWNLOADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.att_id);
+    }
+}
+
+fn recover_stale_downloading_status(
+    ui_ctx: &ChatterClient,
+    attachment: &mut chatter_core::domain::attachment::Attachment,
+    att_id: &AttachmentId,
+) {
+    if attachment.status == AttachmentStatus::Downloading && !is_download_active(att_id) {
+        tracing::warn!(
+            "Recovering stale Downloading status with no active in-memory download task"
+        );
+        attachment.status = if attachment.content_location == ContentLocation::OnFilesystem {
+            AttachmentStatus::Ready
+        } else {
+            AttachmentStatus::Pending
+        };
+        if ui_ctx.update_attachment(attachment).is_err() {
+            tracing::warn!("Failed to persist recovered attachment status");
+        }
+    }
+}
 
 fn viewer_dimensions(width: u32, height: u32) -> (u32, u32) {
     let longest = width.max(height);
@@ -87,6 +142,26 @@ mod viewer_dimension_tests {
         let (rgba, w, h) = decode_static_image_for_viewer(&ok_png).unwrap();
         assert_eq!((w, h), (32, 16));
         assert_eq!(rgba.len(), 32 * 16 * 4);
+    }
+
+    #[test]
+    fn active_download_guard_tracks_and_releases_on_drop() {
+        use super::{ActiveDownloadGuard, AttachmentId, is_download_active};
+        let id = AttachmentId::new();
+        assert!(!is_download_active(&id));
+        {
+            let guard = ActiveDownloadGuard::try_acquire(id).expect("first acquire succeeds");
+            assert!(is_download_active(&id));
+            assert!(
+                ActiveDownloadGuard::try_acquire(id).is_none(),
+                "concurrent duplicate acquire must be rejected"
+            );
+            drop(guard);
+        }
+        assert!(
+            !is_download_active(&id),
+            "dropping guard must immediately clear active download slot"
+        );
     }
 }
 
@@ -266,9 +341,16 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     "CLICK: Attachment lookup result"
                 );
 
-                // Follow an existing transfer without reopening an obsolete viewer request.
+                // If SQLite still says Downloading with no live in-memory task
+                // (e.g. an aborted/panicked task or interrupted session), recover
+                // immediately instead of wedging the click for 30s.
+                recover_stale_downloading_status(&ui_ctx, &mut attachment, &att_id);
+
+                // Follow an existing active transfer without reopening an obsolete viewer request.
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                while attachment.status == AttachmentStatus::Downloading {
+                while attachment.status == AttachmentStatus::Downloading
+                    && is_download_active(&att_id)
+                {
                     if !super::media_viewer::is_current(request) {
                         return;
                     }
@@ -291,6 +373,9 @@ pub fn wire_view_attachment(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     };
                     attachment = updated;
                 }
+                // If the in-flight task disappeared (cancelled/panicked) leaving
+                // Downloading in SQLite, reset it so this click can retry cleanly.
+                recover_stale_downloading_status(&ui_ctx, &mut attachment, &att_id);
                 let content_available =
                     attachment.content_location == ContentLocation::OnFilesystem;
                 let needs_download = attachment.content_location == ContentLocation::NotDownloaded
@@ -1509,6 +1594,13 @@ fn handle_download_attachment(
     viewer_already_open: bool,
     seeded_preview: bool,
 ) {
+    // Atomically register an active in-memory transfer; drop guard cleans up on
+    // completion, cancellation, or panic.
+    let Some(download_guard) = ActiveDownloadGuard::try_acquire(att_id) else {
+        tracing::debug!("Attachment download already active in memory; skipping duplicate spawn");
+        return;
+    };
+
     // Mark as downloading immediately to prevent duplicate downloads
     let mut att_to_update = attachment.clone();
     att_to_update.status = AttachmentStatus::Downloading;
@@ -1538,6 +1630,7 @@ fn handle_download_attachment(
     let ui_ctx_for_task = ui_ctx.clone();
 
     handle.spawn(async move {
+        let _download_guard = download_guard;
         match ui_ctx_for_task
             .download_attachment_to_filesystem(&att_id)
             .await

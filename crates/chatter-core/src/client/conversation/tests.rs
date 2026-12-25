@@ -15,20 +15,98 @@ fn received_photo() -> Attachment {
     att
 }
 
-/// Forwarding a photo must re-send the CDN pointer it already has. Before
-/// this, `forward_to` was text-only: an attachment-only message resolved to
-/// no text and the forward failed silently.
+fn received_private_photo(channel_id: ChannelId) -> Attachment {
+    let mut att = Attachment::new(
+        AttachmentId::from_cdn_key("pa_abcdefghijklmnopqrstuv"),
+        FileMetadata::new("secret.jpg".into(), "image/jpeg".into(), 4096),
+    );
+    att.remote_url = Some("pa_abcdefghijklmnopqrstuv".into());
+    att.encryption_key = Some(vec![7u8; 64]);
+    att.encryption_iv = Some(vec![9u8; 32]);
+    att.private_channel = Some(channel_id);
+    att
+}
+
+/// Forwarding a photo within the same storage domain (Public/DM -> Public/DM)
+/// must re-send the CDN pointer it already has without re-uploading.
 #[test]
 fn forwarded_attachment_reuses_its_existing_pointer() {
-    let out = forwardable_attachments(&[received_photo()]);
+    let out = plan_forwarded_attachments(&[received_photo()], false, false);
     assert_eq!(out.len(), 1, "the photo was dropped from the forward");
-    let pointer = out[0].pointer.as_ref().expect("forward must not re-upload");
+    let ForwardAttachmentPlan::ReusePointer(pending) = &out[0] else {
+        panic!("same-domain public/DM forward must reuse existing pointer");
+    };
+    let pointer = pending.pointer.as_ref().expect("forward must not re-upload");
     assert_eq!(pointer.cdn_key, "cdn-key-1");
     assert_eq!(pointer.file_name, "photo.jpg");
     assert_eq!(pointer.plaintext_size, 4096);
     assert!(
-        out[0].path.as_os_str().is_empty(),
+        pending.path.as_os_str().is_empty(),
         "there is no local file to upload"
+    );
+}
+
+/// Forwarding a private-channel (`pa_*`) attachment to another private channel
+/// stays in the blind-token domain and may reuse its existing `pa_*` pointer.
+#[test]
+fn forwarded_private_attachment_reuses_pointer_between_private_channels() {
+    let att = received_private_photo(ChannelId::new());
+    let out = plan_forwarded_attachments(&[att], true, true);
+    assert_eq!(out.len(), 1);
+    let ForwardAttachmentPlan::ReusePointer(pending) = &out[0] else {
+        panic!("private-to-private forward should reuse pa_* pointer");
+    };
+    assert_eq!(
+        pending.pointer.as_ref().unwrap().cdn_key,
+        "pa_abcdefghijklmnopqrstuv"
+    );
+}
+
+/// Forwarding across the Private Channel boundary must NEVER reuse a foreign
+/// pointer:
+/// - Private (`pa_*`) -> Public/DM must re-upload (otherwise recipients fail
+///   downloading `pa_*` without blind tokens).
+/// - Public/DM (non-`pa_*`) -> Private must re-upload (otherwise it leaks
+///   authenticated CDN linkage into the private channel).
+/// - A mismatched `pa_*` prefix or thumbnail prefix must also re-upload.
+#[test]
+fn forwarded_attachment_across_private_boundary_forces_reupload() {
+    let private_channel = ChannelId::new();
+
+    // Private -> DM/Public
+    let priv_att = received_private_photo(private_channel);
+    let plan = plan_forwarded_attachments(&[priv_att], true, false);
+    assert_eq!(plan.len(), 1);
+    assert!(
+        matches!(plan[0], ForwardAttachmentPlan::Reupload(_)),
+        "Private -> Public/DM must re-upload instead of reusing pa_* pointer"
+    );
+
+    // DM/Public -> Private
+    let pub_att = received_photo();
+    let plan = plan_forwarded_attachments(&[pub_att], false, true);
+    assert_eq!(plan.len(), 1);
+    assert!(
+        matches!(plan[0], ForwardAttachmentPlan::Reupload(_)),
+        "Public/DM -> Private must re-upload instead of leaking authenticated CDN pointer"
+    );
+
+    // Mismatched `pa_*` prefix stored inside a non-private conversation
+    let mut mislabeled_priv = received_photo();
+    mislabeled_priv.remote_url = Some("pa_abcdefghijklmnopqrstuv".into());
+    let plan = plan_forwarded_attachments(&[mislabeled_priv], false, false);
+    assert!(
+        matches!(plan[0], ForwardAttachmentPlan::Reupload(_)),
+        "mismatched pa_* key in public/DM forward must force re-upload"
+    );
+
+    // Mismatched thumbnail key prefix (`pa_*` thumbnail on non-`pa_*` main blob)
+    let mut mixed_thumb = received_photo();
+    mixed_thumb.metadata.thumbnail_cdn_key = Some("pa_thumbabcdefghijklmnop".into());
+    let plan = plan_forwarded_attachments(&[mixed_thumb], false, false);
+    assert!(
+        matches!(plan[0], ForwardAttachmentPlan::Reupload(_)),
+        "mismatched pa_* thumbnail key must force re-upload"
     );
 }
 
@@ -38,7 +116,7 @@ fn forwarded_attachment_reuses_its_existing_pointer() {
 fn unpointable_attachment_is_dropped() {
     let mut att = received_photo();
     att.encryption_iv = None;
-    assert!(forwardable_attachments(&[att]).is_empty());
+    assert!(plan_forwarded_attachments(&[att], false, false).is_empty());
 }
 
 // ========================================================================
@@ -856,4 +934,224 @@ async fn desktop_focus_loss_stops_read_marks_but_not_live_streams() {
         task.abort();
     }
     server.abort();
+}
+
+/// C-15(a) & (c): Local edits on captioned media (`MessageContent::Mixed`) must
+/// keep attachments intact in `persist_edit` and `update_message_body`, and
+/// `emit_local_edit_event` must emit the real stored `message_id` + `Mixed`
+/// content instead of a random `MessageId::new()` and plain `Text`.
+#[test]
+fn local_edit_preserves_mixed_captioned_media_and_emits_real_message_id() {
+    use crate::domain::message::{MessageContent, MixedContent};
+    use crate::events::DomainEvent;
+    use crate::storage::repositories::settings_repo::keys;
+
+    let (client, _dir) = test_client();
+    let me = UserId::new();
+    client
+        .settings_repo()
+        .set_string(keys::CURRENT_USER_ID, &me.to_string())
+        .unwrap();
+    client.auth_state().set_logged_in(me, 1, "me".into());
+
+    let channel_id = ChannelId::new();
+    let att_id = AttachmentId::new();
+    let sent_at = 1_700_000_000_000_000_123u64;
+
+    let mut msg = crate::domain::message::Message::new_text(
+        channel_id,
+        ConversationType::Channel,
+        Some(me),
+        String::new(),
+        sent_at,
+    );
+    msg.content = MessageContent::Mixed(MixedContent {
+        text: Some("original caption".into()),
+        attachment_ids: vec![att_id],
+    });
+    msg.attachments = vec![att_id];
+    client.messages().message_repo.insert(&msg).unwrap();
+
+    let handle = client.conversation(ActiveConversation::Channel(channel_id));
+    handle.persist_edit(sent_at, "edited caption");
+
+    let stored = client.messages().get_message_local(&msg.id).unwrap().unwrap();
+    assert!(stored.is_edited);
+    assert_eq!(
+        stored.content,
+        MessageContent::Mixed(MixedContent {
+            text: Some("edited caption".into()),
+            attachment_ids: vec![att_id],
+        }),
+        "persist_edit must preserve MessageContent::Mixed attachments"
+    );
+
+    // Defensive check: calling update_message_body with MessageContent::Text on
+    // a Mixed row must also preserve attachments.
+    client
+        .messages()
+        .update_message_body(&msg.id, &MessageContent::Text("caption v2".into()))
+        .unwrap();
+    let stored2 = client.messages().get_message_local(&msg.id).unwrap().unwrap();
+    assert_eq!(
+        stored2.content,
+        MessageContent::Mixed(MixedContent {
+            text: Some("caption v2".into()),
+            attachment_ids: vec![att_id],
+        }),
+        "update_message_body must not downgrade Mixed to Text"
+    );
+
+    // emit_local_edit_event must emit the real message_id and Mixed content.
+    let mut events = client.subscribe_events();
+    handle.emit_local_edit_event(sent_at, "caption v2");
+    match events.try_recv().expect("MessageEdited event expected") {
+        DomainEvent::MessageEdited {
+            message_id,
+            new_content,
+            channel_id: ev_ch,
+            conversation_type,
+            author_id,
+            target_sent_timestamp,
+        } => {
+            assert_eq!(message_id, msg.id, "must emit real message_id, not random");
+            assert_eq!(ev_ch, channel_id);
+            assert_eq!(conversation_type, ConversationType::Channel);
+            assert_eq!(author_id, me);
+            assert_eq!(target_sent_timestamp, sent_at);
+            assert_eq!(
+                new_content,
+                MessageContent::Mixed(MixedContent {
+                    text: Some("caption v2".into()),
+                    attachment_ids: vec![att_id],
+                })
+            );
+        }
+        other => panic!("expected DomainEvent::MessageEdited, got {other:?}"),
+    }
+}
+
+/// C-15(a), (b) & (c): Anon-group edit SQL must scope by `sender_id`, preserve
+/// `MessageContent::Mixed`, and emit the real `message_id`.
+#[test]
+fn anon_group_edit_sql_scopes_by_sender_id_and_preserves_mixed_media() {
+    use crate::domain::anon_group::AnonGroupId;
+    use crate::domain::message::{MessageContent, MixedContent};
+    use crate::events::DomainEvent;
+    use crate::storage::repositories::settings_repo::keys;
+
+    let (client, _dir) = test_client();
+    let me = UserId::new();
+    let peer = UserId::new();
+    let stranger = UserId::new();
+    client
+        .settings_repo()
+        .set_string(keys::CURRENT_USER_ID, &me.to_string())
+        .unwrap();
+    client.auth_state().set_logged_in(me, 1, "me".into());
+
+    let group_id = AnonGroupId::new();
+    let channel_id: ChannelId = group_id.into();
+    let shared_ts = 1_700_000_000_000_000_777u64;
+    let att_id = AttachmentId::new();
+
+    let mut own_msg = crate::domain::message::Message::new_text(
+        channel_id,
+        ConversationType::AnonGroup,
+        Some(me),
+        String::new(),
+        shared_ts,
+    );
+    own_msg.content = MessageContent::Mixed(MixedContent {
+        text: Some("my photo caption".into()),
+        attachment_ids: vec![att_id],
+    });
+    own_msg.attachments = vec![att_id];
+    client.messages().message_repo.insert(&own_msg).unwrap();
+
+    let peer_msg = crate::domain::message::Message::new_text(
+        channel_id,
+        ConversationType::AnonGroup,
+        Some(peer),
+        "peer original".into(),
+        shared_ts,
+    );
+    client.messages().message_repo.insert(&peer_msg).unwrap();
+
+    // Stranger cannot edit anyone's message at this timestamp.
+    assert!(
+        !client
+            .messages()
+            .message_repo
+            .update_text_by_sender_timestamp(
+                &channel_id,
+                &ConversationType::AnonGroup,
+                &stranger,
+                shared_ts,
+                "hijack",
+            )
+            .unwrap()
+    );
+
+    // Editing as `me` updates ONLY `me`'s row and preserves its Mixed content.
+    assert!(
+        client
+            .messages()
+            .message_repo
+            .update_text_by_sender_timestamp(
+                &channel_id,
+                &ConversationType::AnonGroup,
+                &me,
+                shared_ts,
+                "updated photo caption",
+            )
+            .unwrap()
+    );
+
+    let reloaded_own = client.messages().get_message_local(&own_msg.id).unwrap().unwrap();
+    assert!(reloaded_own.is_edited);
+    assert!(reloaded_own.edited_at.is_some());
+    assert_eq!(
+        reloaded_own.content,
+        MessageContent::Mixed(MixedContent {
+            text: Some("updated photo caption".into()),
+            attachment_ids: vec![att_id],
+        })
+    );
+
+    let reloaded_peer = client
+        .messages()
+        .get_message_local(&peer_msg.id)
+        .unwrap()
+        .unwrap();
+    assert!(!reloaded_peer.is_edited);
+    assert_eq!(
+        reloaded_peer.content,
+        MessageContent::Text("peer original".into()),
+        "peer message at the same timestamp must remain untouched"
+    );
+
+    // Local edit event on AnonGroup emits `own_msg.id` + preserved Mixed content.
+    let mut events = client.subscribe_events();
+    let handle = client.conversation(ActiveConversation::AnonGroup(group_id));
+    handle.emit_local_edit_event(shared_ts, "updated photo caption");
+    match events.try_recv().expect("MessageEdited event expected") {
+        DomainEvent::MessageEdited {
+            message_id,
+            new_content,
+            conversation_type,
+            ..
+        } => {
+            assert_eq!(message_id, own_msg.id);
+            assert_eq!(conversation_type, ConversationType::AnonGroup);
+            assert_eq!(
+                new_content,
+                MessageContent::Mixed(MixedContent {
+                    text: Some("updated photo caption".into()),
+                    attachment_ids: vec![att_id],
+                })
+            );
+        }
+        other => panic!("expected DomainEvent::MessageEdited, got {other:?}"),
+    }
 }

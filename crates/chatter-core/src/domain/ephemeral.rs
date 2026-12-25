@@ -152,6 +152,9 @@ pub struct EphemeralMessage {
     pub message_id: MessageId,
     /// Time-to-live configuration.
     pub ttl: MessageTTL,
+    /// Exact TTL in seconds (supports durations beyond `MessageTTL`, e.g. 8h, 1w, 4w).
+    #[serde(default)]
+    pub ttl_seconds: u32,
     /// When the message will expire (computed when countdown starts).
     pub expires_at: DateTime<Utc>,
     /// When the recipient first read the message.
@@ -168,13 +171,26 @@ impl EphemeralMessage {
     #[must_use]
     pub fn new(message_id: MessageId, ttl: MessageTTL) -> Self {
         let now = Utc::now();
-        let ttl_chrono = chrono::Duration::seconds(ttl.as_secs() as i64);
+        let ttl_secs = ttl.as_secs() as u32;
+        let ttl_chrono = chrono::Duration::seconds(i64::from(ttl_secs));
         Self {
             message_id,
             ttl,
+            ttl_seconds: ttl_secs,
             expires_at: now + ttl_chrono,
             read_at: None,
             countdown_started: false,
+        }
+    }
+
+    /// Exact TTL in seconds, falling back to the legacy `MessageTTL` variant if
+    /// `ttl_seconds` was omitted during deserialization.
+    #[must_use]
+    pub fn ttl_secs(&self) -> u32 {
+        if self.ttl_seconds > 0 {
+            self.ttl_seconds
+        } else {
+            self.ttl.as_secs() as u32
         }
     }
 
@@ -187,7 +203,7 @@ impl EphemeralMessage {
             let now = Utc::now();
             self.read_at = Some(now);
             self.countdown_started = true;
-            let ttl_chrono = chrono::Duration::seconds(self.ttl.as_secs() as i64);
+            let ttl_chrono = chrono::Duration::seconds(i64::from(self.ttl_secs()));
             self.expires_at = now + ttl_chrono;
         }
     }

@@ -74,6 +74,21 @@ impl MessageContent {
     pub fn is_encrypted(&self) -> bool {
         matches!(self, Self::Encrypted(_) | Self::SealedSender(_))
     }
+
+    /// Return a copy of this content with its text/caption updated for an edit.
+    ///
+    /// Preserves `Mixed` (keeping `attachment_ids` intact) so editing a
+    /// captioned media message never downgrades it to plain `Text`.
+    #[must_use]
+    pub fn with_edited_text(&self, new_text: &str) -> Self {
+        match self {
+            Self::Mixed(mixed) => Self::Mixed(MixedContent {
+                text: Some(new_text.to_string()),
+                attachment_ids: mixed.attachment_ids.clone(),
+            }),
+            _ => Self::Text(new_text.to_string()),
+        }
+    }
 }
 
 // ============================================================================

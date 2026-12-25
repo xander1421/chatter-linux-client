@@ -671,24 +671,17 @@ fn wire_changed(
                 });
             }
 
-            // Messages: empty query clears; otherwise search in background.
+            // Messages: empty query clears unless a sender, chat, or date filter is active.
             if weak.upgrade().is_some_and(|w| {
-                w.global::<crate::SearchPane>()
-                    .get_unified_search_category()
-                    .as_str()
-                    == "chats"
-            }) || (query_str.trim().is_empty()
-                && weak.upgrade().is_some_and(|w| {
-                    let pane = w.global::<crate::SearchPane>();
-                    // A sender or chat filter lists its messages without a
-                    // query, as Telegram's "From: …" does.
-                    matches!(
-                        pane.get_unified_search_category().as_str(),
-                        "all" | "messages"
-                    ) && pane.get_unified_search_from().is_empty()
-                        && pane.get_unified_search_in().is_empty()
-                }))
-            {
+                let pane = w.global::<crate::SearchPane>();
+                should_clear_empty_message_search(
+                    &query_str,
+                    pane.get_unified_search_category().as_str(),
+                    pane.get_unified_search_from().as_str(),
+                    pane.get_unified_search_in().as_str(),
+                    pane.get_unified_search_date().as_str(),
+                )
+            }) {
                 if let Some(w) = weak.upgrade() {
                     w.global::<crate::SearchPane>()
                         .set_unified_search_messages(ModelRc::new(VecModel::default()));
@@ -1248,6 +1241,29 @@ fn search_messages(
     (rows, page.counts, thumbnails, kinds)
 }
 
+fn should_clear_empty_message_search(
+    query: &str,
+    category: &str,
+    from: &str,
+    in_chat: &str,
+    date: &str,
+) -> bool {
+    if category == "chats" {
+        return true;
+    }
+    if !query.trim().is_empty() {
+        return false;
+    }
+    if !matches!(category, "all" | "messages") {
+        return false;
+    }
+    let parsed_date = SearchQuery::from_controls("", "all", "relevance", date);
+    from.is_empty()
+        && in_chat.is_empty()
+        && parsed_date.since.is_none()
+        && parsed_date.until.is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1257,5 +1273,34 @@ mod tests {
         assert_eq!(person_query(" @dev13883.75 "), "dev13883.75");
         assert_eq!(person_query("dev13883.75"), "dev13883.75");
         assert!(resolvable_person_query(person_query("@dev13883.75")));
+    }
+
+    #[test]
+    fn empty_query_with_date_filter_runs_under_all_and_messages() {
+        // Empty query with no filters clears under All / Messages.
+        assert!(should_clear_empty_message_search("", "all", "", "", ""));
+        assert!(should_clear_empty_message_search("", "all", "", "", "all"));
+        assert!(should_clear_empty_message_search(
+            "   ", "messages", "", "", "all"
+        ));
+        assert!(should_clear_empty_message_search(
+            "hello", "chats", "", "", "today"
+        ));
+
+        // Active date filters must NOT clear under All / Messages even when text is empty.
+        for category in ["all", "messages"] {
+            for date in [
+                "today",
+                "week",
+                "month",
+                "year",
+                "custom:2026-01-01..2026-01-31",
+            ] {
+                assert!(
+                    !should_clear_empty_message_search("", category, "", "", date),
+                    "date filter {date} under {category} must execute search"
+                );
+            }
+        }
     }
 }

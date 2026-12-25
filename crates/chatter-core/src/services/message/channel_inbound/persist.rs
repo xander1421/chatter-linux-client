@@ -19,6 +19,7 @@ impl ChannelInbound {
     pub(crate) fn persist_message_admitted(
         messages: &MessageService,
         message: &mut Message,
+        disappearing_ttl_secs: Option<u32>,
         channel_id: ChannelId,
         hint: PresenceHint,
         session: &ReceiveSession,
@@ -33,6 +34,23 @@ impl ChannelInbound {
         ) {
             Ok((inserted, Some(stored))) => {
                 *message = stored;
+                if let Some(ttl) = disappearing_ttl_secs
+                    && ttl > 0
+                    && !message.is_deleted
+                    && let Err(error) = messages.ephemeral_service.track_armed_if_missing_admitted(
+                        message.id,
+                        ttl,
+                        Some(session),
+                    )
+                {
+                    tracing::warn!(
+                        %channel_id,
+                        message_id = %message.id,
+                        ttl_seconds = ttl,
+                        %error,
+                        "Failed to arm local disappearing timer for inbound channel message"
+                    );
+                }
                 Some(if inserted {
                     Persisted::New
                 } else {

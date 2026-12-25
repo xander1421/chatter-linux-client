@@ -14,12 +14,21 @@ impl MessageService {
     ) -> Result<(), MessageError> {
         let me = self.current_user_id()?;
         if let Some(mut message) = self.message_repo.get(message_id)? {
+            // Preserve `Mixed` attachments if a text-only edit arrives for a
+            // captioned media message.
+            let effective_content = match (&message.content, new_content) {
+                (
+                    crate::domain::message::MessageContent::Mixed(_),
+                    crate::domain::message::MessageContent::Text(text),
+                ) => message.content.with_edited_text(text),
+                _ => new_content.clone(),
+            };
             if message.sender_id != Some(me)
-                || (message.is_edited && message.content == *new_content)
+                || (message.is_edited && message.content == effective_content)
             {
                 return Ok(());
             }
-            message.content = new_content.clone();
+            message.content = effective_content;
             message.is_edited = true;
             message.edited_at = Some(chrono::Utc::now());
             message.updated_at = chrono::Utc::now();

@@ -548,3 +548,158 @@ async fn acceptance_uses_profile_captured_before_registration_suspends() {
         .unwrap();
     assert_eq!(own.display_name.as_deref(), Some("captured"));
 }
+
+fn assert_no_anon_group_rows(client: &ChatterClient) {
+    let db = &client.messages().database;
+    let conn = db.connection().unwrap();
+    let groups: i64 = conn
+        .query_row("SELECT count(*) FROM anon_groups", [], |r| r.get(0))
+        .unwrap();
+    let mailboxes: i64 = conn
+        .query_row("SELECT count(*) FROM anon_group_mailboxes", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let members: i64 = conn
+        .query_row("SELECT count(*) FROM anon_group_members", [], |r| r.get(0))
+        .unwrap();
+    let msgs: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM messages WHERE conversation_type = 'anon_group'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let timer_settings: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM settings WHERE key LIKE 'conv.disappearing.anon_group.%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(groups, 0, "failed create leaked anon_groups row");
+    assert_eq!(mailboxes, 0, "failed create leaked anon_group_mailboxes row");
+    assert_eq!(members, 0, "failed create leaked anon_group_members row");
+    assert_eq!(msgs, 0, "failed create leaked timer notice message");
+    assert_eq!(timer_settings, 0, "failed create leaked timer setting");
+}
+
+#[tokio::test]
+async fn create_anon_group_without_tor_fails_closed_and_leaves_zero_rows() {
+    let f = Fixture::new();
+    let service = f.client.anon_groups();
+
+    // Ensure no Tor/onion secret route is configured (simulates ONION=0 or no pinned .onion).
+    service.grpc_pool.set_onion_address(None);
+
+    let err = service
+        .create_group("Ghost Test".into(), vec![UserId::new()])
+        .await
+        .expect_err("create_group must fail when Tor is unavailable");
+    assert!(
+        matches!(err, AnonGroupError::TorUnavailable(_)),
+        "expected TorUnavailable, got {err:?}"
+    );
+    assert!(
+        err.user_message().contains("Tor"),
+        "user_message must explain Tor requirement: {}",
+        err.user_message()
+    );
+    assert_no_anon_group_rows(&f.client);
+
+    let err_roles = service
+        .create_group_with_roles(
+            "Ghost Test Roles".into(),
+            vec![(UserId::new(), AnonGroupRole::Admin)],
+        )
+        .await
+        .expect_err("create_group_with_roles must fail when Tor is unavailable");
+    assert!(matches!(err_roles, AnonGroupError::TorUnavailable(_)));
+    assert_no_anon_group_rows(&f.client);
+}
+
+#[tokio::test]
+async fn create_anon_group_remote_or_local_failure_leaves_zero_rows() {
+    let f = Fixture::new();
+    let service = f.client.anon_groups();
+
+    // (a) Remote mailbox failure writes zero local rows.
+    let err = service
+        .create_group_with_mailbox("Remote Fail".into(), vec![], |_| async {
+            Err(AnonGroupError::MessageError(
+                "remote mailbox creation failed".into(),
+            ))
+        })
+        .await
+        .expect_err("remote mailbox error must fail group creation");
+    assert!(matches!(err, AnonGroupError::MessageError(_)));
+    assert_no_anon_group_rows(&f.client);
+
+    // (b) Local write failure inside initialize_owned_group rolls back atomically.
+    let db = &f.client.messages().database;
+    db.connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_owner_member BEFORE INSERT ON anon_group_members
+             BEGIN SELECT RAISE(ABORT, 'injected member write failure'); END;",
+        )
+        .unwrap();
+    let err = service
+        .create_group_with_mailbox("Local Member Fail".into(), vec![], |group_id| async move {
+            let now = Utc::now();
+            Ok(AnonGroupMailbox {
+                id: Uuid::new_v4().to_string(),
+                group_id,
+                public_key: [1; 32],
+                private_key: [2; 64],
+                token_id: "tok".into(),
+                created_at: now,
+                expires_at: now + chrono::Duration::days(30),
+            })
+        })
+        .await
+        .expect_err("member insert failure must fail group creation");
+    assert!(matches!(err, AnonGroupError::Storage(_)));
+    assert_no_anon_group_rows(&f.client);
+    db.connection()
+        .unwrap()
+        .execute_batch("DROP TRIGGER reject_owner_member")
+        .unwrap();
+
+    // (c) Post-insert timer initialization failure triggers rollback_owned_group.
+    db.connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_timer_notice BEFORE INSERT ON messages
+             WHEN NEW.conversation_type = 'anon_group'
+             BEGIN SELECT RAISE(ABORT, 'injected timer notice failure'); END;",
+        )
+        .unwrap();
+    let err = service
+        .create_group_with_mailbox("Timer Fail".into(), vec![], |group_id| async move {
+            let now = Utc::now();
+            Ok(AnonGroupMailbox {
+                id: Uuid::new_v4().to_string(),
+                group_id,
+                public_key: [3; 32],
+                private_key: [4; 64],
+                token_id: "tok2".into(),
+                created_at: now,
+                expires_at: now + chrono::Duration::days(30),
+            })
+        })
+        .await
+        .expect_err("timer init failure must roll back group creation");
+    assert!(matches!(err, AnonGroupError::Storage(_)));
+    assert_no_anon_group_rows(&f.client);
+    db.connection()
+        .unwrap()
+        .execute_batch("DROP TRIGGER reject_timer_notice")
+        .unwrap();
+
+    // Sanity: user_message for ONION=0 build specifically says unavailable in this build.
+    assert_eq!(
+        AnonGroupError::TorUnavailable("this build has none").user_message(),
+        "Anonymous groups require Tor (unavailable in this build)."
+    );
+}

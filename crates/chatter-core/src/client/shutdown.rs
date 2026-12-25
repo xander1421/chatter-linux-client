@@ -117,6 +117,12 @@ impl ChatterClient {
         // Disconnect gRPC
         self.services.auth_service.disconnect();
 
+        // Any mid-flight attachment download interrupted by logout/shutdown must
+        // not remain wedged in `Downloading` on the next login.
+        if let Err(e) = self.services.attachment_repo.reset_stale_downloading() {
+            tracing::warn!(error = %e, "Failed to reset stale Downloading attachments on shutdown");
+        }
+
         self.started.store(false, Ordering::SeqCst);
     }
 }

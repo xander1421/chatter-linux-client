@@ -852,16 +852,33 @@ async fn upload_attachments(
     let mut attachments = Vec::with_capacity(pending.len());
     for att in pending {
         if let Some(pointer) = &att.pointer {
-            pointers.push(pointer.clone());
-            if let Ok(Some(full_att)) = attachment_service.get(&att.id) {
-                attachments.push(full_att);
+            let target_private = attachment_service.uses_private_channel_route();
+            if crate::services::attachment::pointer_matches_storage_domain(pointer, target_private)
+            {
+                pointers.push(pointer.clone());
+                if let Ok(Some(full_att)) = attachment_service.get(&att.id) {
+                    attachments.push(full_att);
+                }
+                // Already uploaded (e.g. a GIF from the picker): its tray tile is
+                // done the moment the send starts.
+                if let Some(client) = client {
+                    client.emit_upload_state(att.id, AttachmentUploadState::Sent);
+                }
+                continue;
             }
-            // Already uploaded (e.g. a GIF from the picker): its tray tile is
-            // done the moment the send starts.
-            if let Some(client) = client {
-                client.emit_upload_state(att.id, AttachmentUploadState::Sent);
+            // Cross-domain pointer mismatch: never reuse a `pa_*` pointer outside
+            // a private channel (breaks downloads without blind tokens) and never
+            // reuse an authenticated CDN pointer inside a private channel (leaks
+            // CDN identity linkage). Re-upload from local bytes if a file path is
+            // present; otherwise fail closed.
+            if att.path.as_os_str().is_empty() {
+                if let Some(client) = client {
+                    client.emit_upload_state(att.id, AttachmentUploadState::Failed);
+                }
+                return Err(AttachmentError::InvalidAttachment(
+                    "attachment pointer storage domain does not match target conversation".into(),
+                ));
             }
-            continue;
         }
         let staged = match client {
             Some(client) => client.staged_upload_file(&att.path).await?,

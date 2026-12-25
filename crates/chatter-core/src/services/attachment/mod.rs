@@ -227,6 +227,30 @@ pub(crate) fn ensure_attachments_dir_at(dir: &std::path::Path) -> std::io::Resul
     Ok(())
 }
 
+/// Whether a CDN object key belongs to the blind-token private-channel storage
+/// domain (`pa_*`).
+pub(crate) fn is_private_cdn_key(cdn_key: &str) -> bool {
+    cdn_key.starts_with("pa_")
+}
+
+/// Whether an attachment pointer's CDN object key(s) match the destination
+/// conversation's storage domain (`true` = private channel `pa_*`, `false` =
+/// authenticated/standard non-`pa_*`).
+pub(crate) fn pointer_matches_storage_domain(
+    pointer: &chatter_proto::content_v1::AttachmentPointer,
+    target_private: bool,
+) -> bool {
+    if is_private_cdn_key(&pointer.cdn_key) != target_private {
+        return false;
+    }
+    if !pointer.thumbnail_cdn_key.is_empty()
+        && is_private_cdn_key(&pointer.thumbnail_cdn_key) != target_private
+    {
+        return false;
+    }
+    true
+}
+
 /// Attachment service for file operations.
 ///
 /// The `grpc_pool` field is required for upload/download operations but

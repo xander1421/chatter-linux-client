@@ -151,31 +151,148 @@ fn record_sent_receipt(client: &ChatterClient, entry: &PendingReceipt) {
     }
 }
 
-/// Re-shape stored attachments into send inputs that reuse the CDN blob they
-/// already have, instead of re-uploading a local file that a forwarded message
-/// (received, never on this disk) does not have in the first place.
+/// Plan how a forwarded attachment should be transmitted to `target`.
+#[derive(Debug)]
+enum ForwardAttachmentPlan {
+    /// Same storage domain: reuse the existing CDN blob without re-uploading.
+    ReusePointer(crate::state::chat_state::PendingAttachment),
+    /// Crosses the private-channel storage boundary (or has a mismatched `pa_`
+    /// prefix / `private_channel` tag): must decrypt local bytes (downloading
+    /// first if needed) and re-encrypt + re-upload in the destination domain.
+    Reupload(crate::domain::attachment::Attachment),
+}
+
+/// Decide for each stored attachment whether its existing CDN pointer can be
+/// reused safely in the target storage domain, or whether it must be
+/// re-encrypted and re-uploaded across the Private Channel boundary.
 ///
 /// An attachment whose local record lost its CDN key, blob key or digest cannot
-/// be re-pointed and is dropped — a pointer the receiver cannot decrypt is
-/// worse than a missing one.
-fn forwardable_attachments(
+/// be re-pointed or decrypted and is dropped — a pointer the receiver cannot
+/// decrypt is worse than a missing one.
+fn plan_forwarded_attachments(
     attachments: &[crate::domain::attachment::Attachment],
-) -> Vec<crate::state::chat_state::PendingAttachment> {
+    source_uses_private: bool,
+    target_uses_private: bool,
+) -> Vec<ForwardAttachmentPlan> {
+    use crate::services::attachment::pointer_matches_storage_domain;
     use crate::state::chat_state::PendingAttachment;
+
     attachments
         .iter()
         .filter_map(|att| {
             let pointer = att.to_pointer()?;
-            Some(PendingAttachment::with_pointer(
-                att.id,
-                std::path::PathBuf::new(),
-                att.metadata.name.clone(),
-                att.metadata.size,
-                att.metadata.mime_type.clone(),
-                pointer,
-            ))
+            let same_domain = source_uses_private == target_uses_private
+                && att.private_channel.is_some() == target_uses_private
+                && pointer_matches_storage_domain(&pointer, target_uses_private);
+            if same_domain {
+                Some(ForwardAttachmentPlan::ReusePointer(
+                    PendingAttachment::with_pointer(
+                        att.id,
+                        std::path::PathBuf::new(),
+                        att.metadata.name.clone(),
+                        att.metadata.size,
+                        att.metadata.mime_type.clone(),
+                        pointer,
+                    ),
+                ))
+            } else {
+                Some(ForwardAttachmentPlan::Reupload(att.clone()))
+            }
         })
         .collect()
+}
+
+/// Sanitize a filename to a safe single path component for temporary staging.
+fn safe_temp_filename(name: &str) -> String {
+    std::path::Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("attachment")
+        .to_string()
+}
+
+/// Re-encrypt and re-upload an attachment into `target_attachments`'s storage
+/// domain when a forward crosses the Private Channel boundary.
+async fn reupload_attachment_across_boundary(
+    source_attachments: &crate::services::AttachmentService,
+    target_attachments: &crate::services::AttachmentService,
+    att: &crate::domain::attachment::Attachment,
+) -> ConversationResult<crate::state::chat_state::PendingAttachment> {
+    use crate::domain::attachment::ContentLocation;
+    use crate::services::attachment::attachment_file_path;
+    use crate::state::chat_state::PendingAttachment;
+
+    let file_path = attachment_file_path(&att.id);
+    let on_disk = att.content_location == ContentLocation::OnFilesystem && file_path.exists();
+    if !on_disk {
+        source_attachments
+            .download_to_filesystem(&att.id)
+            .await
+            .map_err(|e| {
+                ConversationError::Other(format!(
+                    "Could not download attachment before forwarding across channel privacy boundary: {e}"
+                ))
+            })?;
+    }
+
+    let att_id = att.id;
+    let decrypt_svc = source_attachments.clone();
+    let plaintext = tokio::task::spawn_blocking(move || decrypt_svc.decrypt_auto(&att_id))
+        .await
+        .map_err(|e| ConversationError::Other(format!("Attachment decrypt task failed: {e}")))?
+        .map_err(|e| {
+            ConversationError::Other(format!(
+                "Local attachment bytes unavailable for cross-boundary forward: {e}"
+            ))
+        })?;
+
+    let temp_dir = tempfile::tempdir().map_err(|e| {
+        ConversationError::Other(format!(
+            "Failed to create staging directory for forwarded attachment: {e}"
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(temp_dir.path(), std::fs::Permissions::from_mode(0o700));
+    }
+    let staged_name = safe_temp_filename(&att.metadata.name);
+    let temp_path = temp_dir.path().join(&staged_name);
+    tokio::fs::write(&temp_path, plaintext.as_slice())
+        .await
+        .map_err(|e| {
+            ConversationError::Other(format!(
+                "Failed to stage decrypted attachment for re-upload: {e}"
+            ))
+        })?;
+    // Zeroize decrypted buffer as soon as it is staged.
+    drop(plaintext);
+
+    let uploaded = target_attachments
+        .upload_to_cdn_encrypted(&temp_path)
+        .await
+        .map_err(|e| {
+            ConversationError::Other(format!(
+                "Failed to re-upload forwarded attachment in target channel domain: {e}"
+            ))
+        })?;
+    // Remove staged plaintext immediately after encrypted upload finishes.
+    drop(temp_dir);
+
+    let mut fresh_pointer = uploaded.to_attachment_pointer();
+    if att.to_pointer().is_some_and(|p| p.voice_note) {
+        fresh_pointer.voice_note = true;
+    }
+
+    Ok(PendingAttachment::with_pointer(
+        uploaded.attachment_id,
+        std::path::PathBuf::new(),
+        att.metadata.name.clone(),
+        uploaded.plaintext_size,
+        att.metadata.mime_type.clone(),
+        fresh_pointer,
+    ))
 }
 
 /// Resolve a UI channel to Saved storage only with authenticated own identity

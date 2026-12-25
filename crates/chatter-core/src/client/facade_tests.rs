@@ -122,6 +122,126 @@ mod upload_attachments_tests {
             ),
         }
     }
+
+    #[tokio::test]
+    async fn upload_attachments_rejects_cross_domain_pointers() {
+        let (svc, _tmp) = make_service();
+        let private_channel_id = crate::domain::ChannelId::new();
+        let private_svc = svc.for_conversation(&crate::state::ActiveConversation::Channel(
+            private_channel_id,
+        ));
+        assert!(
+            private_svc.uses_private_channel_route(),
+            "unknown/non-public channel defaults to private attachment route"
+        );
+
+        let pa_pointer = chatter_proto::content_v1::AttachmentPointer {
+            cdn_key: "pa_abcdefghijklmnopqrstuv".into(),
+            content_type: "image/jpeg".into(),
+            file_name: "priv.jpg".into(),
+            encryption_key: vec![1u8; 64],
+            digest: vec![2u8; 32],
+            plaintext_size: 128,
+            ..Default::default()
+        };
+        let auth_pointer = chatter_proto::content_v1::AttachmentPointer {
+            cdn_key: "regular-cdn-key-123".into(),
+            content_type: "image/jpeg".into(),
+            file_name: "pub.jpg".into(),
+            encryption_key: vec![3u8; 64],
+            digest: vec![4u8; 32],
+            plaintext_size: 128,
+            ..Default::default()
+        };
+
+        let pending_pa = vec![PendingAttachment::with_pointer(
+            AttachmentId::from_cdn_key(&pa_pointer.cdn_key),
+            std::path::PathBuf::new(),
+            "priv.jpg".into(),
+            128,
+            "image/jpeg".into(),
+            pa_pointer.clone(),
+        )];
+        let pending_auth = vec![PendingAttachment::with_pointer(
+            AttachmentId::from_cdn_key(&auth_pointer.cdn_key),
+            std::path::PathBuf::new(),
+            "pub.jpg".into(),
+            128,
+            "image/jpeg".into(),
+            auth_pointer.clone(),
+        )];
+
+        // Private pointer sent to public/DM service MUST fail closed.
+        assert!(matches!(
+            upload_attachments(&pending_pa, &svc, None).await,
+            Err(AttachmentError::InvalidAttachment(_))
+        ));
+        // Authenticated pointer sent to private-channel service MUST fail closed.
+        assert!(matches!(
+            upload_attachments(&pending_auth, &private_svc, None).await,
+            Err(AttachmentError::InvalidAttachment(_))
+        ));
+        // Matching domains succeed without re-uploading.
+        let ok_pub = upload_attachments(&pending_auth, &svc, None).await.unwrap();
+        assert_eq!(ok_pub.pointers.len(), 1);
+        assert_eq!(ok_pub.pointers[0].cdn_key, "regular-cdn-key-123");
+
+        let ok_priv = upload_attachments(&pending_pa, &private_svc, None)
+            .await
+            .unwrap();
+        assert_eq!(ok_priv.pointers.len(), 1);
+        assert_eq!(ok_priv.pointers[0].cdn_key, "pa_abcdefghijklmnopqrstuv");
+    }
+
+    #[test]
+    fn client_startup_resets_stale_downloading_attachments() {
+        static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+        MOCK_KEYRING.call_once(|| {
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap().to_string();
+        let att_id = AttachmentId::new();
+
+        // Session 1: persist an attachment stuck in Downloading (simulating crash/kill).
+        {
+            let client = ChatterClient::builder()
+                .server_url("https://localhost:1")
+                .data_dir(&data_dir)
+                .build()
+                .unwrap();
+            let mut att = crate::domain::attachment::Attachment::new(
+                att_id,
+                crate::domain::attachment::FileMetadata::new(
+                    "wedged.jpg".into(),
+                    "image/jpeg".into(),
+                    1024,
+                ),
+            );
+            att.status = crate::domain::attachment::AttachmentStatus::Downloading;
+            att.content_location = crate::domain::attachment::ContentLocation::NotDownloaded;
+            att.remote_url = Some("cdn-wedged".into());
+            client.services.attachment_repo.insert(&att).unwrap();
+            assert_eq!(
+                client.get_attachment(&att_id).unwrap().status,
+                crate::domain::attachment::AttachmentStatus::Downloading
+            );
+        }
+
+        // Session 2 (restart): opening the client resets Downloading -> Pending.
+        let restarted = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(&data_dir)
+            .build()
+            .unwrap();
+        let recovered = restarted.get_attachment(&att_id).unwrap();
+        assert_eq!(
+            recovered.status,
+            crate::domain::attachment::AttachmentStatus::Pending,
+            "stale Downloading row must be reset to Pending on startup"
+        );
+    }
 }
 
 #[cfg(test)]
