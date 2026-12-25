@@ -136,6 +136,20 @@ impl RouterHandle {
         }
     }
 
+    /// Test-only handle that exposes raw commands instead of spawning the actor thread.
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn capture() -> (Arc<Self>, UnboundedReceiver<RouterCommand>) {
+        let (commands, inbox) = unbounded_channel();
+        (
+            Arc::new(Self {
+                commands,
+                thread: Mutex::new(None),
+            }),
+            inbox,
+        )
+    }
+
     /// Submit work. Fails only once the actor is gone.
     pub fn send(&self, command: RouterCommand) -> Result<(), MeshError> {
         self.commands

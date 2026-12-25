@@ -661,3 +661,51 @@ async fn a_small_file_still_rides_one_packet_and_a_large_one_streams() {
         "and anything above one packet's worth announces itself instead"
     );
 }
+
+#[tokio::test]
+async fn discovery_still_dials_and_queues_new_peers_while_inbound_peripheral_link_is_active() {
+    let (mut runtime, radio, state) = runtime();
+    let (dial_tx, dial_rx) = tokio::sync::mpsc::unbounded_channel();
+    runtime.dial_tx = dial_tx;
+    runtime.dial_rx = Some(dial_rx);
+
+    // Bring up one inbound Peripheral link (the exact condition that used to
+    // pass PeripheralConnectionState::Connected globally and cancel every scan).
+    let inbound_link = LinkId::new("/mock/inbound-1");
+    state.with(|inner| {
+        inner.links.link_up(inbound_link.clone(), LinkRole::Peripheral);
+        inner.links.set_writable(&inbound_link, true);
+        inner.max_write.insert(inbound_link.clone(), 512);
+    });
+    assert_eq!(state.with(|s| s.links.count_role(LinkRole::Peripheral)), 1);
+
+    // Discovering a brand-new peer must dial it, not drop it as CancelStaleConnection.
+    runtime
+        .on_discovered("AA:BB:CC:DD:EE:02", -60, PairingBeacon::default())
+        .await;
+    assert!(
+        runtime.dial_in_flight,
+        "new peer must be dialed even while an inbound peripheral link is active"
+    );
+    runtime.settle_dial().await;
+    assert_eq!(radio.connect_attempts(), vec!["AA:BB:CC:DD:EE:02"]);
+
+    // Fill the outbound central link budget while the inbound peripheral link is
+    // still active; another discovered peer must be queued rather than dropped.
+    state.with(|inner| {
+        for i in 0..MAX_CENTRAL_LINKS {
+            let link = LinkId::new(format!("/mock/central-{i}"));
+            inner.links.link_up(link.clone(), LinkRole::Central);
+            inner.links.set_writable(&link, true);
+            inner.max_write.insert(link, 512);
+        }
+    });
+    runtime
+        .on_discovered("AA:BB:CC:DD:EE:03", -55, PairingBeacon::default())
+        .await;
+    assert_eq!(
+        state.with(|inner| inner.scheduler.candidate_count()),
+        1,
+        "discovered peer at central budget cap must be queued while peripheral link is active"
+    );
+}

@@ -23,6 +23,8 @@
 //! Non-text frames are swallowed rather than surfaced, per the [`RelayStream`]
 //! contract: ping/pong is tungstenite's business and Nostr is a text protocol.
 
+use std::time::Duration;
+
 use chatter_mesh_nostr::NostrError;
 use chatter_mesh_nostr::relay::{BoxFuture, RelaySink, RelayStream};
 use futures::stream::{SplitSink, SplitStream};
@@ -31,6 +33,13 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+/// Bounded WebSocket frame write timeout so a stalled Tor stream cannot hold a
+/// relay client indefinitely.
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bounded WebSocket close-handshake timeout so shutdown and panic-wipe never
+/// wedge waiting for a stalled peer to drain the close frame.
+const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Largest relay message we buffer (tungstenite allows 64 MiB by default).
 /// Exceeding it closes the connection, so it sits above what relays usually
@@ -84,10 +93,13 @@ where
 {
     fn send(&mut self, text: String) -> BoxFuture<'_, Result<(), NostrError>> {
         Box::pin(async move {
-            self.inner
-                .send(Message::Text(text.into()))
-                .await
-                .map_err(|error| NostrError::Relay(format!("websocket send failed: {error}")))
+            tokio::time::timeout(
+                WS_WRITE_TIMEOUT,
+                self.inner.send(Message::Text(text.into())),
+            )
+            .await
+            .map_err(|_| NostrError::Relay("websocket send timed out".to_string()))?
+            .map_err(|error| NostrError::Relay(format!("websocket send failed: {error}")))
         })
     }
 
@@ -97,9 +109,9 @@ where
             // already gone away makes this fail, which is not worth surfacing: the
             // caller's only reaction would be to drop the socket, which is what
             // happens anyway.
-            self.inner
-                .close()
+            tokio::time::timeout(WS_CLOSE_TIMEOUT, self.inner.close())
                 .await
+                .map_err(|_| NostrError::Relay("websocket close timed out".to_string()))?
                 .map_err(|error| NostrError::Relay(format!("websocket close failed: {error}")))
         })
     }
@@ -159,5 +171,37 @@ mod tests {
         assert!(stream.recv().await.is_err());
         drop(stream);
         sender.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_send_and_close_time_out_instead_of_hanging() {
+        // Tiny duplex buffer with an unread peer so writes and close flush stall.
+        let (client, _server) = tokio::io::duplex(16);
+        let client =
+            WebSocketStream::from_raw_socket(client, Role::Client, Some(relay_websocket_config()))
+                .await;
+        let mut sink = WsSink {
+            inner: client.split().0,
+        };
+
+        let send_err = sink.send("x".repeat(1024)).await.unwrap_err();
+        assert!(
+            send_err.to_string().contains("timed out"),
+            "unexpected send error: {send_err}"
+        );
+
+        let (client2, _server2) = tokio::io::duplex(16);
+        let client2 =
+            WebSocketStream::from_raw_socket(client2, Role::Client, Some(relay_websocket_config()))
+                .await;
+        let mut sink2 = WsSink {
+            inner: client2.split().0,
+        };
+        let _ = sink2.send("x".repeat(1024)).await;
+        let close_err = sink2.close().await.unwrap_err();
+        assert!(
+            close_err.to_string().contains("timed out"),
+            "unexpected close error: {close_err}"
+        );
     }
 }

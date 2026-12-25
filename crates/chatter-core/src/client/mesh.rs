@@ -160,6 +160,27 @@ impl ChatterClient {
         crate::services::mesh::mapping::peer_user_id(&self.mesh().local_peer())
     }
 
+    /// Our own derived sender `UserId` for a specific mesh conversation scope.
+    /// Returns `None` when the mesh identity is unset (disabled or wiped).
+    #[cfg(feature = "mesh")]
+    pub fn mesh_local_user_id_for(
+        &self,
+        conversation: &crate::services::mesh::MeshConversation,
+    ) -> Option<crate::domain::ids::UserId> {
+        self.mesh().local_user_id_for(conversation)
+    }
+
+    /// Whether `sender` is this device in `conversation`, matching both the
+    /// active scope identity and previously rotated local broadcast epochs.
+    #[cfg(feature = "mesh")]
+    pub fn mesh_is_local_sender(
+        &self,
+        conversation: &crate::services::mesh::MeshConversation,
+        sender: &crate::domain::ids::UserId,
+    ) -> bool {
+        self.mesh().is_local_sender(conversation, sender)
+    }
+
     /// This device's mesh fingerprint, shown beside a peer's so both sides of
     /// an out-of-band comparison have something to read out.
     #[cfg(feature = "mesh")]

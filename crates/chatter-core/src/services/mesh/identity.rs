@@ -20,9 +20,10 @@
 //!
 //! [`MeshIdentityStore`]: crate::storage::mesh_identity_store::MeshIdentityStore
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::collections::btree_map::Entry;
 
+use chatter_mesh::ids::PeerId;
 use chatter_mesh_noise::MeshIdentity;
 use chatter_mesh_nostr::NostrError;
 #[cfg(test)]
@@ -30,17 +31,79 @@ use chatter_mesh_nostr::identity::derive_for_bridge;
 use chatter_mesh_nostr::identity::{NostrIdentity, derive_for_geohash};
 use hkdf::Hkdf;
 use sha2::Sha256;
+use zeroize::Zeroizing;
+
+use crate::domain::ids::UserId;
+
+use super::mapping::{self, MeshConversation};
+
+/// Bounded number of historical local broadcast epochs remembered in-process
+/// so own-message attribution survives identity rotation.
+const MAX_LOCAL_EPOCHS: usize = 64;
+
+pub(super) struct LocalEpoch {
+    pub(super) peer: PeerId,
+    pub(super) nostr_seed: Zeroizing<[u8; 32]>,
+}
+
+pub(super) type LocalEpochs = std::sync::Arc<parking_lot::RwLock<VecDeque<LocalEpoch>>>;
 
 pub(super) type ActiveMeshIdentity =
     std::sync::Arc<parking_lot::RwLock<Option<std::sync::Arc<MeshIdentity>>>>;
 
+pub(super) fn record_local_epoch(epochs: &LocalEpochs, identity: &MeshIdentity) {
+    let peer = identity.peer_id();
+    let seed = Zeroizing::new(nostr_device_seed(identity));
+    let mut guard = epochs.write();
+    if guard.iter().any(|entry| entry.peer == peer) {
+        return;
+    }
+    guard.push_back(LocalEpoch {
+        peer,
+        nostr_seed: seed,
+    });
+    while guard.len() > MAX_LOCAL_EPOCHS {
+        guard.pop_front();
+    }
+}
+
 pub(super) fn activate_broadcast_epoch(
     active: &ActiveMeshIdentity,
+    epochs: &LocalEpochs,
     identity: std::sync::Arc<MeshIdentity>,
 ) {
+    record_local_epoch(epochs, &identity);
     // Announce-policy integration: refresh the generated nickname here with
     // MeshConfig::on_identity_rotated(&identity.peer_id()) before publishing the epoch.
     *active.write() = Some(identity);
+}
+
+pub(super) fn geohash_user_id_from_seed(seed: &[u8; 32], cell: &str) -> Option<UserId> {
+    let derived = derive_for_geohash(seed, cell).ok()?;
+    let peer = super::nostr::chat_peer(derived.public_key_hex());
+    Some(mapping::peer_user_id(&peer))
+}
+
+pub(super) fn geohash_user_id(identity: &MeshIdentity, cell: &str) -> Option<UserId> {
+    let seed = Zeroizing::new(nostr_device_seed(identity));
+    geohash_user_id_from_seed(&seed, cell)
+}
+
+pub(super) fn matches_local_epoch(
+    epochs: &LocalEpochs,
+    conversation: &MeshConversation,
+    sender: &UserId,
+) -> bool {
+    let guard = epochs.read();
+    match conversation {
+        MeshConversation::PrivateChannel(_) => false,
+        MeshConversation::Geohash(cell) => guard.iter().any(|epoch| {
+            geohash_user_id_from_seed(&epoch.nostr_seed, cell).as_ref() == Some(sender)
+        }),
+        MeshConversation::Room | MeshConversation::Channel(_) | MeshConversation::Dm(_) => {
+            guard.iter().any(|epoch| mapping::peer_user_id(&epoch.peer) == *sender)
+        }
+    }
 }
 
 /// Domain separator for the Nostr device seed.

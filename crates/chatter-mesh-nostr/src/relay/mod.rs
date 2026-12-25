@@ -57,11 +57,11 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use crate::error::NostrError;
 use crate::types::NostrEvent;
@@ -303,15 +303,25 @@ pub enum RelayEvent {
     },
 }
 
+/// Upper bound on a single relay sink write inside [`RelayClient`].
+const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on graceful sink close during [`RelayClient::shutdown`].
+const RELAY_CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
+
 type EventSender = tokio::sync::mpsc::UnboundedSender<RelayEvent>;
 
 // --- The client ------------------------------------------------------------
 
+struct ActiveSink {
+    generation: u64,
+    sink: Box<dyn RelaySink>,
+}
+
 #[derive(Default)]
 struct ClientState {
-    sink: Option<Box<dyn RelaySink>>,
     connected: bool,
     shutdown: bool,
+    generation: u64,
     reconnect_attempts: u32,
     /// Subscription id → its `REQ` frame. Relays forget subscriptions with the
     /// socket, so every one of these is replayed on each (re)connect.
@@ -331,7 +341,14 @@ pub struct RelayClient {
     connector: Arc<dyn RelayConnector>,
     config: RelayClientConfig,
     events: EventSender,
+    /// Metadata lock: never held across socket I/O so status checks, disconnects,
+    /// and shutdown never deadlock behind a stalled relay write.
     state: Mutex<ClientState>,
+    /// Write-half lock, separate from `state`.
+    sink: Mutex<Option<ActiveSink>>,
+    shutdown_tx: watch::Sender<bool>,
+    generation_tx: watch::Sender<u64>,
+    gave_up: AtomicBool,
 }
 
 impl RelayClient {
@@ -347,17 +364,28 @@ impl RelayClient {
     ) -> Result<Self, NostrError> {
         let url = normalize_relay_url(url, None)
             .ok_or_else(|| NostrError::Relay(format!("not a relay URL: {}", clip(url))))?;
+        let (shutdown_tx, _) = watch::channel(false);
+        let (generation_tx, _) = watch::channel(0u64);
         Ok(Self {
             url,
             connector,
             config,
             events,
             state: Mutex::new(ClientState::default()),
+            sink: Mutex::new(None),
+            shutdown_tx,
+            generation_tx,
+            gave_up: AtomicBool::new(false),
         })
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// True once this client exhausted `max_reconnect_attempts` and stopped.
+    pub fn is_dead(&self) -> bool {
+        self.gave_up.load(Ordering::Acquire)
     }
 
     pub async fn is_connected(&self) -> bool {
@@ -405,19 +433,29 @@ impl RelayClient {
             ));
         }
         let frame = subscription_request(id, filters);
-        let mut state = self.state.lock().await;
-        state.subscriptions.insert(id.to_string(), frame.clone());
-        Self::send_now(&mut state, frame).await;
+        let generation = {
+            let mut state = self.state.lock().await;
+            state.subscriptions.insert(id.to_string(), frame.clone());
+            (state.connected && !state.shutdown).then_some(state.generation)
+        };
+        if let Some(generation) = generation {
+            self.send_now(frame, generation).await;
+        }
         Ok(())
     }
 
     /// Forgets a subscription and tells the relay, if we are connected.
     pub async fn unsubscribe(&self, id: &str) {
-        let mut state = self.state.lock().await;
-        if state.subscriptions.remove(id).is_none() {
-            return;
+        let generation = {
+            let mut state = self.state.lock().await;
+            if state.subscriptions.remove(id).is_none() {
+                return;
+            }
+            (state.connected && !state.shutdown).then_some(state.generation)
+        };
+        if let Some(generation) = generation {
+            self.send_now(close_request(id), generation).await;
         }
-        Self::send_now(&mut state, close_request(id)).await;
     }
 
     /// Sends an event, or queues it until the relay is reachable.
@@ -426,39 +464,84 @@ impl RelayClient {
     /// an `OK … true` and nothing less — see the module docs.
     pub async fn publish(&self, event: &NostrEvent) -> Result<(), NostrError> {
         let frame = publish_request(event)?;
-        let mut state = self.state.lock().await;
-        Self::send_or_queue(&mut state, frame, self.config.pending_send_cap).await;
+        let cap = self.config.pending_send_cap;
+        let generation = {
+            let mut state = self.state.lock().await;
+            if !state.connected || state.shutdown {
+                Self::enqueue(&mut state, frame, cap);
+                return Ok(());
+            }
+            state.generation
+        };
+        if !self.send_now(frame.clone(), generation).await {
+            let mut state = self.state.lock().await;
+            if !state.shutdown {
+                Self::enqueue(&mut state, frame, cap);
+            }
+        }
         Ok(())
     }
 
-    /// Writes a frame if there is a live socket, and reports whether it went.
+    /// Writes a frame if the expected socket generation is still live, and
+    /// reports whether it went.
     ///
-    /// A failed write drops the sink: the socket is going away and the read loop
-    /// will notice, but until it does nothing else should try to use a half-dead
-    /// connection.
-    ///
-    /// Control frames use this and *only* this. A `REQ` that could not be sent must
-    /// not enter the pending-send queue — the subscription map is already the
-    /// replay mechanism, and queueing it as well would send every subscription
-    /// twice on the next connect. A `CLOSE` we could not send needs no queueing at
-    /// all: the relay dropped the subscription along with the socket.
-    async fn send_now(state: &mut ClientState, frame: String) -> bool {
-        let sent = match state.sink.as_mut() {
-            None => false,
-            Some(sink) => sink.send(frame).await.is_ok(),
+    /// A failed or timed-out write drops the sink without holding `self.state`
+    /// across socket I/O. Control frames use this and *only* this.
+    async fn send_now(&self, frame: String, expected_generation: u64) -> bool {
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        let mut gen_rx = self.generation_tx.subscribe();
+        if *shutdown_rx.borrow() || *gen_rx.borrow() != expected_generation {
+            return false;
+        }
+        let mut slot = tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => return false,
+            _ = Self::wait_generation_change(&mut gen_rx, expected_generation) => return false,
+            guard = self.sink.lock() => guard,
         };
-        if !sent && state.sink.is_some() {
-            state.sink = None;
-            state.connected = false;
+        let Some(active) = slot.as_mut() else {
+            return false;
+        };
+        if active.generation != expected_generation {
+            return false;
+        }
+        let sent = Self::write_on_active(active, frame, &mut shutdown_rx, &mut gen_rx).await;
+        if !sent {
+            *slot = None;
+            drop(slot);
+            let mut state = self.state.lock().await;
+            if state.generation == expected_generation {
+                state.connected = false;
+            }
         }
         sent
     }
 
-    /// Writes a frame, queueing it for the next connection if that is not possible.
-    /// Events use this: they have no other replay path.
-    async fn send_or_queue(state: &mut ClientState, frame: String, cap: usize) {
-        if !Self::send_now(state, frame.clone()).await {
-            Self::enqueue(state, frame, cap);
+    async fn wait_generation_change(gen_rx: &mut watch::Receiver<u64>, expected: u64) {
+        while *gen_rx.borrow_and_update() == expected {
+            if gen_rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    async fn write_on_active(
+        active: &mut ActiveSink,
+        frame: String,
+        shutdown_rx: &mut watch::Receiver<bool>,
+        gen_rx: &mut watch::Receiver<u64>,
+    ) -> bool {
+        if *shutdown_rx.borrow() || *gen_rx.borrow() != active.generation {
+            return false;
+        }
+        let generation = active.generation;
+        tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => false,
+            _ = Self::wait_generation_change(gen_rx, generation) => false,
+            res = tokio::time::timeout(RELAY_WRITE_TIMEOUT, active.sink.send(frame)) => {
+                matches!(res, Ok(Ok(())))
+            }
         }
     }
 
@@ -477,33 +560,66 @@ impl RelayClient {
         }
     }
 
-    /// Stops the connection loop and closes the socket.
+    /// Re-queues unsent frames at the front of `pending` while respecting `cap`.
+    fn requeue_front(state: &mut ClientState, mut frames: VecDeque<String>, cap: usize) {
+        frames.append(&mut state.pending);
+        state.pending = frames;
+        while state.pending.len() > cap {
+            if state.pending.pop_front().is_some() {
+                state.dropped_sends = state.dropped_sends.saturating_add(1);
+            }
+        }
+    }
+
+    /// Stops the connection loop and closes the socket with a bounded timeout.
     pub async fn shutdown(&self) {
-        let mut state = self.state.lock().await;
-        state.shutdown = true;
-        state.connected = false;
-        if let Some(mut sink) = state.sink.take() {
-            let _ = sink.close().await;
+        let next_gen = {
+            let mut state = self.state.lock().await;
+            state.shutdown = true;
+            state.connected = false;
+            state.generation = state.generation.wrapping_add(1);
+            state.generation
+        };
+        self.shutdown_tx.send_replace(true);
+        self.generation_tx.send_replace(next_gen);
+
+        let sink = match tokio::time::timeout(RELAY_CLOSE_TIMEOUT, self.sink.lock()).await {
+            Ok(mut guard) => guard.take().map(|active| active.sink),
+            Err(_) => None,
+        };
+        if let Some(mut sink) = sink {
+            let _ = tokio::time::timeout(RELAY_CLOSE_TIMEOUT, sink.close()).await;
         }
     }
 
     /// The connect → read → backoff loop. Run it once, on its own task.
     pub async fn run(self: Arc<Self>) {
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
         loop {
-            if self.state.lock().await.shutdown {
+            if *shutdown_rx.borrow() || self.state.lock().await.shutdown {
                 return;
             }
 
-            match self.connector.connect(&self.url).await {
+            let connected = tokio::select! {
+                biased;
+                _ = shutdown_rx.changed() => return,
+                result = self.connector.connect(&self.url) => result,
+            };
+
+            match connected {
                 Ok((sink, mut stream)) => {
                     if !self.on_connected(sink).await {
                         return;
                     }
                     let reason = loop {
-                        match stream.recv().await {
-                            Ok(Some(text)) => self.dispatch(&text).await,
-                            Ok(None) => break "relay closed the connection".to_string(),
-                            Err(error) => break error.to_string(),
+                        tokio::select! {
+                            biased;
+                            _ = shutdown_rx.changed() => return,
+                            next = stream.recv() => match next {
+                                Ok(Some(text)) => self.dispatch(&text).await,
+                                Ok(None) => break "relay closed the connection".to_string(),
+                                Err(error) => break error.to_string(),
+                            }
                         }
                     };
                     self.on_disconnected(reason).await;
@@ -520,6 +636,7 @@ impl RelayClient {
             drop(state);
 
             if attempt >= self.config.max_reconnect_attempts {
+                self.gave_up.store(true, Ordering::Release);
                 let _ = self.events.send(RelayEvent::GaveUp {
                     url: self.url.clone(),
                 });
@@ -527,22 +644,48 @@ impl RelayClient {
             }
 
             let delay = backoff_delay(attempt, (self.config.jitter)(), &self.config);
-            tokio::time::sleep(delay).await;
+            tokio::select! {
+                biased;
+                _ = shutdown_rx.changed() => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
         }
     }
 
     /// Installs a fresh socket and replays everything the relay has forgotten.
     /// Returns `false` if a shutdown landed while we were dialling.
-    async fn on_connected(&self, sink: Box<dyn RelaySink>) -> bool {
-        let mut state = self.state.lock().await;
-        if state.shutdown {
-            let mut sink = sink;
-            let _ = sink.close().await;
-            return false;
-        }
-        state.sink = Some(sink);
-        state.connected = true;
-        state.reconnect_attempts = 0;
+    async fn on_connected(&self, mut sink: Box<dyn RelaySink>) -> bool {
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+
+        let mut slot = tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => {
+                let _ = tokio::time::timeout(RELAY_CLOSE_TIMEOUT, sink.close()).await;
+                return false;
+            }
+            guard = self.sink.lock() => guard,
+        };
+
+        let (generation, subscriptions, mut pending) = {
+            let mut state = self.state.lock().await;
+            if state.shutdown {
+                drop(state);
+                drop(slot);
+                let _ = tokio::time::timeout(RELAY_CLOSE_TIMEOUT, sink.close()).await;
+                return false;
+            }
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
+            state.connected = true;
+            state.reconnect_attempts = 0;
+            let subscriptions: Vec<String> = state.subscriptions.values().cloned().collect();
+            let pending = std::mem::take(&mut state.pending);
+            (generation, subscriptions, pending)
+        };
+        self.generation_tx.send_replace(generation);
+        let mut gen_rx = self.generation_tx.subscribe();
+
+        *slot = Some(ActiveSink { generation, sink });
 
         let _ = self.events.send(RelayEvent::Connected {
             url: self.url.clone(),
@@ -551,28 +694,70 @@ impl RelayClient {
         // Subscriptions first: an event published now may be answered on one of
         // them, and a `REQ` that arrives after the answer misses it.
         let cap = self.config.pending_send_cap;
-        let subscriptions: Vec<String> = state.subscriptions.values().cloned().collect();
         for frame in subscriptions {
-            if !Self::send_now(&mut state, frame).await {
-                // The socket died mid-replay. The remaining subscriptions are still
-                // in the map and go out on the next connection.
-                return true;
+            let ok = match slot.as_mut() {
+                Some(active) => {
+                    Self::write_on_active(active, frame, &mut shutdown_rx, &mut gen_rx).await
+                }
+                None => false,
+            };
+            if !ok {
+                // The socket died mid-replay. The remaining subscriptions stay
+                // in `state.subscriptions` and `pending` returns to the queue.
+                *slot = None;
+                drop(slot);
+                let mut state = self.state.lock().await;
+                if state.generation == generation {
+                    state.connected = false;
+                }
+                if !state.shutdown && !pending.is_empty() {
+                    Self::requeue_front(&mut state, pending, cap);
+                }
+                return !state.shutdown;
             }
         }
         // Anything that cannot go now goes back on the queue, in order.
-        let pending = std::mem::take(&mut state.pending);
-        for frame in pending {
-            Self::send_or_queue(&mut state, frame, cap).await;
+        while let Some(frame) = pending.pop_front() {
+            let ok = match slot.as_mut() {
+                Some(active) => {
+                    Self::write_on_active(active, frame.clone(), &mut shutdown_rx, &mut gen_rx)
+                        .await
+                }
+                None => false,
+            };
+            if !ok {
+                *slot = None;
+                drop(slot);
+                pending.push_front(frame);
+                let mut state = self.state.lock().await;
+                if state.generation == generation {
+                    state.connected = false;
+                }
+                if !state.shutdown {
+                    Self::requeue_front(&mut state, pending, cap);
+                }
+                return !state.shutdown;
+            }
         }
         true
     }
 
     async fn on_disconnected(&self, reason: String) {
-        let mut state = self.state.lock().await;
-        let was_connected = state.connected;
-        state.connected = false;
-        state.sink = None;
-        drop(state);
+        let (was_connected, next_gen) = {
+            let mut state = self.state.lock().await;
+            let was_connected = state.connected;
+            state.connected = false;
+            state.generation = state.generation.wrapping_add(1);
+            (was_connected, state.generation)
+        };
+        self.generation_tx.send_replace(next_gen);
+        if let Ok(mut guard) = self.sink.try_lock()
+            && guard
+                .as_ref()
+                .is_some_and(|active| active.generation != next_gen)
+        {
+            *guard = None;
+        }
 
         // A dial that never succeeded still reports `Disconnected`: the pool tracks
         // "this relay is not usable right now", and how it got there does not

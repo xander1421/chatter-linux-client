@@ -24,6 +24,7 @@ async fn wait_out_radio_gap(duration: Duration, stopped: impl Fn() -> bool) -> b
 pub(in crate::services::mesh) struct RadioRotation {
     pub store: Arc<MeshIdentityStore>,
     pub active: super::super::identity::ActiveMeshIdentity,
+    pub epochs: super::super::identity::LocalEpochs,
     pub build_radio: Arc<dyn Fn() -> Option<Arc<dyn MeshLink>> + Send + Sync>,
     pub wiped: Arc<AtomicBool>,
     pub running: Arc<AtomicBool>,
@@ -98,7 +99,11 @@ impl BleRuntime {
         }
         self.radio = radio;
         self.identity = next.identity;
-        super::super::identity::activate_broadcast_epoch(&rotation.active, self.identity.clone());
+        super::super::identity::activate_broadcast_epoch(
+            &rotation.active,
+            &rotation.epochs,
+            self.identity.clone(),
+        );
         self.state
             .begin_beacon_epoch(&self.identity.peer_id(), next.started_at);
         let _ = rotation

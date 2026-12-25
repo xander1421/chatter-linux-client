@@ -228,11 +228,26 @@ pub fn history(
     ui_ctx.mesh_history(conversation, None, limit)
 }
 
-/// This device's mesh account id — the derived `UserId` that mesh messages we
-/// authored carry. Not the chatter user id: the mesh identity is a separate
-/// keypair by design, so "is this mine?" is answered against this instead.
-pub fn local_user_id(ui_ctx: &Arc<ChatterClient>) -> Option<UserId> {
-    Some(ui_ctx.mesh_local_user_id())
+/// This device's mesh account id for `conversation` — the derived `UserId` that
+/// mesh messages we authored in that scope carry. Not the chatter user id: the
+/// mesh identity is a separate keypair by design, and differs across BLE room/DM,
+/// private channels, geohash cells, and rotated epochs. Returns `None` when the
+/// mesh identity is unset (disabled or wiped).
+pub fn local_user_id(
+    ui_ctx: &Arc<ChatterClient>,
+    conversation: &MeshConversation,
+) -> Option<UserId> {
+    ui_ctx.mesh_local_user_id_for(conversation)
+}
+
+/// Whether `sender` belongs to this device in `conversation`, matching both the
+/// active scope identity and previously rotated local broadcast epochs.
+pub fn is_local_sender(
+    ui_ctx: &Arc<ChatterClient>,
+    conversation: &MeshConversation,
+    sender: &UserId,
+) -> bool {
+    ui_ctx.mesh_is_local_sender(conversation, sender)
 }
 
 /// Send into a mesh scope. Core picks the transport — room, cell or peer —

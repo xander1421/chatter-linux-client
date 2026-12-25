@@ -48,6 +48,8 @@ pub const INBOUND_DEDUP_TRIM_TARGET: usize = 3072;
 pub const EOSE_FALLBACK: Duration = Duration::from_secs(10);
 /// How long a confirmed send waits for an `OK`.
 pub const CONFIRMED_SEND_ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound for shutting down a relay entry in [`RelayPool::disconnect_relays`].
+const DISCONNECT_RELAY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Returns `false` to drop an inbound event before it is deduped or forwarded.
 ///
@@ -237,11 +239,17 @@ struct RelayEntry {
     handle: JoinHandle<()>,
 }
 
+impl RelayEntry {
+    fn is_dead(&self) -> bool {
+        self.handle.is_finished() || self.client.is_dead()
+    }
+}
+
 /// A set of relays, driven as one.
 pub struct RelayPool {
     connector: Arc<dyn RelayConnector>,
     config: RelayPoolConfig,
-    clients: Mutex<HashMap<String, RelayEntry>>,
+    clients: Arc<Mutex<HashMap<String, RelayEntry>>>,
     client_events: mpsc::UnboundedSender<RelayEvent>,
     ctl: mpsc::UnboundedSender<Ctl>,
     dispatcher: Mutex<Option<JoinHandle<()>>>,
@@ -267,12 +275,14 @@ impl RelayPool {
         let (client_tx, client_rx) = mpsc::unbounded_channel();
         let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
+        let clients = Arc::new(Mutex::new(HashMap::new()));
 
         let dispatcher = Dispatcher {
             dedup: InboundDedup::new(config.dedup),
             verifier: config.verifier.clone(),
             eose: HashMap::new(),
             confirms: HashMap::new(),
+            clients: Arc::clone(&clients),
             out: out_tx,
         };
         let handle = tokio::spawn(dispatcher.run(client_rx, ctl_rx));
@@ -280,7 +290,7 @@ impl RelayPool {
         let pool = Arc::new(Self {
             connector,
             config,
-            clients: Mutex::new(HashMap::new()),
+            clients,
             client_events: client_tx,
             ctl: ctl_tx,
             dispatcher: Mutex::new(Some(handle)),
@@ -312,6 +322,10 @@ impl RelayPool {
         }
 
         let mut clients = self.clients.lock().await;
+        // Prune dead/finished clients (e.g. exhausted MAX_RECONNECT_ATTEMPTS)
+        // so subsequent ensure_relays / recovery spawns fresh clients instead
+        // of queuing frames into a zombie entry forever.
+        clients.retain(|_, entry| !entry.is_dead());
         for url in &normalized {
             if clients.contains_key(url) {
                 continue;
@@ -518,10 +532,21 @@ impl RelayPool {
                 entry
             })
             .collect();
-        for entry in entries {
-            entry.client.shutdown().await;
-            entry.handle.abort();
-            let _ = entry.handle.await;
+        // Abort every client loop up front and bound graceful close in parallel
+        // so one hung Tor socket cannot wedge shutdown or panic-wipe.
+        let tasks: Vec<_> = entries
+            .into_iter()
+            .map(|entry| {
+                entry.handle.abort();
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(DISCONNECT_RELAY_TIMEOUT, entry.client.shutdown())
+                        .await;
+                    let _ = entry.handle.await;
+                })
+            })
+            .collect();
+        for task in tasks {
+            let _ = task.await;
         }
     }
 
@@ -573,6 +598,7 @@ struct Dispatcher {
     verifier: Option<Verifier>,
     eose: HashMap<String, EoseTracker>,
     confirms: HashMap<String, ConfirmTracker>,
+    clients: Arc<Mutex<HashMap<String, RelayEntry>>>,
     out: mpsc::UnboundedSender<RelayEvent>,
 }
 
@@ -597,13 +623,13 @@ impl Dispatcher {
                     }
                     self.on_control(message);
                 }
-                Some(event) = client_rx.recv() => self.on_relay_event(event),
+                Some(event) = client_rx.recv() => self.on_relay_event(event).await,
                 else => return,
             }
         }
     }
 
-    fn on_relay_event(&mut self, event: RelayEvent) {
+    async fn on_relay_event(&mut self, event: RelayEvent) {
         match event {
             RelayEvent::Event {
                 url,
@@ -668,6 +694,14 @@ impl Dispatcher {
                 let _ = self.out.send(RelayEvent::Disconnected { url, reason });
             }
             RelayEvent::GaveUp { url } => {
+                // Remove only if the map still holds a dead client for this URL
+                // (never clobber a fresh replacement already spawned by ensure_relays).
+                {
+                    let mut clients = self.clients.lock().await;
+                    if clients.get(&url).is_some_and(RelayEntry::is_dead) {
+                        clients.remove(&url);
+                    }
+                }
                 self.drop_relay(&url);
                 let _ = self.out.send(RelayEvent::GaveUp { url });
             }
@@ -1341,6 +1375,168 @@ mod tests {
             .await
             .is_err()
         );
+        pool.shutdown().await;
+    }
+
+    struct HungSink {
+        hang_send: bool,
+        hang_close: bool,
+    }
+
+    impl crate::relay::RelaySink for HungSink {
+        fn send(&mut self, _text: String) -> BoxFuture<'_, Result<(), NostrError>> {
+            if self.hang_send {
+                Box::pin(std::future::pending())
+            } else {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        fn close(&mut self) -> BoxFuture<'_, Result<(), NostrError>> {
+            if self.hang_close {
+                Box::pin(std::future::pending())
+            } else {
+                Box::pin(async { Ok(()) })
+            }
+        }
+    }
+
+    struct QuietStream;
+
+    impl crate::relay::RelayStream for QuietStream {
+        fn recv(&mut self) -> BoxFuture<'_, Result<Option<String>, NostrError>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    struct HungConnector {
+        hang_send: bool,
+        hang_close: bool,
+    }
+
+    impl RelayConnector for HungConnector {
+        fn connect<'a>(
+            &'a self,
+            _url: &'a str,
+        ) -> BoxFuture<'a, Result<RelayConnection, NostrError>> {
+            let hang_send = self.hang_send;
+            let hang_close = self.hang_close;
+            Box::pin(async move {
+                Ok((
+                    Box::new(HungSink {
+                        hang_send,
+                        hang_close,
+                    }) as Box<dyn crate::relay::RelaySink>,
+                    Box::new(QuietStream) as Box<dyn crate::relay::RelayStream>,
+                ))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn disconnect_relays_completes_within_timeout_against_hung_sink() {
+        // Case 1: sink hangs in send() while a publish is active AND hangs in close().
+        let connector = Arc::new(HungConnector {
+            hang_send: true,
+            hang_close: true,
+        });
+        let (pool, mut rx) = RelayPool::with_config(connector, pool_config());
+        let urls = vec![
+            "wss://stalled-a.test".to_string(),
+            "wss://stalled-b.test".to_string(),
+        ];
+        pool.ensure_relays(&urls).await;
+        await_connections(&mut rx, 2).await;
+
+        let publisher = Arc::clone(&pool);
+        let pub_urls = urls.clone();
+        let publish_task = tokio::spawn(async move {
+            let _ = publisher.publish(&event("hung-send"), &pub_urls).await;
+        });
+        // Give the publish task a moment to enter active sink.send().
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        // Even with 2 hung sockets, disconnect_relays completes boundedly instead of deadlocking.
+        tokio::time::timeout(Duration::from_secs(2), pool.disconnect_relays())
+            .await
+            .expect("disconnect_relays must not hang on stalled send/close");
+        tokio::time::timeout(Duration::from_secs(2), publish_task)
+            .await
+            .expect("stalled publish unblocks on shutdown")
+            .expect("no panic");
+        assert!(pool.relay_urls().await.is_empty());
+
+        // Case 2: send() works, only close() hangs forever.
+        let close_only = Arc::new(HungConnector {
+            hang_send: false,
+            hang_close: true,
+        });
+        let (pool2, mut rx2) = RelayPool::with_config(close_only, pool_config());
+        pool2.ensure_relays(&urls).await;
+        await_connections(&mut rx2, 2).await;
+        tokio::time::timeout(Duration::from_secs(2), pool2.disconnect_relays())
+            .await
+            .expect("disconnect_relays must not hang on stalled close");
+        pool.shutdown().await;
+        pool2.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn gave_up_relay_is_pruned_and_ensure_relays_reconnects_cleanly() {
+        let mut config = pool_config();
+        config.client.max_reconnect_attempts = 2;
+
+        // First 2 attempts fail so the RelayClient emits GaveUp and terminates;
+        // the 3rd attempt (after recovery) succeeds.
+        let relay = MockRelay::new(vec![
+            Script::Fail("offline-1"),
+            Script::Fail("offline-2"),
+            Script::Serve(Vec::new()),
+        ]);
+        let fleet = Fleet::new(vec![("wss://recover.test", Arc::clone(&relay))]);
+        let urls = vec!["wss://recover.test".to_string()];
+        let (pool, mut rx) = RelayPool::with_config(fleet, config);
+
+        pool.ensure_relays(&urls).await;
+        loop {
+            if let RelayEvent::GaveUp { url } = next(&mut rx).await {
+                assert_eq!(url, "wss://recover.test");
+                break;
+            }
+        }
+
+        // Dead relay entry must be removed on GaveUp instead of lingering as a zombie.
+        assert!(
+            pool.relay_urls().await.is_empty(),
+            "dead relay should be removed after GaveUp"
+        );
+        assert_eq!(relay.connects(), 2);
+
+        // Subsequent ensure_relays / publish spawns a fresh RelayClient that connects cleanly.
+        pool.ensure_relays(&urls).await;
+        await_connections(&mut rx, 1).await;
+        assert_eq!(relay.connects(), 3);
+
+        assert_eq!(
+            pool.publish(&event("after-recovery"), &urls)
+                .await
+                .expect("publish after recovery"),
+            1
+        );
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while relay.sent_frames().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("fresh relay client sends frames instead of zombie queueing");
+        assert!(
+            relay
+                .sent_frames()
+                .iter()
+                .any(|f| f.contains("\"after-recovery\""))
+        );
+
         pool.shutdown().await;
     }
 }

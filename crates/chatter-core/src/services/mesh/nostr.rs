@@ -28,6 +28,7 @@ use chatter_mesh_nostr::{NostrError, builders, embed, geohash, wrap};
 use chatter_mesh_store::bridge_drop::DropOperationId;
 use chatter_mesh_store::outbox::AckKind;
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
 
 use super::config::MeshConfig;
 use super::events::{MeshEvent, MeshMessage};
@@ -61,7 +62,7 @@ fn dm_subscription(cell: &str) -> String {
 const DROP_SUBSCRIPTION: &str = "drops";
 
 /// The public identity of a geohash participant.
-fn chat_peer(pubkey: &str) -> PeerId {
+pub(super) fn chat_peer(pubkey: &str) -> PeerId {
     PeerId::from_str(&format!("{}{pubkey}", chatter_mesh::ids::PREFIX_GEO_CHAT))
 }
 
@@ -84,9 +85,9 @@ pub struct NostrRuntime {
     relays: Vec<String>,
     /// Recipient tags currently watched for courier drops.
     watching: Vec<String>,
-    /// Published drop event id → the bridge's operation handle, so a relay's
-    /// `OK` can be resolved against the attempt that produced it.
-    pending_drops: BTreeMap<String, DropOperationId>,
+    /// In-flight confirmed drop publish tasks keyed by operation id, so bridge
+    /// stop / identity rotation / runtime exit can cancel and settle them cleanly.
+    pending_drops: BTreeMap<DropOperationId, JoinHandle<()>>,
 }
 
 impl NostrRuntime {
@@ -167,11 +168,13 @@ impl NostrRuntime {
         }
 
         self.pool.shutdown().await;
+        self.cancel_pending_drops();
         // The subscriptions died with the pool. The next runtime rejoins.
         self.state.with(|state| {
             state.connected_relays.clear();
             state.joined.clear();
         });
+        self.state.clear_participants();
     }
 
     async fn start_bridge(&mut self) {
@@ -188,11 +191,19 @@ impl NostrRuntime {
         }
         self.pool.unsubscribe(DROP_SUBSCRIPTION).await;
         self.watching.clear();
-        for (_, operation) in std::mem::take(&mut self.pending_drops) {
-            self.resolve_drop(operation, false);
-        }
+        self.cancel_pending_drops();
+        self.state.clear_participants();
         self.state.with(|state| state.connected_relays.clear());
         self.emit_status();
+    }
+
+    fn cancel_pending_drops(&mut self) {
+        for (operation, handle) in std::mem::take(&mut self.pending_drops) {
+            if !handle.is_finished() {
+                handle.abort();
+                self.resolve_drop(operation, false);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- commands
@@ -323,9 +334,7 @@ impl NostrRuntime {
         self.pool.shutdown().await;
         self.state.with(|state| state.connected_relays.clear());
         self.emit_status();
-        for (_, operation) in std::mem::take(&mut self.pending_drops) {
-            self.resolve_drop(operation, false);
-        }
+        self.cancel_pending_drops();
 
         let (pool, events) = self.pool.fresh_pool();
         self.pool = pool;
@@ -376,9 +385,7 @@ impl NostrRuntime {
         // Drop the derived keys with the cell: a cell the user has walked out of
         // should stop being derivable from live state.
         self.identities.forget(cell);
-        self.state.with(|state| {
-            state.dm_origin.retain(|_, origin| origin.as_str() != cell);
-        });
+        self.state.forget_cell(cell);
     }
 
     async fn publish_geohash(
@@ -529,6 +536,7 @@ impl NostrRuntime {
         expires_at_unix_secs: u64,
         publisher_secret: [u8; 32],
     ) {
+        self.pending_drops.retain(|_, handle| !handle.is_finished());
         let identity = match NostrIdentity::from_secret(publisher_secret) {
             Ok(identity) => identity,
             Err(error) => {
@@ -546,16 +554,22 @@ impl NostrRuntime {
         );
         match event {
             Ok(event) => {
-                let event_id = event.id.clone();
-                match self.pool.publish(&event, &self.relays).await {
-                    Ok(0) | Err(_) => self.resolve_drop(operation, false),
-                    Ok(_) => {
-                        // Not resolved yet: acceptance is the relay's `OK`, not
-                        // the socket write. Parking the operation here is what
-                        // lets that `OK` find it.
-                        self.pending_drops.insert(event_id, operation);
-                    }
-                }
+                // Delegate multi-relay confirmation (first-accept / all-reject /
+                // disconnect / timeout) to `RelayPool::publish_confirmed` on a
+                // detached task so a single rejecting relay never cancels a drop
+                // accepted by another relay and disconnects/timeouts always
+                // settle `BridgeCourier::in_flight` without blocking the loop.
+                let pool = Arc::clone(&self.pool);
+                let relays = self.relays.clone();
+                let router = Arc::clone(&self.router);
+                let handle = tokio::spawn(async move {
+                    let accepted = matches!(pool.publish_confirmed(&event, &relays).await, Ok(true));
+                    let _ = router.send(RouterCommand::ResolveDrop {
+                        operation,
+                        accepted,
+                    });
+                });
+                self.pending_drops.insert(operation, handle);
             }
             Err(error) => {
                 self.resolve_drop(operation, false);
@@ -610,12 +624,9 @@ impl NostrRuntime {
                     self.emit_status();
                 }
             }
-            RelayEvent::Ok {
-                event_id, accepted, ..
-            } => {
-                if let Some(operation) = self.pending_drops.remove(&event_id) {
-                    self.resolve_drop(operation, accepted);
-                }
+            RelayEvent::Ok { .. } => {
+                // Drop publish settlement is handled per-relay by
+                // `RelayPool::publish_confirmed` inside `publish_drop`.
             }
             RelayEvent::Event {
                 subscription_id,
@@ -656,7 +667,9 @@ impl NostrRuntime {
     fn on_geohash_event(&mut self, cell: &str, event: &NostrEvent) {
         // Presence heartbeats carry no content; they tell us someone is here so
         // a DM to them can be addressed, and nothing more.
-        let nickname = event.tag_value("n").map(str::to_string);
+        let nickname = event
+            .tag_value("n")
+            .map(super::state::clamp_nostr_nickname);
         self.state
             .note_participant(dm_peer(&event.pubkey), cell, nickname.clone());
 
@@ -1129,5 +1142,382 @@ mod tests {
         assert_eq!(short_name(&pubkey), short_name(&pubkey));
         // A pubkey shorter than the prefix must not panic.
         assert_eq!(short_name("ab"), "anonab");
+    }
+
+    struct ScriptedRelayConnector {
+        relays: parking_lot::Mutex<
+            std::collections::HashMap<
+                String,
+                (
+                    Arc<parking_lot::Mutex<Vec<String>>>,
+                    tokio::sync::mpsc::UnboundedSender<Option<String>>,
+                    Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Option<String>>>>,
+                ),
+            >,
+        >,
+    }
+
+    impl ScriptedRelayConnector {
+        fn new(urls: &[&str]) -> Arc<Self> {
+            let mut map = std::collections::HashMap::new();
+            for &url in urls {
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                map.insert(
+                    url.to_string(),
+                    (
+                        Arc::new(parking_lot::Mutex::new(Vec::new())),
+                        tx,
+                        Arc::new(tokio::sync::Mutex::new(rx)),
+                    ),
+                );
+            }
+            Arc::new(Self {
+                relays: parking_lot::Mutex::new(map),
+            })
+        }
+
+        fn push(&self, url: &str, frame: Option<String>) {
+            let guard = self.relays.lock();
+            if let Some((_, tx, _)) = guard.get(url) {
+                let _ = tx.send(frame);
+            }
+        }
+
+        fn sent(&self, url: &str) -> Vec<String> {
+            let guard = self.relays.lock();
+            guard
+                .get(url)
+                .map(|(sent, _, _)| sent.lock().clone())
+                .unwrap_or_default()
+        }
+    }
+
+    struct ScriptedSink {
+        sent: Arc<parking_lot::Mutex<Vec<String>>>,
+    }
+
+    impl chatter_mesh_nostr::relay::RelaySink for ScriptedSink {
+        fn send(
+            &mut self,
+            text: String,
+        ) -> chatter_mesh_nostr::relay::BoxFuture<'_, Result<(), NostrError>> {
+            self.sent.lock().push(text);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn close(&mut self) -> chatter_mesh_nostr::relay::BoxFuture<'_, Result<(), NostrError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct ScriptedStream {
+        rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Option<String>>>>,
+    }
+
+    impl chatter_mesh_nostr::relay::RelayStream for ScriptedStream {
+        fn recv(
+            &mut self,
+        ) -> chatter_mesh_nostr::relay::BoxFuture<'_, Result<Option<String>, NostrError>> {
+            let rx = Arc::clone(&self.rx);
+            Box::pin(async move {
+                match rx.lock().await.recv().await {
+                    Some(Some(frame)) => Ok(Some(frame)),
+                    Some(None) | None => Ok(None),
+                }
+            })
+        }
+    }
+
+    impl chatter_mesh_nostr::relay::RelayConnector for ScriptedRelayConnector {
+        fn connect<'a>(
+            &'a self,
+            url: &'a str,
+        ) -> chatter_mesh_nostr::relay::BoxFuture<
+            'a,
+            Result<chatter_mesh_nostr::relay::RelayConnection, NostrError>,
+        > {
+            let entry = self
+                .relays
+                .lock()
+                .get(url)
+                .map(|(sent, _, rx)| (Arc::clone(sent), Arc::clone(rx)));
+            Box::pin(async move {
+                let Some((sent, rx)) = entry else {
+                    return Err(NostrError::Relay("unknown relay".into()));
+                };
+                Ok((
+                    Box::new(ScriptedSink { sent }) as Box<dyn chatter_mesh_nostr::relay::RelaySink>,
+                    Box::new(ScriptedStream { rx })
+                        as Box<dyn chatter_mesh_nostr::relay::RelayStream>,
+                ))
+            })
+        }
+    }
+
+    struct StubDropRelay;
+    impl chatter_mesh_store::bridge_drop::DropRelay for StubDropRelay {
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn fresh_publisher_key(&self) -> chatter_mesh_store::bridge_drop::PublisherKey {
+            chatter_mesh_store::bridge_drop::PublisherKey::from_bytes([11u8; 32])
+        }
+        fn publish(&self, _request: chatter_mesh_store::bridge_drop::PublishRequest<'_>) {}
+        fn open_subscription(&self, _tags: &[[u8; 16]]) {}
+        fn close_subscription(&self) {}
+    }
+
+    struct StubDropSink;
+    impl chatter_mesh_store::bridge_drop::DropSink for StubDropSink {
+        fn open_for_self(
+            &self,
+            _envelope: &chatter_mesh::tlv::courier_envelope::CourierEnvelope,
+        ) -> bool {
+            false
+        }
+    }
+
+    fn extract_event_id(frame: &str) -> String {
+        let parsed: serde_json::Value = serde_json::from_str(frame).expect("valid EVENT JSON");
+        parsed[1]["id"].as_str().expect("event id").to_owned()
+    }
+
+    #[tokio::test]
+    async fn bridge_drop_survives_single_relay_rejection_and_settles_on_disconnect() {
+        use chatter_mesh::tlv::courier_envelope::CourierEnvelope;
+        use chatter_mesh_nostr::relay::RelayPoolConfig;
+        use chatter_mesh_store::bridge_drop::{BridgeCourier, DepositOutcome};
+
+        let service = super::super::tests::service(None, None);
+        service.config.set_bridge_mode(true);
+        let connector = ScriptedRelayConnector::new(&["wss://reject.test", "wss://accept.test"]);
+        let config = RelayPoolConfig {
+            confirm_timeout: Some(std::time::Duration::from_millis(250)),
+            ..RelayPoolConfig::default()
+        };
+        let (pool, mut events) = RelayPool::with_config(connector.clone(), config);
+        let (router, mut router_rx) = RouterHandle::capture();
+        let mut runtime = NostrRuntime::new(
+            pool,
+            service.nostr_state.clone(),
+            service.state.clone(),
+            NostrIdentities::from_mesh(&MeshIdentity::generate(&mut os_rng())),
+            service.config.clone(),
+            service.events.clone(),
+            router,
+        );
+        runtime.relays = vec!["wss://reject.test".into(), "wss://accept.test".into()];
+        runtime.pool.ensure_relays(&runtime.relays).await;
+
+        let mut connected = 0;
+        while connected < 2 {
+            if let Some(RelayEvent::Connected { .. }) =
+                tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+                    .await
+                    .expect("connected")
+            {
+                connected += 1;
+            }
+        }
+
+        let mut courier = BridgeCourier::new(StubDropRelay, StubDropSink);
+        courier.set_bridge_enabled(true);
+        let now = now_secs();
+        let envelope = CourierEnvelope::new([9u8; 16], (now + 3600) * 1000, vec![1, 2, 3], 1, None);
+
+        // Case 1: relay A rejects first, relay B accepts second -> drop MUST succeed!
+        let DepositOutcome::Publishing(op1) = courier.deposit("msg-drop-1", &envelope, now).outcome
+        else {
+            panic!("expected Publishing");
+        };
+        assert_eq!(courier.in_flight_len(), 1);
+
+        runtime
+            .on_command(
+                NostrCommand::PublishDrop {
+                    operation: op1,
+                    tag: [9u8; 16],
+                    sealed: vec![1, 2, 3],
+                    expires_at_unix_secs: now + 3600,
+                    publisher_secret: [21u8; 32],
+                },
+                &mut events,
+            )
+            .await;
+
+        let event_id = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let a = connector.sent("wss://reject.test");
+                let b = connector.sent("wss://accept.test");
+                if !a.is_empty() && !b.is_empty() {
+                    break extract_event_id(&a[0]);
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("drop event sent to both relays");
+
+        // Reject from first relay, accept from second relay.
+        connector.push(
+            "wss://reject.test",
+            Some(format!(r#"["OK","{event_id}",false,"rate-limited"]"#)),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        connector.push(
+            "wss://accept.test",
+            Some(format!(r#"["OK","{event_id}",true,"stored"]"#)),
+        );
+
+        let cmd = tokio::time::timeout(std::time::Duration::from_secs(2), router_rx.recv())
+            .await
+            .expect("drop settled")
+            .expect("router open");
+        match cmd {
+            RouterCommand::ResolveDrop {
+                operation,
+                accepted,
+            } => {
+                assert_eq!(operation, op1);
+                assert!(accepted, "acceptance from second relay must win");
+                let resolved = courier
+                    .resolve_publish(operation, accepted, now)
+                    .expect("in-flight op");
+                assert!(resolved.accepted);
+            }
+            _ => panic!("expected ResolveDrop"),
+        }
+        assert_eq!(courier.in_flight_len(), 0);
+
+        // Case 2: relay A rejects and relay B disconnects -> must settle false and unlock in_flight.
+        let DepositOutcome::Publishing(op2) = courier.deposit("msg-drop-2", &envelope, now).outcome
+        else {
+            panic!("expected Publishing");
+        };
+        assert_eq!(courier.in_flight_len(), 1);
+
+        runtime
+            .on_command(
+                NostrCommand::PublishDrop {
+                    operation: op2,
+                    tag: [9u8; 16],
+                    sealed: vec![4, 5, 6],
+                    expires_at_unix_secs: now + 3600,
+                    publisher_secret: [22u8; 32],
+                },
+                &mut events,
+            )
+            .await;
+
+        let event_id2 = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let a = connector.sent("wss://reject.test");
+                let b = connector.sent("wss://accept.test");
+                if a.len() >= 2 && b.len() >= 2 {
+                    break extract_event_id(&a[1]);
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("second drop event sent");
+
+        connector.push(
+            "wss://reject.test",
+            Some(format!(r#"["OK","{event_id2}",false,"rejected"]"#)),
+        );
+        // Second relay drops its connection without sending OK.
+        connector.push("wss://accept.test", None);
+
+        let cmd2 = tokio::time::timeout(std::time::Duration::from_secs(2), router_rx.recv())
+            .await
+            .expect("disconnected drop settled")
+            .expect("router open");
+        match cmd2 {
+            RouterCommand::ResolveDrop {
+                operation,
+                accepted,
+            } => {
+                assert_eq!(operation, op2);
+                assert!(!accepted);
+                let resolved = courier
+                    .resolve_publish(operation, accepted, now)
+                    .expect("in-flight op");
+                assert!(!resolved.accepted);
+            }
+            _ => panic!("expected ResolveDrop"),
+        }
+        assert_eq!(
+            courier.in_flight_len(),
+            0,
+            "in_flight must never remain permanently locked"
+        );
+
+        runtime.pool.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unsubscribe_cell_and_stop_bridge_prune_nicknames_with_dm_origin() {
+        let service = super::super::tests::service(None, None);
+        let connector = Arc::new(super::super::mock::LoopbackConnector::new());
+        let (pool, mut events) = RelayPool::new(connector);
+        let mut runtime = NostrRuntime::new(
+            pool,
+            service.nostr_state.clone(),
+            service.state.clone(),
+            NostrIdentities::from_mesh(&MeshIdentity::generate(&mut os_rng())),
+            service.config.clone(),
+            service.events.clone(),
+            service.router.clone(),
+        );
+        runtime.relays = vec!["wss://relay.example".into()];
+        service.config.set_bridge_mode(true);
+        runtime.join("u4pruy").await;
+        runtime.join("u4pruz").await;
+
+        let peer_a = NostrIdentity::from_secret([31; 32]).unwrap();
+        let peer_b = NostrIdentity::from_secret([32; 32]).unwrap();
+        let long_nick = "🚀".repeat(30);
+        let ev_a = builders::geohash_message(
+            "u4pruy",
+            "hello A",
+            Some(&long_nick),
+            false,
+            &peer_a,
+            now_secs() as i64,
+        )
+        .unwrap();
+        let ev_b = builders::geohash_message(
+            "u4pruz",
+            "hello B",
+            Some("bob"),
+            false,
+            &peer_b,
+            now_secs() as i64,
+        )
+        .unwrap();
+        runtime.on_event("geo:u4pruy", ev_a).await;
+        runtime.on_event("geo:u4pruz", ev_b).await;
+
+        let dm_a = dm_peer(peer_a.public_key_hex());
+        let dm_b = dm_peer(peer_b.public_key_hex());
+        assert_eq!(
+            runtime.state.nickname(&dm_a).as_deref().map(str::len),
+            Some(super::super::state::MAX_NOSTR_NICKNAME_BYTES)
+        );
+        assert_eq!(runtime.state.nickname(&dm_b).as_deref(), Some("bob"));
+
+        runtime
+            .on_command(NostrCommand::Leave("u4pruy".into()), &mut events)
+            .await;
+        assert!(runtime.state.dm_origin(&dm_a).is_none());
+        assert!(runtime.state.nickname(&dm_a).is_none());
+        assert_eq!(runtime.state.dm_origin(&dm_b).as_deref(), Some("u4pruz"));
+        assert_eq!(runtime.state.nickname(&dm_b).as_deref(), Some("bob"));
+
+        runtime.stop_bridge().await;
+        assert!(runtime.state.dm_origin(&dm_b).is_none());
+        assert!(runtime.state.nickname(&dm_b).is_none());
+        runtime.pool.shutdown().await;
     }
 }

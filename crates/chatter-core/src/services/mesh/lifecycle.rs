@@ -138,6 +138,7 @@ impl MeshService {
             private_channels: deps.private_channels,
             signal_lock: Arc::new(Mutex::new(())),
             identity: active_identity,
+            local_epochs: Default::default(),
             private_group_identity: Default::default(),
             config,
             state,
@@ -212,7 +213,11 @@ impl MeshService {
             let epoch = self.identity_store.advance(now_secs(), true)?;
             let group_identity = self.identity_store.private_group_identity()?;
             *self.private_group_identity.write() = Some(group_identity.clone());
-            identity::activate_broadcast_epoch(&self.identity, Arc::clone(&epoch.identity));
+            identity::activate_broadcast_epoch(
+                &self.identity,
+                &self.local_epochs,
+                Arc::clone(&epoch.identity),
+            );
             (epoch, group_identity)
         };
         let peer = epoch.identity.peer_id();
@@ -257,6 +262,7 @@ impl MeshService {
             .with_rotation(ble::RadioRotation {
                 store: self.identity_store.clone(),
                 active: self.identity.clone(),
+                epochs: self.local_epochs.clone(),
                 build_radio,
                 wiped: self.identity_wiped.clone(),
                 running: self.running.clone(),
@@ -334,6 +340,7 @@ impl MeshService {
     fn retire_for_account_switch(&self) {
         self.router.shutdown();
         let _signal_guard = self.signal_lock.lock();
+        self.local_epochs.write().clear();
         self.events.retire();
         self.state.with(|state| *state = Default::default());
         self.nostr_state.with(|state| *state = Default::default());
@@ -356,6 +363,37 @@ impl MeshService {
         self.identity()
             .map(|identity| identity.peer_id())
             .unwrap_or_default()
+    }
+
+    /// This device's derived sender `UserId` for `conversation`, resolved
+    /// dynamically per scope. Returns `None` when the mesh identity is unset
+    /// (disabled or wiped) instead of hashing an empty `PeerId`.
+    #[must_use]
+    pub fn local_user_id_for(&self, conversation: &MeshConversation) -> Option<UserId> {
+        match conversation {
+            MeshConversation::PrivateChannel(_) => self
+                .private_group_identity()
+                .ok()
+                .map(|id| mapping::peer_user_id(&id.peer_id())),
+            MeshConversation::Geohash(cell) => self
+                .identity()
+                .ok()
+                .and_then(|id| identity::geohash_user_id(&id, cell)),
+            MeshConversation::Room | MeshConversation::Channel(_) | MeshConversation::Dm(_) => self
+                .identity()
+                .ok()
+                .map(|id| mapping::peer_user_id(&id.peer_id())),
+        }
+    }
+
+    /// Whether `sender` is this device in `conversation`, matching both the
+    /// active scope identity and previously activated local broadcast epochs.
+    #[must_use]
+    pub fn is_local_sender(&self, conversation: &MeshConversation, sender: &UserId) -> bool {
+        if self.local_user_id_for(conversation).as_ref() == Some(sender) {
+            return true;
+        }
+        identity::matches_local_epoch(&self.local_epochs, conversation, sender)
     }
 
     /// This device's mesh fingerprint, for out-of-band verification.
