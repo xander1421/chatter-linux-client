@@ -1,6 +1,5 @@
 package com.chatter.client
 
-import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -17,6 +16,25 @@ import android.os.PowerManager
 import android.util.Log
 import org.json.JSONArray
 
+internal enum class CallAudioDestroyAction {
+    /** Finishing Activity (not a config-change recreation): tear down router + service. */
+    STOP_ROUTER,
+    /** Activity recreating while no call is active: defensively stop any idle/pending service. */
+    STOP_IDLE_SERVICE,
+    /** Config-change recreation during an active call: preserve singleton router + service. */
+    KEEP_ACTIVE,
+}
+
+internal fun callAudioActionOnDestroy(
+    isFinishing: Boolean,
+    isChangingConfigurations: Boolean,
+    routerActive: Boolean,
+): CallAudioDestroyAction = when {
+    isFinishing && !isChangingConfigurations -> CallAudioDestroyAction.STOP_ROUTER
+    !routerActive -> CallAudioDestroyAction.STOP_IDLE_SERVICE
+    else -> CallAudioDestroyAction.KEEP_ACTIVE
+}
+
 /**
  * Applies the call audio route over AudioManager (Signal's SignalAudioManager
  * shape). The routing DECISION is Rust's (`chatter_core::calls::audio_route`):
@@ -32,15 +50,22 @@ import org.json.JSONArray
  * Everything runs on the main looper, so calls arriving from Rust's threads are
  * serialized with the device callbacks.
  */
-class CallAudioRouter(private val activity: Activity) {
-    private val audioManager = activity.getSystemService(AudioManager::class.java)
-    private val powerManager = activity.getSystemService(PowerManager::class.java)
+class CallAudioRouter private constructor(context: Context) {
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private val powerManager = appContext.getSystemService(PowerManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
 
+    @Volatile
     private var active = false
     private var savedMode = AudioManager.MODE_NORMAL
     private var focusRequest: AudioFocusRequest? = null
     private var proximityLock: PowerManager.WakeLock? = null
+
+    private var deviceCallbackRegistered = false
+    private var communicationListenerRegistered = false
+    private var scoReceiverRegistered = false
+    private var pendingTimeout: Runnable? = null
 
     private var legacyApplied: String? = null
     private var pendingKey: String? = null
@@ -80,6 +105,8 @@ class CallAudioRouter(private val activity: Activity) {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = reportDevices(true)
     }
 
+    fun isActive(): Boolean = active
+
     /** A call began. Registering the callback reports the current outputs. */
     fun start() {
         handler.post { startOnMain() }
@@ -87,11 +114,11 @@ class CallAudioRouter(private val activity: Activity) {
 
     private fun startOnMain() {
         if (active) {
-            CallMediaService.start(activity)
+            CallMediaService.start(appContext)
             return
         }
         active = true
-        CallMediaService.start(activity)
+        CallMediaService.start(appContext)
         savedMode = audioManager.mode
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -103,11 +130,16 @@ class CallAudioRouter(private val activity: Activity) {
             .also { audioManager.requestAudioFocus(it) }
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.registerAudioDeviceCallback(deviceCallback, handler)
+        deviceCallbackRegistered = true
         if (Build.VERSION.SDK_INT >= 31) {
-            communicationListener?.let { audioManager.addOnCommunicationDeviceChangedListener(activity.mainExecutor, it) }
+            communicationListener?.let {
+                audioManager.addOnCommunicationDeviceChangedListener(appContext.mainExecutor, it)
+                communicationListenerRegistered = true
+            }
         }
         if (Build.VERSION.SDK_INT < 31) {
-            activity.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
+            appContext.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
+            scoReceiverRegistered = true
         }
         reportDevices(true)
         Log.i(TAG, "call audio started")
@@ -116,7 +148,7 @@ class CallAudioRouter(private val activity: Activity) {
     /** The dialling UI may have activated routing before permission admission. */
     fun retryMediaService() {
         handler.post {
-            if (active && !activity.isDestroyed) CallMediaService.start(activity)
+            if (active) CallMediaService.start(appContext)
         }
     }
 
@@ -125,25 +157,51 @@ class CallAudioRouter(private val activity: Activity) {
         handler.post { stopOnMain() }
     }
 
+    /** Synchronous teardown when already on the main looper (e.g. finishing Activity onDestroy). */
+    fun stopImmediate() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopOnMain()
+        } else {
+            handler.post { stopOnMain() }
+        }
+    }
+
+    private fun clearPendingTimeout() {
+        pendingTimeout?.let { handler.removeCallbacks(it) }
+        pendingTimeout = null
+    }
+
     private fun stopOnMain() {
+        clearPendingTimeout()
+        CallMediaService.stop(appContext)
         if (!active) return
         active = false
-        CallMediaService.stop(activity)
-        audioManager.unregisterAudioDeviceCallback(deviceCallback)
-        if (Build.VERSION.SDK_INT >= 31) {
-            communicationListener?.let { audioManager.removeOnCommunicationDeviceChangedListener(it) }
+        if (deviceCallbackRegistered) {
+            runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+            deviceCallbackRegistered = false
         }
-        if (Build.VERSION.SDK_INT < 31) activity.unregisterReceiver(scoReceiver)
+        if (communicationListenerRegistered && Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                communicationListener?.let { audioManager.removeOnCommunicationDeviceChangedListener(it) }
+            }
+            communicationListenerRegistered = false
+        }
+        if (scoReceiverRegistered && Build.VERSION.SDK_INT < 31) {
+            runCatching { appContext.unregisterReceiver(scoReceiver) }
+            scoReceiverRegistered = false
+        }
         pendingKey = null
         requestGeneration += 1
         legacyApplied = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.clearCommunicationDevice()
-        } else {
-            legacyRoute(null)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                legacyRoute(null)
+            }
         }
-        audioManager.mode = savedMode
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        runCatching { audioManager.mode = savedMode }
+        focusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
         focusRequest = null
         setProximityLock(false)
         Log.i(TAG, "call audio stopped")
@@ -192,15 +250,22 @@ class CallAudioRouter(private val activity: Activity) {
             if (!accepted) {
                 failRequest(key, "request refused")
             } else if (pendingKey == key) {
-                handler.postDelayed({
-                    if (active && generation == requestGeneration && pendingKey == key) failRequest(key, "acknowledgement timeout")
-                }, 30_000)
+                clearPendingTimeout()
+                val timeout = Runnable {
+                    if (active && generation == requestGeneration && pendingKey == key) {
+                        pendingTimeout = null
+                        failRequest(key, "acknowledgement timeout")
+                    }
+                }
+                pendingTimeout = timeout
+                handler.postDelayed(timeout, 30_000)
             }
         }
     }
 
     private fun failRequest(key: String, reason: String) {
         if (!active) return
+        clearPendingTimeout()
         Log.w(TAG, "route failed reason=$reason generation=$requestGeneration sco.requested=${sco.requested} sco.connected=${sco.connected}")
         pendingKey = null
         requestGeneration += 1
@@ -294,6 +359,7 @@ class CallAudioRouter(private val activity: Activity) {
         if (applied != null && applied == pendingKey) {
             Log.i(TAG, "route acknowledged generation=$requestGeneration sco.connected=${sco.connected}")
             pendingKey = null
+            clearPendingTimeout()
         }
         val rows = JSONArray()
         devices.forEach { device ->
@@ -311,12 +377,16 @@ class CallAudioRouter(private val activity: Activity) {
 
     private fun setProximityLock(on: Boolean) {
         if (on) {
+            val pm = powerManager ?: return
             if (proximityLock == null &&
-                powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
+                pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
             ) {
-                proximityLock = powerManager
+                proximityLock = pm
                     .newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "chatter:call-proximity")
-                    .also { it.acquire() }
+                    .also {
+                        it.setReferenceCounted(false)
+                        it.acquire()
+                    }
             }
         } else {
             proximityLock?.let {
@@ -331,8 +401,17 @@ class CallAudioRouter(private val activity: Activity) {
     private external fun nativeOnCommunicationDevicesChanged()
     private external fun nativeOnCommunicationDeviceFailed(key: String)
 
-    private companion object {
-        const val TAG = "ChatterCallAudio"
+    companion object {
+        @Volatile
+        private var instance: CallAudioRouter? = null
+
+        /** Process-scoped singleton using applicationContext so Activity recreation never leaks receivers or duplicates audio state. */
+        fun getInstance(context: Context): CallAudioRouter =
+            instance ?: synchronized(this) {
+                instance ?: CallAudioRouter(context.applicationContext).also { instance = it }
+            }
+
+        private const val TAG = "ChatterCallAudio"
         const val ROUTE_EARPIECE = 0
         const val ROUTE_SPEAKER = 1
         const val ROUTE_WIRED = 2

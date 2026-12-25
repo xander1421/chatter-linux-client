@@ -3,9 +3,24 @@ use super::*;
 impl CallWorkerHandle {
     #[cfg(test)]
     pub(crate) async fn test_prime_call(&self, call: Call) {
+        self.test_prime_call_with_kind(call, OrchestratedCallKind::DmStandard, None)
+            .await;
+    }
+    #[cfg(test)]
+    pub(crate) async fn test_prime_call_with_kind(
+        &self,
+        call: Call,
+        kind: OrchestratedCallKind,
+        peer_id: Option<UserId>,
+    ) {
         let (response, done) = oneshot::channel();
         self.cmd_tx
-            .send(CallCommand::TestPrimeCall { call, response })
+            .send(CallCommand::TestPrimeCall {
+                call,
+                kind,
+                peer_id,
+                response,
+            })
             .await
             .unwrap();
         done.await.unwrap();
@@ -14,7 +29,12 @@ impl CallWorkerHandle {
     pub(crate) async fn test_queue_prime_call(&self, call: Call) -> oneshot::Receiver<()> {
         let (response, done) = oneshot::channel();
         self.cmd_tx
-            .send(CallCommand::TestPrimeCall { call, response })
+            .send(CallCommand::TestPrimeCall {
+                call,
+                kind: OrchestratedCallKind::DmStandard,
+                peer_id: None,
+                response,
+            })
             .await
             .unwrap();
         done
@@ -73,6 +93,21 @@ impl CallWorkerHandle {
         handle
     }
 
+    pub(crate) fn with_accept_attempt(
+        &self,
+        attempt: crate::services::call_signaling::CallStartAttempt,
+    ) -> Self {
+        let mut handle = self.clone();
+        handle.accept_attempt = Some(attempt);
+        handle
+    }
+
+    pub(crate) fn accept_is_cancelled(&self) -> bool {
+        self.accept_attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.is_cancelled())
+    }
+
     fn spawn_inner(call_client: CallClient, pool: Option<Arc<GrpcClientPool>>) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel(256);
         let (events_tx, events_rx) = mpsc::channel(256);
@@ -117,6 +152,7 @@ impl CallWorkerHandle {
             incoming_presentation,
             presentation_session: None,
             answer_scope: None,
+            accept_attempt: None,
             shield_confirmed: false,
         }
     }
@@ -384,6 +420,7 @@ impl CallWorkerHandle {
             .send(CallCommand::OrchAcceptPresented {
                 call,
                 replaces_active,
+                attempt: self.accept_attempt.clone(),
                 invites,
                 response: tx,
             })
@@ -391,7 +428,11 @@ impl CallWorkerHandle {
             .map_err(|_| CallError::WorkerShutdown)?;
         rx.await
             .map_err(|_| CallError::WorkerShutdown)?
-            .map(PendingIncomingSnapshot::from)
+            .map(|(pending, replaced_active)| {
+                let mut snapshot = PendingIncomingSnapshot::from(pending);
+                snapshot.replaced_active = replaced_active;
+                snapshot
+            })
     }
 
     /// Register an outgoing call that was just dialed.
@@ -429,6 +470,7 @@ impl CallWorkerHandle {
     ) {
         let _ = self.cmd_tx.try_send(CallCommand::OrchMarkConnected {
             answer_scope: self.answer_scope.clone(),
+            accept_attempt: self.accept_attempt.clone(),
             require_media_match: false,
             response: None,
             session_revision: self.presentation_session,
@@ -450,6 +492,7 @@ impl CallWorkerHandle {
         self.cmd_tx
             .send(CallCommand::OrchMarkConnected {
                 answer_scope: self.answer_scope.clone(),
+                accept_attempt: self.accept_attempt.clone(),
                 require_media_match: true,
                 session_revision: self.presentation_session,
                 response: Some(response),
@@ -580,12 +623,16 @@ impl CallWorkerHandle {
         if self.presentation_session.is_some() && !self.presentation_session_is_current() {
             return Err(CallError::WorkerShutdown);
         }
+        if self.accept_is_cancelled() {
+            return Err(CallError::CallEnded);
+        }
         tracing::info!(target: "call_setup::join_worker_requested", "Call setup diagnostic");
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .try_send(CallCommand::JoinCall {
                 shield_confirmed: self.shield_confirmed,
                 session_revision: self.presentation_session,
+                attempt: self.accept_attempt.clone(),
                 call_id,
                 encryption_root_key: Some(*encryption_root_key),
                 joiner_id,
@@ -604,12 +651,16 @@ impl CallWorkerHandle {
         call_id: CallId,
         joiner_id: UserId,
     ) -> Result<Call, CallError> {
+        if self.accept_is_cancelled() {
+            return Err(CallError::CallEnded);
+        }
         tracing::info!(target: "call_setup::join_worker_requested", "Call setup diagnostic");
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .try_send(CallCommand::JoinCall {
                 shield_confirmed: self.shield_confirmed,
                 session_revision: self.presentation_session,
+                attempt: self.accept_attempt.clone(),
                 call_id,
                 encryption_root_key: None,
                 joiner_id,
@@ -625,9 +676,26 @@ impl CallWorkerHandle {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
             .try_send(CallCommand::LeaveCall {
-                reason,
+                call: None,
+                reason: Some(reason),
                 response: tx,
             })
+            .map_err(|_| CallError::WorkerShutdown)?;
+        rx.await.map_err(|_| CallError::WorkerShutdown)?
+    }
+
+    /// Leave a specific active call that was already ended in the orchestrator
+    /// (e.g. `ReplacedByIncoming`): sends server `LeaveCall` (never `EndCall`),
+    /// disconnects LiveKit, and does not emit a duplicate `ActiveEnded`.
+    pub async fn leave_replaced_call(&self, call: CallHandle) -> Result<(), CallError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(CallCommand::LeaveCall {
+                call: Some(call),
+                reason: None,
+                response: tx,
+            })
+            .await
             .map_err(|_| CallError::WorkerShutdown)?;
         rx.await.map_err(|_| CallError::WorkerShutdown)?
     }
@@ -680,7 +748,17 @@ impl CallWorkerHandle {
     }
 
     /// Actor-atomic rollback: compare identity, notify server, disconnect media.
-    pub async fn rollback_setup(&self, call: CallHandle) {
+    /// Returns `true` if `call` was the active media call and was torn down (emitting `ActiveEnded`).
+    pub async fn rollback_setup(&self, call: CallHandle) -> bool {
+        self.rollback_setup_with_reason(call, CallEndReason::LocalHangup)
+            .await
+    }
+
+    pub async fn rollback_setup_with_reason(
+        &self,
+        call: CallHandle,
+        reason: CallEndReason,
+    ) -> bool {
         let (tx, rx) = oneshot::channel();
         if self
             .cmd_tx
@@ -688,13 +766,15 @@ impl CallWorkerHandle {
                 notify_server: true,
                 session_revision: self.presentation_session,
                 call: Some(call),
-                reason: CallEndReason::LocalHangup,
+                reason,
                 response: tx,
             })
             .await
             .is_ok()
         {
-            let _ = rx.await;
+            rx.await.unwrap_or(false)
+        } else {
+            false
         }
     }
 

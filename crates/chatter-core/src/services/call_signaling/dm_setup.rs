@@ -336,6 +336,7 @@ impl CallSignalingService {
     /// Performs the callee's side of the hybrid key exchange. Returns
     /// verification data for the UI.
     #[cfg(feature = "media")]
+    #[allow(clippy::too_many_arguments)]
     pub async fn accept_dm_call(
         &self,
         caller_ephemeral_pk: [u8; 32],
@@ -346,7 +347,38 @@ impl CallSignalingService {
         call_worker: &CallWorkerHandle,
         user_id: UserId,
     ) -> Result<CallSetupResult, CallSignalingError> {
+        let answer_sent = std::sync::atomic::AtomicBool::new(false);
+        self.accept_dm_call_tracking_answer(
+            caller_ephemeral_pk,
+            caller_pq_ek,
+            call_id,
+            caller_id,
+            signal_service,
+            call_worker,
+            user_id,
+            &answer_sent,
+        )
+        .await
+    }
+
+    #[cfg(feature = "media")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn accept_dm_call_tracking_answer(
+        &self,
+        caller_ephemeral_pk: [u8; 32],
+        caller_pq_ek: Vec<u8>,
+        call_id: &str,
+        caller_id: &UserId,
+        signal_service: &SignalService,
+        call_worker: &CallWorkerHandle,
+        user_id: UserId,
+        answer_sent: &std::sync::atomic::AtomicBool,
+    ) -> Result<CallSetupResult, CallSignalingError> {
         use crate::crypto::call_key_provider::encapsulate_hybrid_for_offer;
+
+        if call_worker.accept_is_cancelled() {
+            return Err(CallSignalingError::CallWorker("call accept cancelled".into()));
+        }
 
         // Callee-side ephemeral X25519 + ML-KEM-768 encapsulation (ephemeral X25519
         // secret is zeroized on drop inside encapsulate_hybrid_for_offer).
@@ -367,6 +399,10 @@ impl CallSignalingService {
         .await
         .map_err(|e| CallSignalingError::KeyDerivationFailed(e.to_string()))?;
 
+        if call_worker.accept_is_cancelled() {
+            return Err(CallSignalingError::CallWorker("call accept cancelled".into()));
+        }
+
         tracing::info!(
             call_id = %call_id,
             caller_id = %caller_id,
@@ -379,6 +415,11 @@ impl CallSignalingService {
             self.send_call_answer(caller_id, call_id, our_ephemeral_pk, pq_ciphertext),
         )
         .await?;
+        answer_sent.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        if call_worker.accept_is_cancelled() {
+            return Err(CallSignalingError::CallWorker("call accept cancelled".into()));
+        }
 
         // Parse call ID
         let call_id_parsed = call_id
@@ -390,6 +431,13 @@ impl CallSignalingService {
             .join_call(call_id_parsed, &encryption_key, user_id)
             .await
             .map_err(|e| CallSignalingError::CallWorker(e.to_string()))?;
+
+        if call_worker.accept_is_cancelled() {
+            call_worker
+                .rollback_setup(CallHandle::from(call.id.to_string().as_str()))
+                .await;
+            return Err(CallSignalingError::CallWorker("call accept cancelled".into()));
+        }
 
         // Derive verification emojis
         let verification =

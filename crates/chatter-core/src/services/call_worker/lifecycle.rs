@@ -20,18 +20,40 @@ fn media_transport(
     Ok(Some(token))
 }
 
+async fn connect_media_cancellable<T>(
+    token: Option<TransportToken>,
+    attempt: Option<&crate::services::call_signaling::CallStartAttempt>,
+    connect: impl std::future::Future<Output = Result<T, CallError>>,
+) -> Result<T, CallError> {
+    if attempt.is_some_and(|a| a.is_cancelled()) {
+        return Err(CallError::CallEnded);
+    }
+    match (token, attempt) {
+        (Some(token), Some(attempt)) => tokio::select! {
+            biased;
+            _ = attempt.cancelled() => Err(CallError::CallEnded),
+            _ = token.cancelled() => Err(CallError::CallEnded),
+            result = connect => result,
+        },
+        (Some(token), None) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(CallError::CallEnded),
+            result = connect => result,
+        },
+        (None, Some(attempt)) => tokio::select! {
+            biased;
+            _ = attempt.cancelled() => Err(CallError::CallEnded),
+            result = connect => result,
+        },
+        (None, None) => connect.await,
+    }
+}
+
 async fn connect_media<T>(
     token: Option<TransportToken>,
     connect: impl std::future::Future<Output = Result<T, CallError>>,
 ) -> Result<T, CallError> {
-    let Some(token) = token else {
-        return connect.await;
-    };
-    tokio::select! {
-        biased;
-        _ = token.cancelled() => Err(CallError::CallEnded),
-        result = connect => result,
-    }
+    connect_media_cancellable(token, None, connect).await
 }
 
 async fn undo_server_setup(
@@ -107,6 +129,17 @@ pub(super) async fn initiate_call_impl(
         result.map_err(|e| CallError::ServerError(e.to_string()))?
     };
 
+    let creator = response
+        .call_info
+        .as_ref()
+        .and_then(|ci| UserId::from_str(&ci.created_by).ok())
+        .unwrap_or(initiator_id);
+    let joined_existing = creator != initiator_id && encryption_root_key != &[0u8; 32];
+    let server_started_at = response
+        .call_info
+        .as_ref()
+        .and_then(|ci| server_ns_to_utc(ci.created_at));
+
     // Once the server returns an identity, all subsequent errors/cancellation
     // have enough information to undo membership and partial media setup.
     let mut media_lease = None;
@@ -115,11 +148,12 @@ pub(super) async fn initiate_call_impl(
             return Err(CallError::CallEnded);
         }
         let call_id = CallId::from_str(&response.call_id).map_err(|_| CallError::InvalidCallId)?;
-        let key_state = CallKeyState::new(encryption_root_key, &response.call_id)
+        let mut key_state = CallKeyState::new(encryption_root_key, &response.call_id)
             .map_err(|e| CallError::CryptoError(e.to_string()))?;
         media_lease = admit_media(pool, shield_confirmed)?;
-        connect_media(
+        connect_media_cancellable(
             generation,
+            attempt,
             room_manager.connect(
                 &response.livekit_url,
                 &response.livekit_token,
@@ -129,6 +163,11 @@ pub(super) async fn initiate_call_impl(
         .await?;
         if attempt.is_some_and(|a| a.is_cancelled()) {
             return Err(CallError::CallEnded);
+        }
+        // Group initiators publish right after connect; align epoch + pre-install
+        // next slot before media publication starts.
+        if encryption_root_key != &[0u8; 32] && !joined_existing {
+            sync_joined_media_key(&mut key_state, server_started_at, room_manager)?;
         }
         Ok((call_id, key_state))
     }
@@ -142,15 +181,6 @@ pub(super) async fn initiate_call_impl(
         }
     };
 
-    // `CreateCall` hands back a group channel's live call when there is one:
-    // then its creator is someone else and we have joined it, holding none of
-    // its keys (the key we connected with is ours alone).
-    let creator = response
-        .call_info
-        .as_ref()
-        .and_then(|ci| UserId::from_str(&ci.created_by).ok())
-        .unwrap_or(initiator_id);
-    let joined_existing = creator != initiator_id && encryption_root_key != &[0u8; 32];
     let mut call = Call::new(channel_id, creator, call_type);
     call.id = call_id;
     // The DM caller joins with a placeholder before the peer answers. Keep
@@ -161,11 +191,7 @@ pub(super) async fn initiate_call_impl(
         call.start();
     }
     // Retain server creation time for signaling, separate from connected_at.
-    if let Some(dt) = response
-        .call_info
-        .as_ref()
-        .and_then(|ci| server_ns_to_utc(ci.created_at))
-    {
+    if let Some(dt) = server_started_at {
         call.started_at = Some(dt);
     }
     call.add_participant(Participant::new(initiator_id));
@@ -198,16 +224,21 @@ pub(super) fn server_ns_to_utc(ns: u64) -> Option<chrono::DateTime<chrono::Utc>>
     chrono::DateTime::from_timestamp((ns / 1_000_000_000) as i64, (ns % 1_000_000_000) as u32)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn join_call_impl(
     call_client: &Arc<TokioMutex<CallClient>>,
     room_manager: &Arc<RoomManager>,
     active_call: &Rc<RefCell<Option<ActiveCallState>>>,
+    attempt: Option<&crate::services::call_signaling::CallStartAttempt>,
     pool: Option<&GrpcClientPool>,
     shield_confirmed: bool,
     call_id: CallId,
     encryption_root_key: Option<[u8; 32]>,
     joiner_id: UserId,
 ) -> Result<Call, CallError> {
+    if attempt.is_some_and(|a| a.is_cancelled()) {
+        return Err(CallError::CallEnded);
+    }
     // Check if already in a call
     if active_call.borrow().is_some() {
         return Err(CallError::AlreadyInCall);
@@ -221,10 +252,27 @@ pub(super) async fn join_call_impl(
     // Join call on server
     let response = {
         let mut client = call_client.lock().await;
+        if attempt.is_some_and(|a| a.is_cancelled()) {
+            return Err(CallError::CallEnded);
+        }
         let rpc_started = std::time::Instant::now();
         tracing::info!(stage = "join_call_rpc_begin", %call_id, elapsed_us = 0u64, "Call stage");
         timing.mark("join_rpc_begin");
-        let joined = observe(Phase::JoinRpc, client.join_call(&call_id.to_string())).await;
+        let call_id_str = call_id.to_string();
+        let join_fut = observe(Phase::JoinRpc, client.join_call(&call_id_str));
+        let joined = if let Some(attempt) = attempt {
+            tokio::select! {
+                biased;
+                _ = attempt.cancelled() => {
+                    drop(client);
+                    undo_server_setup(call_client, pool, origin, &call_id.to_string()).await;
+                    return Err(CallError::CallEnded);
+                }
+                result = join_fut => result,
+            }
+        } else {
+            join_fut.await
+        };
         let stage = if joined.is_ok() {
             "join_call_rpc_succeeded"
         } else {
@@ -235,22 +283,34 @@ pub(super) async fn join_call_impl(
         joined.map_err(|e| CallError::ServerError(e.to_string()))?
     };
 
+    if attempt.is_some_and(|a| a.is_cancelled()) {
+        undo_server_setup(call_client, pool, origin, &call_id.to_string()).await;
+        return Err(CallError::CallEnded);
+    }
+
     // Derive E2EE key. A group joiner has none of the call's: it connects
     // under a random key of its own, never sent, and publishes nothing until
     // the key authority's key is installed (`PublishGate`).
     let root = zeroize::Zeroizing::new(
         encryption_root_key.unwrap_or_else(crate::crypto::generate_group_call_key),
     );
-    let key_state = CallKeyState::new(&root, &call_id.to_string())
+    let mut key_state = CallKeyState::new(&root, &call_id.to_string())
         .map_err(|e| CallError::CryptoError(e.to_string()))?;
 
     // Convert proto to domain
-    let call_info = response.call_info.ok_or(CallError::NotFound)?;
+    let call_info = match response.call_info {
+        Some(info) => info,
+        None => {
+            undo_server_setup(call_client, pool, origin, &call_id.to_string()).await;
+            return Err(CallError::NotFound);
+        }
+    };
     let server_channel_id =
         ChannelId::from_str(&call_info.channel_id).map_err(|_| CallError::InvalidChannelId)?;
     let initiator_id =
         UserId::from_str(&call_info.created_by).map_err(|_| CallError::InvalidUserId)?;
     let channel_id = joined_channel_id(server_channel_id, &initiator_id, &joiner_id);
+    let server_started_at = server_ns_to_utc(call_info.created_at);
 
     let call_type =
         match ProtoCallType::try_from(call_info.r#type).unwrap_or(ProtoCallType::Unspecified) {
@@ -261,9 +321,13 @@ pub(super) async fn join_call_impl(
 
     let mut media_lease = None;
     let connected = async {
+        if attempt.is_some_and(|a| a.is_cancelled()) {
+            return Err(CallError::CallEnded);
+        }
         media_lease = admit_media(pool, shield_confirmed)?;
-        connect_media(
+        connect_media_cancellable(
             generation,
+            attempt,
             room_manager.connect_timed(
                 &response.livekit_url,
                 &response.livekit_token,
@@ -272,6 +336,14 @@ pub(super) async fn join_call_impl(
             ),
         )
         .await?;
+        if attempt.is_some_and(|a| a.is_cancelled()) {
+            return Err(CallError::CallEnded);
+        }
+        // Align DM callee to the current wall-clock epoch and pre-install
+        // epoch + 1 BEFORE auto_publish_media sends the first frame.
+        if encryption_root_key.is_some() {
+            sync_joined_media_key(&mut key_state, server_started_at, room_manager)?;
+        }
         Ok(())
     }
     .await;
@@ -289,7 +361,7 @@ pub(super) async fn join_call_impl(
     call.start();
     // Share the server creation time for key-ratchet boundaries; duration
     // separately uses the local connected_at timestamp.
-    if let Some(dt) = server_ns_to_utc(call_info.created_at) {
+    if let Some(dt) = server_started_at {
         call.started_at = Some(dt);
     }
     call.add_participant(Participant::new(joiner_id));

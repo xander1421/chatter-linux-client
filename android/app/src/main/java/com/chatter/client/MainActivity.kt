@@ -311,6 +311,15 @@ class MainActivity : GameActivity() {
         for (request in runtimePermissionRequests.cancelAll()) {
             nativeOnPermissionsResult(request.id, emptyArray(), emptyArray())
         }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // CallAudioRouter is process-scoped on applicationContext: keep an active
+        // call alive across config-change recreation, but release audio focus,
+        // receivers, wakelocks and CallMediaService when finishing (or when idle).
+        when (callAudioActionOnDestroy(isFinishing, isChangingConfigurations, callAudio.isActive())) {
+            CallAudioDestroyAction.STOP_ROUTER -> callAudio.stopImmediate()
+            CallAudioDestroyAction.STOP_IDLE_SERVICE -> CallMediaService.stop(applicationContext)
+            CallAudioDestroyAction.KEEP_ACTIVE -> Unit
+        }
         nativeClearActivity()
         super.onDestroy()
     }
@@ -456,8 +465,9 @@ class MainActivity : GameActivity() {
 
     // --- Call audio routing (earpiece / speaker / headset) -------------------
     // Called from Rust (JNI, platform/android/audio_route.rs); CallAudioRouter
-    // hops to the main looper itself.
-    private val callAudio by lazy { CallAudioRouter(this) }
+    // is process-scoped on applicationContext and hops to the main looper itself.
+    private val callAudio: CallAudioRouter
+        get() = CallAudioRouter.getInstance(applicationContext)
 
     @Suppress("unused")
     fun startCallAudio() {
@@ -791,6 +801,9 @@ class MainActivity : GameActivity() {
         super.onResume()
         activityResumed = true
         refreshSystemMotion()
+        if (callAudio.isActive()) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         callAudio.retryMediaService()
         applySecureScreen()
         refreshFullScreenCallState()

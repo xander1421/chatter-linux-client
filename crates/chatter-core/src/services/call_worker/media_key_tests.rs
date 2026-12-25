@@ -620,3 +620,244 @@ mod media_key_install_failure_tests {
         assert!(!room.is_connected());
     }
 }
+
+#[cfg(test)]
+mod dm_ringing_and_skew_e2ee_tests {
+    use super::*;
+    use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+
+    const CALL_ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    fn make_provider(initial_key: Vec<u8>) -> KeyProvider {
+        KeyProvider::with_shared_key(
+            KeyProviderOptions {
+                ratchet_window_size: 0,
+                key_ring_size: 16,
+                ..Default::default()
+            },
+            initial_key,
+        )
+    }
+
+    fn install_into_provider(provider: &KeyProvider, epoch: u32, current: Vec<u8>, next: Vec<u8>) -> bool {
+        // Mirror LiveKit E2eeManager::install_shared_media_key: install next
+        // receive key without disturbing sender selection, then select current.
+        provider.set_shared_key(next, ((epoch.wrapping_add(1)) % 16) as i32);
+        provider.set_shared_key(current, (epoch % 16) as i32);
+        true
+    }
+
+    fn make_active(root: [u8; 32], started_at: chrono::DateTime<chrono::Utc>) -> Rc<RefCell<Option<ActiveCallState>>> {
+        let mut call = Call::new(ChannelId::new(), UserId::new(), CallType::Video);
+        call.id = CALL_ID.parse().unwrap();
+        call.started_at = Some(started_at);
+        let key_state = CallKeyState::new(&root, CALL_ID).unwrap();
+        Rc::new(RefCell::new(Some(ActiveCallState {
+            shield_confirmed: false,
+            _unconsented_media: None,
+            reconnect_media: None,
+            fresh_rejoin_used: false,
+            call,
+            key_state,
+            livekit_url: String::new(),
+            publish_gate: PublishGate::default(),
+        })))
+    }
+
+    /// Simulates a DM call ringing past one or more 30 s ratchet boundaries
+    /// (35 s -> epoch 1, 65 s -> epoch 2) before the callee answers. Both
+    /// caller (`reset_dm_media_key_with` + restarted ratchet scheduler) and
+    /// callee (`start_key_ratchet_scheduler`) must immediately decrypt each
+    /// other's very first frame (0 dropped frames), wipe placeholder slots,
+    /// and advance in lockstep on the next 30 s boundary.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn dm_caller_answer_after_30s_ringing_syncs_epoch_and_decrypts_first_frame() {
+        for (ring_secs, expected_epoch) in [(35i64, 1u32), (65i64, 2u32)] {
+            tokio::task::LocalSet::new()
+                .run_until(async move {
+                    let shared_root = [0x42u8; 32];
+                    let placeholder_root = [0u8; 32];
+                    let call_start = chrono::Utc::now();
+                    let answer_base = tokio::time::Instant::now();
+                    let answer_offset = chrono::Duration::seconds(ring_secs);
+                    let clock: Rc<dyn Fn() -> chrono::DateTime<chrono::Utc>> = Rc::new(move || {
+                        call_start + answer_offset + chrono::Duration::from_std(answer_base.elapsed()).unwrap()
+                    });
+
+                    // Caller connected at T0 with placeholder key; simulate
+                    // placeholder keys sitting in slots 0..=expected_epoch+1.
+                    let caller_active = make_active(placeholder_root, call_start);
+                    let placeholder_chain = CallKeyState::new(&placeholder_root, CALL_ID).unwrap();
+                    let caller_provider = make_provider(placeholder_chain.current_key_vec());
+                    {
+                        let mut ph = placeholder_chain.clone();
+                        for e in 0..=expected_epoch {
+                            let next = ph.peek_next_key().unwrap().to_vec();
+                            install_into_provider(&caller_provider, e, ph.current_key_vec(), next);
+                            ph.ratchet().unwrap();
+                        }
+                    }
+
+                    // Callee answers at T0 + ring_secs with real shared root key.
+                    let callee_active = make_active(shared_root, call_start);
+                    let callee_initial = callee_active.borrow().as_ref().unwrap().key_state.current_key_vec();
+                    let callee_provider = make_provider(callee_initial);
+                    let callee_cancel = Rc::new(RefCell::new(None));
+                    let cp_for_sched = callee_provider.clone();
+                    start_key_ratchet_scheduler(
+                        &callee_cancel,
+                        &callee_active,
+                        Rc::new(move |e, c, n| install_into_provider(&cp_for_sched, e, c, n)),
+                        clock.clone(),
+                    );
+                    tokio::task::yield_now().await;
+
+                    // Caller receives answer at T0 + ring_secs and runs DM key reset + timer restart.
+                    let caller_p_reset = caller_provider.clone();
+                    assert!(reset_dm_media_key_with(
+                        &caller_active,
+                        shared_root.to_vec(),
+                        clock(),
+                        move |e, c, n| install_into_provider(&caller_p_reset, e, c, n),
+                    ));
+                    let caller_cancel = Rc::new(RefCell::new(None));
+                    let caller_p_sched = caller_provider.clone();
+                    start_key_ratchet_scheduler(
+                        &caller_cancel,
+                        &caller_active,
+                        Rc::new(move |e, c, n| install_into_provider(&caller_p_sched, e, c, n)),
+                        clock.clone(),
+                    );
+                    tokio::task::yield_now().await;
+
+                    // Both peers must be on the exact same epoch and decrypt first frame immediately.
+                    assert_eq!(caller_active.borrow().as_ref().unwrap().key_state.epoch(), expected_epoch);
+                    assert_eq!(callee_active.borrow().as_ref().unwrap().key_state.epoch(), expected_epoch);
+                    let caller_idx = caller_provider.get_latest_key_index();
+                    let callee_idx = callee_provider.get_latest_key_index();
+                    assert_eq!(caller_idx, (expected_epoch % 16) as i32);
+                    assert_eq!(callee_idx, (expected_epoch % 16) as i32);
+
+                    // First frame from callee -> caller (0 dropped frames).
+                    assert_eq!(
+                        caller_provider.get_shared_key(callee_idx),
+                        callee_provider.get_shared_key(callee_idx),
+                        "ring_secs={ring_secs}: caller must decrypt callee's first frame immediately"
+                    );
+                    // First frame from caller -> callee (0 dropped frames).
+                    assert_eq!(
+                        callee_provider.get_shared_key(caller_idx),
+                        caller_provider.get_shared_key(caller_idx),
+                        "ring_secs={ring_secs}: callee must decrypt caller's first frame immediately"
+                    );
+                    // Adjacent slots (previous + next) must also match with zero placeholder leftovers.
+                    let prev_slot = ((expected_epoch - 1) % 16) as i32;
+                    let next_slot = ((expected_epoch + 1) % 16) as i32;
+                    assert_eq!(caller_provider.get_shared_key(prev_slot), callee_provider.get_shared_key(prev_slot));
+                    assert_eq!(caller_provider.get_shared_key(next_slot), callee_provider.get_shared_key(next_slot));
+
+                    // Advance past the next 30 s boundary: both timers ratchet in lockstep.
+                    let next_boundary_wait = ((expected_epoch + 1) as i64 * 30 - ring_secs) as u64 + 1;
+                    tokio::time::advance(std::time::Duration::from_secs(next_boundary_wait)).await;
+                    tokio::task::yield_now().await;
+
+                    let next_epoch = expected_epoch + 1;
+                    assert_eq!(caller_active.borrow().as_ref().unwrap().key_state.epoch(), next_epoch);
+                    assert_eq!(callee_active.borrow().as_ref().unwrap().key_state.epoch(), next_epoch);
+                    let idx2 = (next_epoch % 16) as i32;
+                    assert_eq!(caller_provider.get_latest_key_index(), idx2);
+                    assert_eq!(callee_provider.get_latest_key_index(), idx2);
+                    assert_eq!(caller_provider.get_shared_key(idx2), callee_provider.get_shared_key(idx2));
+
+                    stop_key_ratchet_timer(&caller_cancel);
+                    stop_key_ratchet_timer(&callee_cancel);
+                })
+                .await;
+        }
+    }
+
+    /// Forward and backward clock skew across the 30 s ratchet boundary must
+    /// decrypt the first frame in both directions with 0 dropped frames because
+    /// both `reset_dm_media_key_with` and `start_key_ratchet_scheduler` pre-install
+    /// the adjacent next slot (even at epoch 0) and retain the previous slot.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn dm_forward_and_backward_clock_skew_decrypts_first_frame_with_zero_drops() {
+        for (caller_secs, callee_secs) in [(29i64, 31i64), (31i64, 29i64), (59i64, 61i64)] {
+            tokio::task::LocalSet::new()
+                .run_until(async move {
+                    let shared_root = [0x77u8; 32];
+                    let call_start = chrono::Utc::now();
+
+                    // Caller executes reset_dm_media_key_with at caller_secs.
+                    let caller_active = make_active([0u8; 32], call_start);
+                    let caller_provider = make_provider(vec![0u8; 32]);
+                    let caller_p = caller_provider.clone();
+                    assert!(reset_dm_media_key_with(
+                        &caller_active,
+                        shared_root.to_vec(),
+                        call_start + chrono::Duration::seconds(caller_secs),
+                        move |e, c, n| install_into_provider(&caller_p, e, c, n),
+                    ));
+
+                    // Callee joins at callee_secs and runs start_key_ratchet_scheduler.
+                    let callee_active = make_active(shared_root, call_start);
+                    let callee_init = callee_active.borrow().as_ref().unwrap().key_state.current_key_vec();
+                    let callee_provider = make_provider(callee_init);
+                    let callee_cancel = Rc::new(RefCell::new(None));
+                    let callee_p = callee_provider.clone();
+                    let callee_now = call_start + chrono::Duration::seconds(callee_secs);
+                    start_key_ratchet_scheduler(
+                        &callee_cancel,
+                        &callee_active,
+                        Rc::new(move |e, c, n| install_into_provider(&callee_p, e, c, n)),
+                        Rc::new(move || callee_now),
+                    );
+                    tokio::task::yield_now().await;
+
+                    let caller_idx = caller_provider.get_latest_key_index();
+                    let callee_idx = callee_provider.get_latest_key_index();
+                    assert_ne!(caller_idx, callee_idx, "skew must place peers on adjacent epochs");
+
+                    // Callee's first frame decrypts immediately on caller.
+                    assert_eq!(
+                        caller_provider.get_shared_key(callee_idx),
+                        callee_provider.get_shared_key(callee_idx),
+                        "skew ({caller_secs}s vs {callee_secs}s): caller must decrypt callee's first frame"
+                    );
+                    // Caller's first frame decrypts immediately on callee.
+                    assert_eq!(
+                        callee_provider.get_shared_key(caller_idx),
+                        caller_provider.get_shared_key(caller_idx),
+                        "skew ({caller_secs}s vs {callee_secs}s): callee must decrypt caller's first frame"
+                    );
+
+                    stop_key_ratchet_timer(&callee_cancel);
+                })
+                .await;
+        }
+    }
+
+    #[test]
+    fn dm_key_reset_bounds_excessive_wall_clock_catch_up() {
+        let shared_root = [0x55u8; 32];
+        // Server timestamp 48 hours in the past exceeds MAX_RATCHET_CATCH_UP (24 h).
+        let ancient_start = chrono::Utc::now() - chrono::Duration::hours(48);
+        let active = make_active([0u8; 32], ancient_start);
+        let provider = make_provider(vec![0u8; 32]);
+        let p = provider.clone();
+        let mut installed_epochs = Vec::new();
+        assert!(reset_dm_media_key_with(
+            &active,
+            shared_root.to_vec(),
+            chrono::Utc::now(),
+            |e, c, n| {
+                installed_epochs.push(e);
+                install_into_provider(&p, e, c, n)
+            },
+        ));
+        assert_eq!(installed_epochs, vec![0]);
+        assert_eq!(active.borrow().as_ref().unwrap().key_state.epoch(), 0);
+        assert_eq!(provider.get_latest_key_index(), 0);
+        assert!(provider.get_shared_key(1).is_some(), "next slot pre-installed");
+    }
+}

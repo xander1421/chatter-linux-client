@@ -364,23 +364,37 @@ pub fn wire_active_call(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak.clone();
             tracing::info!("End call");
             let pending = super::outgoing::cancel_pending_start();
+            let cancelled_accept = super::incoming::cancel_pending_accept();
             let named = weak
                 .upgrade()
                 .map(|w| w.global::<crate::CallView>().get_active_call_data());
             let cancelled_outgoing = named.as_ref().is_some_and(|data| {
                 !data.is_connected && ui_ctx.cancel_call_start(data.call_id.as_str())
             });
+            if let Some((ref call_id, _)) = cancelled_accept {
+                ui_ctx.cancel_incoming_accept(call_id);
+            }
 
-            slint::spawn_local(async move {
-                // Update UI immediately BEFORE async operations so the modal
-                // doesn't linger if network calls block.
-                stop_call_timer();
-                stop_video_frame_timer();
-                if let Some(w) = weak.upgrade() {
-                    w.global::<crate::CallView>().set_active_call_visible(false);
-                }
+            // Transition UI out of active/answering state synchronously BEFORE
+            // any async work so the modal never lingers and a late accept paint
+            // cannot match the cleared call_id.
+            stop_call_timer();
+            stop_video_frame_timer();
+            if let Some(w) = weak.upgrade() {
+                let view = w.global::<crate::CallView>();
+                view.set_active_call_visible(false);
+                view.set_active_call_data(crate::ActiveCallData::default());
+            }
 
+            let _ = slint::spawn_local(async move {
                 if pending {
+                    return;
+                }
+                if let Some((call_id, revision)) = cancelled_accept {
+                    let ctx = ui_ctx.clone();
+                    tokio::spawn(async move {
+                        ctx.finish_cancelled_accept(&call_id, revision).await;
+                    });
                     return;
                 }
                 if cancelled_outgoing {
@@ -404,8 +418,7 @@ pub fn wire_active_call(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         tracing::error!(error = %e, "Failed to end active call");
                     }
                 });
-            })
-            .unwrap();
+            });
         }
     });
 }

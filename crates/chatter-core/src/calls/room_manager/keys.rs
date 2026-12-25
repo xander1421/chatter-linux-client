@@ -72,6 +72,8 @@ impl RoomManager {
         key_cur: Vec<u8>,
         key_next: Vec<u8>,
     ) -> bool {
+        let key_cur = zeroize::Zeroizing::new(key_cur);
+        let key_next = zeroize::Zeroizing::new(key_next);
         let mut e2ee = self.e2ee.write();
         match e2ee.provider.as_ref() {
             Some(_) => {}
@@ -86,8 +88,8 @@ impl RoomManager {
         };
         if !room.e2ee_manager().install_shared_media_key(
             key_ring_index(epoch),
-            key_cur,
-            Some((key_ring_index(epoch.wrapping_add(1)), key_next)),
+            key_cur.to_vec(),
+            Some((key_ring_index(epoch.wrapping_add(1)), key_next.to_vec())),
         ) {
             return false;
         }
@@ -100,40 +102,23 @@ impl RoomManager {
         true
     }
 
-    /// Install `key` as the shared key at index 0 and reset the epoch counter.
+    /// Install `key` as the shared key at `epoch` (and pre-install `key_next`
+    /// at `epoch + 1`) and update the epoch counter.
     ///
     /// Used on the DM caller side when the real ECDH-derived key arrives after
-    /// a placeholder connect: the callee connected *with* this same key at
-    /// index 0, so re-installing it at index 0 (and resetting the epoch) puts
-    /// both peers on the same key and the same epoch baseline, so the periodic
-    /// ratchet then advances them in lockstep.
-    pub fn reset_shared_key(&self, key: Vec<u8>) -> bool {
-        let key = zeroize::Zeroizing::new(key);
-        let mut e2ee = self.e2ee.write();
-        match e2ee.provider.as_ref() {
-            Some(_) => {}
-            None => {
-                tracing::warn!("Cannot reset key: no key provider");
-                return false;
-            }
-        };
-        let room = self.room.read();
-        let Some(room) = room.as_ref() else {
-            return false;
-        };
-        if !room
-            .e2ee_manager()
-            .install_shared_media_key(0, key.to_vec(), None)
-        {
+    /// a placeholder connect: synchronizing to the wall-clock epoch and
+    /// pre-installing `epoch + 1` puts both peers on the same key ring baseline
+    /// immediately — even if the call rang past a 30 s boundary or one peer's
+    /// clock is slightly ahead.
+    pub fn reset_shared_key(&self, epoch: u32, key: Vec<u8>, key_next: Vec<u8>) -> bool {
+        if !self.set_ratcheted_shared_key(epoch, key, key_next) {
             return false;
         }
-        e2ee.epoch = 0;
         tracing::info!(
-            epoch = 0u32,
-            sender_index = 0i32,
-            "Media encryption epoch selected"
+            epoch,
+            sender_index = key_ring_index(epoch),
+            "E2EE key re-rooted (real DM key)"
         );
-        tracing::info!("E2EE key re-rooted at index 0 (real DM key)");
         true
     }
 }

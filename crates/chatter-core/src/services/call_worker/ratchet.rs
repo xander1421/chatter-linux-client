@@ -61,8 +61,76 @@ pub(super) fn ratchet_to(
 /// Reconnect uses the exact elapsed epoch, without introducing a new anchor
 /// or advancing early using the timer's boundary tolerance.
 pub(crate) fn reconnect_wall_epoch(start: chrono::DateTime<chrono::Utc>) -> u32 {
-    let elapsed = (chrono::Utc::now() - start).num_milliseconds() as f64 / 1000.0;
+    wall_clock_epoch(start, chrono::Utc::now())
+}
+
+pub(super) fn wall_clock_epoch(
+    start: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> u32 {
+    let elapsed = (now - start).num_milliseconds() as f64 / 1000.0;
     aligned_ratchet_schedule(elapsed, KEY_RATCHET_INTERVAL_SECS).0
+}
+
+/// Number of preceding epochs installed alongside `target` (plus `target + 1`
+/// as the pre-installed next slot) so the entire 16-slot LiveKit key ring is
+/// populated without doing redundant installs on multi-hour calls.
+const CATCH_UP_RING_WINDOW: u32 = 14;
+
+/// Advance `chain` to `target` (bounded by [`MAX_RATCHET_CATCH_UP`]) and
+/// install the surviving receive window (`max(chain.epoch(), target - 14)..=target`)
+/// with `epoch + 1` pre-installed at each step. When `target <= chain.epoch()`,
+/// installs `(chain.epoch(), cur, next)` once so the forward-skew slot is
+/// always populated. Leaves `chain` unchanged if derivation or any install fails.
+pub(super) fn install_catch_up_window(
+    chain: &mut CallKeyState,
+    target: u32,
+    mut install: impl FnMut(u32, Vec<u8>, Vec<u8>) -> bool,
+) -> Result<(), CallError> {
+    let target = target.max(chain.epoch());
+    if target - chain.epoch() > MAX_RATCHET_CATCH_UP {
+        return Err(CallError::CryptoError(
+            "Key catch-up exceeds limit".into(),
+        ));
+    }
+    let mut candidate = chain.clone();
+    // Preflight all derivations before mutating the native provider.
+    let mut final_state = candidate.clone();
+    while final_state.epoch() < target {
+        final_state
+            .ratchet()
+            .map_err(|e| CallError::CryptoError(e.to_string()))?;
+    }
+    final_state
+        .peek_next_key()
+        .map_err(|e| CallError::CryptoError(e.to_string()))?;
+
+    let first_install = target.saturating_sub(CATCH_UP_RING_WINDOW).max(candidate.epoch());
+    while candidate.epoch() < first_install {
+        candidate
+            .ratchet()
+            .map_err(|e| CallError::CryptoError(e.to_string()))?;
+    }
+    loop {
+        let next = candidate
+            .peek_next_key()
+            .map_err(|e| CallError::CryptoError(e.to_string()))?;
+        if !install(
+            candidate.epoch(),
+            candidate.current_key_vec(),
+            next.to_vec(),
+        ) {
+            return Err(CallError::CryptoError("Media key install failed".into()));
+        }
+        if candidate.epoch() == target {
+            break;
+        }
+        candidate
+            .ratchet()
+            .map_err(|e| CallError::CryptoError(e.to_string()))?;
+    }
+    *chain = candidate;
+    Ok(())
 }
 
 /// Install each missed chain step, rather than skipping receive material in a
@@ -223,33 +291,74 @@ pub(super) fn start_key_ratchet_scheduler(
         };
 
         // Align the first tick to the next boundary past `call_start`, and
-        // catch up any epochs that elapsed before we connected.
+        // catch up any epochs that elapsed before we connected (always
+        // ensuring epoch + 1 is pre-installed on a fresh epoch-0 start so
+        // brief forward clock skew never drops frames across the first boundary).
         let first_delay_secs = match call_start {
             Some(start) => {
                 let elapsed = (now() - start).num_milliseconds() as f64 / 1000.0;
                 let (epoch_now, delay) =
                     aligned_ratchet_schedule(elapsed, KEY_RATCHET_INTERVAL_SECS);
 
-                // Fast-forward to the wall-clock epoch (a peer that joined after
-                // one or more boundaries already passed).
-                let ratcheted = active_call.borrow_mut().as_mut().and_then(|state| {
-                    let mut candidate = state.key_state.clone();
-                    ratchet_to(&mut candidate, epoch_now).map(|install| (candidate, install))
-                });
-                if let Some((candidate, (epoch, key_cur, key_next))) = ratcheted {
-                    if !install(epoch, key_cur, key_next) {
-                        tracing::warn!("Failed to install join catch-up media key; timer stopping");
-                        return;
+                let candidate_info = active_call
+                    .borrow()
+                    .as_ref()
+                    .map(|state| (state.key_state.clone(), state.key_state.epoch()));
+                if let Some((mut candidate, cur)) = candidate_info {
+                    if epoch_now > cur {
+                        if epoch_now - cur > MAX_RATCHET_CATCH_UP {
+                            tracing::error!(
+                                epoch = cur,
+                                target = epoch_now,
+                                "Call key ratchet target out of range; not advancing"
+                            );
+                        } else {
+                            if install_catch_up_window(&mut candidate, epoch_now, |e, c, n| {
+                                install(e, c, n)
+                            })
+                            .is_err()
+                            {
+                                tracing::warn!(
+                                    "Failed to install join catch-up media key; timer stopping"
+                                );
+                                return;
+                            }
+                            if let Some(state) = active_call.borrow_mut().as_mut() {
+                                state.key_state = candidate;
+                            }
+                            tracing::info!(
+                                epoch = epoch_now,
+                                "Fast-forwarded key to wall-clock epoch on join"
+                            );
+                        }
+                    } else if cur == 0 && epoch_now == 0 {
+                        let (epoch, key_cur, key_next) = chain_install(&candidate);
+                        if !install(epoch, key_cur, key_next) {
+                            tracing::warn!(
+                                "Failed to pre-install next epoch key; timer stopping"
+                            );
+                            return;
+                        }
                     }
-                    if let Some(state) = active_call.borrow_mut().as_mut() {
-                        state.key_state = candidate;
-                    }
-                    tracing::info!(epoch, "Fast-forwarded key to wall-clock epoch on join");
                 }
                 delay
             }
-            // No anchor (shouldn't happen): behave like the old free-running timer.
-            None => KEY_RATCHET_INTERVAL_SECS as f64,
+            // No anchor (shouldn't happen): behave like the old free-running timer,
+            // still pre-installing epoch + 1 on a fresh epoch-0 start.
+            None => {
+                let fresh = active_call
+                    .borrow()
+                    .as_ref()
+                    .filter(|state| state.key_state.epoch() == 0)
+                    .map(|state| chain_install(&state.key_state));
+                if let Some((epoch, key_cur, key_next)) = fresh
+                    && !install(epoch, key_cur, key_next)
+                {
+                    tracing::warn!("Failed to pre-install next epoch key; timer stopping");
+                    return;
+                }
+                KEY_RATCHET_INTERVAL_SECS as f64
+            }
         };
 
         // Wait to the aligned boundary, then ratchet every interval from there.
@@ -305,11 +414,18 @@ pub(super) fn start_key_ratchet_scheduler(
 ///
 /// Failures are logged but do not fail the connect — the call stays up
 /// even if mic/camera permissions are denied.
-pub(super) async fn auto_publish_media(room_manager: &RoomManager, is_video: bool) -> bool {
+pub(super) async fn auto_publish_media(
+    room_manager: &RoomManager,
+    is_video: bool,
+    attempt: Option<&crate::services::call_signaling::CallStartAttempt>,
+) -> bool {
+    if attempt.is_some_and(|a| a.is_cancelled()) {
+        return false;
+    }
     if let Err(e) = room_manager.publish_microphone(None).await {
         tracing::warn!(error = %e, "auto-publish microphone failed");
     }
-    if is_video {
+    if is_video && !attempt.is_some_and(|a| a.is_cancelled()) {
         // None lets the room manager pick a sensible default capture config.
         if let Err(e) = room_manager.publish_camera(None, None).await {
             tracing::warn!(error = %e, "auto-publish camera failed");

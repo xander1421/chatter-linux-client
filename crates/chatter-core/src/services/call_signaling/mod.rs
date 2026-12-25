@@ -119,6 +119,10 @@ pub struct CallSignalingService {
     start_attempts: Arc<
         Mutex<std::collections::HashMap<String, crate::services::call_signaling::CallStartAttempt>>,
     >,
+    #[cfg(feature = "media")]
+    accept_attempts: Arc<
+        Mutex<std::collections::HashMap<String, crate::services::call_signaling::CallStartAttempt>>,
+    >,
 }
 
 /// The setup gate serializes these owners; dropping one can never remove a
@@ -188,6 +192,8 @@ impl CallSignalingService {
             inflight_start: Arc::new(Mutex::new(None)),
             #[cfg(feature = "media")]
             start_attempts: Arc::new(Mutex::new(Default::default())),
+            #[cfg(feature = "media")]
+            accept_attempts: Arc::new(Mutex::new(Default::default())),
         }
     }
 }

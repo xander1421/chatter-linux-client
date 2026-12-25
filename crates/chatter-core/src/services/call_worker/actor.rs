@@ -223,29 +223,35 @@ pub(super) fn run_call_worker(
                     // glue — folding it into the worker keeps all call
                     // lifecycle side-effects in one place.
                     if result.is_ok() && !attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
-                        start_key_ratchet_timer(&room_manager, &ratchet_cancel, &active_call);
                         // the DM caller connects under an all-zero
                         // placeholder key — its real ECDH key only lands later
-                        // in complete_dm_call. Publishing here would leak live
-                        // mic/cam to the SFU under a fully server-derivable key.
-                        // So defer the DM-caller publish until the real key is
-                        // installed (complete_dm_call publishes right after
-                        // set_encryption_key). Group/join connect with a real
-                        // random key, so they still publish immediately.
+                        // in complete_dm_call. Ratcheting or publishing here
+                        // would advance placeholder epochs / leak live mic/cam
+                        // under a server-derivable key. Defer both until the
+                        // real key is installed in SetEncryptionKey.
                         //
                         // A group call the server says someone else started is
                         // one we joined (`CreateCall` returns a channel's live
                         // call): we hold no key of the call's yet, so publishing
                         // waits behind the gate like any joiner's.
                         let gated = active_call.borrow().as_ref().is_some_and(|s| s.publish_gate.is_closed());
-                        if encryption_root_key != [0u8; 32] && !gated
-                            && auto_publish_media(&room_manager, matches!(call_type, CallType::Video)).await {
+                        if encryption_root_key != [0u8; 32] {
+                            start_key_ratchet_timer(&room_manager, &ratchet_cancel, &active_call);
+                            if !gated
+                                && auto_publish_media(
+                                    &room_manager,
+                                    matches!(call_type, CallType::Video),
+                                    attempt.as_ref(),
+                                )
+                                .await
+                            {
                                 if let Some(state) = active_call.borrow().as_ref() {
                                     let _ = call_events_tx.send(CallOrchestratorEvent::CameraUnavailable {
                                         call: CallHandle::new(state.call.id.to_string()),
                                     });
                                 }
                             }
+                        }
                     }
 
                     if result.is_ok() && attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
@@ -259,6 +265,7 @@ pub(super) fn run_call_worker(
                 CallCommand::JoinCall {
                     shield_confirmed,
                     session_revision,
+                    attempt,
                     call_id,
                     encryption_root_key,
                     joiner_id,
@@ -268,11 +275,19 @@ pub(super) fn run_call_worker(
                         let _ = response.send(Err(CallError::WorkerShutdown));
                         continue;
                     }
+                    if attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
+                        if orchestrator.accepting.as_ref().is_some_and(|a| a.call.as_str() == call_id.to_string()) {
+                            orchestrator.accepting = None;
+                        }
+                        let _ = response.send(Err(CallError::CallEnded));
+                        continue;
+                    }
                     tracing::info!(stage = "join_call_handler_start", %call_id, elapsed_us = 0u64, "Call stage");
-                    let result = join_call_impl(
+                    let mut result = join_call_impl(
                         &call_client,
                         &room_manager,
                         &active_call,
+                        attempt.as_ref(),
                         pool.as_deref(),
                         shield_confirmed,
                         call_id,
@@ -282,12 +297,15 @@ pub(super) fn run_call_worker(
                     .await;
 
                     if session_revision.is_some() && !incoming_presentation.accepts_session(session_revision) {
-                        room_manager.disconnect().await;
-                        *active_call.borrow_mut() = None;
+                        stop_key_ratchet_timer(&ratchet_cancel);
+                        let _ = leave_call_impl(&call_client, &room_manager, &active_call).await;
+                        if orchestrator.accepting.as_ref().is_some_and(|a| a.call.as_str() == call_id.to_string()) {
+                            orchestrator.accepting = None;
+                        }
                         let _ = response.send(Err(CallError::WorkerShutdown));
                         continue;
                     }
-                    if result.is_ok() {
+                    if result.is_ok() && !attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
                         start_key_ratchet_timer(&room_manager, &ratchet_cancel, &active_call);
                         let is_video = result
                             .as_ref()
@@ -296,24 +314,39 @@ pub(super) fn run_call_worker(
                             .unwrap_or(false);
                         // A group joiner publishes once it holds the call's key.
                         if encryption_root_key.is_some()
-                            && auto_publish_media(&room_manager, is_video).await {
-                                if let Some(state) = active_call.borrow().as_ref() {
-                                    let _ = call_events_tx.send(CallOrchestratorEvent::CameraUnavailable {
-                                        call: CallHandle::new(state.call.id.to_string()),
-                                    });
-                                }
+                            && auto_publish_media(&room_manager, is_video, attempt.as_ref()).await
+                            && !attempt.as_ref().is_some_and(|a| a.is_cancelled())
+                        {
+                            if let Some(state) = active_call.borrow().as_ref() {
+                                let _ = call_events_tx.send(CallOrchestratorEvent::CameraUnavailable {
+                                    call: CallHandle::new(state.call.id.to_string()),
+                                });
                             }
+                        }
+                    }
+
+                    if result.is_ok() && attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
+                        stop_key_ratchet_timer(&ratchet_cancel);
+                        let _ = leave_call_impl(&call_client, &room_manager, &active_call).await;
+                        if orchestrator.accepting.as_ref().is_some_and(|a| a.call.as_str() == call_id.to_string()) {
+                            orchestrator.accepting = None;
+                        }
+                        result = Err(CallError::CallEnded);
                     }
 
                     let _ = response.send(result);
                 }
 
-                CallCommand::LeaveCall { reason, response } => {
+                CallCommand::LeaveCall { call, reason, response } => {
+                    // Capture handle before leave clears active_call.
+                    let handle = active_call.borrow().as_ref().map(derive_call_handle);
+                    if call.is_some() && call != handle {
+                        let _ = response.send(Ok(()));
+                        continue;
+                    }
+
                     // Cancel key ratchet timer
                     stop_key_ratchet_timer(&ratchet_cancel);
-
-                    // Capture handle before leave clears active_call
-                    let handle = active_call.borrow().as_ref().map(derive_call_handle);
 
                     let result = leave_call_impl(&call_client, &room_manager, &active_call).await;
 
@@ -323,11 +356,16 @@ pub(super) fn run_call_worker(
                         if orchestrator.active.as_ref().map(|a| a.call == h).unwrap_or(false) {
                             orchestrator.active = None;
                         }
+                        if orchestrator.accepting.as_ref().map(|a| a.call == h).unwrap_or(false) {
+                            orchestrator.accepting = None;
+                        }
                         orchestrator.outgoing.remove(&h);
-                        let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
-                            call: h,
-                            reason,
-                        });
+                        if let Some(reason) = reason {
+                            let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
+                                call: h,
+                                reason,
+                            });
+                        }
                     }
 
                     let _ = response.send(result);
@@ -348,6 +386,9 @@ pub(super) fn run_call_worker(
                         if orchestrator.active.as_ref().map(|a| a.call == h).unwrap_or(false) {
                             orchestrator.active = None;
                         }
+                        if orchestrator.accepting.as_ref().map(|a| a.call == h).unwrap_or(false) {
+                            orchestrator.accepting = None;
+                        }
                         orchestrator.outgoing.remove(&h);
                         let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
                             call: h,
@@ -359,7 +400,7 @@ pub(super) fn run_call_worker(
                 }
 
                 CallCommand::DisconnectLocal { call, reason, response, session_revision, notify_server } => {
-                    if session_revision.is_some() && !incoming_presentation.accepts_session(session_revision) { let _ = response.send(()); continue; }
+                    if session_revision.is_some() && !incoming_presentation.accepts_session(session_revision) { let _ = response.send(false); continue; }
                     let handle = active_call.borrow().as_ref().map(derive_call_handle);
                     if call.is_some() && call != handle {
                         tracing::info!(
@@ -367,7 +408,7 @@ pub(super) fn run_call_worker(
                             active = ?handle.as_ref().map(CallHandle::as_str),
                             "Hangup for a call that is not the active one; ignored"
                         );
-                        let _ = response.send(());
+                        let _ = response.send(false);
                         continue;
                     }
 
@@ -386,18 +427,24 @@ pub(super) fn run_call_worker(
                     *active_call.borrow_mut() = None;
                     tracing::info!("Disconnected locally from call");
 
-                    if let Some(h) = handle {
+                    let torn_down = if let Some(h) = handle {
                         if orchestrator.active.as_ref().map(|a| a.call == h).unwrap_or(false) {
                             orchestrator.active = None;
+                        }
+                        if orchestrator.accepting.as_ref().map(|a| a.call == h).unwrap_or(false) {
+                            orchestrator.accepting = None;
                         }
                         orchestrator.outgoing.remove(&h);
                         let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
                             call: h,
                             reason,
                         });
-                    }
+                        true
+                    } else {
+                        false
+                    };
 
-                    let _ = response.send(());
+                    let _ = response.send(torn_down);
                 }
 
                 CallCommand::SwapCallClient { client } => {
@@ -681,6 +728,11 @@ pub(super) fn run_call_worker(
                         continue;
                     }
                     let success = reset_dm_media_key(&active_call, &room_manager, key);
+                    if success {
+                        // Deterministically start/restart the wall-clock-aligned ratchet
+                        // timer now that the real DM key is synchronized to the current epoch.
+                        start_key_ratchet_timer(&room_manager, &ratchet_cancel, &active_call);
+                    }
                     let _ = response.send(success);
                 }
 
@@ -894,8 +946,20 @@ pub(super) fn run_call_worker(
                     });
                 }
 
-                CallCommand::OrchMarkConnected { call, kind, peer_id, is_video, session_revision, response, require_media_match, answer_scope } => {
+                CallCommand::OrchMarkConnected { call, kind, peer_id, is_video, session_revision, response, require_media_match, answer_scope, accept_attempt } => {
                     if answer_scope.as_ref().is_some_and(|scope| !scope.accepts(&incoming_presentation, &active_call)) {
+                        if let Some(response) = response { let _ = response.send(Err(CallError::CallEnded)); }
+                        continue;
+                    }
+                    let accept_cancelled = accept_attempt.as_ref().is_some_and(|a| a.is_cancelled())
+                        || orchestrator.accepting.as_ref().is_some_and(|pending| {
+                            pending.call == call
+                                && pending.attempt.as_ref().is_some_and(|a| a.is_cancelled())
+                        });
+                    if accept_cancelled {
+                        if orchestrator.accepting.as_ref().is_some_and(|a| a.call == call) {
+                            orchestrator.accepting = None;
+                        }
                         if let Some(response) = response { let _ = response.send(Err(CallError::CallEnded)); }
                         continue;
                     }
@@ -913,6 +977,9 @@ pub(super) fn run_call_worker(
                     // incoming or outgoing — either way it's now connected.
                     orchestrator.outgoing.remove(&call);
                     orchestrator.incoming.remove(&call);
+                    if orchestrator.accepting.as_ref().is_some_and(|a| a.call == call) {
+                        orchestrator.accepting = None;
+                    }
                     orchestrator.active = Some(OrchestratedActive {
                         peer_id: Some(peer_id),
                         session_revision: session_revision.or(session_lease.session_revision),
@@ -933,6 +1000,9 @@ pub(super) fn run_call_worker(
                 CallCommand::OrchMarkEnded { call, reason, session_revision } => {
                     let session_lease = incoming_presentation.snapshot.read();
                     if session_revision.is_some() && session_lease.session_revision != session_revision { continue; }
+                    if orchestrator.accepting.as_ref().is_some_and(|a| a.call == call) {
+                        orchestrator.accepting = None;
+                    }
                     let matched_active = orchestrator
                         .active
                         .as_ref()
@@ -980,7 +1050,7 @@ pub(super) fn run_call_worker(
                 #[cfg(test)]
                 CallCommand::TestDmAnswerEffects { response } => { let _ = response.send(answer_effects); }
                 #[cfg(test)]
-                CallCommand::TestPrimeCall { call, response } => {
+                CallCommand::TestPrimeCall { call, kind, peer_id, response } => {
                     let handle = CallHandle::from(call.id.to_string().as_str());
                     let key_state = CallKeyState::new(&[8; 32], handle.as_str()).unwrap();
                     *active_call.borrow_mut() = Some(ActiveCallState {
@@ -993,8 +1063,8 @@ pub(super) fn run_call_worker(
                         publish_gate: PublishGate::default(),
                     });
                     orchestrator.active = Some(OrchestratedActive {
-                        peer_id: None,
-                        session_revision: None, call: handle, kind: OrchestratedCallKind::DmStandard,
+                        peer_id,
+                        session_revision: None, call: handle, kind,
                     });
                     let _ = response.send(());
                 }
@@ -1003,8 +1073,12 @@ pub(super) fn run_call_worker(
                     let _ = entered.send(());
                     let _ = resume.await;
                 }
-                CallCommand::OrchAcceptPresented { call, replaces_active, invites, response } => {
+                CallCommand::OrchAcceptPresented { call, replaces_active, attempt, invites, response } => {
                     tracing::info!(target: "call_setup::orchestrator_accept_worker_begin", "Call setup diagnostic");
+                    if attempt.as_ref().is_some_and(|a| a.is_cancelled()) {
+                        let _ = response.send(Err(CallError::CallEnded));
+                        continue;
+                    }
                     let mut invites = invites.lock();
                     let is_group = orchestrator.incoming.get(&call)
                         .is_some_and(|p| p.kind == OrchestratedCallKind::GroupChannel);
@@ -1014,16 +1088,33 @@ pub(super) fn run_call_worker(
                         Err(CallError::AlreadyInCall)
                     } else if let Some(p) = orchestrator.incoming.remove(&call) {
                         // No await or reply can expose worker success before key ownership.
-                        if is_group {
-                            invites.get_mut(call.as_str()).unwrap().accepted = true;
+                        if is_group
+                            && let Some(invite) = invites.get_mut(call.as_str())
+                        {
+                            invite.accepted = true;
                         }
-                        if replaces_active
-                            && let Some(prev) = orchestrator.active.take() {
+                        let replaced = if replaces_active {
+                            orchestrator.active.take().map(|prev| {
                                 let _ = call_events_tx.send(CallOrchestratorEvent::ActiveEnded {
-                                    call: prev.call, reason: CallEndReason::ReplacedByIncoming,
+                                    call: prev.call.clone(),
+                                    reason: CallEndReason::ReplacedByIncoming,
                                 });
-                            }
-                        Ok(p)
+                                ReplacedActiveCall {
+                                    call: prev.call,
+                                    kind: prev.kind,
+                                    peer_id: prev.peer_id,
+                                }
+                            })
+                        } else {
+                            None
+                        };
+                        orchestrator.accepting = Some(PendingAccept {
+                            session_revision: p.session_revision,
+                            call: p.call.clone(),
+                            kind: p.kind,
+                            attempt,
+                        });
+                        Ok((p, replaced))
                     } else {
                         Err(CallError::NotInCall)
                     };
@@ -1088,6 +1179,14 @@ pub(super) fn run_call_worker(
 
                 CallCommand::ResetPresentationSession { revision, response } => {
                     orchestrator.outgoing.retain(|_, pending| pending.session_revision != Some(revision));
+                    if let Some(pending) = orchestrator.accepting.as_ref()
+                        && pending.session_revision == Some(revision)
+                    {
+                        if let Some(attempt) = pending.attempt.as_ref() {
+                            attempt.cancel();
+                        }
+                        orchestrator.accepting = None;
+                    }
                     let retired: Vec<_> = orchestrator.incoming.iter()
                         .filter(|(_, p)| p.session_revision == Some(revision))
                         .map(|(id, _)| id.clone()).collect();

@@ -276,10 +276,30 @@ struct OrchestratedActive {
     kind: OrchestratedCallKind,
 }
 
+/// Bookkeeping for an incoming call currently in the "Answering..." transition
+/// (between `OrchAcceptPresented` and `OrchMarkConnected`).
+#[derive(Clone)]
+struct PendingAccept {
+    session_revision: Option<u64>,
+    call: CallHandle,
+    kind: OrchestratedCallKind,
+    attempt: Option<crate::services::call_signaling::CallStartAttempt>,
+}
+
+/// Summary of the previously active call displaced when `replaces_active` is
+/// accepted, so the caller can leave it via `LeaveCall` + DM hangup (never `EndCall`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedActiveCall {
+    pub call: CallHandle,
+    pub kind: OrchestratedCallKind,
+    pub peer_id: Option<UserId>,
+}
+
 /// Mutable orchestration state owned by the worker task.
 #[derive(Default)]
 struct OrchestratorState {
     active: Option<OrchestratedActive>,
+    accepting: Option<PendingAccept>,
     incoming: HashMap<CallHandle, PendingIncoming>,
     outgoing: HashMap<CallHandle, PendingOutgoing>,
     generation: u64,
@@ -318,11 +338,13 @@ impl OrchestratorState {
             .filter_map(|call| self.incoming.remove(&call))
             .collect()
     }
-    /// The connected call's kind, else a dialed call's that is still ringing.
+    /// The connected call's kind, else an incoming call being answered, else
+    /// a dialed call that is still ringing.
     fn call_kind(&self) -> Option<OrchestratedCallKind> {
         self.active
             .as_ref()
             .map(|a| a.kind)
+            .or_else(|| self.accepting.as_ref().map(|a| a.kind))
             .or_else(|| self.outgoing.values().next().map(|o| o.kind))
     }
 }
@@ -513,6 +535,9 @@ pub struct PendingIncomingSnapshot {
     pub ephemeral_public_key: Option<([u8; 32], Vec<u8>)>,
     pub channel_context: Option<String>,
     pub conversation_id: String,
+    /// When `replaces_active` displaced an active call, its identity and kind
+    /// so the caller tears it down with `LeaveCall` (+ DM hangup for 1:1).
+    pub replaced_active: Option<ReplacedActiveCall>,
 }
 
 impl From<PendingIncoming> for PendingIncomingSnapshot {
@@ -528,6 +553,7 @@ impl From<PendingIncoming> for PendingIncomingSnapshot {
             ephemeral_public_key: p.ephemeral_public_key,
             channel_context: p.channel_context,
             conversation_id: p.conversation_id,
+            replaced_active: None,
         }
     }
 }
@@ -564,6 +590,7 @@ enum CallCommand {
     JoinCall {
         shield_confirmed: bool,
         session_revision: Option<u64>,
+        attempt: Option<crate::services::call_signaling::CallStartAttempt>,
         call_id: CallId,
         /// `None`: a channel group call, joined holding no key. We connect
         /// under a random key of our own that is never sent, and publish
@@ -574,8 +601,11 @@ enum CallCommand {
     },
     /// Leave the current call.
     LeaveCall {
-        /// What the emitted `ActiveEnded` reports.
-        reason: CallEndReason,
+        /// When set, only leave if the active call matches this handle.
+        call: Option<CallHandle>,
+        /// What the emitted `ActiveEnded` reports. `None` suppresses emission
+        /// when the orchestrator already emitted `ActiveEnded` (e.g. `ReplacedByIncoming`).
+        reason: Option<CallEndReason>,
         response: oneshot::Sender<Result<(), CallError>>,
     },
     /// End the current call (creator only).
@@ -587,13 +617,13 @@ enum CallCommand {
     /// Disconnect locally without server notification. `reason` is what the
     /// resulting `ActiveEnded` carries. With `call`, only if that is the
     /// active call — a hangup names its call, and one for another call must
-    /// not end this one.
+    /// not end this one. Replies `true` iff an active call matched and was torn down.
     DisconnectLocal {
         notify_server: bool,
         session_revision: Option<u64>,
         call: Option<CallHandle>,
         reason: CallEndReason,
-        response: oneshot::Sender<()>,
+        response: oneshot::Sender<bool>,
     },
     BeginPeerLeftCheck {
         generation: u64,
@@ -804,6 +834,7 @@ enum CallCommand {
     /// has connected and should be installed as the active call.
     OrchMarkConnected {
         answer_scope: Option<DmAnswerScope>,
+        accept_attempt: Option<crate::services::call_signaling::CallStartAttempt>,
         require_media_match: bool,
         session_revision: Option<u64>,
         response: Option<oneshot::Sender<Result<(), CallError>>>,
@@ -848,6 +879,8 @@ enum CallCommand {
     #[cfg(test)]
     TestPrimeCall {
         call: Call,
+        kind: OrchestratedCallKind,
+        peer_id: Option<UserId>,
         response: oneshot::Sender<()>,
     },
     #[cfg(test)]
@@ -868,8 +901,9 @@ enum CallCommand {
     OrchAcceptPresented {
         call: CallHandle,
         replaces_active: bool,
+        attempt: Option<crate::services::call_signaling::CallStartAttempt>,
         invites: Arc<super::call_signaling::GroupCallInvites>,
-        response: oneshot::Sender<Result<PendingIncoming, CallError>>,
+        response: oneshot::Sender<Result<(PendingIncoming, Option<ReplacedActiveCall>), CallError>>,
     },
     /// UI asks the orchestrator to decline a presented incoming call. The
     /// orchestrator clears pending state and emits `IncomingWithdrawn`; the
@@ -918,6 +952,7 @@ pub struct CallWorkerHandle {
     incoming_presentation: IncomingCallPresentationState,
     presentation_session: Option<u64>,
     answer_scope: Option<DmAnswerScope>,
+    accept_attempt: Option<crate::services::call_signaling::CallStartAttempt>,
     shield_confirmed: bool,
 }
 
