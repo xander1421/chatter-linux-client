@@ -139,21 +139,23 @@ fn set_secret_text(label: &str, text: &str) -> Result<(), String> {
     #[cfg(not(target_os = "ios"))]
     {
         #[cfg(target_os = "android")]
-        super::android::clipboard::set_text(label, text)?;
+        {
+            super::android::clipboard::set_secret_text(label, text)?;
+            let secret = zeroize::Zeroizing::new(text.to_owned());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                clear_android_secret(&secret);
+            });
+        }
         #[cfg(not(target_os = "android"))]
         {
             let _ = label;
             // Keep the write and timed clear on the same desktop backend.
             write_arboard_text(text)?;
         }
+        #[cfg(not(target_os = "android"))]
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(60));
-            #[cfg(target_os = "android")]
-            match super::android::clipboard::set_text("", "") {
-                Ok(()) => tracing::info!("Clipboard auto-cleared after 60s"),
-                Err(e) => tracing::warn!("Failed to auto-clear clipboard: {e}"),
-            }
-            #[cfg(not(target_os = "android"))]
             if let Err(e) = slint::invoke_from_event_loop(|| {
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     if let Err(e) = clipboard.clear() {
@@ -167,6 +169,53 @@ fn set_secret_text(label: &str, text: &str) -> Result<(), String> {
             }
         });
         Ok(())
+    }
+}
+
+/// What the timed clear does with what the clipboard holds now.
+#[cfg(any(test, all(target_os = "android", not(feature = "ui-test-debug"))))]
+#[derive(Debug, PartialEq)]
+enum SecretClip {
+    Clear,
+    /// The user copied something else since; it is not ours to erase.
+    Replaced,
+    /// Empty, or Android 10+ hides it because the app is not in front.
+    Unreadable,
+}
+
+#[cfg(any(test, all(target_os = "android", not(feature = "ui-test-debug"))))]
+fn secret_clip(current: Option<&str>, secret: &str) -> SecretClip {
+    match current {
+        Some(text) if text == secret => SecretClip::Clear,
+        Some(_) => SecretClip::Replaced,
+        None => SecretClip::Unreadable,
+    }
+}
+
+/// Clear the clipboard if it still holds `secret`. While it cannot be read, ask
+/// again until the user is back in the app, for at most an hour.
+#[cfg(all(target_os = "android", not(feature = "ui-test-debug")))]
+fn clear_android_secret(secret: &str) {
+    use super::android::clipboard;
+    for _ in 0..720 {
+        let current = match clipboard::get_text() {
+            Ok(current) => current.map(zeroize::Zeroizing::new),
+            Err(e) => {
+                tracing::warn!("Failed to check clipboard for auto-clear: {e}");
+                None
+            }
+        };
+        match secret_clip(current.as_ref().map(|text| text.as_str()), secret) {
+            SecretClip::Clear => {
+                match clipboard::clear() {
+                    Ok(()) => tracing::info!("Clipboard auto-cleared"),
+                    Err(e) => tracing::warn!("Failed to auto-clear clipboard: {e}"),
+                }
+                return;
+            }
+            SecretClip::Replaced => return,
+            SecretClip::Unreadable => std::thread::sleep(std::time::Duration::from_secs(5)),
+        }
     }
 }
 
@@ -188,6 +237,21 @@ fn ios_set_text(text: &str, secret: bool) -> Result<(), String> {
     }
 }
 
+/// Delete the plaintext copy a mobile picker made for us, once it was read, with
+/// the one-selection directory Kotlin's `copyToCache` wraps it in. Desktop pickers
+/// return the user's own file, so nothing may call this there.
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+pub(crate) fn discard_picked(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::warn!(kind = ?error.kind(), "Picked file copy not removed");
+    }
+    if let Some(selection) = path.parent()
+        && selection.parent().and_then(|dir| dir.file_name()) == Some("picked".as_ref())
+    {
+        let _ = std::fs::remove_dir(selection);
+    }
+}
+
 #[cfg(all(test, target_os = "linux", not(feature = "ui-test-debug")))]
 mod tests {
     use super::pipe_text;
@@ -202,5 +266,37 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
         assert!(!pipe_text("sh", &["-c", "cat >/dev/null; exit 1"], text));
         assert!(!pipe_text("chatter-no-such-tool", &[], text));
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::{SecretClip, discard_picked, secret_clip};
+
+    #[test]
+    fn a_picked_copy_goes_with_its_selection_directory_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let picked = dir.path().join("picked");
+        let selection = picked.join("selection_1");
+        std::fs::create_dir_all(&selection).unwrap();
+        let copy = selection.join("cat.png");
+        std::fs::write(&copy, b"x").unwrap();
+        discard_picked(&copy);
+        assert!(!selection.exists() && picked.is_dir());
+
+        // iOS hands over a file directly in its temporary directory.
+        let tmp = dir.path().join("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let copy = tmp.join("cat.png");
+        std::fs::write(&copy, b"x").unwrap();
+        discard_picked(&copy);
+        assert!(!copy.exists() && tmp.is_dir());
+    }
+
+    #[test]
+    fn the_timed_clear_only_takes_back_its_own_secret() {
+        assert_eq!(secret_clip(Some("code"), "code"), SecretClip::Clear);
+        assert_eq!(secret_clip(Some("other"), "code"), SecretClip::Replaced);
+        assert_eq!(secret_clip(None, "code"), SecretClip::Unreadable);
     }
 }

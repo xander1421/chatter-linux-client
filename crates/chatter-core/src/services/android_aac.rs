@@ -150,7 +150,12 @@ pub fn encode(path: &Path, pcm: &[i16], sample_rate: u32, channels: u16) -> Resu
                 }
                 let mut info = BufferInfo::default();
                 let index = AMediaCodec_dequeueOutputBuffer(codec, &mut info, 10_000);
-                if index == -2 {
+                if index < -3 {
+                    // -1 try again, -2 format changed, -3 buffers changed;
+                    // anything lower is a codec error that will not clear.
+                    return Err(format!("dequeue AAC output failed ({index})"));
+                }
+                if index == -2 && !muxer_started {
                     // output format changed
                     let out_format = AMediaCodec_getOutputFormat(codec);
                     if out_format.is_null() {
@@ -199,10 +204,10 @@ pub fn encode(path: &Path, pcm: &[i16], sample_rate: u32, channels: u16) -> Resu
                     idle = 0;
                 }
             }
-            if muxer_started {
-                check(AMediaMuxer_stop(muxer), "finish AAC muxer")?;
+            if !muxer_started {
+                return Err("AAC encoder produced no output".into());
             }
-            Ok(())
+            check(AMediaMuxer_stop(muxer), "finish AAC muxer")
         })();
         AMediaCodec_stop(codec);
         AMediaCodec_delete(codec);

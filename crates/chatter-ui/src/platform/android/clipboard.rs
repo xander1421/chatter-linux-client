@@ -21,6 +21,16 @@ use super::activity;
 
 /// Put `text` on the system clipboard under `label`.
 pub fn set_text(label: &str, text: &str) -> Result<(), String> {
+    write_text(label, text, false)
+}
+
+/// Like [`set_text`], but marked sensitive: Android 13+ then masks it in the
+/// copy preview, and clipboard histories that honour the flag skip it.
+pub fn set_secret_text(label: &str, text: &str) -> Result<(), String> {
+    write_text(label, text, true)
+}
+
+fn write_text(label: &str, text: &str, secret: bool) -> Result<(), String> {
     activity::with_jni_env(|env| {
         let ctx = ndk_context::android_context();
         let context = unsafe { JObject::from_raw(&env, ctx.context().cast()) };
@@ -62,6 +72,13 @@ pub fn set_text(label: &str, text: &str) -> Result<(), String> {
             .l()
             .map_err(|e| format!("clip cast: {e}"))?;
 
+        if secret {
+            mark_sensitive(env, &clip).map_err(|e| {
+                activity::clear_exception(env);
+                format!("mark clip sensitive: {e}")
+            })?;
+        }
+
         env.call_method(
             &manager,
             jni::jni_str!("setPrimaryClip"),
@@ -75,6 +92,83 @@ pub fn set_text(label: &str, text: &str) -> Result<(), String> {
 
         Ok(())
     })
+}
+
+/// `ClipDescription.EXTRA_IS_SENSITIVE`, by value: the constant is API 33, and
+/// older versions ignore the extra.
+fn mark_sensitive(env: &mut jni::Env, clip: &JObject) -> jni::errors::Result<()> {
+    let extras = env.new_object(
+        jni::jni_str!("android/os/PersistableBundle"),
+        jni::jni_sig!("()V"),
+        &[],
+    )?;
+    let key = env.new_string("android.content.extra.IS_SENSITIVE")?;
+    env.call_method(
+        &extras,
+        jni::jni_str!("putBoolean"),
+        jni::jni_sig!("(Ljava/lang/String;Z)V"),
+        &[JValue::Object(&key), JValue::Bool(true)],
+    )?;
+    let description = env
+        .call_method(
+            clip,
+            jni::jni_str!("getDescription"),
+            jni::jni_sig!("()Landroid/content/ClipDescription;"),
+            &[],
+        )?
+        .l()?;
+    env.call_method(
+        &description,
+        jni::jni_str!("setExtras"),
+        jni::jni_sig!("(Landroid/os/PersistableBundle;)V"),
+        &[JValue::Object(&extras)],
+    )?;
+    Ok(())
+}
+
+/// Empty the clipboard. `clearPrimaryClip` is API 28; before that an empty clip
+/// replaces the old one.
+pub fn clear() -> Result<(), String> {
+    let cleared = activity::with_jni_env(|env| {
+        let ctx = ndk_context::android_context();
+        let context = unsafe { JObject::from_raw(&env, ctx.context().cast()) };
+        let sdk = env
+            .get_static_field(
+                jni::jni_str!("android/os/Build$VERSION"),
+                jni::jni_str!("SDK_INT"),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|v| v.i())
+            .map_err(|e| e.to_string())?;
+        if sdk < 28 {
+            return Ok(false);
+        }
+        let result = (|| -> jni::errors::Result<()> {
+            let service = env.new_string("clipboard")?;
+            let manager = env
+                .call_method(
+                    &context,
+                    jni::jni_str!("getSystemService"),
+                    jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                    &[JValue::Object(&service)],
+                )?
+                .l()?;
+            env.call_method(
+                &manager,
+                jni::jni_str!("clearPrimaryClip"),
+                jni::jni_sig!("()V"),
+                &[],
+            )?;
+            Ok(())
+        })();
+        if result.is_err() {
+            activity::clear_exception(env);
+        }
+        result
+            .map(|()| true)
+            .map_err(|e| format!("clearPrimaryClip: {e}"))
+    })?;
+    if cleared { Ok(()) } else { set_text("", "") }
 }
 
 /// Read the system clipboard's primary text item, if any.

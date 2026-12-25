@@ -228,6 +228,7 @@ class MainActivity : GameActivity() {
         messagingBackground = true
         ViewerMediaExport.startup(this)
         ViewerPdfRenderer.startup(this)
+        sweepLeftoverCopies()
         // Until Slint's first frame the window background is all there is.
         // themes.xml resolves it from the SYSTEM night mode, so a Light app on
         // a dark phone launched on ~1.4 s of black. Paint the app's own theme,
@@ -279,7 +280,20 @@ class MainActivity : GameActivity() {
         if (savedInstanceState == null) dispatchShare(intent)
     }
 
+    /**
+     * Drop the plaintext picker and backup copies an earlier process left behind.
+     * Listed before this process can create its own; only the deletion is deferred.
+     */
+    private fun sweepLeftoverCopies() {
+        if (leftoversSwept) return
+        leftoversSwept = true
+        val leftovers = leftoverCopies(cacheDir)
+        if (leftovers.isEmpty()) return
+        Thread({ leftovers.forEach { it.deleteRecursively() } }, "ChatterCacheSweep").start()
+    }
+
     override fun onDestroy() {
+        activeQrScanner?.cancel()
         cameraRequestGeneration++
         if (pendingScreenShareToken != 0L) {
             val token = pendingScreenShareToken
@@ -297,6 +311,9 @@ class MainActivity : GameActivity() {
             pickerDestroyed = true
             val cancelledPick = filePickerRequest.getAndSet(0)
             if (cancelledPick != 0L) nativeOnFilesPicked(cancelledPick, emptyArray())
+            // A chooser still open cannot answer the waiting backup any more.
+            nativeOnBackupDestination(false)
+            nativeOnBackupDocument("")
         }
         pickerCopies.shutdown()
         // A capture abandoned by Activity teardown leaves only a purgeable cache
@@ -371,6 +388,7 @@ class MainActivity : GameActivity() {
         val wasSecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
         if (secureScreenRequested) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        activeQrScanner?.mirrorSecure()
         if (wasSecure != secureScreenRequested) {
             android.util.Log.d("ChatterScreen", "FLAG_SECURE ${if (secureScreenRequested) "set" else "cleared"}")
         }
@@ -745,13 +763,32 @@ class MainActivity : GameActivity() {
     /** Called by core after login/start and before sign-out teardown. */
     /**
      * Duress wipe, platform half (Rust already destroyed the keys and deleted
-     * the app's files): stop the messaging service, remove every posted
-     * notification and every SharedPreferences file, then relaunch into a
-     * fresh start. Rust ends this process right after this returns.
+     * the app's files): stop the messaging service, leave the push distributor,
+     * remove every posted notification, share target, exported or cached
+     * plaintext copy and SharedPreferences file, then relaunch into a fresh
+     * start. Rust ends this process right after this returns.
      */
     fun wipeAndRestart(): Boolean {
-        MessagingService.stop(this)
-        (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+        // One refused step must not keep the later ones from running.
+        fun step(name: String, action: () -> Unit) {
+            try { action() } catch (error: Exception) {
+                Log.w("ChatterWipe", "$name failed: ${error.javaClass.simpleName}")
+            }
+        }
+        step("messaging") { MessagingService.stop(this) }
+        step("notifications") {
+            (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+        }
+        // Needs the connector's saved distributor and token, so before shared_prefs.
+        step("push") { UnifiedPushReceiver.disable(this) }
+        // Revokes URI grants and clears our clipboard item, so before the cache.
+        step("exports") { ViewerMediaExport.sessionChanged(this, -1) }
+        step("cache") { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
+        step("downloads") {
+            getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                ?.let { File(it, "Chatter").deleteRecursively() }
+        }
+        step("share targets") { ShareTargets.publish(this, emptyArray(), emptyArray()) }
         java.io.File(applicationInfo.dataDir, "shared_prefs").listFiles()?.forEach { file ->
             deleteSharedPreferences(file.name.removeSuffix(".xml"))
         }
@@ -769,6 +806,7 @@ class MainActivity : GameActivity() {
     }
 
     private fun updateMessagingService() {
+        MessagingService.appVisible = !messagingBackground
         val shouldRun = messagingSignedIn && messagingBackground
         if (messagingServiceRequested == shouldRun) return
         messagingServiceRequested = shouldRun
@@ -1210,18 +1248,42 @@ class MainActivity : GameActivity() {
         }
     private val openBackupDocument =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val path = uri?.let { copyBackupToCache(it) } ?: ""
-            nativeOnBackupDocument(path)
+            if (uri == null) nativeOnBackupDocument("")
+            else pickerCopies.execute {
+                val path = if (pickerDestroyed) "" else copyBackupToCache(uri)
+                // onDestroy already answered the waiter; a later one is not ours.
+                val delivered = synchronized(filePickerRequest) {
+                    if (!pickerDestroyed) nativeOnBackupDocument(path)
+                    !pickerDestroyed
+                }
+                if (!delivered && path.isNotEmpty()) File(path).delete()
+            }
         }
 
     @Suppress("unused")
     fun launchBackupCreate() {
-        runOnUiThread { createBackupDocument.launch("chatter-backup.chbk") }
+        runOnUiThread {
+            try {
+                check(!isFinishing && !isDestroyed)
+                createBackupDocument.launch("chatter-backup.chbk")
+            } catch (_: Exception) {
+                Log.e(TAG, "Backup destination chooser unavailable")
+                nativeOnBackupDestination(false)
+            }
+        }
     }
 
     @Suppress("unused")
     fun launchBackupOpen() {
-        runOnUiThread { openBackupDocument.launch(arrayOf("*/*")) }
+        runOnUiThread {
+            try {
+                check(!isFinishing && !isDestroyed)
+                openBackupDocument.launch(arrayOf("*/*"))
+            } catch (_: Exception) {
+                Log.e(TAG, "Backup document chooser unavailable")
+                nativeOnBackupDocument("")
+            }
+        }
     }
 
     @Suppress("unused")
@@ -1244,7 +1306,7 @@ class MainActivity : GameActivity() {
             val staged = File.createTempFile("message_backup_", ".chbk", cacheDir)
             file = staged
             val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("No input")
-            input.use { source -> staged.outputStream().use { source.copyTo(it) } }
+            input.use { source -> staged.outputStream().use { copyBounded(source, it, BACKUP_MAX_BYTES) } }
             staged.absolutePath
         } catch (_: Exception) {
             file?.delete()
@@ -1428,6 +1490,7 @@ class MainActivity : GameActivity() {
         while (true) {
             val n = input.read(buffer)
             if (n < 0) return
+            if (pickerDestroyed) throw java.io.IOException("cancelled")
             total += n
             if (total > max) throw java.io.IOException("too large")
             out.write(buffer, 0, n)
@@ -1439,11 +1502,10 @@ class MainActivity : GameActivity() {
         return try {
             // The display name comes from another app's content provider, so it
             // is untrusted input on a path: "../../x" would resolve out of the
-            // cache dir. Keep the last segment only, and fall back when what is
-            // left cannot name a file.
+            // cache dir, and one over 255 bytes cannot be created. Fall back
+            // when what is left cannot name a file.
             val name = queryDisplayName(uri)
-                ?.substringAfterLast('/')
-                ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+                ?.let { safeFileName(it) }
                 ?: "attachment_${System.nanoTime()}"
             val input = contentResolver.openInputStream(uri) ?: return null
             input.use { stream ->
@@ -1467,9 +1529,13 @@ class MainActivity : GameActivity() {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? =
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    /** Null when the provider throws, has no such column, or left it empty: the bytes may still be readable. */
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            val index = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && c.moveToFirst() && !c.isNull(index)) c.getString(index) else null
+        }
+    }.getOrNull()
 
     /** Implemented in Rust (libchatter_ui.so). Delivers picked file paths. */
     private external fun nativeOnFilesPicked(request: Long, paths: Array<String>): Boolean
@@ -1562,8 +1628,8 @@ class MainActivity : GameActivity() {
     @androidx.annotation.Keep
     fun prepareUnifiedPushPrompt(title: String, decline: String, unlocked: Boolean) {
         runOnUiThread {
-            // Core is up (it called us), so a pending consent reset can run.
-            UnifiedPushReceiver.flushReset(this)
+            // Core is up (it called us), so a pending reset or endpoint can run.
+            UnifiedPushReceiver.flushPending(this)
             if (!unlocked) {
                 unifiedPushPrompt = null
                 unifiedPushDialog?.dismiss()
@@ -1684,7 +1750,28 @@ class MainActivity : GameActivity() {
     /** Called from Rust (JNI, platform/android/qr_scanner.rs). See QrScanner. */
     @Suppress("unused")
     fun scanQrCode() {
-        runOnUiThread { QrScanner(this).show() }
+        runOnUiThread {
+            activeQrScanner?.replace()
+            if (isFinishing || isDestroyed) {
+                QrScanner.nativeOnQrScanned(null)
+                return@runOnUiThread
+            }
+            val scanner = QrScanner(this)
+            activeQrScanner = scanner
+            try {
+                scanner.show()
+            } catch (error: Exception) {
+                Log.e(TAG, "QR scanner could not open", error)
+                scanner.cancel()
+            }
+        }
+    }
+
+    private var activeQrScanner: QrScanner? = null
+
+    /** The scanner finished; UI thread only. */
+    internal fun scannerClosed(scanner: QrScanner) {
+        if (activeQrScanner === scanner) activeQrScanner = null
     }
 
     // --- Camera capture (CameraX → I420/NV12 → Rust/LiveKit) -------------------
@@ -1728,9 +1815,7 @@ class MainActivity : GameActivity() {
                             uPlane.rowStride >= image.width &&
                             uPlane.buffer.limit() >= lastUvRow + image.width - 1 &&
                             vPlane.buffer.limit() >= lastUvRow + image.width - 1 &&
-                            (0 until minOf(8, image.width / 2 - 1)).all { sample ->
-                                uPlane.buffer.get(sample * 2 + 1) == vPlane.buffer.get(sample * 2)
-                            }) 1 else 0
+                            nativeChromaIsNv12(uPlane.buffer, vPlane.buffer)) 1 else 0
                         val frame = yuv420ToI420(image, format)
                         nativeOnCameraFrame(
                             frame,
@@ -1848,6 +1933,13 @@ class MainActivity : GameActivity() {
         }
     }
 
+    /**
+     * Implemented in Rust (call_actions.rs). True only if V starts one byte
+     * after U in memory. Pixel values cannot tell NV12 from NV21: grey or flat
+     * chroma matches both, and a wrong guess swaps red and blue.
+     */
+    private external fun nativeChromaIsNv12(u: java.nio.ByteBuffer, v: java.nio.ByteBuffer): Boolean
+
     /** Implemented in Rust (libchatter_ui.so). Format 0=I420, 1=NV12. */
     private external fun nativeOnCameraFrame(
         i420: ByteArray,
@@ -1862,6 +1954,7 @@ class MainActivity : GameActivity() {
         // Account/process state survives Activity recreation.
         @Volatile private var messagingSignedIn = false
         private var messagingBackground = false
+        private var leftoversSwept = false
         const val TAG = "ChatterFilePicker"
         const val THEME_PREFS = "chatter_theme"
         const val THEME_MODE = "mode"
@@ -1873,6 +1966,7 @@ class MainActivity : GameActivity() {
         // (chatter-attachment-crypto MAX_ATTACHMENT_SIZE), so nothing that could
         // have been sent is refused.
         const val SHARE_MAX_BYTES = 2L * 1024 * 1024 * 1024
+        const val BACKUP_MAX_BYTES = 1024L * 1024 * 1024
 
         // compileSdk is 35; these are Build.VERSION_CODES.BAKLAVA and
         // Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST from the API 36 SDK.
@@ -1880,3 +1974,8 @@ class MainActivity : GameActivity() {
         const val FRAME_RATE_COMPATIBILITY_AT_LEAST = 2
     }
 }
+
+/** Picker selections and staged backups in [cacheDir]; all are plaintext or key material in transit. */
+internal fun leftoverCopies(cacheDir: File): List<File> =
+    File(cacheDir, "picked").listFiles().orEmpty().toList() +
+        cacheDir.listFiles { file -> file.name.startsWith("message_backup_") && file.name.endsWith(".chbk") }.orEmpty()

@@ -34,22 +34,7 @@ internal object ViewerMediaExport {
 
     @Synchronized fun begin(context: Context, name: String, mime: String, copy: Boolean, pdf: Boolean = false): LongArray? {
         if (!started || !cacheReady) return null
-        val basename = name.substringAfterLast('/').substringAfterLast('\\')
-        val safeName = buildString {
-            var offset = 0
-            while (offset < basename.length) {
-                val codePoint = basename.codePointAt(offset)
-                if (!Character.isISOControl(codePoint) && Character.getType(codePoint) != Character.FORMAT.toInt()) appendCodePoint(codePoint)
-                offset += Character.charCount(codePoint)
-            }
-        }.let { value ->
-                var end = value.length
-                while (end > 0 && value.substring(0, end).toByteArray(Charsets.UTF_8).size > 180) {
-                    end -= if (end >= 2 && Character.isLowSurrogate(value[end - 1]) && Character.isHighSurrogate(value[end - 2])) 2 else 1
-                }
-                value.substring(0, end)
-            }
-            .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "media"
+        val safeName = safeFileName(name) ?: "media"
         if (copy && !mime.startsWith("image/")) return null
         if (pdf && (copy || mime !in setOf("application/pdf", "text/plain"))) return null
         val token = next.getAndIncrement()
@@ -229,5 +214,40 @@ internal object ViewerMediaExport {
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
+    }
+}
+
+private const val FILE_NAME_MAX_BYTES = 180
+
+/**
+ * The last path segment of an untrusted display name without control or format
+ * characters, at most [FILE_NAME_MAX_BYTES] of UTF-8. A short extension survives
+ * the cut, because the file type is read from it. Null if nothing usable is left.
+ */
+internal fun safeFileName(name: String): String? {
+    val base = name.substringAfterLast('/').substringAfterLast('\\')
+    val dot = base.lastIndexOf('.')
+    val extension = if (dot > 0 && base.length - dot <= 16) takeFileNameBytes(base.substring(dot), FILE_NAME_MAX_BYTES) else ""
+    val stem = if (extension.isEmpty()) base else base.substring(0, dot)
+    val safe = takeFileNameBytes(stem, FILE_NAME_MAX_BYTES - extension.toByteArray(Charsets.UTF_8).size) + extension
+    return safe.takeIf { it.isNotBlank() && it != "." && it != ".." }
+}
+
+private fun takeFileNameBytes(value: String, max: Int): String = buildString {
+    var bytes = 0
+    var offset = 0
+    while (offset < value.length) {
+        val codePoint = value.codePointAt(offset)
+        offset += Character.charCount(codePoint)
+        val type = Character.getType(codePoint)
+        if (Character.isISOControl(codePoint) || type == Character.FORMAT.toInt() || type == Character.SURROGATE.toInt()) continue
+        bytes += when {
+            codePoint < 0x80 -> 1
+            codePoint < 0x800 -> 2
+            codePoint < 0x10000 -> 3
+            else -> 4
+        }
+        if (bytes > max) return@buildString
+        appendCodePoint(codePoint)
     }
 }

@@ -1121,9 +1121,14 @@ fn wire_pick_icon(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     Ok(crate::platform::ios::pick_image().await);
                 // A failed picker is its own message, never "No icon selected".
                 let result = match picked {
-                    Ok(Some(path)) => std::fs::read(&path)
-                        .map(|data| Some((path, data)))
-                        .map_err(|e| IconFailure::Read(e.to_string())),
+                    Ok(Some(path)) => {
+                        let read = std::fs::read(&path);
+                        // Save uploads these bytes; the path is only a label.
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        crate::platform::clipboard::discard_picked(&path);
+                        read.map(|data| Some((path, data)))
+                            .map_err(|e| IconFailure::Read(e.to_string()))
+                    }
                     Ok(None) => Ok(None),
                     Err(message) => Err(IconFailure::Picker(message)),
                 };

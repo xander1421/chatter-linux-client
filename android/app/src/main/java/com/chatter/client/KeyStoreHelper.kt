@@ -3,9 +3,10 @@ package com.chatter.client
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import android.util.Log
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -78,9 +79,9 @@ object KeyStoreHelper {
         if (!ks.containsAlias(alias)) return null
         // Signal retries once: some Keystore implementations transiently throw here.
         return try {
-            ks.getKey(alias, null) as SecretKey
+            ks.getKey(alias, null) as? SecretKey
         } catch (e: UnrecoverableKeyException) {
-            ks.getKey(alias, null) as SecretKey
+            ks.getKey(alias, null) as? SecretKey
         }
     }
 
@@ -90,8 +91,9 @@ object KeyStoreHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 return generate(alias, strongBox = true).also { Log.i(TAG, "key '$alias' created in StrongBox") }
-            } catch (e: StrongBoxUnavailableException) {
-                Log.i(TAG, "no StrongBox; key '$alias' falls back to the TEE")
+            } catch (e: Exception) {
+                if (!isStrongBoxRefusal(e)) throw e
+                Log.i(TAG, "StrongBox refused key '$alias' (${e.javaClass.simpleName}); falling back to the TEE")
             }
         }
         return generate(alias, strongBox = false).also { Log.i(TAG, "key '$alias' created in the TEE") }
@@ -114,3 +116,7 @@ object KeyStoreHelper {
         return generator.generateKey()
     }
 }
+
+/** StrongBoxUnavailableException is a ProviderException; some vendors throw the plain types instead. */
+internal fun isStrongBoxRefusal(error: Exception): Boolean =
+    error is ProviderException || error is InvalidAlgorithmParameterException

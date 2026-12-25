@@ -6,6 +6,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -74,6 +75,7 @@ class QrScanner(private val activity: MainActivity) {
         })
         // Back and the Cancel button both land here.
         dialog.setOnCancelListener { finish(null) }
+        mirrorSecure()
         dialog.show()
 
         preview.setSurfaceProvider(previewView.surfaceProvider)
@@ -93,6 +95,18 @@ class QrScanner(private val activity: MainActivity) {
             }
         }, ContextCompat.getMainExecutor(activity))
     }
+
+    /** A dialog has its own window, which does not inherit the Activity's FLAG_SECURE. */
+    fun mirrorSecure() {
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        dialog.window?.setFlags(activity.window.attributes.flags and secure, secure)
+    }
+
+    /** The Activity is going away, or the scanner could not open: end the scan as cancelled. */
+    fun cancel() = finish(null)
+
+    /** A newer scan took over. Rust already ended this one, so a report would end the new one. */
+    fun replace() = finish(null, report = false)
 
     private fun decode(image: ImageProxy) {
         try {
@@ -120,20 +134,23 @@ class QrScanner(private val activity: MainActivity) {
         }
     }
 
-    private fun finish(text: String?) {
+    private fun finish(text: String?, report: Boolean = true) {
         if (!done.compareAndSet(false, true)) return
         activity.runOnUiThread {
+            analysis.clearAnalyzer()
             provider?.unbind(preview, analysis)
             dialog.dismiss()
             executor.shutdown()
+            activity.scannerClosed(this)
         }
-        nativeOnQrScanned(text)
+        if (report) nativeOnQrScanned(text)
     }
 
-    /** Implemented in Rust (platform/android/qr_scanner.rs). */
-    private external fun nativeOnQrScanned(text: String?)
+    companion object {
+        private const val TAG = "ChatterQrScanner"
 
-    private companion object {
-        const val TAG = "ChatterQrScanner"
+        /** Implemented in Rust (platform/android/qr_scanner.rs). */
+        @JvmStatic
+        external fun nativeOnQrScanned(text: String?)
     }
 }

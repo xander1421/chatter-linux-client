@@ -117,7 +117,10 @@ pub fn wire_register(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     };
 
                     if let Some(path) = picked {
-                        match std::fs::read(&path) {
+                        let read = std::fs::read(&path);
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        crate::platform::clipboard::discard_picked(&path);
+                        match read {
                             Ok(bytes) => {
                                 // Decode image BEFORE invoke_from_event_loop (already in tokio::spawn)
                                 use chatter_core::media::ImageProcessor;
