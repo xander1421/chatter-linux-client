@@ -234,6 +234,9 @@ impl AuthService {
         if let Some(pk) = &identity_public_key {
             self.settings_repo
                 .set_bytes(keys::IDENTITY_KEY_PUBLIC, pk.as_ref())?;
+            // Same-device login skips SVR restore; backfill FULL_USERNAME if a
+            // prior recovery or identity reset left it unset.
+            super::backfill_full_username_from_salt(&self.settings_repo)?;
         }
 
         // Store user locally if not exists
@@ -285,6 +288,7 @@ impl AuthService {
         if auth.user_id != result.user_id.to_string() || auth.device_id != result.device_id {
             return Err(AuthError::NotLoggedIn);
         }
+        super::backfill_full_username_from_salt(&self.settings_repo)?;
         self.settings_repo
             .set_string(keys::DEVICE_AUTH_TOKEN, &auth.token)?;
         Ok(())
@@ -596,5 +600,49 @@ mod tests {
     #[tokio::test]
     async fn different_account_login_after_logout_wipes_before_loading_identity() {
         check_login_after_logout(true).await;
+    }
+
+    #[tokio::test]
+    async fn commit_login_backfills_missing_full_username_without_downgrading_discriminated() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = test_client(dir.path());
+        let auth = client.auth();
+        let settings = &auth.settings_repo;
+        let owner = UserId::new();
+        let token = DeviceToken::generate();
+
+        let reply = AuthResponse {
+            session: Some(Session {
+                device_id: 2,
+                ..Default::default()
+            }),
+            user_profile: Some(UserProfile {
+                user_id: owner.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = auth
+            .finish_login("recovered_user", &token, &[9; 32], reply)
+            .await
+            .unwrap();
+        assert_eq!(settings.get_string(keys::FULL_USERNAME).unwrap(), None);
+
+        // Committing login after recovery/identity reset must never leave FULL_USERNAME unset.
+        auth.commit_login(&result).unwrap();
+        assert_eq!(
+            settings.get_string(keys::FULL_USERNAME).unwrap().as_deref(),
+            Some("recovered_user")
+        );
+
+        // If a discriminated handle is already stored, commit_login preserves it.
+        settings
+            .set_string(keys::FULL_USERNAME, "recovered_user.55")
+            .unwrap();
+        auth.commit_login(&result).unwrap();
+        assert_eq!(
+            settings.get_string(keys::FULL_USERNAME).unwrap().as_deref(),
+            Some("recovered_user.55")
+        );
     }
 }

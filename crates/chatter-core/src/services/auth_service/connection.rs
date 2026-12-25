@@ -21,6 +21,7 @@ impl AuthService {
             #[cfg(feature = "mesh")]
             mesh,
             recovery_login_grant: parking_lot::Mutex::new(None),
+            pending_recovery_full_username: parking_lot::Mutex::new(None),
         }
     }
 

@@ -18,12 +18,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::message_backup::{
     ARGON2_SALT_LEN, KEY_MODE_LINK, KEY_MODE_PASSPHRASE, KEY_MODE_SVR, decrypt_backup_file,
     derive_message_backup_id_hash, derive_passphrase_kek, derive_server_kek, encrypt_backup_file,
-    parse_backup_file,
+    parse_backup_file, rekey_server_backup_file,
 };
 use crate::error::{CryptoError, NetworkError, StorageError};
 use crate::network::grpc::client_pool::{GrpcClientPool, TransportMode};
@@ -376,6 +376,89 @@ impl MessageBackupService {
         Ok(())
     }
 
+    /// Download any existing server-side message backup indexed by
+    /// `old_svr_secret` and re-encrypt it in memory under `new_svr_secret`.
+    ///
+    /// Returns `Ok(None)` when the account has no server message backup under
+    /// `old_svr_secret`. Caller must only invoke this with an already-verified
+    /// `old_svr_secret` so `GetMessageBackup` never spends a strike on an
+    /// unverified PIN guess.
+    pub async fn prepare_rekeyed_server_backup(
+        &self,
+        old_svr_secret: &[u8; 32],
+        new_svr_secret: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>, MessageBackupError> {
+        let (aci, mut client) = self.grpc_pool.account_bound_svr_client()?;
+        let old_kek = Zeroizing::new(derive_server_kek(old_svr_secret));
+        let new_kek = Zeroizing::new(derive_server_kek(new_svr_secret));
+        let old_backup_id = derive_message_backup_id_hash(old_svr_secret, &aci);
+
+        let download = match client.get_message_backup(old_backup_id.to_vec()).await {
+            Ok(d) => d,
+            Err(NetworkError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+
+        let blob = self
+            .storage_get(&download.download_url, "blob download failed")
+            .await?;
+        let rekeyed = rekey_server_backup_file(&blob, &old_kek, &new_kek)?;
+        Ok(Some(rekeyed))
+    }
+
+    /// Register and upload an already-rekeyed server message backup container
+    /// under `new_svr_secret` (replacing any previous metadata row and retiring
+    /// the old object on the server).
+    pub async fn upload_prepared_server_backup(
+        &self,
+        new_svr_secret: &[u8; 32],
+        container: Vec<u8>,
+    ) -> Result<(), MessageBackupError> {
+        let (aci, mut client) = self.grpc_pool.account_bound_svr_client()?;
+        let new_backup_id = derive_message_backup_id_hash(new_svr_secret, &aci);
+        let bytes = container.len();
+
+        let upload = client
+            .set_message_backup(new_backup_id.to_vec(), bytes as u64)
+            .await?;
+        if let Err(first_err) = self
+            .storage_put(&upload.upload_url, container.clone(), "blob upload failed")
+            .await
+        {
+            tracing::warn!(
+                error = %first_err,
+                "message backup re-key upload failed on first attempt; retrying once"
+            );
+            self.storage_put(&upload.upload_url, container, "blob upload failed")
+                .await?;
+        }
+
+        tracing::info!(bytes, "server message backup re-encrypted for new PIN");
+        Ok(())
+    }
+
+    /// Re-encrypt and re-upload any existing server-side message backup when
+    /// the account PIN changes, so the backup stays indexed and decryptable
+    /// under the new PIN without burning PIN strikes on future restores.
+    ///
+    /// Returns `Ok(true)` if an existing backup was migrated, `Ok(false)` if no
+    /// server message backup existed.
+    pub async fn rekey_server_backup(
+        &self,
+        old_svr_secret: &[u8; 32],
+        new_svr_secret: &[u8; 32],
+    ) -> Result<bool, MessageBackupError> {
+        let Some(rekeyed) = self
+            .prepare_rekeyed_server_backup(old_svr_secret, new_svr_secret)
+            .await?
+        else {
+            return Ok(false);
+        };
+        self.upload_prepared_server_backup(new_svr_secret, rekeyed)
+            .await?;
+        Ok(true)
+    }
+
     // ── Link'n'Sync mode (§30) ──────────────────────────────────────
     //
     // A device-to-device history transfer at link time. Same container and the
@@ -689,5 +772,55 @@ mod tests {
         // envelope) fails at the file-key unwrap — nothing to import.
         let wrong = derive_link_sync_kek(&[9u8; 32], aci, 42);
         assert!(decrypt_backup_file(&parse_backup_file(&container).unwrap(), &wrong).is_err());
+    }
+
+    #[test]
+    fn server_message_backup_rekey_preserves_history_under_new_pin() {
+        let (src, src_db, _f1) = svc_with_db();
+        let aci_str = "11111111-1111-1111-1111-111111111111";
+        let aci: libsignal_core::Aci = aci_str.parse().unwrap();
+        src.settings
+            .set_string(keys::CURRENT_USER_ID, aci_str)
+            .unwrap();
+        let contact = "22222222-2222-2222-2222-222222222222";
+        UserRepository::new(src_db.clone())
+            .insert(&user(contact, "bob"))
+            .unwrap();
+
+        let old_secret = [0x11u8; 32];
+        let new_secret = [0x22u8; 32];
+        let old_kek = derive_server_kek(&old_secret);
+        let new_kek = derive_server_kek(&new_secret);
+        let old_id = derive_message_backup_id_hash(&old_secret, &aci);
+        let new_id = derive_message_backup_id_hash(&new_secret, &aci);
+        assert_ne!(old_id, new_id);
+
+        // 1. Original server message backup encrypted under old PIN's SVR secret.
+        let (original_blob, rows) = src.build_container(&old_kek, KEY_MODE_SVR, &[]).unwrap();
+        assert!(rows > 0);
+
+        // 2. PIN change re-keys the container in memory from old_kek to new_kek.
+        let rekeyed_blob =
+            rekey_server_backup_file(&original_blob, &old_kek, &new_kek).unwrap();
+
+        // 3. Restoring on a fresh device with the NEW PIN decrypts and imports all history.
+        let (dst, dst_db, _f2) = svc_with_db();
+        let summary = dst
+            .decrypt_and_import(&rekeyed_blob, &new_kek, KEY_MODE_SVR)
+            .unwrap();
+        assert!(summary.rows_inserted > 0);
+        assert!(
+            UserRepository::new(dst_db.clone())
+                .get(&contact.parse::<UserId>().unwrap())
+                .unwrap()
+                .is_some(),
+            "re-keyed message backup must restore contacts under the new PIN"
+        );
+
+        // 4. Old PIN can no longer decrypt the re-keyed backup.
+        assert!(
+            dst.decrypt_and_import(&rekeyed_blob, &old_kek, KEY_MODE_SVR)
+                .is_err()
+        );
     }
 }

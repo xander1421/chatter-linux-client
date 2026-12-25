@@ -397,6 +397,9 @@ pub(crate) fn restore_own_profile(
     if let Some(ref a) = avatar {
         settings_repo.set_bytes(keys::AVATAR, a)?;
     }
+    // Heal legacy/recovered sessions that completed login or identity reset
+    // before FULL_USERNAME backfill existed. Never overwrites a stored handle.
+    crate::services::auth_service::backfill_full_username_from_salt(settings_repo)?;
 
     let existing = user_repo.get_profile(&profile.user_id)?;
     profile.display_name = name

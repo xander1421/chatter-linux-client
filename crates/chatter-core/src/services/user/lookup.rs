@@ -25,7 +25,7 @@ impl UserService {
     }
 
     /// Resolve a registered handle without changing the local profile cache.
-    pub(super) async fn resolve_username_binding(
+    pub(crate) async fn resolve_username_binding(
         &self,
         username: &str,
     ) -> Result<Option<crate::domain::UserId>, UserError> {

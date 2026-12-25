@@ -339,6 +339,31 @@ pub fn decrypt_backup_file(
         .map_err(|_| CryptoError::DecryptionFailed("backup payload decrypt failed".into()))
 }
 
+/// Re-encrypt a server-mode (`KEY_MODE_SVR`) backup container under a new
+/// PIN-derived KEK, authenticating the existing container under `old_kek`
+/// first and generating a fresh file key and nonces for `new_kek`.
+///
+/// Re-encrypting the existing archive (rather than re-dumping the local DB)
+/// preserves the complete server backup even when PIN change runs from a
+/// linked device with partial local history.
+pub fn rekey_server_backup_file(
+    file_bytes: &[u8],
+    old_kek: &[u8; 32],
+    new_kek: &[u8; 32],
+) -> Result<Vec<u8>, CryptoError> {
+    let parsed = parse_backup_file(file_bytes)?;
+    if parsed.header.key_mode != KEY_MODE_SVR {
+        return Err(CryptoError::Validation(format!(
+            "backup key mode {} is not a server-mode backup",
+            parsed.header.key_mode
+        )));
+    }
+    let mut payload = decrypt_backup_file(&parsed, old_kek)?;
+    let rekeyed = encrypt_backup_file(&payload, new_kek, KEY_MODE_SVR, &[]);
+    payload.zeroize();
+    rekeyed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +550,32 @@ mod tests {
         assert!(encrypt_backup_file(b"x", &kek, KEY_MODE_PASSPHRASE, &[]).is_err());
         assert!(encrypt_backup_file(b"x", &kek, KEY_MODE_SVR, &[0u8; ARGON2_SALT_LEN]).is_err());
         assert!(encrypt_backup_file(b"x", &kek, 99, &[]).is_err());
+    }
+
+    #[test]
+    fn rekey_server_backup_moves_container_to_new_kek_and_rejects_old_kek() {
+        let old_secret = secret();
+        let new_secret = [0x99u8; 32];
+        let old_kek = derive_server_kek(&old_secret);
+        let new_kek = derive_server_kek(&new_secret);
+        let payload = b"server message history frames".to_vec();
+
+        let original = encrypt_backup_file(&payload, &old_kek, KEY_MODE_SVR, &[]).unwrap();
+        let rekeyed = rekey_server_backup_file(&original, &old_kek, &new_kek).unwrap();
+
+        let parsed = parse_backup_file(&rekeyed).unwrap();
+        assert_eq!(parsed.header.key_mode, KEY_MODE_SVR);
+        assert_eq!(decrypt_backup_file(&parsed, &new_kek).unwrap(), payload);
+        assert!(
+            decrypt_backup_file(&parsed, &old_kek).is_err(),
+            "old KEK must no longer open the re-keyed message backup"
+        );
+
+        // Wrong old_kek fails closed before re-encrypting.
+        assert!(rekey_server_backup_file(&original, &new_kek, &old_kek).is_err());
+
+        // Non-server mode containers are rejected.
+        let link = encrypt_backup_file(&payload, &old_kek, KEY_MODE_LINK, &[]).unwrap();
+        assert!(rekey_server_backup_file(&link, &old_kek, &new_kek).is_err());
     }
 }

@@ -159,6 +159,105 @@ pub struct AuthService {
     /// login for that identifier (server OPEN-ITEMS §133). Memory only: it
     /// lives 10 minutes on the server.
     recovery_login_grant: parking_lot::Mutex<Option<(String, Vec<u8>)>>,
+    /// `(login identifier, nickname.discriminator)` captured if the user typed
+    /// their full handle into `use_recovery_code`. Verified against the server
+    /// on the login that follows before being persisted to `keys::FULL_USERNAME`.
+    pending_recovery_full_username: parking_lot::Mutex<Option<(String, String)>>,
+}
+
+/// Extract a syntactically valid `nickname.discriminator` candidate from raw
+/// user input (trimming whitespace and optional leading `@`). Returns `None`
+/// for bare nicknames or invalid handles.
+pub(crate) fn full_username_candidate(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let candidate = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    if !candidate.contains('.') {
+        return None;
+    }
+    crate::crypto::auth_crypto::hash_username_lookup(candidate)
+        .ok()
+        .map(|_| candidate.to_owned())
+}
+
+/// Persist `handle` to `keys::FULL_USERNAME` unless a discriminated
+/// `nickname.discriminator` handle is already stored and `handle` lacks one.
+pub(crate) fn persist_full_username_if_better(
+    settings: &SettingsRepository,
+    handle: &str,
+) -> Result<(), StorageError> {
+    let handle = handle.trim();
+    if handle.is_empty() {
+        return Ok(());
+    }
+    let existing = settings
+        .get_string(keys::FULL_USERNAME)?
+        .filter(|s| !s.is_empty());
+    let should_write = handle.contains('.') || existing.is_none();
+    if should_write && existing.as_deref() != Some(handle) {
+        settings.set_string(keys::FULL_USERNAME, handle)?;
+    }
+    Ok(())
+}
+
+/// Transaction variant of [`persist_full_username_if_better`].
+pub(crate) fn persist_full_username_if_better_tx(
+    tx: &rusqlite::Transaction<'_>,
+    handle: &str,
+) -> Result<(), StorageError> {
+    let handle = handle.trim();
+    if handle.is_empty() {
+        return Ok(());
+    }
+    let existing = SettingsRepository::get_with_connection::<String>(tx, keys::FULL_USERNAME)?
+        .filter(|s| !s.is_empty());
+    let should_write = handle.contains('.') || existing.is_none();
+    if should_write && existing.as_deref() != Some(handle) {
+        SettingsRepository::set_with_connection(tx, keys::FULL_USERNAME, &handle)?;
+    }
+    Ok(())
+}
+
+/// Ensure `keys::FULL_USERNAME` is populated whenever `keys::SVR_SALT_USERNAME`
+/// is present, without ever downgrading an existing `nickname.discriminator`.
+///
+/// Heals legacy/recovered sessions whose `FULL_USERNAME` was left unset after
+/// account recovery or identity reset.
+pub(crate) fn backfill_full_username_from_salt(
+    settings: &SettingsRepository,
+) -> Result<Option<String>, StorageError> {
+    if let Some(existing) = settings
+        .get_string(keys::FULL_USERNAME)?
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(existing));
+    }
+    let Some(salt) = settings
+        .get_string(keys::SVR_SALT_USERNAME)?
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    persist_full_username_if_better(settings, &salt)?;
+    Ok(Some(salt))
+}
+
+impl AuthService {
+    pub(crate) fn stash_recovery_full_username(&self, nickname: &str, candidate: String) {
+        *self.pending_recovery_full_username.lock() =
+            Some((login_identifier(nickname), candidate));
+    }
+
+    pub(crate) fn take_recovery_full_username(&self, nickname: &str) -> Option<String> {
+        let identifier = login_identifier(nickname);
+        let mut guard = self.pending_recovery_full_username.lock();
+        match guard.take() {
+            Some((id, handle)) if id == identifier => Some(handle),
+            other => {
+                *guard = other;
+                None
+            }
+        }
+    }
 }
 
 mod connection;

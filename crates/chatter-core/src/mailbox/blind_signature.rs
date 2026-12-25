@@ -43,6 +43,10 @@ pub struct ServerPublicKey {
     /// When this key expires (Unix timestamp nanoseconds, per proto spec).
     pub valid_until: u64,
     valid_from: u64,
+    /// True when selected by promoting `manifest.next_key` (`now >= next.valid_from`).
+    /// The key is still authenticated and usable, but the cached manifest has no
+    /// future successor and must be refreshed rather than ridden until expiry.
+    promoted_from_next: bool,
 }
 
 impl ServerPublicKey {
@@ -79,6 +83,7 @@ impl ServerPublicKey {
             key_id,
             valid_until,
             valid_from: 0,
+            promoted_from_next: false,
         })
     }
 
@@ -185,6 +190,7 @@ impl ServerPublicKey {
         let mut successor =
             Self::from_der(&next.public_key, next.key_id.clone(), next.valid_until)?;
         successor.valid_from = next.valid_from;
+        successor.promoted_from_next = true;
         let selected = if now >= successor.valid_from {
             successor
         } else {
@@ -196,6 +202,25 @@ impl ServerPublicKey {
         Ok(selected)
     }
 
+    /// Whether this key came from promoting a cached manifest's `next_key`.
+    pub(crate) fn is_promoted(&self) -> bool {
+        self.promoted_from_next
+    }
+
+    /// Check if this key is still valid at `now_nanos`.
+    pub(crate) fn is_valid_at(&self, now_nanos: u64) -> bool {
+        self.valid_from <= now_nanos && now_nanos < self.valid_until
+    }
+
+    #[cfg(test)]
+    pub(crate) fn verify_manifest_for_test(
+        m: &GetBlindSignaturePublicKeyResponse,
+        pin: &[u8; 32],
+        now: u64,
+    ) -> Result<Self, MailboxError> {
+        Self::verify_manifest_at(m, pin, now)
+    }
+
     /// Check if this key is still valid.
     pub fn is_valid(&self) -> bool {
         // valid_until is in nanoseconds (per proto spec)
@@ -203,7 +228,7 @@ impl ServerPublicKey {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
-        self.valid_from <= now_nanos && now_nanos < self.valid_until
+        self.is_valid_at(now_nanos)
     }
 
     /// Get a reference to the inner public key.
@@ -244,6 +269,11 @@ fn manifest_now() -> Result<u64, MailboxError> {
         .ok()
         .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok())
         .ok_or_else(|| MailboxError::InvalidServerKey("invalid local clock".into()))
+}
+
+#[cfg(test)]
+pub(crate) fn manifest_bytes_for_test(m: &GetBlindSignaturePublicKeyResponse) -> Vec<u8> {
+    manifest_bytes(m)
 }
 
 // Must match service/manifest.go. Explicit framing avoids protobuf serialization
@@ -794,6 +824,7 @@ pub(crate) mod tests {
             key_id: "test-key".to_string(),
             valid_until: u64::MAX,
             valid_from: 0,
+            promoted_from_next: false,
         };
         let msg = [0x42u8; 32];
         let op = blind_key(&server_pk, &msg).expect("blinding");
@@ -904,6 +935,7 @@ pub(crate) mod tests {
             key_id: "test-key".to_string(),
             valid_until: u64::MAX,
             valid_from: 0,
+            promoted_from_next: false,
         };
 
         // Generate N distinct 32-byte "Ed25519 public keys"

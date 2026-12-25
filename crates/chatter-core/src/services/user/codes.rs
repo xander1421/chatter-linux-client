@@ -185,7 +185,7 @@ impl UserService {
         let full_username = self
             .settings_repo
             .get_string(keys::FULL_USERNAME)?
-            .filter(|u| !u.is_empty())
+            .filter(|u| u.contains('.'))
             .ok_or_else(|| {
                 // Shown to the person as-is (`user_message`), so it is copy.
                 UserError::InvalidInput(
