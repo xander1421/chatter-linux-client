@@ -1,5 +1,14 @@
 use super::*;
 
+/// Result of admitting an authenticated own-device `DeleteForMeSync` control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteForMeAdmission {
+    /// Target message already exists locally and passed scope/collision checks.
+    DeleteExisting(MessageId),
+    /// Target message has not arrived yet; a scoped pre-arrival tombstone was stored.
+    Tombstoned,
+}
+
 fn queue_message_attachments(
     conn: &rusqlite::Connection,
     id: &MessageId,
@@ -244,6 +253,79 @@ impl UnifiedMessageRepository {
             "SELECT EXISTS(SELECT 1 FROM saved_delete_tombstones WHERE owner_id = ?1 AND message_id = ?2)",
             params![owner.to_string(), id.to_string()], |r| r.get(0),
         )?)
+    }
+
+    /// Resolve an authenticated own-device `DeleteForMeSync` against stored
+    /// messages or persist a scoped pre-arrival tombstone in one write
+    /// transaction, preventing TOCTOU races with concurrent message arrival.
+    ///
+    /// Unsupported kinds (`AnonDm`, `AnonGroup`, `Mesh`, `MeshDm`, or foreign
+    /// `SavedMessages`) participate in collision detection and are rejected
+    /// without deleting or tombstoning.
+    pub(crate) fn admit_delete_for_me_sync(
+        &self,
+        owner: &UserId,
+        conversation_id: &ChannelId,
+        author: &UserId,
+        sent_at: u64,
+    ) -> Result<DeleteForMeAdmission, StorageError> {
+        use crate::domain::message::ConversationType as CT;
+        let invalid =
+            || StorageError::InvalidData("Invalid or ambiguous delete-for-me target".into());
+        if sent_at == 0 || sent_at > i64::MAX as u64 {
+            return Err(invalid());
+        }
+        let conn = self.db.connection()?;
+        let tx = conn.unchecked_transaction()?;
+        let matches: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, conversation_type FROM messages
+                 WHERE conversation_id = ?1 AND sender_id = ?2 AND sent_at = ?3 AND is_deleted = 0",
+            )?;
+            let rows = stmt.query_map(
+                params![
+                    conversation_id.to_string(),
+                    author.to_string(),
+                    sent_at as i64
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        if matches.len() > 1 {
+            return Err(invalid());
+        }
+        if let Some((id_str, kind_str)) = matches.into_iter().next() {
+            let kind = CT::from_str_value(&kind_str)?;
+            match kind {
+                CT::Channel | CT::ServerDm => {}
+                CT::SavedMessages
+                    if *conversation_id == ChannelId::from(*owner) && author == owner => {}
+                _ => return Err(invalid()),
+            }
+            let message_id: MessageId = id_str.parse().map_err(|_| invalid())?;
+            return Ok(DeleteForMeAdmission::DeleteExisting(message_id));
+        }
+
+        let now = Utc::now().timestamp();
+        tx.execute(
+            "INSERT OR IGNORE INTO delete_for_me_tombstones
+                (owner_id, conversation_id, author_id, sent_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                owner.to_string(),
+                conversation_id.to_string(),
+                author.to_string(),
+                sent_at as i64,
+                now,
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM delete_for_me_tombstones WHERE created_at < ?1",
+            params![now - DM_RECEIVE_TOMBSTONE_SECONDS],
+        )?;
+        tx.commit()?;
+        Ok(DeleteForMeAdmission::Tombstoned)
     }
 
     /// Hard-delete one message and tombstone its id, so a server re-fetch of

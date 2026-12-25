@@ -281,6 +281,101 @@ impl SectionRepository {
         Ok(())
     }
 
+    /// Remove a deleted conversation's section membership and local pin/archive
+    /// preferences on the caller's connection (inside an existing transaction).
+    pub(crate) fn delete_conversation_sidebar_state_with_conn(
+        conn: &rusqlite::Connection,
+        conversation_id: &str,
+        conversation_type: &ConversationType,
+    ) -> Result<(), StorageError> {
+        conn.execute(
+            "DELETE FROM section_memberships WHERE conversation_id = ?1 AND conversation_type = ?2",
+            params![conversation_id, conversation_type.as_str()],
+        )?;
+        conn.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![
+                format!("conv.pinned.{conversation_id}"),
+                format!("conv.archived.{conversation_id}"),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Remove a deleted conversation's section membership and local pin/archive
+    /// preferences in one transaction.
+    pub fn remove_conversation_sidebar_state(
+        &self,
+        conversation_id: &str,
+        conversation_type: &ConversationType,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        Self::delete_conversation_sidebar_state_with_conn(&tx, conversation_id, conversation_type)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Prune dangling `section_memberships` rows whose underlying conversation
+    /// no longer exists, along with unreferenced `conv.pinned.*`/`conv.archived.*`
+    /// settings keys.
+    pub fn prune_orphan_memberships(
+        &self,
+        orphans: &[(String, ConversationType)],
+        pref_ids: &[String],
+    ) -> Result<usize, StorageError> {
+        if orphans.is_empty() && pref_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        let mut removed = 0usize;
+        for (conversation_id, conversation_type) in orphans {
+            removed += tx.execute(
+                "DELETE FROM section_memberships WHERE conversation_id = ?1 AND conversation_type = ?2",
+                params![conversation_id, conversation_type.as_str()],
+            )?;
+        }
+        for conversation_id in pref_ids {
+            tx.execute(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                params![
+                    format!("conv.pinned.{conversation_id}"),
+                    format!("conv.archived.{conversation_id}"),
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Folder keys whose underlying conversation row still exists (table-backed
+    /// channels, anon DMs, and anon groups must still be present).
+    pub fn existing_section_conversation_keys(
+        &self,
+    ) -> Result<std::collections::HashSet<(String, ConversationType)>, StorageError> {
+        let conn = self.db.read_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT sm.conversation_id, sm.conversation_type
+             FROM section_memberships sm
+             WHERE (sm.conversation_type = 'channel'
+                    AND EXISTS (SELECT 1 FROM channels c WHERE c.id = sm.conversation_id))
+                OR (sm.conversation_type = 'anon_dm'
+                    AND EXISTS (SELECT 1 FROM anon_dm_conversations a WHERE a.id = sm.conversation_id))
+                OR (sm.conversation_type = 'anon_group'
+                    AND EXISTS (SELECT 1 FROM anon_groups g WHERE g.id = sm.conversation_id))
+                OR sm.conversation_type NOT IN ('channel', 'anon_dm', 'anon_group')",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut keys = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let conversation_id: String = row.get(0)?;
+            let conversation_type = ConversationType::from_str_value(&row.get::<_, String>(1)?)?;
+            keys.insert((conversation_id, conversation_type));
+        }
+        Ok(keys)
+    }
+
     /// Get all conversations in a section.
     pub fn get_section_conversations(
         &self,

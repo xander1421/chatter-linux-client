@@ -137,28 +137,40 @@ impl SectionService {
         let mut memberships_by_section = self.section_repo.all_section_conversations()?;
 
         let mut result = Vec::with_capacity(sections.len());
+        let mut orphans: Vec<(String, ConversationType)> = Vec::new();
         for section in sections {
             let memberships = memberships_by_section
                 .remove(&section.id)
                 .unwrap_or_default();
             let mut unread_count: u32 = 0;
 
-            let mut conversations: Vec<SectionConversation> = memberships
-                .into_iter()
-                .map(|m| {
-                    let key = (m.conversation_id.clone(), m.conversation_type.clone());
-                    let stat = stats.get(&key).copied().unwrap_or_default();
-                    unread_count += stat.unread_count;
-                    SectionConversation {
-                        is_pinned: pinned.contains(&m.conversation_id),
-                        display_name: names.get(&key).cloned().unwrap_or_default(),
-                        unread_count: stat.unread_count,
-                        last_message_at: stat.last_message_at.map(|t| t.timestamp_millis()),
-                        conversation_id: m.conversation_id,
-                        conversation_type: m.conversation_type,
-                    }
-                })
-                .collect();
+            let mut conversations: Vec<SectionConversation> = Vec::with_capacity(memberships.len());
+            for m in memberships {
+                let key = (m.conversation_id.clone(), m.conversation_type.clone());
+                // Table-backed conversations must still exist; otherwise a
+                // deleted channel, secret chat, or private group would render
+                // as a nameless, undeletable zombie row in the folder.
+                let is_orphan = matches!(
+                    m.conversation_type,
+                    ConversationType::Channel
+                        | ConversationType::AnonDm
+                        | ConversationType::AnonGroup
+                ) && !names.contains_key(&key);
+                if is_orphan {
+                    orphans.push(key);
+                    continue;
+                }
+                let stat = stats.get(&key).copied().unwrap_or_default();
+                unread_count += stat.unread_count;
+                conversations.push(SectionConversation {
+                    is_pinned: pinned.contains(&m.conversation_id),
+                    display_name: names.get(&key).cloned().unwrap_or_default(),
+                    unread_count: stat.unread_count,
+                    last_message_at: stat.last_message_at.map(|t| t.timestamp_millis()),
+                    conversation_id: m.conversation_id,
+                    conversation_type: m.conversation_type,
+                });
+            }
 
             sort_conversations(&mut conversations, section.sort_mode);
 
@@ -174,6 +186,29 @@ impl SectionService {
             });
         }
 
+        if !orphans.is_empty() {
+            let live_ids: std::collections::HashSet<&str> =
+                names.keys().map(|(id, _)| id.as_str()).collect();
+            let orphan_pref_ids: Vec<String> = orphans
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|id| !live_ids.contains(id.as_str()))
+                .cloned()
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
+            if let Err(error) = self
+                .section_repo
+                .prune_orphan_memberships(&orphans, &orphan_pref_ids)
+            {
+                tracing::warn!(
+                    count = orphans.len(),
+                    %error,
+                    "Failed to prune orphan custom section memberships"
+                );
+            }
+        }
+
         Ok(result)
     }
 
@@ -182,13 +217,7 @@ impl SectionService {
     pub fn all_conversation_keys(
         &self,
     ) -> Result<std::collections::HashSet<(String, ConversationType)>, SectionError> {
-        Ok(self
-            .section_repo
-            .all_section_conversations()?
-            .into_values()
-            .flatten()
-            .map(|m| (m.conversation_id, m.conversation_type))
-            .collect())
+        Ok(self.section_repo.existing_section_conversation_keys()?)
     }
 
     /// Get unified metadata for a specific conversation.
@@ -305,6 +334,18 @@ impl SectionService {
         conversation_id: &str,
     ) -> Result<(), SectionError> {
         self.section_repo.set_membership(conversation_id, None)?;
+        Ok(())
+    }
+
+    /// Remove custom section membership and local pin/archive preferences for a
+    /// conversation that was deleted or cleared locally.
+    pub fn cleanup_deleted_conversation(
+        &self,
+        conversation_id: &str,
+        conversation_type: &ConversationType,
+    ) -> Result<(), SectionError> {
+        self.section_repo
+            .remove_conversation_sidebar_state(conversation_id, conversation_type)?;
         Ok(())
     }
 }

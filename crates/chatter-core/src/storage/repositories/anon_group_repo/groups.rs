@@ -162,14 +162,19 @@ impl AnonGroupRepository {
 
     /// Delete an anonymous group.
     pub fn delete_group(&self, id: &AnonGroupId) -> Result<(), StorageError> {
-        let conn = self.db.connection()?;
-        let rows = conn.execute(
-            "DELETE FROM anon_groups WHERE id = ?1",
-            params![id.to_string()],
-        )?;
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        let id_str = id.to_string();
+        let rows = tx.execute("DELETE FROM anon_groups WHERE id = ?1", params![id_str])?;
         if rows == 0 {
             return Err(StorageError::NotFound(format!("AnonGroup {}", id)));
         }
+        super::super::section_repo::SectionRepository::delete_conversation_sidebar_state_with_conn(
+            &tx,
+            &id_str,
+            &crate::domain::message::ConversationType::AnonGroup,
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

@@ -24,11 +24,106 @@ impl ChatterClient {
             .await
     }
 
+    /// Clear a channel's local messages, unreferenced attachments, channel row,
+    /// memberships, custom section membership, local pin/archive prefs, and
+    /// composer state. Used for former channels and channels confirmed gone on
+    /// the server.
+    pub(crate) fn clear_channel_local(
+        &self,
+        channel_id: &crate::domain::ids::ChannelId,
+    ) -> Result<(), crate::error::StorageError> {
+        let messages = self.messages().message_repo.list_all_for_conversation(
+            channel_id,
+            &crate::domain::message::ConversationType::Channel,
+        )?;
+        let attachments: Vec<_> = messages
+            .iter()
+            .flat_map(|m| m.attachments.iter().copied())
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        let ids: Vec<_> = messages.into_iter().map(|m| m.id).collect();
+        for batch in ids.chunks(500) {
+            self.messages().message_repo.delete_batch(batch)?;
+        }
+        self.attachments()
+            .attachment_repo()
+            .delete_unreferenced(&attachments)?;
+        self.channels()
+            .channel_repo
+            .delete_channel_cascade(channel_id)?;
+        if let Err(error) = self.sections().cleanup_deleted_conversation(
+            &channel_id.to_string(),
+            &crate::domain::message::ConversationType::Channel,
+        ) {
+            tracing::warn!(
+                %channel_id,
+                %error,
+                "Failed to clean up deleted channel sidebar state"
+            );
+        }
+        self.clear_composer_conversation(crate::state::ActiveConversation::Channel(*channel_id));
+        Ok(())
+    }
+
     pub async fn delete_channel(
         &self,
         channel_id: &crate::domain::ids::ChannelId,
     ) -> Result<(), crate::services::channel::ChannelError> {
-        self.channels().delete_channel(channel_id).await
+        use crate::error::NetworkError;
+        use crate::services::channel::ChannelError;
+
+        // A former/deleted channel (e.g., deleted on the owner's other device)
+        // is already gone on the server; clear local state directly instead of
+        // issuing a DeleteChannel RPC that fails with NotFound.
+        if self.is_former_channel(channel_id) {
+            self.clear_channel_local(channel_id)?;
+            return Ok(());
+        }
+
+        match self.channels().delete_channel(channel_id).await {
+            Ok(()) => {
+                self.clear_composer_conversation(crate::state::ActiveConversation::Channel(
+                    *channel_id,
+                ));
+                Ok(())
+            }
+            Err(
+                ChannelError::ChannelNotFound(_) | ChannelError::Network(NetworkError::NotFound(_)),
+            ) => {
+                tracing::info!(
+                    %channel_id,
+                    "Channel already deleted on server; clearing local copy"
+                );
+                self.clear_channel_local(channel_id)?;
+                Ok(())
+            }
+            Err(
+                err @ (ChannelError::NotAuthorized
+                | ChannelError::Network(NetworkError::PermissionDenied)),
+            ) => {
+                // If another device deleted the channel before this device
+                // synced, authorization can refuse before existence is checked,
+                // or the live delete event may have marked it former in flight.
+                let already_gone = self.is_former_channel(channel_id)
+                    || matches!(
+                        self.channels().get_channel(channel_id).await,
+                        Err(ChannelError::ChannelNotFound(_)
+                            | ChannelError::Network(NetworkError::NotFound(_)))
+                    );
+                if already_gone {
+                    tracing::info!(
+                        %channel_id,
+                        "Channel no longer exists on server after permission refusal; clearing local copy"
+                    );
+                    self.clear_channel_local(channel_id)?;
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Keep only invite choices that are selected and currently eligible.
@@ -314,5 +409,262 @@ impl ChatterClient {
         self.channels()
             .search_channels(query, limit, offset, type_filter)
             .await
+    }
+}
+
+#[cfg(test)]
+mod delete_channel_tests {
+    use super::*;
+    use crate::domain::channel::{Channel, ChannelType, MemberRole, Membership};
+    use crate::domain::ids::{ChannelId, UserId};
+    use crate::domain::message::{ConversationType, Message};
+    use crate::error::NetworkError;
+    use crate::services::channel::ChannelError;
+    use crate::storage::repositories::{
+        channel_repo::ChannelRepository,
+        settings_repo::{SettingsRepository, keys},
+    };
+    use chatter_proto::chat_v1 as pb;
+    use prost::Message as _;
+    use std::collections::VecDeque;
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+    use tonic::body::Body;
+
+    struct GrpcFrames(VecDeque<http_body::Frame<bytes::Bytes>>);
+    impl http_body::Body for GrpcFrames {
+        type Data = bytes::Bytes;
+        type Error = Infallible;
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(self.0.pop_front().map(Ok))
+        }
+    }
+
+    fn grpc_reply(response: impl prost::Message) -> http::Response<Body> {
+        let mut body = vec![0];
+        body.extend_from_slice(&(response.encoded_len() as u32).to_be_bytes());
+        response.encode(&mut body).unwrap();
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("grpc-status", "0".parse().unwrap());
+        http::Response::builder()
+            .header("content-type", "application/grpc")
+            .body(Body::new(GrpcFrames(VecDeque::from([
+                http_body::Frame::data(body.into()),
+                http_body::Frame::trailers(trailers),
+            ]))))
+            .unwrap()
+    }
+
+    async fn read_wire(mut body: Body) -> Vec<u8> {
+        use http_body::Body as _;
+        let mut bytes = Vec::new();
+        while let Some(frame) =
+            futures::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
+        {
+            if let Ok(data) = frame.unwrap().into_data() {
+                bytes.extend_from_slice(&data);
+            }
+        }
+        if bytes.len() >= 5 {
+            bytes.split_off(5)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn setup_client(url: &str) -> (Arc<ChatterClient>, tempfile::TempDir, UserId) {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url(url)
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "tok".into());
+        SettingsRepository::new(client.services.database.clone())
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+        client
+            .messages()
+            .grpc_pool
+            .auth()
+            .set_basic(format!("{me}.1"), "tok".into());
+        (client, dir, me)
+    }
+
+    #[tokio::test]
+    async fn delete_former_channel_clears_local_state_and_section_membership_without_rpc() {
+        let (client, _dir, me) = setup_client("https://localhost:1");
+        let repo = ChannelRepository::new(client.services.database.clone());
+        let ch = ChannelId::new();
+        repo.insert(&Channel::new(ch, "Deleted on Device 1".into(), ChannelType::Private, me))
+            .unwrap();
+        repo.mark_former(&ch, true).unwrap();
+        let msg = Message::new_text(ch, ConversationType::Channel, Some(me), "hi".into(), 10);
+        client.messages().store_message_local(&msg).unwrap();
+        let section = client
+            .create_section("Pinned", "📁", Some((&ch.to_string(), ConversationType::Channel)))
+            .unwrap();
+        assert!(client.set_conversation_pinned(&ch.to_string(), true));
+
+        // Must clear locally with no server round-trip (localhost:1 is unreachable).
+        client.delete_channel(&ch).await.unwrap();
+
+        assert!(repo.get(&ch).unwrap().is_none());
+        assert!(client.messages().message_repo.get(&msg.id).unwrap().is_none());
+        assert!(!client.is_conversation_pinned(&ch.to_string()));
+        assert!(
+            client
+                .sections()
+                .all_sectioned_conversation_ids()
+                .unwrap()
+                .is_empty()
+        );
+        let cards = client.sidebar_cards();
+        let card = cards.iter().find(|c| c.id == section.id.to_string()).unwrap();
+        assert!(card.rows.is_empty() && card.pinned.is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_channel_clears_local_state_when_server_returns_not_found() {
+        let delete_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let delete_calls_srv = delete_calls.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let incoming = futures::stream::unfold(listener, |listener| async {
+            Some((listener.accept().await.map(|(s, _)| s), listener))
+        });
+        let service_fn = tower::service_fn(move |request: http::Request<Body>| {
+            let calls = delete_calls_srv.clone();
+            async move {
+                let path = request.uri().path().to_owned();
+                let payload = read_wire(request.into_body()).await;
+                if path.ends_with("/DeleteChannel") {
+                    let req = pb::DeleteChannelRequest::decode(payload.as_slice()).unwrap();
+                    calls.lock().unwrap().push(req.channel_id);
+                    return Ok::<_, Infallible>(
+                        tonic::Status::not_found("channel not found").into_http(),
+                    );
+                }
+                Ok(tonic::Status::unimplemented("unexpected rpc").into_http())
+            }
+        });
+        let server = tokio::spawn(
+            tonic::transport::Server::builder().serve_with_incoming(service_fn, incoming),
+        );
+
+        let (client, _dir, me) = setup_client(&url);
+        let repo = ChannelRepository::new(client.services.database.clone());
+        let ch = ChannelId::new();
+        repo.insert(&Channel::new(ch, "Unsynced deleted".into(), ChannelType::Private, me))
+            .unwrap();
+        repo.insert_membership(&Membership {
+            channel_id: ch,
+            user_id: me,
+            role: MemberRole::Owner,
+            joined_at: chrono::Utc::now(),
+            last_read_message_id: None,
+            is_muted: false,
+            muted_until: None,
+            notification_preference: Default::default(),
+        })
+        .unwrap();
+        let msg = Message::new_text(ch, ConversationType::Channel, Some(me), "hi".into(), 20);
+        client.messages().store_message_local(&msg).unwrap();
+        client
+            .create_section("Work", "📁", Some((&ch.to_string(), ConversationType::Channel)))
+            .unwrap();
+        assert!(client.set_conversation_pinned(&ch.to_string(), true));
+
+        client.delete_channel(&ch).await.unwrap();
+        server.abort();
+
+        assert_eq!(delete_calls.lock().unwrap().as_slice(), &[ch.to_string()]);
+        assert!(repo.get(&ch).unwrap().is_none());
+        assert!(repo.get_membership(&ch, &me).unwrap().is_none());
+        assert!(client.messages().message_repo.get(&msg.id).unwrap().is_none());
+        assert!(!client.is_conversation_pinned(&ch.to_string()));
+        assert!(
+            client
+                .sections()
+                .all_sectioned_conversation_ids()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_channel_clears_on_permission_denied_only_when_channel_is_gone() {
+        let gone_ch = ChannelId::new();
+        let live_ch = ChannelId::new();
+        let live_id = live_ch.to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let incoming = futures::stream::unfold(listener, |listener| async {
+            Some((listener.accept().await.map(|(s, _)| s), listener))
+        });
+        let service_fn = tower::service_fn(move |request: http::Request<Body>| {
+            let live_id = live_id.clone();
+            async move {
+                let path = request.uri().path().to_owned();
+                let payload = read_wire(request.into_body()).await;
+                if path.ends_with("/DeleteChannel") {
+                    return Ok::<_, Infallible>(
+                        tonic::Status::permission_denied("no permission").into_http(),
+                    );
+                }
+                if path.ends_with("/GetChannel") {
+                    let req = pb::GetChannelRequest::decode(payload.as_slice()).unwrap();
+                    if req.channel_id == live_id {
+                        return Ok(grpc_reply(pb::Channel {
+                            id: live_id,
+                            name: "Still live".into(),
+                            r#type: pb::ChannelType::ChannelPrivate as i32,
+                            owner_id: UserId::new().to_string(),
+                            ..Default::default()
+                        }));
+                    }
+                    return Ok(tonic::Status::not_found("gone").into_http());
+                }
+                Ok(tonic::Status::unimplemented("unexpected rpc").into_http())
+            }
+        });
+        let server = tokio::spawn(
+            tonic::transport::Server::builder().serve_with_incoming(service_fn, incoming),
+        );
+
+        let (client, _dir, me) = setup_client(&url);
+        let repo = ChannelRepository::new(client.services.database.clone());
+        for (id, name) in [(gone_ch, "Already gone"), (live_ch, "Still live")] {
+            repo.insert(&Channel::new(id, name.into(), ChannelType::Private, me))
+                .unwrap();
+            repo.insert_membership(&Membership {
+                channel_id: id,
+                user_id: me,
+                role: MemberRole::Owner,
+                joined_at: chrono::Utc::now(),
+                last_read_message_id: None,
+                is_muted: false,
+                muted_until: None,
+                notification_preference: Default::default(),
+            })
+            .unwrap();
+        }
+
+        // Gone channel clears locally even when DeleteChannel returned PermissionDenied.
+        client.delete_channel(&gone_ch).await.unwrap();
+        assert!(repo.get(&gone_ch).unwrap().is_none());
+
+        // Live channel preserves error and keeps local row intact.
+        let err = client.delete_channel(&live_ch).await.unwrap_err();
+        server.abort();
+        assert!(matches!(
+            err,
+            ChannelError::Network(NetworkError::PermissionDenied)
+        ));
+        assert!(repo.get(&live_ch).unwrap().is_some());
     }
 }

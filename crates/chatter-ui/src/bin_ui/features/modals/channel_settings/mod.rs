@@ -359,6 +359,76 @@ struct LocalChannelSettings {
     member_count: i32,
 }
 
+fn build_local_channel_settings(
+    ui_ctx: &ChatterClient,
+    channel: &chatter_core::domain::channel::Channel,
+) -> (LocalChannelSettings, bool) {
+    let channel_id = channel.id;
+    let channel_id_str = channel_id.to_string();
+    let is_former = ui_ctx.is_former_channel(&channel_id);
+    let current_user_id = ui_ctx.session_current_user_id();
+    let (is_owner, can_edit, can_manage_members, can_archive, can_delete) = if is_former {
+        // Former/deleted channels are read-only locally: hide server management
+        // actions and keep Delete enabled so the user can clear the local copy.
+        (false, false, false, false, true)
+    } else {
+        match current_user_id.as_ref() {
+            Some(uid) => (
+                channel.is_owner(uid),
+                channel.can_user_edit(uid),
+                channel.can_user_manage_members(uid),
+                channel.can_user_archive(uid),
+                channel.can_user_delete(uid),
+            ),
+            None => (false, false, false, false, false),
+        }
+    };
+    let can_invite = if is_former {
+        false
+    } else {
+        ui_ctx.can_invite_to_channel(&channel_id)
+    };
+    let can_leave = if is_former {
+        false
+    } else {
+        ui_ctx.can_leave_channel(&channel_id)
+    };
+    let created_at = chatter_core::util::time::format_date(channel.created_at);
+    let channel_type_str = match channel.channel_type {
+        ChannelType::Public => "public",
+        ChannelType::Private => "private",
+        ChannelType::SavedMessages => "saved",
+    };
+    (
+        LocalChannelSettings {
+            id: channel_id_str.clone(),
+            name: channel.name.clone(),
+            description: channel.description.clone().unwrap_or_default(),
+            channel_type: channel_type_str,
+            archived: channel.archived,
+            created_at,
+            // Read the stored per-channel AI switch so the toggle opens showing
+            // what is actually persisted, not a default.
+            ai_enabled: ui_ctx.ai_enabled_for(&channel_id_str),
+            muted: ui_ctx
+                .is_conversation_muted(ActiveConversation::Channel(channel_id))
+                .unwrap_or(false),
+            notification_preference: ui_ctx
+                .conversation_notification_preference(ActiveConversation::Channel(channel_id))
+                .unwrap_or_default(),
+            can_edit,
+            can_manage_members,
+            can_invite,
+            can_archive,
+            can_delete,
+            is_owner,
+            can_leave,
+            member_count: i32::try_from(channel.member_count).unwrap_or(i32::MAX),
+        },
+        is_former,
+    )
+}
+
 pub(crate) fn preference_label(preference: NotificationPreference) -> &'static str {
     match preference {
         NotificationPreference::All => "all",
@@ -518,51 +588,19 @@ pub fn open_channel_settings(
             }
         };
 
-        let current_user_id = ui_ctx.session_current_user_id();
-        let (is_owner, can_edit, can_manage_members, can_archive, can_delete) =
-            match current_user_id.as_ref() {
-                Some(uid) => (
-                    channel.is_owner(uid),
-                    channel.can_user_edit(uid),
-                    channel.can_user_manage_members(uid),
-                    channel.can_user_archive(uid),
-                    channel.can_user_delete(uid),
-                ),
-                None => (false, false, false, false, false),
-            };
+        let (local, is_former) = build_local_channel_settings(&ui_ctx, &channel);
 
-        let can_leave = ui_ctx.can_leave_channel(&channel_id);
-        let created_at = chatter_core::util::time::format_date(channel.created_at);
-        let channel_type_str = match channel.channel_type {
-            ChannelType::Public => "public",
-            ChannelType::Private => "private",
-            ChannelType::SavedMessages => "saved",
-        };
-        let local = LocalChannelSettings {
-            id: channel_id_str.clone(),
-            name: channel.name.clone(),
-            description: channel.description.clone().unwrap_or_default(),
-            channel_type: channel_type_str,
-            archived: channel.archived,
-            created_at,
-            // Read the stored per-channel AI switch so the toggle opens showing
-            // what is actually persisted, not a default.
-            ai_enabled: ui_ctx.ai_enabled_for(&channel_id_str),
-            muted: ui_ctx
-                .is_conversation_muted(ActiveConversation::Channel(channel_id))
-                .unwrap_or(false),
-            notification_preference: ui_ctx
-                .conversation_notification_preference(ActiveConversation::Channel(channel_id))
-                .unwrap_or_default(),
-            can_edit,
-            can_manage_members,
-            can_invite: ui_ctx.can_invite_to_channel(&channel_id),
-            can_archive,
-            can_delete,
-            is_owner,
-            can_leave,
-            member_count: i32::try_from(channel.member_count).unwrap_or(i32::MAX),
-        };
+        if is_former {
+            // Former/deleted channels have no server roster or access state we
+            // may query; present local details without triggering NotFound RPCs.
+            paint_if_current(weak_window, ui_ctx, opened, channel_id_str, move |w| {
+                present_local_channel_settings(w, &local);
+                crate::bin_ui::features::chat::membership::reset_access(w);
+                w.global::<crate::ModalHostState>()
+                    .set_channel_settings_loading(false);
+            });
+            return;
+        }
 
         let weak_access = weak_window.clone();
         let ui_for_present = ui_ctx.clone();

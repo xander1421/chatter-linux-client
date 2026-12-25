@@ -249,6 +249,8 @@ pub(crate) fn persist_saved_delete_for_me_sync(
 /// A delete-for-me sync carries no storage-kind field (the sender,
 /// `client/conversation`, sends none). Resolve only within its exact ID,
 /// author and clock, and refuse collisions rather than guessing a kind.
+/// When the target message has not arrived yet, record a scoped pre-arrival
+/// tombstone so it cannot resurrect when synced later.
 fn admit_delete_for_me_sync(
     repo: &crate::storage::MessageRepository,
     bus: &EventBus,
@@ -258,9 +260,8 @@ fn admit_delete_for_me_sync(
     author: &str,
     sent_at: u64,
 ) -> Result<(), crate::error::StorageError> {
-    use crate::domain::message::ConversationType as CT;
-    use crate::domain::reaction::ReactionScope;
     use crate::error::StorageError;
+    use crate::storage::repositories::unified_message_repo::DeleteForMeAdmission;
     let invalid = || StorageError::InvalidData("Invalid or ambiguous delete-for-me target".into());
     let own = own.filter(|own| *own == sender).ok_or_else(invalid)?;
     if sent_at == 0 || sent_at > i64::MAX as u64 {
@@ -268,41 +269,18 @@ fn admit_delete_for_me_sync(
     }
     let id: crate::domain::ids::ChannelId = conversation_id.parse().map_err(|_| invalid())?;
     let author: UserId = author.parse().map_err(|_| invalid())?;
-    let mut target = None;
-    // Unsupported kinds participate only in collision detection. They never
-    // become deletion targets through this own-device server sync protocol.
-    for kind in [
-        CT::Channel,
-        CT::ServerDm,
-        CT::SavedMessages,
-        CT::AnonDm,
-        CT::AnonGroup,
-        CT::Mesh,
-        CT::MeshDm,
-    ] {
-        let scope = ReactionScope::new(id, kind);
-        if let Some(message) = repo.get_by_reaction_scope(&scope, &author, sent_at)? {
-            if target.is_some() {
-                return Err(invalid());
-            }
-            target = Some(message);
+    match repo.admit_delete_for_me_sync(&own, &id, &author, sent_at)? {
+        DeleteForMeAdmission::DeleteExisting(target_message_id) => {
+            bus.emit_domain(DomainEvent::DeleteForMeSync {
+                conversation_id: id,
+                target_author_id: author,
+                target_message_id,
+                timestamp: TimestampNanos::now().as_u64(),
+                saved_deletion_persisted: false,
+            });
         }
+        DeleteForMeAdmission::Tombstoned => {}
     }
-    let Some(target) = target else {
-        return Ok(());
-    };
-    match target.conversation_type {
-        CT::Channel | CT::ServerDm => {}
-        CT::SavedMessages if id == crate::domain::ids::ChannelId::from(own) && author == own => {}
-        _ => return Err(invalid()),
-    }
-    bus.emit_domain(DomainEvent::DeleteForMeSync {
-        conversation_id: id,
-        target_author_id: author,
-        target_message_id: target.id,
-        timestamp: TimestampNanos::now().as_u64(),
-        saved_deletion_persisted: false,
-    });
     Ok(())
 }
 

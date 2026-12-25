@@ -359,14 +359,19 @@ impl ChannelRepository {
 
     /// Delete a channel by ID.
     pub fn delete(&self, id: &ChannelId) -> Result<(), StorageError> {
-        let conn = self.db.connection()?;
-        let rows = conn.execute(
-            "DELETE FROM channels WHERE id = ?1",
-            params![id.to_string()],
-        )?;
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        let id_str = id.to_string();
+        let rows = tx.execute("DELETE FROM channels WHERE id = ?1", params![id_str])?;
         if rows == 0 {
             return Err(StorageError::NotFound(format!("Channel {}", id)));
         }
+        super::section_repo::SectionRepository::delete_conversation_sidebar_state_with_conn(
+            &tx,
+            &id_str,
+            &crate::domain::message::ConversationType::Channel,
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -383,6 +388,11 @@ impl ChannelRepository {
             params![id],
         )?;
         tx.execute("DELETE FROM channels WHERE id = ?1", params![id])?;
+        super::section_repo::SectionRepository::delete_conversation_sidebar_state_with_conn(
+            &tx,
+            &id,
+            &crate::domain::message::ConversationType::Channel,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -909,15 +919,17 @@ impl ChannelRepository {
 
     /// Delete a channel and all its memberships locally.
     pub fn delete_channel_cascade(&self, channel_id: &ChannelId) -> Result<(), StorageError> {
-        let conn = self.db.connection()?;
-        conn.execute(
-            "DELETE FROM memberships WHERE channel_id = ?1",
-            params![channel_id.to_string()],
+        let mut conn = self.db.connection()?;
+        let tx = conn.transaction()?;
+        let id = channel_id.to_string();
+        tx.execute("DELETE FROM memberships WHERE channel_id = ?1", params![id])?;
+        tx.execute("DELETE FROM channels WHERE id = ?1", params![id])?;
+        super::section_repo::SectionRepository::delete_conversation_sidebar_state_with_conn(
+            &tx,
+            &id,
+            &crate::domain::message::ConversationType::Channel,
         )?;
-        conn.execute(
-            "DELETE FROM channels WHERE id = ?1",
-            params![channel_id.to_string()],
-        )?;
+        tx.commit()?;
         Ok(())
     }
 }

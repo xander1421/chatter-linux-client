@@ -1125,4 +1125,314 @@ mod tests {
         assert_eq!(section_card.unread, 1);
         assert_eq!(section_card.rows.len(), 2);
     }
+
+    #[tokio::test]
+    async fn deleting_conversations_in_custom_section_cleans_memberships_and_prefs() {
+        use crate::domain::anon_dm::{AnonDm, AnonDmStatus};
+        use crate::domain::anon_group::{
+            AnonGroup, AnonGroupId, AnonGroupMember, AnonGroupRole, AnonGroupStatus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "Me".into());
+        SettingsRepository::new(client.services.database.clone())
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+
+        let section = client.create_section("Work", "📁", None).unwrap();
+        let channel_repo = ChannelRepository::new(client.services.database.clone());
+
+        // 1. Former channel deleted via delete_conversation
+        let former_ch = ChannelId::new();
+        channel_repo
+            .insert(&Channel::new(
+                former_ch,
+                "Former channel".into(),
+                ChannelType::Private,
+                me,
+            ))
+            .unwrap();
+        channel_repo.mark_former(&former_ch, true).unwrap();
+        client
+            .move_conversation_to_section(&former_ch.to_string(), ConversationType::Channel, &section.id)
+            .unwrap();
+        assert!(client.set_conversation_pinned(&former_ch.to_string(), true));
+        client
+            .set_conversation_archived(&former_ch.to_string(), true)
+            .unwrap();
+        client
+            .delete_conversation(ActiveConversation::Channel(former_ch))
+            .await
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&former_ch.to_string()));
+        assert!(!client.archived_conversation_ids().contains(&former_ch.to_string()));
+        assert!(
+            client
+                .sections()
+                .all_sectioned_conversation_ids()
+                .unwrap()
+                .is_empty()
+        );
+
+        // 2. Active channel deleted via confirmed owner deletion (remove_confirmed_deleted_channel)
+        let owned_ch = ChannelId::new();
+        channel_repo
+            .insert(&Channel::new(
+                owned_ch,
+                "Owned channel".into(),
+                ChannelType::Private,
+                me,
+            ))
+            .unwrap();
+        client
+            .move_conversation_to_section(&owned_ch.to_string(), ConversationType::Channel, &section.id)
+            .unwrap();
+        assert!(client.set_conversation_pinned(&owned_ch.to_string(), true));
+        client
+            .set_conversation_archived(&owned_ch.to_string(), true)
+            .unwrap();
+        channel_repo
+            .remove_confirmed_deleted_channel(&owned_ch)
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&owned_ch.to_string()));
+        assert!(!client.archived_conversation_ids().contains(&owned_ch.to_string()));
+        assert!(
+            client
+                .sections()
+                .all_sectioned_conversation_ids()
+                .unwrap()
+                .is_empty()
+        );
+
+        // 3. Removed anon group deleted via delete_conversation
+        let removed_group_id = AnonGroupId::new();
+        let mut removed_group = AnonGroup::from_invite(removed_group_id, "Removed group".into(), me);
+        removed_group.status = AnonGroupStatus::Removed;
+        client
+            .anon_groups()
+            .anon_group_repo
+            .insert_group(&removed_group)
+            .unwrap();
+        client
+            .move_conversation_to_section(
+                &removed_group_id.to_string(),
+                ConversationType::AnonGroup,
+                &section.id,
+            )
+            .unwrap();
+        assert!(client.set_conversation_pinned(&removed_group_id.to_string(), true));
+        client
+            .set_conversation_archived(&removed_group_id.to_string(), true)
+            .unwrap();
+        client
+            .delete_conversation(ActiveConversation::AnonGroup(removed_group_id))
+            .await
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&removed_group_id.to_string()));
+        assert!(
+            !client
+                .archived_conversation_ids()
+                .contains(&removed_group_id.to_string())
+        );
+
+        // 4. Active anon group left via leave_conversation
+        let left_group_id = AnonGroupId::new();
+        let mut left_group = AnonGroup::from_invite(left_group_id, "Solo group".into(), me);
+        left_group.my_role = AnonGroupRole::Owner;
+        client
+            .anon_groups()
+            .anon_group_repo
+            .insert_group(&left_group)
+            .unwrap();
+        client
+            .anon_groups()
+            .anon_group_repo
+            .add_member(&AnonGroupMember::with_mailbox(
+                left_group_id,
+                me,
+                AnonGroupRole::Owner,
+                [1u8; 32],
+            ))
+            .unwrap();
+        client
+            .move_conversation_to_section(
+                &left_group_id.to_string(),
+                ConversationType::AnonGroup,
+                &section.id,
+            )
+            .unwrap();
+        assert!(client.set_conversation_pinned(&left_group_id.to_string(), true));
+        client
+            .set_conversation_archived(&left_group_id.to_string(), true)
+            .unwrap();
+        client
+            .leave_conversation(ActiveConversation::AnonGroup(left_group_id))
+            .await
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&left_group_id.to_string()));
+        assert!(
+            !client
+                .archived_conversation_ids()
+                .contains(&left_group_id.to_string())
+        );
+
+        // 5. Secret chat (AnonDm) ended via delete_conversation
+        let mut dm = AnonDm::new_initiated(UserId::new());
+        dm.status = AnonDmStatus::Pending;
+        client
+            .anon_dms()
+            .anon_dm_repo()
+            .insert_conversation(&dm)
+            .unwrap();
+        client
+            .move_conversation_to_section(&dm.id.to_string(), ConversationType::AnonDm, &section.id)
+            .unwrap();
+        assert!(client.set_conversation_pinned(&dm.id.to_string(), true));
+        client
+            .set_conversation_archived(&dm.id.to_string(), true)
+            .unwrap();
+        client
+            .delete_conversation(ActiveConversation::AnonDm(dm.id))
+            .await
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&dm.id.to_string()));
+        assert!(!client.archived_conversation_ids().contains(&dm.id.to_string()));
+
+        // 6. ServerDm cleared via delete_conversation
+        let peer = UserId::new();
+        let msg = Message::new_text(
+            ChannelId::from(peer),
+            ConversationType::ServerDm,
+            Some(peer),
+            "bye".into(),
+            42,
+        );
+        client.messages().store_message_local(&msg).unwrap();
+        client
+            .move_conversation_to_section(&peer.to_string(), ConversationType::ServerDm, &section.id)
+            .unwrap();
+        assert!(client.set_conversation_pinned(&peer.to_string(), true));
+        client
+            .set_conversation_archived(&peer.to_string(), true)
+            .unwrap();
+        client
+            .delete_conversation(ActiveConversation::ServerDm { peer_id: peer })
+            .await
+            .unwrap();
+        assert!(!client.is_conversation_pinned(&peer.to_string()));
+        assert!(!client.archived_conversation_ids().contains(&peer.to_string()));
+
+        // No zombie rows remain in either section_memberships or sidebar_cards.
+        assert!(
+            client
+                .sections()
+                .all_sectioned_conversation_ids()
+                .unwrap()
+                .is_empty()
+        );
+        let cards = client.sidebar_cards();
+        let work = cards
+            .iter()
+            .find(|c| c.id == section.id.to_string())
+            .unwrap();
+        assert!(work.rows.is_empty() && work.pinned.is_empty());
+    }
+
+    #[tokio::test]
+    async fn orphan_section_memberships_are_filtered_from_sidebar_and_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "Me".into());
+        SettingsRepository::new(client.services.database.clone())
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+
+        let channel_repo = ChannelRepository::new(client.services.database.clone());
+        let live_ch = ChannelId::new();
+        channel_repo
+            .insert(&Channel::new(
+                live_ch,
+                "Live channel".into(),
+                ChannelType::Private,
+                me,
+            ))
+            .unwrap();
+        channel_repo
+            .insert_membership(&Membership {
+                channel_id: live_ch,
+                user_id: me,
+                role: MemberRole::Owner,
+                joined_at: chrono::Utc::now(),
+                last_read_message_id: None,
+                is_muted: false,
+                muted_until: None,
+                notification_preference: Default::default(),
+            })
+            .unwrap();
+
+        let section = client
+            .create_section(
+                "Mixed",
+                "📁",
+                Some((&live_ch.to_string(), ConversationType::Channel)),
+            )
+            .unwrap();
+
+        // Inject dangling memberships (simulating pre-fix databases).
+        let orphan_ch = ChannelId::new().to_string();
+        let orphan_group = crate::domain::anon_group::AnonGroupId::new().to_string();
+        let orphan_dm = crate::domain::anon_dm::AnonDmId::new().to_string();
+        client
+            .move_conversation_to_section(&orphan_ch, ConversationType::Channel, &section.id)
+            .unwrap();
+        client
+            .move_conversation_to_section(&orphan_group, ConversationType::AnonGroup, &section.id)
+            .unwrap();
+        client
+            .move_conversation_to_section(&orphan_dm, ConversationType::AnonDm, &section.id)
+            .unwrap();
+        assert!(client.set_conversation_pinned(&orphan_ch, true));
+        client.set_conversation_archived(&orphan_ch, true).unwrap();
+        assert!(client.set_conversation_pinned(&orphan_group, true));
+        client.set_conversation_archived(&orphan_dm, true).unwrap();
+
+        // all_conversation_keys immediately ignores orphans before pruning runs.
+        let keys = client.sections().all_conversation_keys().unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains(&(live_ch.to_string(), ConversationType::Channel)));
+
+        // Sidebar load filters out all orphan zombies AND self-heals the DB.
+        let cards = client.sidebar_cards();
+        let card = cards
+            .iter()
+            .find(|c| c.id == section.id.to_string())
+            .unwrap();
+        assert!(card.pinned.is_empty());
+        assert_eq!(card.rows.len(), 1);
+        assert_eq!(card.rows[0].conversation_id, live_ch.to_string());
+        assert_eq!(card.rows[0].name, "Live channel");
+
+        // Orphans and their stale pin/archive keys were pruned from SQLite.
+        let remaining = client
+            .sections()
+            .all_sectioned_conversation_ids()
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining.contains(&live_ch.to_string()));
+        assert!(!client.is_conversation_pinned(&orphan_ch));
+        assert!(!client.is_conversation_pinned(&orphan_group));
+        assert!(!client.archived_conversation_ids().contains(&orphan_ch));
+        assert!(!client.archived_conversation_ids().contains(&orphan_dm));
+    }
 }

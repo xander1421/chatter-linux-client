@@ -591,10 +591,16 @@ impl AnonGroupRepository {
         tx.execute("DELETE FROM pending_anon_group_messages WHERE group_id = ?1 AND recipient_user_id = ?2",
             params![group.to_string(), target.to_string()])?;
         if delete_group {
-            tx.execute("DELETE FROM anon_groups WHERE id = ?1", [group.to_string()])?;
+            let group_str = group.to_string();
+            tx.execute("DELETE FROM anon_groups WHERE id = ?1", [&group_str])?;
             tx.execute(
                 "DELETE FROM pending_anon_group_messages WHERE group_id = ?1",
-                [group.to_string()],
+                [&group_str],
+            )?;
+            super::super::section_repo::SectionRepository::delete_conversation_sidebar_state_with_conn(
+                &tx,
+                &group_str,
+                &crate::domain::message::ConversationType::AnonGroup,
             )?;
         }
         tx.commit()?;

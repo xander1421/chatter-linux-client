@@ -83,6 +83,78 @@ fn channel_settings_save_preserves_clears_and_skips_unchanged_text() {
 }
 
 #[test]
+fn former_channel_settings_hides_server_controls_and_allows_local_delete() {
+    let fixture = tempfile::tempdir().unwrap();
+    let client = ChatterClient::builder()
+        .server_url("https://localhost:1")
+        .data_dir(fixture.path().to_string_lossy().into_owned())
+        .build()
+        .unwrap();
+    let path = chatter_core::system::Directories::with_base_dir(fixture.path().to_path_buf())
+        .unwrap()
+        .database_path();
+    let passphrase = chatter_core::system::keyring::Keyring::new(path.clone())
+        .get_passphrase()
+        .unwrap();
+    let db =
+        Arc::new(chatter_core::testing::storage::Database::open(&path, &passphrase).unwrap());
+    let me = UserId::new();
+    client.auth_state().set_logged_in(me, 1, "Me".into());
+    SettingsRepository::new(db.clone())
+        .set_string(keys::CURRENT_USER_ID, &me.to_string())
+        .unwrap();
+    let repo = ChannelRepository::new(db);
+
+    // Active owned channel: full owner controls enabled.
+    let active_id = ChannelId::new();
+    let active = chatter_core::domain::channel::Channel::new(
+        active_id,
+        "Active".into(),
+        ChannelType::Private,
+        me,
+    );
+    repo.insert(&active).unwrap();
+    repo.insert_membership(&chatter_core::domain::channel::Membership {
+        channel_id: active_id,
+        user_id: me,
+        role: chatter_core::domain::channel::MemberRole::Owner,
+        joined_at: chrono::Utc::now(),
+        last_read_message_id: None,
+        is_muted: false,
+        muted_until: None,
+        notification_preference: Default::default(),
+    })
+    .unwrap();
+    let (active_settings, active_former) = build_local_channel_settings(&client, &active);
+    assert!(!active_former);
+    assert!(active_settings.is_owner);
+    assert!(active_settings.can_edit);
+    assert!(active_settings.can_archive);
+    assert!(active_settings.can_delete);
+
+    // Former/deleted channel owned by `me` (e.g. Device 2 after Device 1 deleted it):
+    // server management controls are hidden, local Delete stays enabled.
+    let former_id = ChannelId::new();
+    let former = chatter_core::domain::channel::Channel::new(
+        former_id,
+        "Deleted on Device 1".into(),
+        ChannelType::Private,
+        me,
+    );
+    repo.insert(&former).unwrap();
+    repo.mark_former(&former_id, true).unwrap();
+    let (former_settings, is_former) = build_local_channel_settings(&client, &former);
+    assert!(is_former);
+    assert!(former_settings.can_delete);
+    assert!(!former_settings.is_owner);
+    assert!(!former_settings.can_edit);
+    assert!(!former_settings.can_manage_members);
+    assert!(!former_settings.can_invite);
+    assert!(!former_settings.can_archive);
+    assert!(!former_settings.can_leave);
+}
+
+#[test]
 fn icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions() {
     let test_name = format!(
         "{}::icon_picker_stages_bytes_preserves_drafts_and_rejects_obsolete_completions",
