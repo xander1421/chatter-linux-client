@@ -634,3 +634,119 @@ async fn public_channel_mixed_attachments_persist_and_private_refuses() {
     );
     assert!(client.attachments().get(&priv_att_id).unwrap().is_none());
 }
+
+/// Inbound public channel messages with disappearing TTL must arm local
+/// ephemeral timers on live stream, catch-up sync, and resync — and a replay
+/// must never reset an already-running countdown.
+#[tokio::test]
+async fn channel_inbound_arms_disappearing_timers_on_live_sync_and_resync() {
+    static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+    MOCK_KEYRING.call_once(|| {
+        keyring::set_default_store(crate::system::keyring::test_credential_store());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let client = ChatterClient::builder()
+        .server_url("https://localhost:1")
+        .data_dir(dir.path().to_str().unwrap())
+        .build()
+        .expect("build client");
+    bind_test_owner(&client);
+    let inbound = ChannelInbound::new(
+        client.messages().clone(),
+        client.attachments().clone(),
+        client.users().clone(),
+    );
+    let channel_id = ChannelId::new();
+    let author = UserId::new();
+    let make_ephemeral = |id: &crate::domain::ids::MessageId, ts: u64, ttl_secs: i64| {
+        chat_v1::Message {
+            id: id.to_string(),
+            channel_id: channel_id.to_string(),
+            author_id: author.to_string(),
+            timestamp: ts,
+            ephemeral: true,
+            ephemeral_ttl: Some(prost_types::Duration {
+                seconds: ttl_secs,
+                nanos: 0,
+            }),
+            content: Some(chat_v1::message::Content {
+                r#type: Some(chat_v1::message::content::Type::Text("vanish".into())),
+            }),
+            ..Default::default()
+        }
+    };
+
+    // 1. Live stream (`live = true`)
+    let live_id = crate::domain::ids::MessageId::new();
+    let live_proto = make_ephemeral(&live_id, 10_000, 28_800);
+    assert_eq!(
+        inbound.ingest(&live_proto, channel_id, true).await,
+        Ingested::Stored
+    );
+    let live_eph = client
+        .messages()
+        .ephemeral_service
+        .get_state(&live_id)
+        .unwrap()
+        .expect("live inbound channel message must be armed in ephemeral_messages");
+    assert_eq!(live_eph.ttl_secs(), 28_800);
+    assert!(!live_eph.countdown_started, "unread received message waits to start countdown");
+
+    // Mark read -> starts countdown; re-ingesting via sync must NOT reset expires_at.
+    client
+        .mark_conversation_read(&channel_id, &ConversationType::Channel)
+        .unwrap();
+    let armed_after_read = client
+        .messages()
+        .ephemeral_service
+        .get_state(&live_id)
+        .unwrap()
+        .unwrap();
+    assert!(armed_after_read.countdown_started);
+    assert_eq!(
+        inbound.ingest(&live_proto, channel_id, false).await,
+        Ingested::Stored
+    );
+    let after_replay = client
+        .messages()
+        .ephemeral_service
+        .get_state(&live_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after_replay.expires_at, armed_after_read.expires_at,
+        "sync replay must not extend an active countdown"
+    );
+
+    // 2. Catch-up sync (`live = false`)
+    let sync_id = crate::domain::ids::MessageId::new();
+    let sync_proto = make_ephemeral(&sync_id, 20_000, 604_800);
+    assert_eq!(
+        inbound.ingest(&sync_proto, channel_id, false).await,
+        Ingested::Stored
+    );
+    assert_eq!(
+        client
+            .messages()
+            .ephemeral_service
+            .get_ttl_seconds(&sync_id)
+            .unwrap(),
+        Some(604_800)
+    );
+
+    // 3. Resync (`ingest_resynced`)
+    let resync_id = crate::domain::ids::MessageId::new();
+    let resync_proto = make_ephemeral(&resync_id, 30_000, 2_419_200);
+    inbound
+        .ingest_resynced(&resync_proto, channel_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        client
+            .messages()
+            .ephemeral_service
+            .get_ttl_seconds(&resync_id)
+            .unwrap(),
+        Some(2_419_200)
+    );
+}

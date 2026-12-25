@@ -496,6 +496,7 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "Could not create private group");
+                            let error_msg = e.user_message();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = weak.upgrade() {
                                     if !fence.owns_ui(&w, &ui_ctx) {
@@ -504,12 +505,7 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     w.global::<crate::ModalHostState>()
                                         .set_create_channel_loading(false);
                                     w.global::<crate::ModalHostState>()
-                                        .set_create_channel_error(
-                                            chatter_i18n::tr(
-                                                "Couldn't create the group. Please try again.",
-                                            )
-                                            .into(),
-                                        );
+                                        .set_create_channel_error(error_msg.into());
                                 }
                             });
                         }

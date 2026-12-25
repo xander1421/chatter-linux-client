@@ -36,10 +36,11 @@ impl ChannelInbound {
         if session.check().is_err() {
             return Ingested::RetryableFailure;
         }
-        let message = match self.prepare(proto_msg, channel_id, true, &session).await {
-            Ok(m) => m,
-            Err(outcome) => return outcome,
-        };
+        let prepare::PreparedChannelMessage { message, .. } =
+            match self.prepare(proto_msg, channel_id, true, &session).await {
+                Ok(prepared) => prepared,
+                Err(outcome) => return outcome,
+            };
         // An edit with no known author cannot be authorized.
         let Some(author) = message.sender_id else {
             return Ingested::Dropped;

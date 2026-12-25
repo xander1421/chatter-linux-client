@@ -223,7 +223,7 @@ pub enum SecretChat {
 }
 
 impl SecretChat {
-    fn key(self) -> String {
+    pub(crate) fn key(self) -> String {
         match self {
             Self::Dm(id) => anon_dm_key(&id),
             Self::Group(id) => anon_group_key(&id),

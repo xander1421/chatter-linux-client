@@ -185,8 +185,11 @@ impl ChannelInbound {
         // conversation. (An own message in an ENCRYPTED channel still drops
         // out below — we cannot decrypt our own sender-key ciphertext — which
         // is what the message-backup path exists for.)
-        let mut message = match self.prepare(proto_msg, channel_id, live, &session).await {
-            Ok(m) => m,
+        let prepare::PreparedChannelMessage {
+            mut message,
+            disappearing_ttl_secs,
+        } = match self.prepare(proto_msg, channel_id, live, &session).await {
+            Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
 
@@ -200,6 +203,7 @@ impl ChannelInbound {
                 let persisted = Self::persist_message_admitted(
                     &messages,
                     &mut message,
+                    disappearing_ttl_secs,
                     channel_id,
                     hint,
                     &session,

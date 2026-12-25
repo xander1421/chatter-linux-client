@@ -50,6 +50,11 @@ pub enum AnonGroupError {
     #[error("message error: {0}")]
     MessageError(String),
 
+    /// Tor / onion transport is unavailable (build lacks `onion` feature or no
+    /// server `.onion` address is pinned).
+    #[error("anonymous groups require Tor: {0}")]
+    TorUnavailable(&'static str),
+
     /// The exact identity is waiting for verification or user acceptance.
     #[error(transparent)]
     RecipientIdentity(crate::error::CryptoError),
@@ -88,6 +93,21 @@ impl From<crate::services::pairwise::PairwiseError> for AnonGroupError {
 }
 
 impl AnonGroupError {
+    /// Actionable, user-facing wording for modal / toast error banners.
+    #[must_use]
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::TorUnavailable(reason) if *reason == "this build has none" => {
+                chatter_i18n::tr("Anonymous groups require Tor (unavailable in this build).")
+            }
+            Self::TorUnavailable(_) => {
+                chatter_i18n::tr("Anonymous groups require Tor, which is currently unavailable.")
+            }
+            Self::NotLoggedIn => chatter_i18n::tr("You're signed out."),
+            _ => chatter_i18n::tr("Couldn't create the group. Please try again."),
+        }
+    }
+
     pub(super) fn verifying_key(&self) -> bool {
         matches!(
             self,

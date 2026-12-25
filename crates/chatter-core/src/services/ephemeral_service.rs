@@ -124,6 +124,31 @@ impl EphemeralService {
         Ok(())
     }
 
+    /// Arm a received message's disappearing timer only if it has not already
+    /// been armed, preventing sync/resync replays from resetting an active
+    /// countdown. Verifies `session` ownership when provided.
+    pub(crate) fn track_armed_if_missing_admitted(
+        &self,
+        message_id: MessageId,
+        ttl_seconds: u32,
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<(), EphemeralError> {
+        if ttl_seconds == 0 {
+            return Ok(());
+        }
+        self.check_logged_in()?;
+        self.ephemeral_repo
+            .insert_armed_if_missing_admitted(&message_id, ttl_seconds, session)?;
+        Ok(())
+    }
+
+    /// Return the exact stored disappearing TTL in seconds for `message_id`,
+    /// preserving durations outside `MessageTTL` (e.g. 8h, 1w, 4w).
+    pub fn get_ttl_seconds(&self, message_id: &MessageId) -> Result<Option<u32>, EphemeralError> {
+        self.check_logged_in()?;
+        Ok(self.ephemeral_repo.get_ttl_seconds(message_id)?)
+    }
+
     /// Mark an ephemeral message as read.
     ///
     /// This starts the countdown timer. The message will be deleted

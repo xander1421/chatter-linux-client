@@ -156,22 +156,28 @@ impl FileClient {
     }
 
     /// Finalize a multipart upload with the collected part ETags.
+    ///
+    /// Retries transient `Unavailable` / `DeadlineExceeded` statuses with
+    /// bounded exponential backoff against the same `(cdn_key, upload_id, parts)`
+    /// because multipart completion is idempotent.
     pub async fn complete_attachment_multipart_upload(
         &mut self,
         cdn_key: &str,
         upload_id: &str,
         parts: Vec<chatter_proto::chat_v1::CompletedPart>,
     ) -> Result<(), NetworkError> {
-        let request = CompleteAttachmentMultipartUploadRequest {
-            cdn_key: cdn_key.to_string(),
-            upload_id: upload_id.to_string(),
-            parts,
-        };
-        self.inner
-            .complete_attachment_multipart_upload(request)
-            .await
-            .map(|_| ())
-            .map_err(|s| NetworkError::from_status(&s))
+        let inner = self.inner.clone();
+        complete_multipart_with_retry(cdn_key, upload_id, parts, move |request| {
+            let mut inner = inner.clone();
+            async move {
+                inner
+                    .complete_attachment_multipart_upload(request)
+                    .await
+                    .map(|_| ())
+            }
+        })
+        .await
+        .map_err(|s| NetworkError::from_status(&s))
     }
 
     /// Abort a multipart upload (best-effort cleanup on client give-up).
@@ -230,24 +236,21 @@ mod tests {
 // The server may retain an uncertain immutable promotion for its five-minute
 // lease. The public error filter hides response text, so retry transient statuses:
 // never create a new upload, key, destination or message from this loop.
-async fn confirm_with_retry<F, Fut>(
-    cdn_key: &str,
-    mut confirm: F,
-) -> Result<ConfirmAttachmentUploadResponse, tonic::Status>
+async fn retry_idempotent_finalize<T, F, Fut>(
+    timeout_message: &'static str,
+    mut call: F,
+) -> Result<T, tonic::Status>
 where
-    F: FnMut(ConfirmAttachmentUploadRequest) -> Fut,
-    Fut: std::future::Future<Output = Result<ConfirmAttachmentUploadResponse, tonic::Status>>,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, tonic::Status>>,
 {
     use std::time::Duration;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(330);
     let mut delay = Duration::from_millis(250);
     loop {
-        let request = ConfirmAttachmentUploadRequest {
-            cdn_key: cdn_key.to_owned(),
-        };
-        let result = tokio::time::timeout_at(deadline, confirm(request))
+        let result = tokio::time::timeout_at(deadline, call())
             .await
-            .map_err(|_| tonic::Status::deadline_exceeded("Attachment confirmation timed out"))?;
+            .map_err(|_| tonic::Status::deadline_exceeded(timeout_message))?;
         match result {
             Ok(response) => return Ok(response),
             Err(status) => {
@@ -263,6 +266,42 @@ where
             }
         }
     }
+}
+
+async fn confirm_with_retry<F, Fut>(
+    cdn_key: &str,
+    mut confirm: F,
+) -> Result<ConfirmAttachmentUploadResponse, tonic::Status>
+where
+    F: FnMut(ConfirmAttachmentUploadRequest) -> Fut,
+    Fut: std::future::Future<Output = Result<ConfirmAttachmentUploadResponse, tonic::Status>>,
+{
+    retry_idempotent_finalize("Attachment confirmation timed out", move || {
+        confirm(ConfirmAttachmentUploadRequest {
+            cdn_key: cdn_key.to_owned(),
+        })
+    })
+    .await
+}
+
+async fn complete_multipart_with_retry<F, Fut>(
+    cdn_key: &str,
+    upload_id: &str,
+    parts: Vec<chatter_proto::chat_v1::CompletedPart>,
+    mut complete: F,
+) -> Result<(), tonic::Status>
+where
+    F: FnMut(CompleteAttachmentMultipartUploadRequest) -> Fut,
+    Fut: std::future::Future<Output = Result<(), tonic::Status>>,
+{
+    retry_idempotent_finalize("Attachment multipart completion timed out", move || {
+        complete(CompleteAttachmentMultipartUploadRequest {
+            cdn_key: cdn_key.to_owned(),
+            upload_id: upload_id.to_owned(),
+            parts: parts.clone(),
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -380,5 +419,59 @@ mod confirmation_retry_tests {
         let before = calls.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(600)).await;
         assert_eq!(calls.load(Ordering::SeqCst), before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn complete_multipart_retries_unavailable_with_same_upload_and_stops_on_terminal() {
+        let parts = vec![
+            chatter_proto::chat_v1::CompletedPart {
+                part_number: 1,
+                etag: "\"etag-1\"".into(),
+            },
+            chatter_proto::chat_v1::CompletedPart {
+                part_number: 2,
+                etag: "\"etag-2\"".into(),
+            },
+        ];
+
+        // Retries transient Unavailable errors using the exact same cdn_key,
+        // upload_id, and parts, succeeding once available.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        complete_multipart_with_retry("mp-key", "upload-42", parts.clone(), move |req| {
+            let n = observed.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(req.cdn_key, "mp-key");
+            assert_eq!(req.upload_id, "upload-42");
+            assert_eq!(req.parts.len(), 2);
+            async move {
+                if n < 3 {
+                    Err(busy())
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await
+        .expect("complete_multipart_with_retry must succeed after transient Unavailable");
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+        // Terminal errors do not retry.
+        for status in [
+            tonic::Status::unauthenticated("auth"),
+            tonic::Status::invalid_argument("bad parts"),
+            tonic::Status::not_found("missing upload"),
+        ] {
+            let terminal_calls = AtomicUsize::new(0);
+            let expected = status.code();
+            let err = complete_multipart_with_retry("mp-key", "upload-42", parts.clone(), |_| {
+                terminal_calls.fetch_add(1, Ordering::SeqCst);
+                let status = status.clone();
+                async move { Err(status) }
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(err.code(), expected);
+            assert_eq!(terminal_calls.load(Ordering::SeqCst), 1);
+        }
     }
 }

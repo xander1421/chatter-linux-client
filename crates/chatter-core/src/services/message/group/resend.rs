@@ -426,10 +426,9 @@ impl MessageService {
             });
         let ttl = self
             .ephemeral_service
-            .get_state(&message.id)
+            .get_ttl_seconds(&message.id)
             .ok()
-            .flatten()
-            .map(|e| e.ttl.as_secs() as u32);
+            .flatten();
 
         let mut dm = DataMessage {
             body,
@@ -587,6 +586,88 @@ mod padding_tests {
                 panic!("data message lost");
             };
             assert_eq!(dm.body, body);
+        }
+    }
+
+    /// Private-channel sender-key resend must preserve exact disappearing TTLs
+    /// (8h = 28_800, 1w = 604_800, 4w = 2_419_200) without clamping to 24h.
+    #[test]
+    fn resend_rebuild_group_content_preserves_8h_1w_4w_disappearing_ttls() {
+        use crate::client::ChatterClient;
+        use crate::domain::ids::{ChannelId, UserId};
+        use crate::domain::message::{ConversationType, Message};
+        use crate::domain::verified_state::{
+            MembershipState, Policy, VerificationStatus, VerifiedChannel,
+        };
+        use crate::storage::repositories::settings_repo::keys;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+        MOCK_KEYRING.call_once(|| {
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client
+            .settings_repo()
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+
+        let channel_id = ChannelId::new();
+        let state = MembershipState {
+            channel_id: channel_id.to_string(),
+            revision: 1,
+            members: BTreeMap::new(),
+            policy: Policy::defaults(false),
+            invites: BTreeMap::new(),
+            disappearing_seconds: 0,
+            channel_type: chatter_proto::chat_v1::ChannelType::ChannelPrivate,
+        };
+        let state_hash = state.hash();
+        let verified = VerifiedChannel {
+            state,
+            state_hash,
+            excluded: BTreeSet::new(),
+            status: VerificationStatus::Verified,
+        };
+
+        let messages = client.messages();
+        for (idx, expected_ttl) in [28_800u32, 604_800, 2_419_200].into_iter().enumerate() {
+            let msg = Message::new_text(
+                channel_id,
+                ConversationType::Channel,
+                Some(me),
+                format!("ephemeral resend {expected_ttl}"),
+                1_700_000_000_000_000_000 + idx as u64,
+            );
+            messages.message_repo.insert(&msg).unwrap();
+            messages
+                .ephemeral_service
+                .track_armed(msg.id, expected_ttl)
+                .unwrap();
+
+            let encoded = messages
+                .rebuild_group_content(&msg, &verified)
+                .expect("rebuild_group_content must produce encoded payload");
+            let decoded = chatter_proto::protovalidate::decode_inbound_content(
+                encoded.as_slice(),
+                "resend_ttl_test",
+            )
+            .expect("rebuilt content must pass validation");
+            let Some(content::Content::DataMessage(dm)) = decoded.content else {
+                panic!("expected DataMessage");
+            };
+            assert!(dm.ephemeral, "TTL {expected_ttl} must set ephemeral=true");
+            assert_eq!(
+                dm.ephemeral_ttl_seconds, expected_ttl,
+                "resend must preserve exact TTL {expected_ttl} without clamping to 86400"
+            );
         }
     }
 }

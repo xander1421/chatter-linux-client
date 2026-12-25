@@ -95,9 +95,9 @@ impl SearchIndex {
     ) -> Result<Vec<SearchResult>, StorageError> {
         let escaped_query = escape_fts5_query(query);
         if escaped_query.is_empty() {
-            // No text but a sender or chat filter: that person's / chat's
-            // messages, newest first, as Telegram's "From: …" lists them.
-            if sender.is_none() && conversation.is_none() {
+            // No text but a sender, chat, or date filter: matching messages,
+            // newest first, as Telegram's "From: …" lists them.
+            if sender.is_none() && conversation.is_none() && since.is_none() && until.is_none() {
                 return Ok(Vec::new());
             }
             let conn = self.db.read_connection()?;
@@ -289,5 +289,67 @@ mod tests {
         // Search for "brown quick" - currently it won't match because we quote the query
         let results = index.search("brown quick", None, 10).unwrap();
         assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn test_search_scoped_date_only_filter() {
+        let db = setup_db();
+        let index = SearchIndex::new(db.clone());
+        let repo = MessageRepository::new(db.clone());
+
+        let channel_id = ChannelId::new();
+        let user_id = UserId::new();
+
+        let old = Message::new_text(
+            channel_id,
+            ConversationType::Channel,
+            Some(user_id),
+            "old message".into(),
+            1_000,
+        );
+        let in_range_1 = Message::new_text(
+            channel_id,
+            ConversationType::Channel,
+            Some(user_id),
+            "middle one".into(),
+            2_000,
+        );
+        let in_range_2 = Message::new_text(
+            channel_id,
+            ConversationType::Channel,
+            Some(user_id),
+            "middle two".into(),
+            3_000,
+        );
+        let newer = Message::new_text(
+            channel_id,
+            ConversationType::Channel,
+            Some(user_id),
+            "future message".into(),
+            4_000,
+        );
+        for msg in [&old, &in_range_1, &in_range_2, &newer] {
+            repo.insert(msg).unwrap();
+        }
+
+        // Empty query with no filters at all still returns empty.
+        let none = index
+            .search_scoped("", None, None, None, None, 10, 0)
+            .unwrap();
+        assert!(none.is_empty());
+
+        // Date-only `since` filter returns matching messages newest-first.
+        let since_only = index
+            .search_scoped("", None, None, Some(2_000), None, 10, 0)
+            .unwrap();
+        let ids: Vec<_> = since_only.iter().map(|r| r.message_id).collect();
+        assert_eq!(ids, vec![newer.id, in_range_2.id, in_range_1.id]);
+
+        // Date-only `since` + `until` bounded window returns only rows in [2000, 4000).
+        let bounded = index
+            .search_scoped("", None, None, Some(2_000), Some(4_000), 10, 0)
+            .unwrap();
+        let ids: Vec<_> = bounded.iter().map(|r| r.message_id).collect();
+        assert_eq!(ids, vec![in_range_2.id, in_range_1.id]);
     }
 }

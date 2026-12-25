@@ -65,6 +65,54 @@ fn wire_secret_timer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         });
 }
 
+/// Remove expired messages from the pinned bar, pinned-messages modal, and
+/// core's active pinned list so expired plaintext never remains visible.
+fn prune_expired_pinned_ui(
+    w: &MainWindow,
+    ui_ctx: &Arc<ChatterClient>,
+    expired_ids: &[chatter_core::domain::ids::MessageId],
+    gone: &std::collections::HashSet<String>,
+) {
+    let mut pinned_changed = ui_ctx.prune_deleted_pins();
+    if !expired_ids.is_empty() {
+        let before = ui_ctx.chat_snapshot().pinned.pinned_message_ids;
+        for id in expired_ids {
+            if before.contains(id) {
+                ui_ctx.remove_pinned_message(id);
+                pinned_changed = true;
+            }
+        }
+    }
+
+    let pane = w.global::<crate::ChatPane>();
+    if let Some(items) = pane
+        .get_pinned_items()
+        .as_any()
+        .downcast_ref::<VecModel<crate::PinnedItem>>()
+    {
+        for index in (0..items.row_count()).rev() {
+            if items
+                .row_data(index)
+                .is_some_and(|item| gone.contains(item.message_id.as_str()))
+            {
+                items.remove(index);
+            }
+        }
+    }
+
+    if pinned_changed {
+        if ui_ctx.pinned_total_count() == 0 {
+            pane.set_has_pinned_messages(false);
+            pane.set_pinned_message_preview("".into());
+            pane.set_pinned_thumbnail(slint::Image::default());
+            pane.set_pinned_total_count(0);
+            pane.set_pinned_current_index(0);
+        } else {
+            crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(w, ui_ctx);
+        }
+    }
+}
+
 /// Drop expired bubbles and quote snapshots, then redraw rows from core's
 /// stored preview, timestamp, and unread count for every conversation kind.
 fn wire_expired(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
@@ -74,12 +122,23 @@ fn wire_expired(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
-            let (gone, reply_targets, attachments): (
+            let (expired_ids, gone, reply_targets, attachments): (
+                Vec<chatter_core::domain::ids::MessageId>,
                 std::collections::HashSet<String>,
                 std::collections::HashSet<(String, String)>,
                 std::collections::HashSet<String>,
             ) = match expired.recv().await {
                 Ok(batch) => (
+                    batch
+                        .messages
+                        .iter()
+                        .flat_map(|m| {
+                            [
+                                m.id,
+                                chatter_core::domain::ids::MessageId::from_timestamp(m.sent_at),
+                            ]
+                        })
+                        .collect(),
                     batch
                         .messages
                         .iter()
@@ -109,6 +168,46 @@ fn wire_expired(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     // We no longer know which attachment ids expired.
                     crate::bin_ui::decode_cache::wipe();
                     crate::bin_ui::features::sidebar::history_changed(&weak, &ctx);
+                    let weak_lag = weak.clone();
+                    let ctx_lag = ctx.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(w) = weak_lag.upgrade() else { return };
+                        let pane = w.global::<crate::ChatPane>();
+                        if let Some(items) = pane
+                            .get_pinned_items()
+                            .as_any()
+                            .downcast_ref::<VecModel<crate::PinnedItem>>()
+                        {
+                            for index in (0..items.row_count()).rev() {
+                                let missing = items.row_data(index).is_some_and(|item| {
+                                    item.message_id
+                                        .parse::<chatter_core::domain::ids::MessageId>()
+                                        .ok()
+                                        .is_some_and(|id| {
+                                            ctx_lag
+                                                .get_message_local(&id)
+                                                .is_none_or(|m| m.is_deleted)
+                                        })
+                                });
+                                if missing {
+                                    items.remove(index);
+                                }
+                            }
+                        }
+                        if ctx_lag.prune_deleted_pins() {
+                            if ctx_lag.pinned_total_count() == 0 {
+                                pane.set_has_pinned_messages(false);
+                                pane.set_pinned_message_preview("".into());
+                                pane.set_pinned_thumbnail(slint::Image::default());
+                                pane.set_pinned_total_count(0);
+                                pane.set_pinned_current_index(0);
+                            } else {
+                                crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(
+                                    &w, &ctx_lag,
+                                );
+                            }
+                        }
+                    });
                     continue;
                 }
                 Err(RecvError::Closed) => break,
@@ -116,9 +215,11 @@ fn wire_expired(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             crate::bin_ui::decode_cache::evict_attachments(&attachments);
             crate::bin_ui::features::sidebar::history_changed(&weak, &ctx);
             let weak = weak.clone();
+            let ctx_ui = ctx.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(w) = weak.upgrade() else { return };
                 super::remove_messages_where(&w, |m| gone.contains(m.message_id.as_str()));
+                prune_expired_pinned_ui(&w, &ctx_ui, &expired_ids, &gone);
                 if let Some(results) = w
                     .global::<crate::SearchPane>()
                     .get_unified_search_messages()
@@ -428,4 +529,97 @@ fn wire_refresh(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chatter_core::domain::ids::MessageId;
+    use std::collections::HashSet;
+
+    fn test_client() -> (Arc<ChatterClient>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = chatter_core::system::Directories::with_base_dir(dir.path().to_path_buf())
+            .unwrap()
+            .database_path();
+        std::fs::write(
+            db_path
+                .parent()
+                .unwrap()
+                .join(chatter_core::system::keyring::NO_KEYRING_MARKER),
+            b"",
+        )
+        .unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        (client, dir)
+    }
+
+    #[test]
+    fn expired_pinned_messages_are_cleared_from_pinned_bar_and_modal() {
+        i_slint_backend_testing::init_no_event_loop();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let (client, _dir) = test_client();
+        let window = MainWindow::new().unwrap();
+
+        let expired_id = MessageId::new();
+        let surviving_id = MessageId::new();
+
+        // Seed pinned state + pinned bar + pinned modal with two messages.
+        client.set_pinned_messages(vec![expired_id, surviving_id]);
+        let pane = window.global::<crate::ChatPane>();
+        pane.set_has_pinned_messages(true);
+        pane.set_pinned_message_preview("secret expiring plaintext".into());
+        pane.set_pinned_total_count(2);
+        pane.set_pinned_current_index(1);
+        pane.set_messages(ModelRc::new(
+            crate::bin_ui::message_model::MessageModel::from(vec![crate::MessageItemData {
+                message_id: surviving_id.to_string().into(),
+                content: "still here".into(),
+                ..Default::default()
+            }]),
+        ));
+        pane.set_pinned_items(ModelRc::new(VecModel::from(vec![
+            crate::PinnedItem {
+                message_id: expired_id.to_string().into(),
+                preview: "secret expiring plaintext".into(),
+                ..Default::default()
+            },
+            crate::PinnedItem {
+                message_id: surviving_id.to_string().into(),
+                preview: "still here".into(),
+                ..Default::default()
+            },
+        ])));
+
+        // Expire the first pinned message: modal drops it, bar switches to surviving pin.
+        let gone_first: HashSet<String> = [expired_id.to_string()].into_iter().collect();
+        prune_expired_pinned_ui(&window, &client, &[expired_id], &gone_first);
+
+        assert_eq!(client.pinned_total_count(), 1);
+        assert_eq!(client.pinned_current_message_id(), Some(surviving_id));
+        assert!(pane.get_has_pinned_messages());
+        assert_eq!(pane.get_pinned_message_preview().as_str(), "still here");
+        assert_eq!(pane.get_pinned_total_count(), 1);
+        let items = pane.get_pinned_items();
+        assert_eq!(items.row_count(), 1);
+        assert_eq!(
+            items.row_data(0).unwrap().message_id.as_str(),
+            surviving_id.to_string()
+        );
+
+        // Expire the last remaining pinned message: pinned bar + modal clear completely.
+        let gone_last: HashSet<String> = [surviving_id.to_string()].into_iter().collect();
+        prune_expired_pinned_ui(&window, &client, &[surviving_id], &gone_last);
+
+        assert_eq!(client.pinned_total_count(), 0);
+        assert!(!pane.get_has_pinned_messages());
+        assert_eq!(pane.get_pinned_message_preview().as_str(), "");
+        assert_eq!(pane.get_pinned_total_count(), 0);
+        assert_eq!(pane.get_pinned_items().row_count(), 0);
+    }
 }

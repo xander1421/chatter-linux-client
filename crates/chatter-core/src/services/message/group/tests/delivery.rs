@@ -731,3 +731,118 @@ async fn parked_message_evicted_by_the_cap_requests_a_resend() {
         "the evicted message is handed to request_group_resend"
     );
 }
+
+/// Encrypted channel messages ingested through `ChannelInbound` (live, sync,
+/// resync) must arm local disappearing timers from the authenticated E2E
+/// `DataMessage`, and must ignore unauthenticated outer server TTL fields.
+#[tokio::test]
+async fn encrypted_channel_inbound_arms_disappearing_timer_from_e2e_payload() {
+    use crate::domain::ids::MessageId;
+    use crate::services::message::channel_inbound::{ChannelInbound, Ingested};
+    use prost::Message as _;
+
+    let t = two_members();
+    let skdm = t
+        .alice
+        .signal()
+        .create_sender_key(&t.channel_id)
+        .await
+        .unwrap();
+    t.bob
+        .signal()
+        .process_sender_key(&t.alice_id, 1, &skdm)
+        .await
+        .unwrap();
+
+    let inbound = ChannelInbound::new(
+        t.bob.messages().clone(),
+        t.bob.attachments().clone(),
+        t.bob.users().clone(),
+    );
+    let now = TimestampNanos::now().as_u64();
+
+    // Case 1: E2E DataMessage carries ephemeral=true, ttl=604_800 (1w); outer
+    // server proto omits ephemeral. Must arm 604_800s locally on live ingest.
+    let e2e_id = MessageId::new();
+    let dm = chatter_proto::content_v1::DataMessage {
+        body: "secret ephemeral".into(),
+        channel_id: t.channel_id.to_string(),
+        timestamp: now,
+        ephemeral: true,
+        ephemeral_ttl_seconds: 604_800,
+        message_id: e2e_id.to_string(),
+        ..Default::default()
+    };
+    let plaintext = chatter_proto::content_v1::Content {
+        timestamp: now,
+        content: Some(chatter_proto::content_v1::content::Content::DataMessage(dm)),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let (ge, _) = t
+        .alice
+        .signal()
+        .encrypt_for_group(&t.channel_id, &plaintext)
+        .await
+        .unwrap();
+    let proto = server_copy(&t, &e2e_id, now, &ge);
+    assert_eq!(
+        inbound.ingest(&proto, t.channel_id, true).await,
+        Ingested::Stored
+    );
+    assert_eq!(
+        t.bob
+            .messages()
+            .ephemeral_service
+            .get_ttl_seconds(&e2e_id)
+            .unwrap(),
+        Some(604_800),
+        "encrypted channel inbound must arm E2E disappearing TTL"
+    );
+
+    // Case 2: E2E DataMessage is NOT ephemeral, but outer server proto claims
+    // ephemeral=true (30s). Must NOT arm (server cannot forge expiry on private channel).
+    let forged_id = MessageId::new();
+    let dm_plain = chatter_proto::content_v1::DataMessage {
+        body: "permanent".into(),
+        channel_id: t.channel_id.to_string(),
+        timestamp: now + 1,
+        ephemeral: false,
+        ephemeral_ttl_seconds: 0,
+        message_id: forged_id.to_string(),
+        ..Default::default()
+    };
+    let plaintext2 = chatter_proto::content_v1::Content {
+        timestamp: now + 1,
+        content: Some(chatter_proto::content_v1::content::Content::DataMessage(
+            dm_plain,
+        )),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let (ge2, _) = t
+        .alice
+        .signal()
+        .encrypt_for_group(&t.channel_id, &plaintext2)
+        .await
+        .unwrap();
+    let mut forged_proto = server_copy(&t, &forged_id, now + 1, &ge2);
+    forged_proto.ephemeral = true;
+    forged_proto.ephemeral_ttl = Some(prost_types::Duration {
+        seconds: 30,
+        nanos: 0,
+    });
+    assert_eq!(
+        inbound.ingest(&forged_proto, t.channel_id, false).await,
+        Ingested::Stored
+    );
+    assert_eq!(
+        t.bob
+            .messages()
+            .ephemeral_service
+            .get_ttl_seconds(&forged_id)
+            .unwrap(),
+        None,
+        "server outer ephemeral fields must not arm expiry on an encrypted channel"
+    );
+}

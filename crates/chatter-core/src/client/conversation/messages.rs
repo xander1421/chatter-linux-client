@@ -143,13 +143,38 @@ impl ConversationHandle {
             .iter()
             .filter_map(|id| self.client.attachments().get(id).ok().flatten())
             .collect();
-        let pending = forwardable_attachments(&attachments);
+        let source_attachments = self
+            .client
+            .attachments()
+            .for_conversation(&self.conversation);
+        let target_attachments = self.client.attachments().for_conversation(&target);
+        let plan = plan_forwarded_attachments(
+            &attachments,
+            source_attachments.uses_private_channel_route(),
+            target_attachments.uses_private_channel_route(),
+        );
         // An attachment-only message whose blobs can no longer be re-pointed
         // would send as an empty message; say so instead.
-        if text.is_empty() && pending.is_empty() {
+        if text.is_empty() && plan.is_empty() {
             return Err(ConversationError::Other(
                 "message to forward has no content".into(),
             ));
+        }
+        let mut pending = Vec::with_capacity(plan.len());
+        for item in plan {
+            match item {
+                ForwardAttachmentPlan::ReusePointer(att) => pending.push(att),
+                ForwardAttachmentPlan::Reupload(att) => {
+                    pending.push(
+                        reupload_attachment_across_boundary(
+                            &source_attachments,
+                            &target_attachments,
+                            &att,
+                        )
+                        .await?,
+                    );
+                }
+            }
         }
         self.client
             .send_message(target, &text, &pending, None, None)

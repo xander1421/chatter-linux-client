@@ -33,6 +33,29 @@ pub(super) fn record_decrypt_failure(
     entry.1
 }
 
+/// Prepared inbound channel message plus any disappearing TTL extracted from
+/// its authoritative source (E2E `DataMessage` for encrypted channels, server
+/// `chat_v1::Message` fields for unencrypted public channels).
+pub(super) struct PreparedChannelMessage {
+    pub(super) message: Message,
+    pub(super) disappearing_ttl_secs: Option<u32>,
+}
+
+/// Extract a positive disappearing TTL in seconds from an unencrypted public
+/// channel `chat_v1::Message`.
+pub(super) fn public_proto_disappearing_ttl(proto_msg: &chat_v1::Message) -> Option<u32> {
+    proto_msg
+        .ephemeral
+        .then(|| {
+            proto_msg
+                .ephemeral_ttl
+                .as_ref()
+                .and_then(|d| u32::try_from(d.seconds).ok())
+                .filter(|&s| s > 0)
+        })
+        .flatten()
+}
+
 impl ChannelInbound {
     /// Decrypt + convert, adopting authenticated profile keys on the way.
     ///
@@ -47,7 +70,7 @@ impl ChannelInbound {
         channel_id: ChannelId,
         skip_own: bool,
         session: &ReceiveSession,
-    ) -> Result<Message, Ingested> {
+    ) -> Result<PreparedChannelMessage, Ingested> {
         session.check().map_err(|_| Ingested::RetryableFailure)?;
         // Copy metadata only: ciphertext can be large and stays on this task.
         let metadata = preflight_metadata(proto_msg);
@@ -129,6 +152,7 @@ impl ChannelInbound {
         // Sender-key (group) ciphertext arrives as a GroupEncrypted proto
         // inside `EncryptedData.ciphertext`.
         let mut inbound_quote: Option<content_v1::Quote> = None;
+        let mut disappearing_ttl_secs: Option<u32> = None;
         let decrypted = if let Some(chat_v1::message::content::Type::Encrypted(enc)) =
             proto_msg.content.as_ref().and_then(|c| c.r#type.as_ref())
         {
@@ -333,6 +357,10 @@ impl ChannelInbound {
                     }
 
                     inbound_quote = dm.quote.clone();
+                    // Trust only the E2E-authenticated DataMessage disappearing
+                    // marker for encrypted channels, never the outer server fields.
+                    disappearing_ttl_secs = (dm.ephemeral && dm.ephemeral_ttl_seconds > 0)
+                        .then_some(dm.ephemeral_ttl_seconds);
 
                     session.check().map_err(|_| Ingested::RetryableFailure)?;
                     if !dm.attachments.is_empty() {
@@ -539,6 +567,7 @@ impl ChannelInbound {
                 }
                 session.check().map_err(|_| Ingested::RetryableFailure)?;
             }
+            disappearing_ttl_secs = public_proto_disappearing_ttl(proto_msg);
             let mut row = proto_msg.clone();
             // Only the live stream serves the clock Postgres has not cut yet.
             if skip_own {
@@ -583,7 +612,10 @@ impl ChannelInbound {
         // Our own message is stored read by the repository
         // (`UnifiedMessageRepository::stored_is_read`), on this path and every other.
 
-        Ok(message)
+        Ok(PreparedChannelMessage {
+            message,
+            disappearing_ttl_secs,
+        })
     }
 
     /// The deposit of a send this account deleted before its canonical id

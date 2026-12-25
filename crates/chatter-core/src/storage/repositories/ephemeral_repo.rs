@@ -32,7 +32,7 @@ impl EphemeralRepository {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 ephemeral.message_id.to_string(),
-                ephemeral.ttl.as_secs() as i64,
+                i64::from(ephemeral.ttl_secs()),
                 ephemeral.expires_at.to_rfc3339(),
                 ephemeral.read_at.map(|dt| dt.to_rfc3339()),
                 ephemeral.countdown_started as i32,
@@ -77,6 +77,50 @@ impl EphemeralRepository {
             params![message_id.to_string(), i64::from(ttl_seconds)],
         )?;
         Ok(())
+    }
+
+    /// Arm a message's disappearing timer only if it is not already tracked,
+    /// so catch-up sync / resync replays never reset or extend an active
+    /// countdown. When `session` is provided, verifies account ownership before
+    /// writing.
+    pub(crate) fn insert_armed_if_missing_admitted(
+        &self,
+        message_id: &MessageId,
+        ttl_seconds: u32,
+        session: Option<&crate::state::receive_session::ReceiveSession>,
+    ) -> Result<(), StorageError> {
+        let conn = self.db.connection()?;
+        if let Some(session) = session {
+            session.check_owner(&conn)?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO ephemeral_messages
+                 (message_id, ttl_seconds, expires_at, read_at, countdown_started)
+             SELECT ?1, ?2,
+                    strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '+' || ?2 || ' seconds'),
+                    CASE WHEN read THEN strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') END,
+                    read
+             FROM (SELECT COALESCE((SELECT is_read AND delivery_status NOT IN ('sending', 'failed')
+                                    FROM messages WHERE id = ?1), 1) AS read)",
+            params![message_id.to_string(), i64::from(ttl_seconds)],
+        )?;
+        Ok(())
+    }
+
+    /// Return the exact stored disappearing TTL in seconds for `message_id`,
+    /// without clamping to the legacy `MessageTTL` enum variants.
+    pub fn get_ttl_seconds(&self, message_id: &MessageId) -> Result<Option<u32>, StorageError> {
+        let conn = self.db.read_connection()?;
+        let result = conn.query_row(
+            "SELECT ttl_seconds FROM ephemeral_messages WHERE message_id = ?1",
+            params![message_id.to_string()],
+            |row| row.get::<_, i64>(0),
+        );
+        match result {
+            Ok(secs) => Ok(u32::try_from(secs).ok().filter(|&s| s > 0)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(StorageError::Database(e)),
+        }
     }
 
     /// Get ephemeral state for a message.
@@ -272,8 +316,10 @@ fn row_to_ephemeral(
         }
     };
 
-    // Try to convert ttl_seconds to MessageTTL, fall back to closest match
-    let ttl = MessageTTL::from_secs(ttl_seconds as u64).unwrap_or({
+    let exact_ttl_seconds = u32::try_from(ttl_seconds).unwrap_or(0);
+    // Keep legacy `ttl` enum field populated while preserving exact `ttl_seconds`
+    // (supporting 8h, 1w, 4w, and custom durations without clamping to 24h).
+    let ttl = MessageTTL::from_secs(ttl_seconds.max(0) as u64).unwrap_or({
         // Fall back to the closest predefined TTL
         if ttl_seconds <= 30 {
             MessageTTL::Seconds30
@@ -291,8 +337,77 @@ fn row_to_ephemeral(
     Ok(Ok(EphemeralMessage {
         message_id,
         ttl,
+        ttl_seconds: exact_ttl_seconds,
         expires_at: parse_datetime(&expires_at_str),
         read_at: read_at_str.map(|s| parse_datetime(&s)),
         countdown_started: countdown_started != 0,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ids::{ChannelId, UserId};
+    use crate::domain::message::{ConversationType, Message};
+    use crate::storage::repositories::MessageRepository;
+
+    fn test_db() -> (Arc<Database>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("ephemeral.db"), "testpass").unwrap());
+        db.run_migrations().unwrap();
+        (db, dir)
+    }
+
+    #[test]
+    fn preserves_exact_ttl_seconds_for_8h_1w_4w_and_custom_without_clamping() {
+        let (db, _dir) = test_db();
+        let repo = EphemeralRepository::new(db);
+
+        for expected in [30u32, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200, 123_456] {
+            let id = MessageId::new();
+            repo.insert_armed(&id, expected).unwrap();
+            assert_eq!(
+                repo.get_ttl_seconds(&id).unwrap(),
+                Some(expected),
+                "get_ttl_seconds must preserve exact TTL {expected}"
+            );
+            let state = repo.get(&id).unwrap().unwrap();
+            assert_eq!(
+                state.ttl_secs(),
+                expected,
+                "EphemeralMessage::ttl_secs must preserve exact TTL {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn insert_armed_if_missing_preserves_existing_countdown() {
+        let (db, _dir) = test_db();
+        let msg_repo = MessageRepository::new(db.clone());
+        let repo = EphemeralRepository::new(db);
+
+        let mut msg = Message::new_text(
+            ChannelId::new(),
+            ConversationType::Channel,
+            Some(UserId::new()),
+            "vanishing".into(),
+            1_700_000_000_000_000_000,
+        );
+        msg.is_read = true;
+        msg_repo.insert(&msg).unwrap();
+
+        repo.insert_armed_if_missing_admitted(&msg.id, 28_800, None)
+            .unwrap();
+        let first = repo.get(&msg.id).unwrap().unwrap();
+        assert_eq!(first.ttl_secs(), 28_800);
+        assert!(first.countdown_started);
+
+        // A replay with a different TTL or later timestamp must NOT overwrite
+        // the existing row or extend its deadline.
+        repo.insert_armed_if_missing_admitted(&msg.id, 604_800, None)
+            .unwrap();
+        let second = repo.get(&msg.id).unwrap().unwrap();
+        assert_eq!(second.ttl_secs(), 28_800);
+        assert_eq!(second.expires_at, first.expires_at);
+    }
 }

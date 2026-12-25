@@ -826,14 +826,16 @@ impl AnonDmService {
         target_sent_timestamp: u64,
         new_text: &str,
     ) -> Result<(), AnonDmError> {
+        let current_user = self.current_user_id()?;
         let content = build_edit_content(target_sent_timestamp, new_text);
         self.send_message(conversation_id, content).await?;
 
-        // Update message locally
+        // Update message locally, scoped by our own sender_id and preserving Mixed captions.
         let channel_id: ChannelId = (*conversation_id).into();
-        self.message_repo.update_text_by_timestamp(
+        self.message_repo.update_text_by_sender_timestamp(
             &channel_id,
             &ConversationType::AnonDm,
+            &current_user,
             target_sent_timestamp,
             new_text,
         )?;

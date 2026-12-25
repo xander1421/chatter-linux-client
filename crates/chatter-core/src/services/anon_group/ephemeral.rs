@@ -139,17 +139,22 @@ impl AnonGroupService {
         target_sent_timestamp: u64,
         new_text: &str,
     ) -> Result<(), AnonGroupError> {
+        let current_user = self.current_user_id()?;
         let content = build_edit_content(target_sent_timestamp, new_text);
         self.send_message(group_id, content).await?;
 
-        // Update message locally
+        // Update message locally, scoped by our own sender_id so we never
+        // overwrite another member's message and preserving Mixed captions.
         let channel_id: ChannelId = (*group_id).into();
-        self.message_service.message_repo.update_text_by_timestamp(
-            &channel_id,
-            &ConversationType::AnonGroup,
-            target_sent_timestamp,
-            new_text,
-        )?;
+        self.message_service
+            .message_repo
+            .update_text_by_sender_timestamp(
+                &channel_id,
+                &ConversationType::AnonGroup,
+                &current_user,
+                target_sent_timestamp,
+                new_text,
+            )?;
 
         Ok(())
     }

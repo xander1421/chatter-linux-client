@@ -1,4 +1,5 @@
 import { KeyFocus } from "../components/key_focus.slint";
+import { AnonMode } from "../anon_mode/anon_mode_global.slint";
 import { Colors } from "../theme/colors.slint";
 import { Materials } from "../theme/materials.slint";
 import { Spacing } from "../theme/spacing.slint";
@@ -106,7 +107,9 @@ export component ChannelAccessChoices inherits VerticalLayout {
         selected: root.access-mode == "private-group";
         icon: Icons.shield;
         title: @tr("Anon group");
-        detail: @tr("End-to-end encrypted. Server can't see it exists.");
+        detail: AnonMode.onion-built
+            ? @tr("End-to-end encrypted. Server can't see it exists.")
+            : @tr("Requires Tor (unavailable in this build).");
         choose => { root.access-mode = "private-group"; }
     }
 

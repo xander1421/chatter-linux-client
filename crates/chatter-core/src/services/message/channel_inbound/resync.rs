@@ -182,6 +182,24 @@ impl ChannelInbound {
                 .store_channel_received(&envelope, true, session)?
                 .1;
         }
+        // Heal unarmed disappearing timers on existing public channel rows
+        // during resync without resetting any already-running countdown.
+        if !encrypted
+            && let Some(local) = existing.as_ref().filter(|m| !m.is_deleted)
+            && let Some(ttl) = prepare::public_proto_disappearing_ttl(proto_msg)
+            && let Err(error) = self
+                .messages
+                .ephemeral_service
+                .track_armed_if_missing_admitted(local.id, ttl, Some(session))
+        {
+            tracing::warn!(
+                %channel_id,
+                message_id = %local.id,
+                ttl_seconds = ttl,
+                %error,
+                "Failed to arm local disappearing timer during channel resync"
+            );
+        }
         Ok(match existing {
             None => ResyncAction::Insert,
             Some(local) if is_newer_edit(proto_msg, &local) => ResyncAction::Edit,

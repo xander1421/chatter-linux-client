@@ -10,8 +10,7 @@ impl ConversationHandle {
     pub(super) fn persist_edit(&self, sent_timestamp: u64, new_text: &str) {
         if let Some(user_id) = self.client.auth_state().get().current_user_id {
             if let Ok(msg) = self.lookup_message(&user_id, sent_timestamp) {
-                let new_content =
-                    crate::domain::message::MessageContent::Text(new_text.to_string());
+                let new_content = msg.content.with_edited_text(new_text);
                 let _ = self
                     .client
                     .messages()

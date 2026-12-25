@@ -73,6 +73,28 @@ impl AttachmentRepository {
         Self { db }
     }
 
+    /// Reset any attachments left in `AttachmentStatus::Downloading` (e.g.
+    /// after a crash, Android kill, or logout mid-download) so they are never
+    /// permanently wedged in the UI.
+    ///
+    /// Rows whose ciphertext already landed on disk become `Ready`; rows still
+    /// `NotDownloaded` return to `Pending`.
+    pub fn reset_stale_downloading(&self) -> Result<usize, StorageError> {
+        let conn = self.db.connection()?;
+        let rows = conn.execute(
+            "UPDATE attachments
+             SET status = CASE WHEN content_location = ?1 THEN ?2 ELSE ?3 END
+             WHERE status = ?4",
+            params![
+                content_location_to_int(ContentLocation::OnFilesystem),
+                status_to_int(AttachmentStatus::Ready),
+                status_to_int(AttachmentStatus::Pending),
+                status_to_int(AttachmentStatus::Downloading),
+            ],
+        )?;
+        Ok(rows)
+    }
+
     pub(crate) fn channel_uses_private_attachments(
         &self,
         channel: &crate::domain::ChannelId,
@@ -1086,5 +1108,70 @@ mod tests {
 
         remove_file_within(&dir, &owned).unwrap();
         assert!(!owned.exists(), "an owned attachment is removed");
+    }
+
+    #[test]
+    fn reset_stale_downloading_recovers_wedged_rows_without_touching_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("stale_dl.db"), "testpass").unwrap());
+        db.run_migrations().unwrap();
+        let repo = AttachmentRepository::new(db);
+
+        let mut stuck_remote = Attachment::new(
+            AttachmentId::new(),
+            FileMetadata::new("photo.jpg".into(), "image/jpeg".into(), 1024),
+        );
+        stuck_remote.status = AttachmentStatus::Downloading;
+        stuck_remote.content_location = ContentLocation::NotDownloaded;
+        stuck_remote.remote_url = Some("cdn-key-remote".into());
+        repo.insert(&stuck_remote).unwrap();
+
+        let mut stuck_local = Attachment::new(
+            AttachmentId::new(),
+            FileMetadata::new("video.mp4".into(), "video/mp4".into(), 2048),
+        );
+        stuck_local.status = AttachmentStatus::Downloading;
+        stuck_local.content_location = ContentLocation::OnFilesystem;
+        stuck_local.remote_url = Some("cdn-key-local".into());
+        repo.insert(&stuck_local).unwrap();
+
+        let mut already_ready = Attachment::new(
+            AttachmentId::new(),
+            FileMetadata::new("doc.pdf".into(), "application/pdf".into(), 512),
+        );
+        already_ready.status = AttachmentStatus::Ready;
+        already_ready.content_location = ContentLocation::OnFilesystem;
+        repo.insert(&already_ready).unwrap();
+
+        let mut failed = Attachment::new(
+            AttachmentId::new(),
+            FileMetadata::new("bad.bin".into(), "application/octet-stream".into(), 64),
+        );
+        failed.status = AttachmentStatus::Failed;
+        failed.content_location = ContentLocation::NotDownloaded;
+        repo.insert(&failed).unwrap();
+
+        let reset = repo.reset_stale_downloading().unwrap();
+        assert_eq!(reset, 2);
+
+        assert_eq!(
+            repo.get(&stuck_remote.id).unwrap().unwrap().status,
+            AttachmentStatus::Pending
+        );
+        assert_eq!(
+            repo.get(&stuck_local.id).unwrap().unwrap().status,
+            AttachmentStatus::Ready
+        );
+        assert_eq!(
+            repo.get(&already_ready.id).unwrap().unwrap().status,
+            AttachmentStatus::Ready
+        );
+        assert_eq!(
+            repo.get(&failed.id).unwrap().unwrap().status,
+            AttachmentStatus::Failed
+        );
+
+        // Idempotent second call resets 0 rows.
+        assert_eq!(repo.reset_stale_downloading().unwrap(), 0);
     }
 }

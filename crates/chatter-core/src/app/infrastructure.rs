@@ -240,6 +240,17 @@ impl InfrastructureContainer {
         let message_repo = Arc::new(MessageRepository::new(database.clone()));
         let settings_repo = Arc::new(SettingsRepository::new(database.clone()));
         let attachment_repo = Arc::new(AttachmentRepository::new(database.clone()));
+        match attachment_repo.reset_stale_downloading() {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(
+                count,
+                "Reset stale Downloading attachment rows on startup"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "Failed to reset stale Downloading attachment rows on startup"
+            ),
+        }
         let search_index = Arc::new(SearchIndex::new(database.clone()));
         let anon_group_repo = Arc::new(AnonGroupRepository::new(database.clone()));
         let anon_dm_repo = Arc::new(AnonDmRepository::new(database.clone()));
