@@ -145,23 +145,11 @@ impl MeshLink for AndroidLink {
     ) -> BoxFuture<'_, Result<LinkId, LinkError>> {
         let address = address.to_string();
         Box::pin(async move {
-            if self.inner.stopped() {
-                return Err(error::stopped());
-            }
-
-            let handle = bridge::connect(&address, beacon.as_ref())?;
-            if handle.is_empty() {
-                return Err(error::connect_failed(
-                    &address,
-                    "connect() returned an empty handle, which names no connection",
-                ));
-            }
-
-            // The id exists now; the link is not writable yet. `Connected`
-            // follows when Kotlin reports the write path is up, and a failed
-            // attempt still produces `Disconnected` for this id — the caller is
-            // holding it either way.
-            Ok(self.inner.open_central(&handle))
+            // Pre-register the central handle before calling into Kotlin so an
+            // immediate `nativeOnDisconnected` (e.g. fast GATT_ERROR 133) removes
+            // the pending slot rather than racing ahead and leaking a `Conn`.
+            self.inner
+                .connect_central_with(&address, || bridge::connect(&address, beacon.as_ref()))
         })
     }
 

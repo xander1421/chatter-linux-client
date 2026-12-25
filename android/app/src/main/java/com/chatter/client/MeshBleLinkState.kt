@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** ATT link bookkeeping shared by the central and peripheral roles. */
@@ -51,24 +52,270 @@ internal class OpGate {
     }
 }
 
-/** A link where we are the central: we connected outward to them. */
-internal class CentralLink(
-    val id: String, val device: BluetoothDevice, val firstWrite: ByteArray?,
-) {
-    val admissionPending = AtomicBoolean(false)
-    @Volatile var gatt: BluetoothGatt? = null
-    @Volatile var characteristic: BluetoothGattCharacteristic? = null
-    @Volatile var maxWrite = DEFAULT_MAX_WRITE
+internal sealed interface CentralAttachResult<out G : Any> {
+    data object Attached : CentralAttachResult<Nothing>
+    data class AlreadyClosed<out G : Any>(
+        val gattToClose: G?,
+        val wasHandedOut: Boolean,
+        val wasAnnounced: Boolean,
+    ) : CentralAttachResult<G>
+}
+
+internal data class CentralCloseResult<out G : Any>(
+    val gattToClose: G?,
+    val emitDisconnected: Boolean,
+)
+
+/**
+ * Synchronized GATT handle and teardown state for one central link incarnation.
+ *
+ * Generic over the GATT handle type [G] so unit tests can exercise the exact
+ * production attach/close/stale-callback state machine on the JVM.
+ */
+internal open class CentralLinkSlot<G : Any>(val id: String) {
+    @Volatile var gatt: G? = null
+        private set
 
     /** True once [nativeOnConnected] has been emitted, i.e. the link is writable. */
     @Volatile var announced = false
+    val closed = AtomicBoolean(false)
+
+    @Volatile var watchdog: Runnable? = null
+    private var gattClosed = false
+    private var handedOut = false
+
+    fun attachGatt(handle: G, timeout: Runnable): CentralAttachResult<G> = synchronized(this) {
+        if (closed.get()) {
+            val toClose = if (gatt !== handle || !gattClosed) {
+                gatt = handle
+                gattClosed = true
+                handle
+            } else {
+                null
+            }
+            CentralAttachResult.AlreadyClosed(
+                gattToClose = toClose,
+                wasHandedOut = handedOut,
+                wasAnnounced = announced,
+            )
+        } else {
+            gatt = handle
+            watchdog = timeout
+            handedOut = true
+            CentralAttachResult.Attached
+        }
+    }
+
+    fun markHandedOut(): Boolean = synchronized(this) {
+        if (closed.get()) return false
+        handedOut = true
+        true
+    }
+
+    /**
+     * Accept a GATT handle arriving in `onConnectionStateChange(STATE_CONNECTED)`
+     * — including before `connectGatt()` returns on the calling thread.
+     */
+    fun acceptConnectedGatt(handle: G): Boolean = synchronized(this) {
+        if (closed.get()) return false
+        val current = gatt
+        if (current == null) {
+            gatt = handle
+            true
+        } else {
+            current === handle
+        }
+    }
+
+    fun isMismatchedGatt(handle: G): Boolean = synchronized(this) {
+        val current = gatt
+        current != null && current !== handle
+    }
+
+    fun matchesGatt(handle: G): Boolean = !closed.get() && gatt === handle
+
+    fun tryAnnounce(
+        handle: G,
+        isStillCurrent: () -> Boolean,
+        onAnnounced: () -> Unit,
+    ): Boolean = synchronized(this) {
+        if (closed.get() || gatt !== handle || announced || !isStillCurrent()) return false
+        announced = true
+        onAnnounced()
+        true
+    }
+
+    fun takeWatchdog(): Runnable? = synchronized(this) {
+        watchdog.also { watchdog = null }
+    }
+
+    fun clearWatchdogIf(timeout: Runnable) = synchronized(this) {
+        if (watchdog === timeout) watchdog = null
+    }
+
+    fun close(callbackGatt: G? = null): CentralCloseResult<G> = synchronized(this) {
+        closed.set(true)
+        val emit = handedOut || announced
+        val target = gatt ?: callbackGatt
+        val toClose = when {
+            target != null && !gattClosed -> {
+                if (gatt == null) gatt = target
+                gattClosed = true
+                target
+            }
+            callbackGatt != null && callbackGatt !== gatt -> callbackGatt
+            else -> null
+        }
+        CentralCloseResult(toClose, emit)
+    }
+}
+
+internal fun <G : Any, L : CentralLinkSlot<G>> isActiveCentralGatt(
+    links: ConcurrentHashMap<String, L>,
+    link: L,
+    gatt: G,
+): Boolean = links[link.id] === link && link.matchesGatt(gatt)
+
+internal fun <G : Any, L : CentralLinkSlot<G>> finishCentralConnect(
+    links: ConcurrentHashMap<String, L>,
+    link: L,
+    gatt: G?,
+    timeout: Runnable,
+    scheduleWatchdog: (Runnable) -> Unit,
+    unscheduleWatchdog: (Runnable) -> Unit,
+    closeGatt: (G) -> Unit,
+): String? {
+    if (gatt == null) {
+        links.remove(link.id, link)
+        link.close()
+        return null
+    }
+    return when (val attached = link.attachGatt(gatt, timeout)) {
+        is CentralAttachResult.Attached -> {
+            if (!link.announced) {
+                scheduleWatchdog(timeout)
+                if (link.closed.get() || link.announced) {
+                    link.clearWatchdogIf(timeout)
+                    unscheduleWatchdog(timeout)
+                }
+            }
+            link.id
+        }
+        is CentralAttachResult.AlreadyClosed -> {
+            attached.gattToClose?.let(closeGatt)
+            links.remove(link.id, link)
+            if (attached.wasHandedOut || attached.wasAnnounced) link.id else null
+        }
+    }
+}
+
+internal fun <G : Any, L : CentralLinkSlot<G>> failCentralLink(
+    links: ConcurrentHashMap<String, L>,
+    link: L,
+    closeGatt: (G) -> Unit,
+    cancelWatchdog: (L) -> Unit,
+    emitDisconnected: (String) -> Unit,
+    onRemoved: () -> Unit = {},
+): Boolean {
+    if (!links.remove(link.id, link)) return false
+    onRemoved()
+    val result = link.close()
+    result.gattToClose?.let(closeGatt)
+    cancelWatchdog(link)
+    if (result.emitDisconnected) emitDisconnected(link.id)
+    return true
+}
+
+internal fun <G : Any, L : CentralLinkSlot<G>> disconnectCentralLink(
+    links: ConcurrentHashMap<String, L>,
+    id: String,
+    closeGatt: (G) -> Unit,
+    cancelWatchdog: (L) -> Unit,
+    emitDisconnected: (String) -> Unit,
+): Boolean {
+    val link = links.remove(id) ?: return false
+    val result = link.close()
+    result.gattToClose?.let(closeGatt)
+    cancelWatchdog(link)
+    if (result.emitDisconnected) emitDisconnected(id)
+    return true
+}
+
+internal fun <G : Any, L : CentralLinkSlot<G>> dropAllCentralLinks(
+    links: ConcurrentHashMap<String, L>,
+    closeGatt: (G) -> Unit,
+    cancelWatchdog: (L) -> Unit,
+    emitDisconnected: (String) -> Unit,
+) {
+    for ((id, link) in links.entries) {
+        if (!links.remove(id, link)) continue
+        val result = link.close()
+        result.gattToClose?.let(closeGatt)
+        cancelWatchdog(link)
+        if (result.emitDisconnected) emitDisconnected(id)
+    }
+}
+
+internal fun <G : Any, L : CentralLinkSlot<G>> handleCentralConnectionStateChange(
+    links: ConcurrentHashMap<String, L>,
+    link: L,
+    gatt: G,
+    connectedOk: Boolean,
+    onConnected: () -> Unit,
+    closeGatt: (G) -> Unit,
+    closeStaleGatt: (G) -> Unit,
+    cancelWatchdog: (L) -> Unit,
+    emitDisconnected: (String) -> Unit,
+): Boolean {
+    if (connectedOk) {
+        if (links[link.id] === link && link.acceptConnectedGatt(gatt)) {
+            onConnected()
+            return true
+        }
+        val result = if (link.closed.get()) link.close(gatt) else null
+        if (result?.gattToClose != null) {
+            closeGatt(result.gattToClose)
+        } else {
+            closeStaleGatt(gatt)
+        }
+        return false
+    }
+
+    if (link.isMismatchedGatt(gatt)) {
+        closeStaleGatt(gatt)
+        return false
+    }
+    if (links.remove(link.id, link)) {
+        val result = link.close(gatt)
+        if (result.gattToClose != null) {
+            closeGatt(result.gattToClose)
+        } else {
+            closeStaleGatt(gatt)
+        }
+        cancelWatchdog(link)
+        if (result.emitDisconnected) emitDisconnected(link.id)
+        return true
+    }
+    val result = link.close(gatt)
+    if (result.gattToClose != null) {
+        closeGatt(result.gattToClose)
+    } else {
+        closeStaleGatt(gatt)
+    }
+    return false
+}
+
+/** A link where we are the central: we connected outward to them. */
+internal class CentralLink(
+    id: String, val device: BluetoothDevice, val firstWrite: ByteArray?,
+) : CentralLinkSlot<BluetoothGatt>(id) {
+    val admissionPending = AtomicBoolean(false)
+    @Volatile var characteristic: BluetoothGattCharacteristic? = null
+    @Volatile var maxWrite = DEFAULT_MAX_WRITE
 
     /** Discovery is kicked off exactly once, whichever path gets there first. */
     val discoveryStarted = AtomicBoolean(false)
-    val closed = AtomicBoolean(false)
     val gate = OpGate()
-
-    @Volatile var watchdog: Runnable? = null
 }
 
 /**
