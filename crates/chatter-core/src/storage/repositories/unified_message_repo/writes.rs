@@ -458,6 +458,68 @@ impl UnifiedMessageRepository {
         {
             return Ok((false, None));
         }
+        // Check scoped pre-arrival linked-device delete-for-me tombstones
+        // under the same write transaction so a delayed Channel/ServerDm/Saved
+        // message never resurrects after another device deleted it.
+        if let (Some(owner), Some(author)) = (local_owner, message.sender_id) {
+            let delete_for_me_eligible = match message.conversation_type {
+                ConversationType::Channel | ConversationType::ServerDm => true,
+                ConversationType::SavedMessages => {
+                    message.conversation_id == ChannelId::from(owner) && author == owner
+                }
+                _ => false,
+            };
+            if delete_for_me_eligible
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM delete_for_me_tombstones
+                     WHERE owner_id = ?1 AND conversation_id = ?2
+                       AND author_id = ?3 AND sent_at = ?4)",
+                    params![
+                        owner.to_string(),
+                        message.conversation_id.to_string(),
+                        author.to_string(),
+                        message.sent_at as i64,
+                    ],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                if channel.is_some()
+                    && let Some(existing) = self.channel_dedup_winner(&tx, message)?
+                {
+                    Self::validate_channel_identity(message, &existing)?;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO deleted_messages (id) VALUES (?1)",
+                    params![message.id.to_string()],
+                )?;
+                if message.conversation_type == ConversationType::ServerDm {
+                    let now = Utc::now().timestamp();
+                    tx.execute(
+                        "INSERT OR IGNORE INTO dm_receive_tombstones
+                         (owner_id, conversation_id, sender_id, sent_at, deleted_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            owner.to_string(),
+                            message.conversation_id.to_string(),
+                            author.to_string(),
+                            message.sent_at as i64,
+                            now,
+                        ],
+                    )?;
+                } else if message.conversation_type == ConversationType::SavedMessages {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO saved_delete_tombstones (owner_id, message_id)
+                         VALUES (?1, ?2)",
+                        params![owner.to_string(), message.id.to_string()],
+                    )?;
+                }
+                if let Some((session, _)) = channel {
+                    session.check()?;
+                }
+                tx.commit()?;
+                return Ok((false, None));
+            }
+        }
         if channel.is_some() {
             tx.execute_batch("SAVEPOINT channel_arrival")?;
         }

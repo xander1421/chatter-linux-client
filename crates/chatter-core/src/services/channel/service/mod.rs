@@ -425,6 +425,18 @@ where
                 break;
             }
             Some(channel_event::Event::OperationFailed(failure)) => {
+                let code = failure
+                    .error
+                    .as_ref()
+                    .and_then(|e| pb::channel_error::Code::try_from(e.code).ok());
+                if code == Some(pb::channel_error::Code::NotFound)
+                    && let Ok(parsed) = channel_id.parse::<ChannelId>()
+                {
+                    return Err(ChannelError::ChannelNotFound(parsed));
+                }
+                if code == Some(pb::channel_error::Code::PermissionDenied) {
+                    return Err(ChannelError::NotAuthorized);
+                }
                 return Err(ChannelError::InvalidInput(
                     failure
                         .error
@@ -505,6 +517,34 @@ mod deletion_tests {
         assert!(matches!(
             await_channel_deletion(&mut stream, &id).await,
             Err(ChannelError::Network(_))
+        ));
+        let mut stream = tokio_stream::iter(vec![event(channel_event::Event::OperationFailed(
+            pb::OperationFailed {
+                error: Some(pb::ChannelError {
+                    code: pb::channel_error::Code::NotFound as i32,
+                    message: "channel not found".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ))]);
+        assert!(matches!(
+            await_channel_deletion(&mut stream, &id).await,
+            Err(ChannelError::ChannelNotFound(_))
+        ));
+        let mut stream = tokio_stream::iter(vec![event(channel_event::Event::OperationFailed(
+            pb::OperationFailed {
+                error: Some(pb::ChannelError {
+                    code: pb::channel_error::Code::PermissionDenied as i32,
+                    message: "forbidden".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ))]);
+        assert!(matches!(
+            await_channel_deletion(&mut stream, &id).await,
+            Err(ChannelError::NotAuthorized)
         ));
     }
 }

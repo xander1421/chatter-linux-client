@@ -224,24 +224,49 @@ impl ChannelSync {
             matches!(c.channel_type, ChannelType::Public | ChannelType::Private)
                 && !listed.contains(&c.id)
         });
+        let mut last_error: Option<SyncError> = None;
         for channel in lost {
-            let Some(own) = self
-                .channel_repo
-                .get_membership(&channel.id, &me)
-                .map_err(|e| SyncError::Storage(e.to_string()))?
-            else {
-                continue;
+            let own = match self.channel_repo.get_membership(&channel.id, &me) {
+                Ok(Some(own)) => own,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(
+                        channel_id = %channel.id,
+                        error = %e,
+                        "Failed to read local membership while reconciling lost channel"
+                    );
+                    last_error = Some(SyncError::Storage(e.to_string()));
+                    continue;
+                }
             };
-            let departure = self
+            let departure = match self
                 .grpc_pool
                 .channel_client()
                 .get_departure(&channel.id.to_string())
                 .await
-                .map_err(|e| SyncError::Network(e.to_string()))?;
-            self.channel_events
-                .record_departure(&own, &departure)
-                .await
-                .map_err(|e| SyncError::Network(e.to_string()))?;
+            {
+                Ok(departure) => departure,
+                Err(e) => {
+                    tracing::warn!(
+                        channel_id = %channel.id,
+                        error = %e,
+                        "Failed to fetch departure while reconciling lost channel"
+                    );
+                    last_error = Some(SyncError::Network(e.to_string()));
+                    continue;
+                }
+            };
+            if let Err(e) = self.channel_events.record_departure(&own, &departure).await {
+                tracing::warn!(
+                    channel_id = %channel.id,
+                    error = %e,
+                    "Failed to record departure while reconciling lost channel"
+                );
+                last_error = Some(SyncError::Network(e.to_string()));
+            }
+        }
+        if let Some(error) = last_error {
+            return Err(error);
         }
         Ok(())
     }
@@ -312,4 +337,203 @@ pub enum SyncError {
     Network(String),
     #[error("storage error: {0}")]
     Storage(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::ChatterClient;
+    use crate::domain::channel::{Channel, ChannelType, MemberRole, Membership};
+    use crate::domain::ids::{ChannelId, UserId};
+    use crate::storage::repositories::settings_repo::keys;
+    use chatter_proto::chat_v1 as pb;
+    use prost::Message as _;
+    use std::collections::VecDeque;
+    use std::convert::Infallible;
+    use std::sync::Mutex;
+    use tonic::body::Body;
+
+    struct GrpcFrames(VecDeque<http_body::Frame<bytes::Bytes>>);
+    impl http_body::Body for GrpcFrames {
+        type Data = bytes::Bytes;
+        type Error = Infallible;
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(self.0.pop_front().map(Ok))
+        }
+    }
+
+    fn grpc_reply(response: impl prost::Message) -> http::Response<Body> {
+        let mut body = vec![0];
+        body.extend_from_slice(&(response.encoded_len() as u32).to_be_bytes());
+        response.encode(&mut body).unwrap();
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("grpc-status", "0".parse().unwrap());
+        http::Response::builder()
+            .header("content-type", "application/grpc")
+            .body(Body::new(GrpcFrames(VecDeque::from([
+                http_body::Frame::data(body.into()),
+                http_body::Frame::trailers(trailers),
+            ]))))
+            .unwrap()
+    }
+
+    async fn read_wire(mut body: Body) -> Vec<u8> {
+        use http_body::Body as _;
+        let mut bytes = Vec::new();
+        while let Some(frame) =
+            futures::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
+        {
+            if let Ok(data) = frame.unwrap().into_data() {
+                bytes.extend_from_slice(&data);
+            }
+        }
+        if bytes.len() >= 5 {
+            bytes.split_off(5)
+        } else {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_lost_channels_continues_after_error_and_reconciles_remaining_channels() {
+        let ch1 = ChannelId::new();
+        let ch2 = ChannelId::new();
+        let ch3 = ChannelId::new();
+        let ch1_id = ch1.to_string();
+        let queried = Arc::new(Mutex::new(Vec::<String>::new()));
+        let queried_srv = queried.clone();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let incoming = futures::stream::unfold(listener, |listener| async {
+            Some((listener.accept().await.map(|(s, _)| s), listener))
+        });
+        let service_fn = tower::service_fn(move |request: http::Request<Body>| {
+            let queried = queried_srv.clone();
+            let ch1_id = ch1_id.clone();
+            async move {
+                let path = request.uri().path().to_owned();
+                let payload = read_wire(request.into_body()).await;
+                if path.ends_with("/ListChannels") {
+                    return Ok::<_, Infallible>(grpc_reply(pb::ListChannelsResponse::default()));
+                }
+                if path.ends_with("/GetDeparture") {
+                    let req = pb::GetDepartureRequest::decode(payload.as_slice()).unwrap();
+                    queried.lock().unwrap().push(req.channel_id.clone());
+                    if req.channel_id == ch1_id {
+                        return Ok(tonic::Status::internal("transient departure failure").into_http());
+                    }
+                    return Ok(grpc_reply(pb::Departure {
+                        reason: pb::departure::Reason::ChannelDeleted as i32,
+                        ..Default::default()
+                    }));
+                }
+                Ok(tonic::Status::unimplemented("unexpected rpc").into_http())
+            }
+        });
+        let server = tokio::spawn(
+            tonic::transport::Server::builder().serve_with_incoming(service_fn, incoming),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url(&url)
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "tok".into());
+        let messages = client.messages();
+        messages
+            .settings_repo
+            .set(keys::CURRENT_USER_ID, &me.to_string())
+            .unwrap();
+        messages
+            .grpc_pool
+            .auth()
+            .set_basic(format!("{me}.1"), "tok".into());
+
+        // Give ch1 the newest activity so `list_for_user` orders it FIRST,
+        // proving ch2 and ch3 are reconciled AFTER ch1 fails.
+        for (id, name, ts) in [
+            (ch1, "Failing channel", 300u64),
+            (ch2, "Second deleted", 200u64),
+            (ch3, "Third deleted", 100u64),
+        ] {
+            messages
+                .channel_repo
+                .insert(&Channel::new(id, name.into(), ChannelType::Private, me))
+                .unwrap();
+            messages
+                .channel_repo
+                .insert_membership(&Membership {
+                    channel_id: id,
+                    user_id: me,
+                    role: MemberRole::Owner,
+                    joined_at: Utc::now(),
+                    last_read_message_id: None,
+                    is_muted: false,
+                    muted_until: None,
+                    notification_preference: Default::default(),
+                })
+                .unwrap();
+            let mut msg = crate::domain::message::Message::new_text(
+                id,
+                crate::domain::message::ConversationType::Channel,
+                Some(me),
+                "msg".into(),
+                ts,
+            );
+            msg.created_at = DateTime::from_timestamp(ts as i64, 0).unwrap();
+            messages.message_repo.insert(&msg).unwrap();
+        }
+
+        let events = Arc::new(ChannelEventService::new(
+            messages.message_repo.clone(),
+            messages.channel_repo.clone(),
+            messages.user_repo.clone(),
+            messages.grpc_pool.clone(),
+            client.event_bus().clone(),
+            messages.settings_repo.clone(),
+            client.channels().membership_log().clone(),
+        ));
+        let sync = ChannelSync::new(
+            messages.grpc_pool.clone(),
+            messages.channel_repo.clone(),
+            messages.settings_repo.clone(),
+            events,
+        );
+
+        let (_listed, stats) = sync.sync().await.unwrap();
+        server.abort();
+
+        let calls = queried.lock().unwrap().clone();
+        assert_eq!(calls, vec![ch1.to_string(), ch2.to_string(), ch3.to_string()]);
+        assert!(
+            stats.incomplete,
+            "sync must remain incomplete so ch1 is retried on the next cycle"
+        );
+        // ch1 failed, so its local membership stays intact for retry.
+        assert!(messages.channel_repo.get_membership(&ch1, &me).unwrap().is_some());
+        assert_eq!(messages.channel_repo.former_state(&ch1).unwrap(), None);
+        // ch2 and ch3 MUST still be reconciled despite ch1's failure.
+        for reconciled in [ch2, ch3] {
+            assert!(
+                messages
+                    .channel_repo
+                    .get_membership(&reconciled, &me)
+                    .unwrap()
+                    .is_none(),
+                "reconciled channel {reconciled} must lose local membership"
+            );
+            assert_eq!(
+                messages.channel_repo.former_state(&reconciled).unwrap(),
+                Some(true),
+                "reconciled channel {reconciled} must be marked former/deleted"
+            );
+        }
+    }
 }

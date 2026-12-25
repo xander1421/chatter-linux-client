@@ -200,3 +200,105 @@ fn saved_requires_own_id_and_author_and_unsupported_kinds_never_delete() {
         assert!(f.repo.get(&target.id).unwrap().is_some());
     }
 }
+
+#[test]
+fn pre_arrival_delete_for_me_suppresses_later_channel_and_server_dm_messages() {
+    use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+
+    for kind in [CT::Channel, CT::ServerDm] {
+        let f = Fixture::new();
+        SettingsRepository::new(f.repo.db())
+            .set_string(keys::CURRENT_USER_ID, &f.own.to_string())
+            .unwrap();
+        let conv_id = ChannelId::new();
+        let author = UserId::new();
+        let mut rx = f.bus.subscribe_domain();
+
+        // DeleteForMeSync arrives BEFORE the message has synced to Device 2.
+        f.admit(
+            Some(f.own),
+            f.own,
+            &conv_id.to_string(),
+            &author.to_string(),
+            500,
+        )
+        .unwrap();
+        assert!(
+            rx.try_recv().is_err(),
+            "no live deletion event when target row is not yet present"
+        );
+
+        // Message arrives later: must be suppressed and never stored.
+        let delayed = Message::new_text(conv_id, kind.clone(), Some(author), "deleted".into(), 500);
+        assert!(f.repo.insert_received(&delayed).unwrap().is_none());
+        assert!(f.repo.get(&delayed.id).unwrap().is_none());
+        assert!(f.repo.is_tombstoned(&delayed.id).unwrap());
+
+        // A second arrival / resend (even with a distinct random MessageId) also stays suppressed.
+        let resend = Message::new_text(conv_id, kind.clone(), Some(author), "deleted".into(), 500);
+        assert_ne!(resend.id, delayed.id);
+        assert!(f.repo.insert_or_ignore_received(&resend).unwrap().is_none());
+        assert!(f.repo.get(&resend.id).unwrap().is_none());
+
+        // Unrelated neighboring messages still arrive normally.
+        for neighbor in [
+            Message::new_text(conv_id, kind.clone(), Some(author), "next".into(), 501),
+            Message::new_text(conv_id, kind.clone(), Some(UserId::new()), "other".into(), 500),
+            Message::new_text(ChannelId::new(), kind.clone(), Some(author), "other-conv".into(), 500),
+        ] {
+            let stored = f.repo.insert_received(&neighbor).unwrap();
+            assert!(stored.is_some(), "neighbor message must not be suppressed");
+            assert!(f.repo.get(&neighbor.id).unwrap().is_some());
+        }
+    }
+}
+
+#[test]
+fn pre_arrival_delete_for_me_is_owner_and_kind_scoped() {
+    use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+
+    let f = Fixture::new();
+    let settings = SettingsRepository::new(f.repo.db());
+    settings
+        .set_string(keys::CURRENT_USER_ID, &f.own.to_string())
+        .unwrap();
+    let conv_id = ChannelId::new();
+    let author = UserId::new();
+
+    f.admit(
+        Some(f.own),
+        f.own,
+        &conv_id.to_string(),
+        &author.to_string(),
+        700,
+    )
+    .unwrap();
+
+    // Unsupported kinds and foreign SavedMessages must never be suppressed.
+    for kind in [
+        CT::AnonDm,
+        CT::AnonGroup,
+        CT::Mesh,
+        CT::MeshDm,
+        CT::SavedMessages,
+    ] {
+        let msg = Message::new_text(conv_id, kind, Some(author), "keep".into(), 700);
+        assert!(
+            f.repo.insert_received(&msg).unwrap().is_some(),
+            "unsupported kind must not be suppressed by DeleteForMeSync tombstone"
+        );
+    }
+
+    // Switching to another account must not inherit `f.own`'s tombstones.
+    let other_owner = UserId::new();
+    settings
+        .set_string(keys::CURRENT_USER_ID, &other_owner.to_string())
+        .unwrap();
+    for kind in [CT::Channel, CT::ServerDm] {
+        let msg = Message::new_text(conv_id, kind, Some(author), "other-account".into(), 700);
+        assert!(
+            f.repo.insert_received(&msg).unwrap().is_some(),
+            "another owner's message must not be suppressed"
+        );
+    }
+}

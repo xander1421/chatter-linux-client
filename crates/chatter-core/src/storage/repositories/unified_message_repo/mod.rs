@@ -97,6 +97,7 @@ impl UnifiedMessageRepository {
 
 mod deletion;
 mod writes;
+pub(crate) use deletion::DeleteForMeAdmission;
 pub(super) use deletion::delete_exact_saved_row;
 mod pins_read;
 mod queries_edits;

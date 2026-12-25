@@ -131,6 +131,10 @@ impl ConversationHandle {
             ActiveConversation::AnonGroup(id) => {
                 self.client.anon_groups().leave_group(id).await?;
                 self.purge_anon_group_history(id)?;
+                self.client
+                    .sections()
+                    .cleanup_deleted_conversation(&id.to_string(), &ConversationType::AnonGroup)
+                    .map_err(|e| ConversationError::Other(e.to_string()))?;
                 Ok(())
             }
             _ => Err(ConversationError::Other(
@@ -298,35 +302,9 @@ impl ConversationHandle {
             ActiveConversation::Channel(channel_id)
                 if self.client.is_former_channel(channel_id) =>
             {
-                let storage =
-                    |e: crate::error::StorageError| ConversationError::Other(e.to_string());
-                let messages = self
-                    .client
-                    .messages()
-                    .get_messages_local(channel_id, &ConversationType::Channel, None, u32::MAX)
-                    .map_err(ConversationError::Message)?;
-                let attachments: Vec<_> = messages
-                    .iter()
-                    .flat_map(|m| m.attachments.iter().copied())
-                    .collect::<std::collections::HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                let ids: Vec<_> = messages.into_iter().map(|m| m.id).collect();
                 self.client
-                    .messages()
-                    .message_repo
-                    .delete_batch(&ids)
-                    .map_err(storage)?;
-                self.client
-                    .attachments()
-                    .attachment_repo()
-                    .delete_unreferenced(&attachments)
-                    .map_err(storage)?;
-                self.client
-                    .channels()
-                    .channel_repo
-                    .delete_channel_cascade(channel_id)
-                    .map_err(storage)
+                    .clear_channel_local(channel_id)
+                    .map_err(|e| ConversationError::Other(e.to_string()))
             }
             ActiveConversation::AnonGroup(id)
                 if self.client.get_anon_group(id).is_some_and(|g| {
@@ -367,6 +345,31 @@ impl ConversationHandle {
             ActiveConversation::None => Err(ConversationError::NoConversation),
         };
         if result.is_ok() {
+            let cleanup_target = match &self.conversation {
+                ActiveConversation::AnonDm(id) => Some((id.to_string(), ConversationType::AnonDm)),
+                ActiveConversation::ServerDm { peer_id } => {
+                    Some((peer_id.to_string(), ConversationType::ServerDm))
+                }
+                ActiveConversation::Channel(id) => {
+                    Some((id.to_string(), ConversationType::Channel))
+                }
+                ActiveConversation::AnonGroup(id) => {
+                    Some((id.to_string(), ConversationType::AnonGroup))
+                }
+                ActiveConversation::None => None,
+            };
+            if let Some((conv_id, conv_type)) = cleanup_target
+                && let Err(error) = self
+                    .client
+                    .sections()
+                    .cleanup_deleted_conversation(&conv_id, &conv_type)
+            {
+                tracing::warn!(
+                    %conv_id,
+                    %error,
+                    "Failed to clean up deleted conversation sidebar state"
+                );
+            }
             self.client.clear_composer_conversation(self.conversation);
         }
         result
