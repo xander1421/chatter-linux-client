@@ -37,7 +37,7 @@ pub use conversation::open;
 pub use send::intercept_send;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -58,8 +58,6 @@ use crate::{
 // after navigation must not revive a picker launched in its previous session.
 static ACTIVE: Mutex<(Option<MeshConversation>, u64)> = Mutex::new((None, 0));
 
-/// This device's derived mesh account id, cached after the first lookup.
-static LOCAL_USER: OnceLock<String> = OnceLock::new();
 static SUCCESS_NOTICE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn show_success_notice(window: &MainWindow, notice: String) {
@@ -183,21 +181,26 @@ fn close_mesh_conversation(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         .set_active_tab("mesh".into());
 }
 
-/// This device's mesh account id as a string, for "is this message mine?".
-pub(super) fn local_user_id(ui_ctx: &Arc<ChatterClient>) -> String {
-    if let Some(cached) = LOCAL_USER.get() {
-        return cached.clone();
+/// Resolve the viewer user id string for `to_slint_with_user` on one mesh message.
+///
+/// Resolved dynamically per scope from core (no process-wide cache): returns
+/// `sender_id` when core confirms the sender matches our active identity or a
+/// previously rotated local broadcast epoch for `conversation`, otherwise
+/// returns the active scope's local user id (or empty string when mesh identity
+/// is unset).
+pub(super) fn viewer_user_id(
+    ui_ctx: &Arc<ChatterClient>,
+    conversation: &MeshConversation,
+    sender_id: &str,
+) -> String {
+    if let Ok(sender) = sender_id.parse::<chatter_core::domain::ids::UserId>()
+        && core_api::is_local_sender(ui_ctx, conversation, &sender)
+    {
+        return sender_id.to_owned();
     }
-    let resolved = core_api::local_user_id(ui_ctx)
+    core_api::local_user_id(ui_ctx, conversation)
         .map(|id| id.to_string())
-        .unwrap_or_default();
-    // Only cache a real answer: before the mesh identity is loaded the lookup
-    // can legitimately come back empty, and caching that would make every
-    // message we ever send look like someone else's.
-    if !resolved.is_empty() {
-        let _ = LOCAL_USER.set(resolved.clone());
-    }
-    resolved
+        .unwrap_or_default()
 }
 
 /// Wire the mesh surfaces: flip the Slint feature flag, hook the callbacks,
@@ -865,8 +868,17 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let ui_ctx = ui_ctx.clone();
             tokio::spawn(async move {
                 // Stop ingress before clearing pins so an in-flight announce
-                // cannot write them back while the wipe is in progress.
-                ui_ctx.stop_mesh().await;
+                // cannot write them back while the wipe is in progress. Bound
+                // shutdown so a stalled Tor/relay socket can never block
+                // panic-wipe from destroying on-device keys and messages.
+                if tokio::time::timeout(std::time::Duration::from_secs(2), ui_ctx.stop_mesh())
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        "mesh: stop_mesh timed out before panic wipe; proceeding with wipe"
+                    );
+                }
                 let wiped = core_api::panic_wipe(&ui_ctx);
                 run_ui!(weak, |w| {
                     close_mesh_conversation(&w, &ui_ctx);
@@ -1491,5 +1503,117 @@ fn handle_event(event: MeshEvent, weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<C
                 // start over its own stored state.
                 .set_notice(chatter_i18n::trf("Mesh: {}", &[&reason]).into()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_client() -> (tempfile::TempDir, Arc<ChatterClient>) {
+        let fixture = tempfile::tempdir().expect("tempdir");
+        let db_path =
+            chatter_core::system::Directories::with_base_dir(fixture.path().to_path_buf())
+                .expect("directories")
+                .database_path();
+        std::fs::write(
+            db_path
+                .parent()
+                .expect("db dir")
+                .join(chatter_core::system::keyring::NO_KEYRING_MARKER),
+            b"",
+        )
+        .expect("no-keyring marker");
+        let client = ChatterClient::builder()
+            .data_dir(fixture.path().to_string_lossy().to_string())
+            .build()
+            .expect("client");
+        (fixture, client)
+    }
+
+    #[tokio::test]
+    async fn dynamic_viewer_attribution_survives_disabled_start_scopes_and_rotation() {
+        let (_fixture, client) = test_client();
+        let room = MeshConversation::Room;
+        let priv_ch = MeshConversation::PrivateChannel("grp-ui".into());
+        let geo_a = MeshConversation::Geohash("u4pruy".into());
+        let geo_b = MeshConversation::Geohash("u4pruz".into());
+
+        // 1. Disabled start: core returns None and viewer_user_id returns ""
+        // without poisoning any static OnceLock cache.
+        assert_eq!(core_api::local_user_id(&client, &room), None);
+        assert_eq!(core_api::local_user_id(&client, &priv_ch), None);
+        assert_eq!(core_api::local_user_id(&client, &geo_a), None);
+        assert_eq!(viewer_user_id(&client, &room, "not-a-user"), "");
+
+        // 2. Enable mesh: each scope dynamically resolves its own local UserId.
+        client.set_mesh_enabled(true).await.expect("enable mesh");
+        let room_ep1 = core_api::local_user_id(&client, &room).expect("room ep1");
+        let priv_id = core_api::local_user_id(&client, &priv_ch).expect("private channel");
+        let geo_a_ep1 = core_api::local_user_id(&client, &geo_a).expect("geohash a ep1");
+        let geo_b_ep1 = core_api::local_user_id(&client, &geo_b).expect("geohash b ep1");
+
+        assert_ne!(priv_id, room_ep1);
+        assert_ne!(geo_a_ep1, room_ep1);
+        assert_ne!(geo_a_ep1, geo_b_ep1);
+
+        assert_eq!(
+            viewer_user_id(&client, &room, &room_ep1.to_string()),
+            room_ep1.to_string()
+        );
+        assert_eq!(
+            viewer_user_id(&client, &priv_ch, &priv_id.to_string()),
+            priv_id.to_string()
+        );
+        assert_ne!(
+            viewer_user_id(&client, &priv_ch, &room_ep1.to_string()),
+            room_ep1.to_string()
+        );
+        assert_eq!(
+            viewer_user_id(&client, &geo_a, &geo_a_ep1.to_string()),
+            geo_a_ep1.to_string()
+        );
+        assert_ne!(
+            viewer_user_id(&client, &geo_a, &geo_b_ep1.to_string()),
+            geo_b_ep1.to_string()
+        );
+
+        // 3. Rotate identity via disable + re-enable: new epoch resolves
+        // dynamically AND historical epoch messages still attribute as own.
+        client.set_mesh_enabled(false).await.expect("disable mesh");
+        assert_eq!(core_api::local_user_id(&client, &room), None);
+
+        client.set_mesh_enabled(true).await.expect("re-enable mesh");
+        let room_ep2 = core_api::local_user_id(&client, &room).expect("room ep2");
+        let geo_a_ep2 = core_api::local_user_id(&client, &geo_a).expect("geohash a ep2");
+        let priv_after = core_api::local_user_id(&client, &priv_ch).expect("private after");
+        assert_ne!(room_ep2, room_ep1);
+        assert_ne!(geo_a_ep2, geo_a_ep1);
+        assert_eq!(priv_after, priv_id);
+
+        assert_eq!(
+            viewer_user_id(&client, &room, &room_ep1.to_string()),
+            room_ep1.to_string(),
+            "historical rotated room message must still match viewer"
+        );
+        assert_eq!(
+            viewer_user_id(&client, &room, &room_ep2.to_string()),
+            room_ep2.to_string()
+        );
+        assert_eq!(
+            viewer_user_id(&client, &geo_a, &geo_a_ep1.to_string()),
+            geo_a_ep1.to_string(),
+            "historical rotated geohash message must still match viewer"
+        );
+        assert_eq!(
+            viewer_user_id(&client, &geo_a, &geo_a_ep2.to_string()),
+            geo_a_ep2.to_string()
+        );
+
+        let stranger = chatter_core::domain::ids::UserId::new().to_string();
+        assert_ne!(viewer_user_id(&client, &room, &stranger), stranger);
+        assert_ne!(viewer_user_id(&client, &geo_a, &stranger), stranger);
+
+        client.set_mesh_enabled(false).await.expect("cleanup disable");
     }
 }

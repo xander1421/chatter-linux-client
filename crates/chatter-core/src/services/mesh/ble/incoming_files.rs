@@ -422,7 +422,11 @@ impl BleRuntime {
         }
 
         let part = self.files_in.part_path(transfer_id);
-        let Some(transfer) = self.files_in.take(transfer_id) else {
+        // Keep the transfer registered in `self.files_in` until storage succeeds
+        // (or `already_stored == Ok(true)`), so a transient store error stays
+        // eligible for `maintenance.rs`'s completed-transfer retry loop and a
+        // repeated manifest cannot truncate the intact `.part` file.
+        let Some(transfer) = self.files_in.get(transfer_id) else {
             return;
         };
 
@@ -455,16 +459,16 @@ impl BleRuntime {
         ) {
             Ok(attachment) => attachment,
             Err(error) => {
-                // The partial file is deliberately left on disk. Everything else
-                // about this transfer is gone from the air, and re-requesting is
-                // not possible — the bytes are all here, only the encryption or
-                // the row write failed, and a retry after the user frees disk
-                // space is the one recovery left.
+                // The partial file and in-memory transfer entry are deliberately
+                // kept intact so maintenance retries storage and repeated
+                // manifests treat the transfer as unchanged rather than
+                // truncating `.part`.
+                let bytes = transfer.manifest.total_size;
                 tracing::error!(
                     target: "mesh::ble",
                     %error,
                     transfer = %transfer_hex,
-                    bytes = transfer.manifest.total_size,
+                    bytes,
                     "a completed chunked transfer could not be stored"
                 );
                 self.degraded(format!(
@@ -472,6 +476,9 @@ impl BleRuntime {
                 ));
                 return;
             }
+        };
+        let Some(transfer) = self.files_in.take(transfer_id) else {
+            return;
         };
         self.files_in.finish(transfer_id);
 

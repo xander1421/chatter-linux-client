@@ -85,7 +85,6 @@ pub fn open(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, id: &str) {
         if !owner.is_current() {
             return;
         }
-        let local_user = super::local_user_id(&ui_ctx);
         // Oldest first, the same page size every other conversation loads.
         let messages = match core_api::history(
             &ui_ctx,
@@ -130,10 +129,16 @@ pub fn open(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, id: &str) {
         );
         let display = crate::bin_ui::converters::prepare_rows(rows, true, generation).await;
 
+        let ui_ctx_view = ui_ctx.clone();
+        let conversation_view = conversation.clone();
         crate::run_history_ui!(weak, owner, |w| {
             let items: Vec<MessageItemData> = display
                 .iter()
-                .map(|m| m.to_slint_with_user(&local_user))
+                .map(|m| {
+                    let viewer =
+                        super::viewer_user_id(&ui_ctx_view, &conversation_view, &m.row.sender_id);
+                    m.to_slint_with_user(&viewer)
+                })
                 .collect();
             w.global::<crate::ChatPane>().set_messages(ModelRc::new(
                 crate::bin_ui::message_model::MessageModel::from(items),
@@ -308,9 +313,13 @@ pub(super) fn append_incoming(
     .map(Into::into)
     .collect();
 
-    let local_user = super::local_user_id(ui_ctx);
     for item in display.iter() {
-        items.push(item.to_slint_with_user(&local_user));
+        let viewer = if message.is_local {
+            item.row.sender_id.clone()
+        } else {
+            super::viewer_user_id(ui_ctx, &message.conversation, &item.row.sender_id)
+        };
+        items.push(item.to_slint_with_user(&viewer));
     }
     window
         .global::<crate::ChatPane>()

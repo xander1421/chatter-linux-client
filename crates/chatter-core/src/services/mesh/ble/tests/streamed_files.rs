@@ -801,3 +801,145 @@ async fn a_blocked_peers_manifest_and_chunks_are_dropped() {
     runtime.on_file_manifest(&manifest_packet(&sender, &identity, &other, true), &sender);
     assert!(runtime.files_in.get(&other.transfer_id).is_none());
 }
+
+#[tokio::test]
+async fn transient_store_error_preserves_completed_transfer_for_retry_and_resists_repeat_manifest()
+{
+    use crate::storage::{
+        Database,
+        repositories::{
+            AttachmentRepository, MeshConversationRepository, MeshDeliveryRepository,
+            MessageRepository,
+        },
+    };
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = Arc::new(
+        Database::open(&dir.path().join("m8_transient.db"), "testpass").expect("open db"),
+    );
+    db.run_migrations().expect("migrations");
+    crate::test_tempdir::hold(dir);
+
+    let timeline = Arc::new(crate::services::mesh::timeline::MeshTimeline::new(
+        Arc::new(MessageRepository::new(db.clone())),
+        Arc::new(MeshConversationRepository::new(db.clone())),
+        Arc::new(MeshDeliveryRepository::new(db.clone())),
+        Arc::new(AttachmentRepository::new(db.clone())),
+    ));
+    let events = MeshEvents::new(64, Arc::clone(&timeline));
+
+    let config = MeshConfig::default();
+    config.set_public_chat(true);
+    let radio = MockLink::shared();
+    let local_identity = Arc::new(MeshIdentity::generate(&mut os_rng()));
+    let state = Arc::new(MeshState::new());
+    let nostr_state = Arc::new(NostrState::new());
+    let storage = Arc::new(MemoryStorage::new()) as Arc<dyn Storage>;
+    let router = Arc::new(RouterHandle::spawn(super::super::router::RouterDeps {
+        state: Arc::clone(&state),
+        nostr_state: Arc::clone(&nostr_state),
+        identity: Arc::new(parking_lot::RwLock::new(Some(Arc::clone(&local_identity)))),
+        storage: Arc::new(MemoryStorage::new()),
+        sealer: Arc::new(NoopSealer),
+        ble: crate::services::mesh::CommandBus::new().0,
+        nostr: crate::services::mesh::CommandBus::new().0,
+        events: events.clone(),
+        bridge_enabled: false,
+    }));
+    let mut runtime = BleRuntime::new(
+        Arc::clone(&radio) as Arc<dyn MeshLink>,
+        Arc::clone(&state),
+        nostr_state,
+        local_identity,
+        Arc::new(config),
+        events,
+        router,
+        storage,
+        Arc::new(NoopSealer),
+        Arc::new(MeshBindingStore::new(db.clone())),
+        Arc::new(PrivateChannelStore::new(db.clone())),
+        Arc::new(KeyStore::new(db.clone())),
+        Arc::new(parking_lot::Mutex::new(())),
+    );
+    isolate_spool(&mut runtime);
+
+    let sender_id = MeshIdentity::generate(&mut os_rng());
+    let sender = register_verified_peer(&state, &sender_id, "wanderer");
+    let bytes = body(2_048);
+    let manifest = test_manifest([0x88; 8], &bytes);
+    let manifest_pkt = manifest_packet(&sender, &sender_id, &manifest, true);
+
+    // Inject a transient storage error on attachment persistence after digest verification.
+    {
+        let conn = db.connection().expect("db conn");
+        conn.execute_batch(
+            "CREATE TRIGGER fail_attachment_insert
+             BEFORE INSERT ON attachments
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated transient disk full');
+             END;",
+        )
+        .expect("install trigger");
+    }
+
+    runtime.on_file_manifest(&manifest_pkt, &sender);
+    runtime.on_file_chunk(
+        &chunk_packet(&sender, &sender_id, &manifest, &bytes, 0, true),
+        &sender,
+    );
+    runtime.on_file_chunk(
+        &chunk_packet(&sender, &sender_id, &manifest, &bytes, 1, true),
+        &sender,
+    );
+
+    // Storage failed transiently: no message stored yet, but the completed
+    // transfer MUST remain in `files_in` and eligible for `completed()` retry.
+    assert!(
+        timeline
+            .history(&MeshConversation::Room, None, 10)
+            .expect("history")
+            .is_empty(),
+        "failed store must not emit a row"
+    );
+    assert!(
+        runtime.files_in.get(&manifest.transfer_id).is_some(),
+        "transient store error must not remove the transfer from files_in"
+    );
+    assert_eq!(runtime.files_in.completed(), vec![manifest.transfer_id]);
+
+    // A repeated manifest arriving before retry must treat the transfer as
+    // Unchanged rather than truncating the intact `.part` file.
+    runtime.on_file_manifest(&manifest_pkt, &sender);
+    let part = runtime.files_in.part_path(&manifest.transfer_id);
+    assert_eq!(
+        std::fs::read(&part).expect("part still readable"),
+        bytes,
+        "repeat manifest must not truncate a completed transfer awaiting store retry"
+    );
+    assert_eq!(runtime.files_in.completed(), vec![manifest.transfer_id]);
+
+    // End the transient storage error and run maintenance cleanup's retry loop.
+    {
+        let conn = db.connection().expect("db conn");
+        conn.execute_batch("DROP TRIGGER fail_attachment_insert;")
+            .expect("drop trigger");
+    }
+    runtime.cleanup(now_millis(), now_secs());
+
+    let history = timeline
+        .history(&MeshConversation::Room, None, 10)
+        .expect("history");
+    assert_eq!(
+        history.len(),
+        1,
+        "maintenance retry must store the completed file once storage recovers"
+    );
+    let attachments = mapping::attachments_of(&history[0]);
+    assert_eq!(attachments.len(), 1);
+    assert!(
+        crate::services::attachment::attachment_file_path(&attachments[0]).exists(),
+        "stored attachment file must exist on disk"
+    );
+    assert!(runtime.files_in.is_empty());
+    assert!(runtime.files_in.completed().is_empty());
+}

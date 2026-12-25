@@ -1519,3 +1519,197 @@ async fn a_sent_file_is_signed_and_broadcast_with_the_payload_intact() {
     // stored a second time.
     assert!(state.with(|inner| inner.self_broadcasts.contains(&packet)));
 }
+
+fn wrap_single_fragment(
+    inner: &BitchatPacket,
+    fragment_id: [u8; 8],
+    outer_timestamp_ms: u64,
+    outer_ttl: u8,
+) -> BitchatPacket {
+    let encoded = codec::encode(inner, false).expect("inner packet encodes");
+    let mut payload = Vec::with_capacity(chatter_mesh::fragment::FRAGMENT_HEADER_LEN + encoded.len());
+    payload.extend_from_slice(&fragment_id);
+    payload.extend_from_slice(&0u16.to_be_bytes());
+    payload.extend_from_slice(&1u16.to_be_bytes());
+    payload.push(inner.msg_type);
+    payload.extend_from_slice(&encoded);
+    BitchatPacket::new(
+        MessageType::Fragment,
+        inner.sender_id,
+        inner.recipient_id,
+        outer_timestamp_ms,
+        payload,
+        outer_ttl,
+    )
+}
+
+#[tokio::test]
+async fn fragment_wrapped_stale_and_replayed_leave_is_rejected() {
+    let (mut runtime, _radio, state) = runtime();
+    let link = LinkId::new("/mock/frag-leave");
+    state.with(|inner| {
+        inner.links.link_up(link.clone(), LinkRole::Central);
+        inner.links.set_writable(&link, true);
+        inner.max_write.insert(link.clone(), 512);
+    });
+
+    let alice_id = MeshIdentity::generate(&mut os_rng());
+    let alice = register_verified_peer(&state, &alice_id, "Alice");
+    let now = now_millis();
+
+    // 1. Stale signed Leave (5 minutes old, outside ±2 min skew) wrapped in a
+    // fresh 1-fragment envelope must be rejected by IngressGuard on `inner`.
+    let mut stale_leave = BitchatPacket::new(
+        MessageType::Leave,
+        alice.to_routing_bytes().expect("routing bytes"),
+        None,
+        now.saturating_sub(300_000),
+        Vec::new(),
+        chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
+    );
+    stale_leave.signature = Some(sign_packet(&alice_id, &stale_leave).expect("sign"));
+    let wrapped_stale = wrap_single_fragment(&stale_leave, [1u8; 8], now, 7);
+    runtime.on_packet(&link, wrapped_stale).await;
+    assert!(
+        state.with(|s| s.peers.info(&alice).is_some()),
+        "stale 1-fragment-wrapped Leave must not evict an active peer"
+    );
+
+    // 2. Fresh signed Leave delivered once is processed and recorded in dedup.
+    let mut fresh_leave = BitchatPacket::new(
+        MessageType::Leave,
+        alice.to_routing_bytes().expect("routing bytes"),
+        None,
+        now,
+        Vec::new(),
+        chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
+    );
+    fresh_leave.signature = Some(sign_packet(&alice_id, &fresh_leave).expect("sign"));
+    let wrapped_first = wrap_single_fragment(&fresh_leave, [2u8; 8], now, 7);
+    runtime.on_packet(&link, wrapped_first).await;
+    assert!(
+        state.with(|s| s.peers.info(&alice).is_none()),
+        "first fresh Leave should take effect"
+    );
+
+    // Alice reconnects and announces again within the 2-minute skew window.
+    let _ = register_verified_peer(&state, &alice_id, "Alice");
+    assert!(state.with(|s| s.peers.info(&alice).is_some()));
+
+    // Replaying the exact same captured Leave inside a 1-fragment wrapper with
+    // a new fragment_id must be rejected by MessageDeduplicator on `inner`.
+    let wrapped_replay = wrap_single_fragment(&fresh_leave, [3u8; 8], now, 7);
+    runtime.on_packet(&link, wrapped_replay).await;
+    assert!(
+        state.with(|s| s.peers.info(&alice).is_some()),
+        "replayed 1-fragment-wrapped Leave must be rejected as duplicate"
+    );
+}
+
+#[tokio::test]
+async fn fragment_wrapped_stale_and_replayed_file_chunk_request_is_rejected() {
+    let (mut runtime, _radio, state, _timeline) = runtime_parts();
+    let link = writable_link(&state, "/mock/frag-fcr", 2048);
+
+    // Stage an outbound streamed file and drain its initial chunk send so only
+    // newly accepted FileChunkRequests will re-queue chunk 0.
+    let file = tempfile::NamedTempFile::new().expect("temp file");
+    let bytes = body(2_048);
+    std::fs::write(file.path(), &bytes).expect("write");
+    let manifest = test_manifest([0x44; 8], &bytes);
+    runtime
+        .start_streamed_file("MSG-FCR-1", manifest.clone(), file.path().to_path_buf())
+        .await;
+    // Drain the initial two chunks so outbound has no chunks pending.
+    for _ in 0..4 {
+        if let Some(out) = runtime.files_out.get_mut(&manifest.transfer_id) {
+            let _ = out.next_chunk();
+        }
+    }
+    assert!(
+        runtime
+            .files_out
+            .get_mut(&manifest.transfer_id)
+            .expect("outbound")
+            .next_chunk()
+            .is_none()
+    );
+
+    let asker_id = MeshIdentity::generate(&mut os_rng());
+    let asker = register_verified_peer(&state, &asker_id, "Asker");
+    let now = now_millis();
+    let req_payload = FileChunkRequest::new(manifest.transfer_id, vec![0])
+        .expect("valid request")
+        .encode()
+        .expect("encode");
+
+    // 1. Stale 1-fragment-wrapped FileChunkRequest (5 min old) with fresh outer
+    // timestamp must be rejected by IngressGuard on `inner`.
+    let mut stale_req = BitchatPacket::new(
+        MessageType::FileChunkRequest,
+        asker.to_routing_bytes().expect("routing bytes"),
+        None,
+        now.saturating_sub(300_000),
+        req_payload.clone(),
+        chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
+    );
+    stale_req.signature = Some(sign_packet(&asker_id, &stale_req).expect("sign"));
+    runtime
+        .on_packet(&link, wrap_single_fragment(&stale_req, [4u8; 8], now, 7))
+        .await;
+    assert!(
+        runtime
+            .files_out
+            .get_mut(&manifest.transfer_id)
+            .expect("outbound")
+            .next_chunk()
+            .is_none(),
+        "stale 1-fragment FileChunkRequest must not trigger retransmission"
+    );
+
+    // 2. First fresh 1-fragment-wrapped FileChunkRequest is accepted once.
+    let mut fresh_req = BitchatPacket::new(
+        MessageType::FileChunkRequest,
+        asker.to_routing_bytes().expect("routing bytes"),
+        None,
+        now,
+        req_payload,
+        chatter_mesh::relay::MESSAGE_TTL_DEFAULT,
+    );
+    fresh_req.signature = Some(sign_packet(&asker_id, &fresh_req).expect("sign"));
+    runtime
+        .on_packet(&link, wrap_single_fragment(&fresh_req, [5u8; 8], now, 7))
+        .await;
+    assert_eq!(
+        runtime
+            .files_out
+            .get_mut(&manifest.transfer_id)
+            .expect("outbound")
+            .next_chunk(),
+        Some(0),
+        "first fresh FileChunkRequest should queue chunk 0"
+    );
+    assert!(
+        runtime
+            .files_out
+            .get_mut(&manifest.transfer_id)
+            .expect("outbound")
+            .next_chunk()
+            .is_none()
+    );
+
+    // 3. Replaying the same fresh FileChunkRequest under a new fragment_id must
+    // be dropped by MessageDeduplicator instead of amplifying retransmissions.
+    runtime
+        .on_packet(&link, wrap_single_fragment(&fresh_req, [6u8; 8], now, 7))
+        .await;
+    assert!(
+        runtime
+            .files_out
+            .get_mut(&manifest.transfer_id)
+            .expect("outbound")
+            .next_chunk()
+            .is_none(),
+        "replayed 1-fragment FileChunkRequest must be rejected by deduplicator"
+    );
+}

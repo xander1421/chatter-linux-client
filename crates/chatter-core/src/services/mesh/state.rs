@@ -11,7 +11,7 @@
 //! all pure computation over in-memory maps; nothing inside one does IO, and
 //! nothing holds the guard across an `.await`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chatter_mesh::dedup::MessageDeduplicator;
@@ -525,6 +525,47 @@ pub fn link_candidates_locked(state: &LinkStateInner) -> Vec<LinkCandidate> {
         .collect()
 }
 
+/// Maximum number of geohash participants tracked in `NostrState::dm_origin`
+/// and `NostrState::nicknames`. Bounded to prevent unbounded heap growth from
+/// hostile public relays flooding distinct pubkeys.
+pub const NOSTR_PARTICIPANT_CAP: usize = 1_024;
+/// Maximum byte length stored for a Nostr participant's self-asserted nickname.
+pub const MAX_NOSTR_NICKNAME_BYTES: usize = 64;
+
+/// Truncate a self-asserted nickname to at most [`MAX_NOSTR_NICKNAME_BYTES`]
+/// bytes without splitting a multi-byte UTF-8 scalar value.
+#[must_use]
+pub fn clamp_nostr_nickname(nickname: &str) -> String {
+    if nickname.len() <= MAX_NOSTR_NICKNAME_BYTES {
+        return nickname.to_owned();
+    }
+    let mut end = MAX_NOSTR_NICKNAME_BYTES;
+    while end > 0 && !nickname.is_char_boundary(end) {
+        end -= 1;
+    }
+    nickname[..end].to_owned()
+}
+
+fn insert_bounded_participant(
+    map: &mut BTreeMap<PeerId, String>,
+    order: &mut VecDeque<PeerId>,
+    peer: PeerId,
+    value: String,
+    cap: usize,
+) {
+    if map.contains_key(&peer) {
+        order.retain(|existing| existing != &peer);
+    }
+    map.insert(peer.clone(), value);
+    order.push_back(peer);
+    while map.len() > cap {
+        let Some(evicted) = order.pop_front() else {
+            break;
+        };
+        map.remove(&evicted);
+    }
+}
+
 /// What the Nostr half knows, readable synchronously for the same reason.
 pub struct NostrState {
     inner: Mutex<NostrStateInner>,
@@ -541,9 +582,13 @@ pub struct NostrStateInner {
     /// addressed from the identity of the cell the conversation happens in, so
     /// without this there is no sender key to sign with.
     pub dm_origin: BTreeMap<PeerId, String>,
+    /// Recency order for `dm_origin` eviction.
+    dm_origin_order: VecDeque<PeerId>,
     /// Display names seen for geohash participants, keyed by their `nostr:` or
     /// `nostr_` peer ID.
     pub nicknames: BTreeMap<PeerId, String>,
+    /// Recency order for `nicknames` eviction.
+    nickname_order: VecDeque<PeerId>,
 }
 
 impl Default for NostrState {
@@ -596,10 +641,59 @@ impl NostrState {
     /// with the matching cell identity.
     pub fn note_participant(&self, peer: PeerId, cell: &str, nickname: Option<String>) {
         self.with(|state| {
-            state.dm_origin.insert(peer.clone(), cell.to_string());
+            insert_bounded_participant(
+                &mut state.dm_origin,
+                &mut state.dm_origin_order,
+                peer.clone(),
+                cell.to_string(),
+                NOSTR_PARTICIPANT_CAP,
+            );
             if let Some(nickname) = nickname {
-                state.nicknames.insert(peer, nickname);
+                let clamped = clamp_nostr_nickname(&nickname);
+                insert_bounded_participant(
+                    &mut state.nicknames,
+                    &mut state.nickname_order,
+                    peer,
+                    clamped,
+                    NOSTR_PARTICIPANT_CAP,
+                );
             }
+        });
+    }
+
+    /// Prune all participant origins and nicknames associated with `cell`.
+    pub fn forget_cell(&self, cell: &str) {
+        self.with(|state| {
+            let mut removed = Vec::new();
+            state.dm_origin.retain(|peer, origin| {
+                if origin.as_str() == cell {
+                    removed.push(peer.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            if !removed.is_empty() {
+                state
+                    .dm_origin_order
+                    .retain(|peer| state.dm_origin.contains_key(peer));
+                for peer in &removed {
+                    state.nicknames.remove(peer);
+                }
+                state
+                    .nickname_order
+                    .retain(|peer| state.nicknames.contains_key(peer));
+            }
+        });
+    }
+
+    /// Clear all cached participant origins and nicknames (e.g. bridge stop).
+    pub fn clear_participants(&self) {
+        self.with(|state| {
+            state.dm_origin.clear();
+            state.dm_origin_order.clear();
+            state.nicknames.clear();
+            state.nickname_order.clear();
         });
     }
 
@@ -799,6 +893,59 @@ mod tests {
         assert_eq!(state.dm_origin(&peer(&key)).as_deref(), Some("u4pruy"));
         assert_eq!(state.nickname(&peer(&key)).as_deref(), Some("wanderer"));
         assert!(state.knows_peer(&peer(&key)));
+    }
+
+    #[test]
+    fn participant_maps_are_bounded_and_nicknames_clamped_utf8_safely() {
+        let state = NostrState::new();
+        for i in 0..(NOSTR_PARTICIPANT_CAP + 128) {
+            let id = peer(&format!("nostr_{i:064x}"));
+            state.note_participant(id, "u4pruy", Some(format!("nick-{i}")));
+        }
+        state.with(|inner| {
+            assert_eq!(inner.dm_origin.len(), NOSTR_PARTICIPANT_CAP);
+            assert_eq!(inner.dm_origin_order.len(), NOSTR_PARTICIPANT_CAP);
+            assert_eq!(inner.nicknames.len(), NOSTR_PARTICIPANT_CAP);
+            assert_eq!(inner.nickname_order.len(), NOSTR_PARTICIPANT_CAP);
+        });
+        // Oldest entries were evicted, newest survived.
+        assert!(state.dm_origin(&peer(&format!("nostr_{:064x}", 0))).is_none());
+        assert!(state.nickname(&peer(&format!("nostr_{:064x}", 0))).is_none());
+        let newest = peer(&format!("nostr_{:064x}", NOSTR_PARTICIPANT_CAP + 127));
+        assert_eq!(state.dm_origin(&newest).as_deref(), Some("u4pruy"));
+
+        // Multi-byte UTF-8 nickname (each emoji is 4 bytes; 20 * 4 = 80 bytes -> clamped to 64).
+        let emoji_peer = peer(&format!("nostr_{}", "e".repeat(64)));
+        let long_utf8 = "🔥".repeat(20);
+        state.note_participant(emoji_peer.clone(), "u4pruz", Some(long_utf8));
+        let stored = state.nickname(&emoji_peer).expect("stored");
+        assert!(stored.len() <= MAX_NOSTR_NICKNAME_BYTES);
+        assert_eq!(stored, "🔥".repeat(16));
+
+        // 63 ASCII bytes + 4-byte emoji = 67 bytes -> clamped cleanly to 63 bytes (char boundary).
+        let boundary_peer = peer(&format!("nostr_{}", "f".repeat(64)));
+        let boundary = format!("{}🔥", "a".repeat(63));
+        state.note_participant(boundary_peer.clone(), "u4pruz", Some(boundary));
+        let stored_boundary = state.nickname(&boundary_peer).expect("stored");
+        assert_eq!(stored_boundary.len(), 63);
+        assert_eq!(stored_boundary, "a".repeat(63));
+
+        // Pruning a cell removes both dm_origin and nicknames for that cell only.
+        state.forget_cell("u4pruz");
+        assert!(state.dm_origin(&emoji_peer).is_none());
+        assert!(state.nickname(&emoji_peer).is_none());
+        assert!(state.dm_origin(&boundary_peer).is_none());
+        assert!(state.nickname(&boundary_peer).is_none());
+        assert_eq!(state.dm_origin(&newest).as_deref(), Some("u4pruy"));
+        assert!(state.nickname(&newest).is_some());
+
+        state.clear_participants();
+        state.with(|inner| {
+            assert!(inner.dm_origin.is_empty());
+            assert!(inner.dm_origin_order.is_empty());
+            assert!(inner.nicknames.is_empty());
+            assert!(inner.nickname_order.is_empty());
+        });
     }
 }
 

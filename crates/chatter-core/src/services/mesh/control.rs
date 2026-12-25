@@ -82,6 +82,7 @@ impl MeshService {
         self.identity_wiped
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.identity.write().take();
+        self.local_epochs.write().clear();
         self.private_group_identity.write().take();
         self.config.set_nickname(String::new());
         self.config.set_bridge_mode(false);

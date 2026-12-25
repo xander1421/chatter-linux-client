@@ -50,9 +50,10 @@ fn service_with_events(
     let nostr_state = Arc::new(NostrState::new());
     let timeline = timeline::temp_timeline();
     let identity_store = timeline::temp_identity_store();
-    let identity = Arc::new(parking_lot::RwLock::new(Some(Arc::new(
-        MeshIdentity::generate(&mut crate::crypto::os_rng()),
-    ))));
+    let identity_value = Arc::new(MeshIdentity::generate(&mut crate::crypto::os_rng()));
+    let local_epochs = identity::LocalEpochs::default();
+    identity::record_local_epoch(&local_epochs, &identity_value);
+    let identity = Arc::new(parking_lot::RwLock::new(Some(identity_value)));
     let dir = tempfile::tempdir().expect("mesh stores temp dir");
     let db = Arc::new(
         crate::storage::Database::open(&dir.path().join("mesh_stores.db"), "testpass")
@@ -93,6 +94,7 @@ fn service_with_events(
         // nothing to report.
         sealer_unavailable: None,
         identity,
+        local_epochs,
         private_group_identity: Arc::new(parking_lot::RwLock::new(Some(
             identity_store.private_group_identity().unwrap(),
         ))),
@@ -161,6 +163,104 @@ async fn the_disabled_mesh_has_no_identity_until_it_is_enabled() {
     service.shutdown().await;
     assert!(service.local_peer().is_empty());
     assert!(!radio.is_started());
+}
+
+#[tokio::test]
+async fn local_user_id_and_sender_attribution_track_disabled_scopes_and_rotation() {
+    use crate::storage::{
+        Database,
+        repositories::{AttachmentRepository, MeshConversationRepository, MeshDeliveryRepository},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("mesh_m9.db"), "testpass").unwrap());
+    db.run_migrations().unwrap();
+    let store = Arc::new(MeshIdentityStore::new(db.clone()));
+    let service = MeshService::new(
+        MeshDeps {
+            key_store: Arc::new(KeyStore::new(db.clone())),
+            binding_store: Arc::new(MeshBindingStore::new(db.clone())),
+            private_channels: Arc::new(PrivateChannelStore::new(db.clone())),
+            identity_store: store,
+            storage: Arc::new(MemoryStorage::new()),
+            messages: Arc::new(MessageRepository::new(db.clone())),
+            conversations: Arc::new(MeshConversationRepository::new(db.clone())),
+            deliveries: Arc::new(MeshDeliveryRepository::new(db.clone())),
+            attachments: Arc::new(AttachmentRepository::new(db)),
+            sealer: Arc::new(NoopSealer),
+            relay_connector: None,
+            radio_factory: Some(Arc::new(|| MockLink::shared() as Arc<dyn MeshLink>)),
+        },
+        MeshConfig::default(),
+    )
+    .unwrap();
+
+    let room = MeshConversation::Room;
+    let dm = MeshConversation::Dm(PeerId::from_str("deadbeefdeadbeef"));
+    let priv_ch = MeshConversation::PrivateChannel("grp-1".into());
+    let geo_a = MeshConversation::Geohash("u4pruy".into());
+    let geo_b = MeshConversation::Geohash("u4pruz".into());
+
+    // 1. Disabled mesh: identity unset -> None for every scope (never hash empty PeerId).
+    for conv in [&room, &dm, &priv_ch, &geo_a] {
+        assert_eq!(service.local_user_id_for(conv), None);
+    }
+    let bogus_empty = mapping::peer_user_id(&PeerId::default());
+    assert!(!service.is_local_sender(&room, &bogus_empty));
+
+    // 2. Enable mesh -> Epoch 1: scopes resolve dynamically to their own identities.
+    service.start().await.unwrap();
+    let room_ep1 = service.local_user_id_for(&room).expect("room epoch 1");
+    let dm_ep1 = service.local_user_id_for(&dm).expect("dm epoch 1");
+    let priv_id = service.local_user_id_for(&priv_ch).expect("private channel");
+    let geo_a_ep1 = service.local_user_id_for(&geo_a).expect("geohash a epoch 1");
+    let geo_b_ep1 = service.local_user_id_for(&geo_b).expect("geohash b epoch 1");
+
+    assert_eq!(room_ep1, dm_ep1);
+    assert_ne!(priv_id, room_ep1, "private channel uses private_group_identity");
+    assert_ne!(geo_a_ep1, room_ep1, "geohash uses per-cell chat_peer");
+    assert_ne!(geo_a_ep1, geo_b_ep1, "distinct geohash cells derive distinct identities");
+
+    assert!(service.is_local_sender(&room, &room_ep1));
+    assert!(service.is_local_sender(&priv_ch, &priv_id));
+    assert!(!service.is_local_sender(&priv_ch, &room_ep1));
+    assert!(service.is_local_sender(&geo_a, &geo_a_ep1));
+    assert!(!service.is_local_sender(&geo_a, &geo_b_ep1));
+
+    // 3. Rotate to Epoch 2 via stop + restart (which advances broadcast epoch while
+    // keeping private_group_identity stable).
+    service.shutdown().await;
+    assert_eq!(service.local_user_id_for(&room), None);
+    assert_eq!(service.local_user_id_for(&priv_ch), None);
+    assert_eq!(service.local_user_id_for(&geo_a), None);
+
+    service.start().await.unwrap();
+    let room_ep2 = service.local_user_id_for(&room).expect("room epoch 2");
+    let priv_id_after = service.local_user_id_for(&priv_ch).expect("private after");
+    let geo_a_ep2 = service.local_user_id_for(&geo_a).expect("geohash a epoch 2");
+
+    assert_ne!(room_ep2, room_ep1, "rotation produces a new broadcast peer id");
+    assert_ne!(geo_a_ep2, geo_a_ep1, "rotation derives a new geohash key");
+    assert_eq!(priv_id_after, priv_id, "private_group_identity survives radio rotation");
+
+    // Both current AND historical rotated epochs match `is_local_sender`.
+    assert!(service.is_local_sender(&room, &room_ep2));
+    assert!(service.is_local_sender(&room, &room_ep1));
+    assert!(service.is_local_sender(&geo_a, &geo_a_ep2));
+    assert!(service.is_local_sender(&geo_a, &geo_a_ep1));
+    assert!(!service.is_local_sender(&geo_b, &geo_a_ep1));
+
+    let stranger = mapping::peer_user_id(&PeerId::from_str("1111222233334444"));
+    assert!(!service.is_local_sender(&room, &stranger));
+    assert!(!service.is_local_sender(&geo_a, &stranger));
+
+    // 4. Panic wipe clears both active identity and historical epochs.
+    service.shutdown().await;
+    service.panic_wipe().unwrap();
+    assert_eq!(service.local_user_id_for(&room), None);
+    assert!(!service.is_local_sender(&room, &room_ep1));
+    assert!(!service.is_local_sender(&room, &room_ep2));
+    assert!(!service.is_local_sender(&geo_a, &geo_a_ep1));
 }
 
 #[test]

@@ -113,16 +113,15 @@ impl BleRuntime {
                     .any(|known| known.as_str() == address),
                 last_connect_attempt_ms: None,
             };
-            let peripheral = if state.links.count_role(LinkRole::Peripheral) > 0 {
-                PeripheralConnectionState::Connected
-            } else {
-                PeripheralConnectionState::Disconnected
-            };
+            // `peripheral_state` is the radio's per-address stale handle state
+            // (CoreBluetooth); never pass global inbound Peripheral link count,
+            // or every new peer is cancelled as stale whenever >=1 inbound link
+            // is up. Per-address link state is already conveyed via `existing`.
             state.scheduler.handle_discovery(
                 &candidate,
                 connected_or_connecting,
                 Some(existing),
-                peripheral,
+                PeripheralConnectionState::Disconnected,
                 now,
             )
         });
@@ -749,8 +748,17 @@ impl BleRuntime {
         });
 
         if packet.message_type() == Some(MessageType::Fragment) {
-            self.on_fragment(link, &packet, &claimed, &local, now_s)
-                .await;
+            self.on_fragment(
+                link,
+                &packet,
+                &claimed,
+                &local,
+                bound.as_ref(),
+                pairing_only,
+                now_ms,
+                now_s,
+            )
+            .await;
             return;
         }
         let retainable = self
@@ -828,12 +836,16 @@ impl BleRuntime {
 
     /// The assembler releases fragments for relay and gossip after index zero
     /// establishes their encoded type. Local dispatch also checks the full frame.
+    #[allow(clippy::too_many_arguments)]
     async fn on_fragment(
         &mut self,
         link: &LinkId,
         packet: &BitchatPacket,
         claimed: &PeerId,
         local: &PeerId,
+        bound: Option<&PeerId>,
+        pairing_only: bool,
+        now_ms: u64,
         now_s: u64,
     ) {
         let Ok((header, chunk)) = chatter_mesh::fragment::FragmentHeader::parse(packet) else {
@@ -866,51 +878,121 @@ impl BleRuntime {
                 .ok()
         });
         let Some(received) = received else { return };
+        let mut suppress_forwards = false;
         if let Some(bytes) = received.reassembled {
-            let accepted = if let Ok(mut inner) = codec::decode(&bytes)
-                && inner.msg_type == header.original_type
-                && inner.sender_id == packet.sender_id
-                && inner.message_type() != Some(MessageType::Fragment)
-            {
-                if private_group
-                    || matches!(
-                        inner.message_type(),
-                        Some(MessageType::NoiseHandshake | MessageType::NoiseEncrypted)
-                    )
-                {
-                    inner.ttl = inner.ttl.min(received.ttl);
-                }
-                if private_group {
-                    // A legacy group envelope exposes its ID and epoch in
-                    // fragment data. Forward only after checking the complete
-                    // envelope, and deduplicate the packet across fragment IDs.
-                    let key = MessageDeduplicator::dedup_key(&inner);
-                    if self
-                        .state
-                        .with(|state| state.dedup.is_duplicate(&key, now_s))
-                    {
-                        return;
-                    }
-                    if self.handle_typed(link, &inner, claimed).await {
-                        self.state
-                            .with(|state| state.dedup.mark_processed(&key, now_s));
-                        self.relay(link, &inner, local).await;
-                        return;
-                    }
-                    false
-                } else {
-                    self.handle_typed(link, &inner, claimed).await
-                }
-            } else {
-                false
+            let Ok(mut inner) = codec::decode(&bytes) else {
+                self.state
+                    .with(|state| state.fragments.reject_completion(packet, header));
+                return;
             };
+            if inner.msg_type != header.original_type
+                || inner.sender_id != packet.sender_id
+                || inner.message_type() == Some(MessageType::Fragment)
+            {
+                self.state
+                    .with(|state| state.fragments.reject_completion(packet, header));
+                return;
+            }
+            inner.ttl = inner.ttl.min(received.ttl);
+
+            if pairing_only {
+                let kind = broadcasts::packet_kind(&inner);
+                let disallowed = inner.is_rsr
+                    || bound.is_some_and(|peer| peer != claimed)
+                    || (kind == Some(MessageType::Announce) && inner.ttl != DIRECT_ANNOUNCE_TTL)
+                    || (kind != Some(MessageType::Announce) && !self.addressed_to_us(&inner));
+                if disallowed {
+                    self.state
+                        .with(|state| state.fragments.reject_completion(packet, header));
+                    return;
+                }
+            }
+
+            // Reassembled inner packets carry their own timestamp, RSR flag,
+            // and message type, so a fresh outer fragment wrapper must never
+            // bypass IngressGuard freshness/RSR/self-broadcast checks.
+            let validation_peer = if inner.is_rsr {
+                bound.cloned().unwrap_or_else(|| claimed.clone())
+            } else {
+                claimed.clone()
+            };
+            let solicited = self
+                .gossip
+                .is_valid_response(&validation_peer, inner.is_rsr, now_s);
+            let guard = self.guard;
+            let inner_accepted = self.state.with(|state| {
+                guard.evaluate(
+                    IngressInput {
+                        packet: &inner,
+                        claimed_sender: claimed,
+                        bound_peer: bound,
+                        local_peer: local,
+                        now_unix_millis: now_ms,
+                    },
+                    &state.self_broadcasts,
+                    |_| solicited,
+                )
+            });
+            let verified_stale_key = match inner_accepted {
+                Ok(_) => None,
+                Err(rejection) => {
+                    let admitted = match &rejection {
+                        IngressRejection::TimestampSkew { .. } => {
+                            self.stale_sync_answer_from(bound, &inner, claimed, now_ms, now_s)
+                        }
+                        _ => None,
+                    };
+                    let Some((_, author_key)) = admitted else {
+                        tracing::debug!(
+                            target: "mesh::ble",
+                            %rejection,
+                            msg_type = inner.msg_type,
+                            claimed_sender = %claimed,
+                            "reassembled packet rejected at ingress"
+                        );
+                        self.state
+                            .with(|state| state.fragments.reject_completion(packet, header));
+                        return;
+                    };
+                    Some(author_key)
+                }
+            };
+
+            // Deduplicate every reassembled packet across fragment IDs and
+            // unfragmented arrivals so 1-fragment wrapping cannot replay Leave
+            // or FileChunkRequest frames.
+            let dedup_key = MessageDeduplicator::should_deduplicate(&inner, local)
+                .then(|| MessageDeduplicator::dedup_key(&inner));
+            if let Some(key) = &dedup_key
+                && self.state.with(|state| {
+                    state.dedup.cleanup(now_s);
+                    state.dedup.contains(key)
+                })
+            {
+                return;
+            }
+
+            let accepted = self
+                .handle_typed_with_verdict(link, &inner, claimed, verified_stale_key)
+                .await;
             if !accepted {
                 self.state
                     .with(|state| state.fragments.reject_completion(packet, header));
                 return;
             }
+            if let Some(key) = dedup_key {
+                self.state
+                    .with(|state| state.dedup.mark_processed(&key, now_s));
+            }
+            if private_group {
+                if !pairing_only && verified_stale_key.is_none() {
+                    self.relay(link, &inner, local).await;
+                }
+                return;
+            }
+            suppress_forwards = pairing_only || verified_stale_key.is_some();
         }
-        if private_group {
+        if private_group || suppress_forwards {
             return;
         }
         for (ingress, fragment) in received.forwards {
@@ -927,6 +1009,7 @@ impl BleRuntime {
     /// Handle one decoded packet, and say whether the gossip store may keep it.
     ///
     /// A refused identity or public message must not be retained or re-gossiped.
+    #[cfg(test)]
     pub(super) async fn handle_typed(
         &mut self,
         link: &LinkId,
