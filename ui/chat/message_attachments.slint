@@ -124,7 +124,7 @@ export component MessageAttachments inherits VerticalLayout {
                     horizontal-alignment: center; vertical-alignment: center;
                 }
             }
-            if root.album-count > 10 && attachment.album-index == 9 && attachment.has-thumbnail: Rectangle {
+            if root.album-count > 10 && attachment.album-index == 9: Rectangle {
                 width: 100%; height: 100%; background: Colors.overlay;
                 Text {
                     width: 100%; height: 100%; text: "+" + (root.album-count - 10);

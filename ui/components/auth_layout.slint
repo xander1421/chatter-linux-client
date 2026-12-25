@@ -164,8 +164,8 @@ export component AuthCheckRow inherits Rectangle {
 export component AuthDialog inherits Rectangle {
     in property <bool> show-modal;
     in property <bool> full-page;
-    in property <length> top-inset;
-    in property <length> bottom-inset;
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
 
     accessible-role: groupbox;
     accessible-id: root.show-modal ? "modal-overlay" : "";

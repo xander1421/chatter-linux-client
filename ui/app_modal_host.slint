@@ -20,8 +20,6 @@ export component AppModalHost inherits Rectangle {
     in property <bool> compact-layout;
     in property <string> exiting-modal;
     in property <bool> is-mobile-platform;
-    in property <length> auth-top-inset;
-    in property <length> auth-bottom-inset;
     in property <string> connection-status;
     in property <bool> server-unreachable;
     in property <int> connection-reconnect-attempt;
@@ -339,14 +337,13 @@ export component AppModalHost inherits Rectangle {
         remove-avatar => { ModalHostState.edit-profile-remove-avatar(); }
     }
 
-    // Recovery Codes Modal
+    // Recovery Codes Modal — AppModalHost already lives inside MainWindow's
+    // inset content container, so AuthDialog insets stay 0px.
     if root.is-presented("recovery-codes"): RecoveryCodesModal {
         show-modal: root.active-modal == "recovery-codes";
         codes: AuthFlow.recovery-codes;
         full-page: root.compact-layout && !AuthFlow.recovery-codes-regenerated;
         touch: root.is-mobile-platform;
-        top-inset: root.auth-top-inset;
-        bottom-inset: root.auth-bottom-inset;
 
         confirmed => {
             if AuthFlow.recovery-codes-confirmed() {
@@ -370,8 +367,6 @@ export component AppModalHost inherits Rectangle {
         show-modal: root.active-modal == "sealed-sender-intro";
         full-page: root.compact-layout;
         touch: root.is-mobile-platform;
-        top-inset: root.auth-top-inset;
-        bottom-inset: root.auth-bottom-inset;
         allow-from-anyone <=> SettingsPane.settings-sealed-sender-unrestricted;
 
         confirmed => {
