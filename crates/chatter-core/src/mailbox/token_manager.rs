@@ -92,6 +92,59 @@ pub(crate) fn quota_pause_secs(now: i64) -> i64 {
 // Hold the cached manifest stable across fetch, verification and replacement.
 static MANIFEST_REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Minimum remaining validity (1 hour, in nanoseconds) required before a cached
+/// key is reused without attempting a manifest refresh.
+const MIN_CACHED_KEY_TTL_NS: u64 = 3_600_000_000_000;
+
+/// Freshness of the locally cached blind-signature key manifest.
+enum CachedManifestState {
+    /// `manifest.current` is still active and has > 1h TTL remaining.
+    Fresh(ServerPublicKey),
+    /// `manifest.next_key` has been promoted (`now >= next.valid_from`): still
+    /// cryptographically authenticated and usable if a refresh hits a transient
+    /// network error, but the manifest must be refetched so the client tracks
+    /// the server's 24h rotation stride instead of riding `next_key` for 47h.
+    PromotedFallback(ServerPublicKey),
+    /// Missing, invalid, or within 1h of expiry.
+    NeedsRefresh,
+}
+
+fn classify_cached_key(key: ServerPublicKey, now: u64) -> CachedManifestState {
+    if !key.is_valid_at(now) || key.valid_until.saturating_sub(now) <= MIN_CACHED_KEY_TTL_NS {
+        return CachedManifestState::NeedsRefresh;
+    }
+    if key.is_promoted() {
+        CachedManifestState::PromotedFallback(key)
+    } else {
+        CachedManifestState::Fresh(key)
+    }
+}
+
+fn resolve_refresh_result(
+    fetch: Result<ServerPublicKey, MailboxError>,
+    promoted_fallback: Option<ServerPublicKey>,
+    now: u64,
+) -> Result<ServerPublicKey, MailboxError> {
+    match fetch {
+        Ok(key) => Ok(key),
+        Err(err @ MailboxError::Network(_)) => {
+            if let Some(fallback) = promoted_fallback
+                && fallback.is_valid_at(now)
+                && fallback.valid_until.saturating_sub(now) > MIN_CACHED_KEY_TTL_NS
+            {
+                tracing::warn!(
+                    error = %err,
+                    key_id = %fallback.key_id,
+                    "TokenManager: manifest refresh failed transiently; using authenticated promoted next_key"
+                );
+                return Ok(fallback);
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 // The current RPC supplies a single manifest. An unknown, later current key
 // must pass the same inclusion and pinned-head checks as a first fetch.
 fn manifest_skipped_rotation(
@@ -223,18 +276,32 @@ impl TokenManager {
 
         let _refresh = MANIFEST_REFRESH.lock().await;
 
-        // Check for cached valid key first
+        // Check for cached valid key first. A promoted `next_key` triggers a
+        // refresh so the client advances on the server's 24h daily stride
+        // instead of riding the cached `next_key` for 47h down to 1h, while
+        // keeping the authenticated promoted key as a transient network fallback.
+        let now_nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(u64::MAX);
         tracing::info!("TokenManager: checking for cached server key...");
-        if let Some(key) = self.get_cached_server_key()? {
-            tracing::info!("TokenManager: found cached key, checking validity...");
-            if key.is_valid() {
-                tracing::info!("TokenManager: cached key is valid, using it");
+        let promoted_fallback = match self.get_cached_manifest_state_at(now_nanos)? {
+            CachedManifestState::Fresh(key) => {
+                tracing::info!("TokenManager: cached key is fresh, using it");
                 return Ok(key);
             }
-            tracing::info!("TokenManager: cached key expired");
-        } else {
-            tracing::info!("TokenManager: no cached key found");
-        }
+            CachedManifestState::PromotedFallback(key) => {
+                tracing::info!(
+                    key_id = %key.key_id,
+                    "TokenManager: cached manifest promoted next_key; refreshing manifest"
+                );
+                Some(key)
+            }
+            CachedManifestState::NeedsRefresh => {
+                tracing::info!("TokenManager: cached key absent or near expiry");
+                None
+            }
+        };
 
         let (cached, unreadable_cache) = match self.load_cached_manifest() {
             Ok(Some(previous)) => {
@@ -255,7 +322,7 @@ impl TokenManager {
         // Fetch new key from server with timeout to prevent hangs
         let settings = SettingsRepository::new(self.db.clone());
         let previous = cached.as_ref();
-        let (response, server_key) = ServerPublicKey::fetch_manifest(
+        let fetched = ServerPublicKey::fetch_manifest(
             |consistency| {
                 let mut client = client.clone();
                 async move {
@@ -273,7 +340,11 @@ impl TokenManager {
             &settings,
             kt,
         )
-        .await?;
+        .await;
+        let (response, server_key) = match fetched {
+            Ok(pair) => pair,
+            Err(err) => return resolve_refresh_result(Err(err), promoted_fallback, now_nanos),
+        };
         let discontinuity = match cached.as_ref() {
             Some(previous) if manifest_skipped_rotation(previous, &response)? => {
                 Some("skipped_rotation")
@@ -321,19 +392,40 @@ impl TokenManager {
 
     /// Cached DER/expiry rows are never a source of trust; verify the signed
     /// manifest again on every load and use its authenticated activation times.
+    ///
+    /// Returns `Some` only while `manifest.current` is still active with > 1h
+    /// remaining. Once `manifest.next_key` becomes active (`now >= next.valid_from`),
+    /// returns `None` so callers refresh on the server's 24h rotation stride
+    /// rather than reusing the promoted `next_key` down to 1h before expiry.
     pub fn get_cached_server_key(&self) -> Result<Option<ServerPublicKey>, MailboxError> {
-        let key = match self.load_cached_manifest() {
-            Ok(manifest) => manifest
-                .as_ref()
-                .and_then(|m| ServerPublicKey::from_manifest(m).ok()),
-            Err(MailboxError::InvalidServerKey(_)) => None,
-            Err(error) => return Err(error),
-        };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(u64::MAX);
-        Ok(key.filter(|k| k.valid_until.saturating_sub(now) > 3_600_000_000_000))
+        self.get_cached_server_key_at(now)
+    }
+
+    fn get_cached_server_key_at(&self, now: u64) -> Result<Option<ServerPublicKey>, MailboxError> {
+        match self.get_cached_manifest_state_at(now)? {
+            CachedManifestState::Fresh(key) => Ok(Some(key)),
+            CachedManifestState::PromotedFallback(_) | CachedManifestState::NeedsRefresh => {
+                Ok(None)
+            }
+        }
+    }
+
+    fn get_cached_manifest_state_at(&self, now: u64) -> Result<CachedManifestState, MailboxError> {
+        let key = match self.load_cached_manifest() {
+            Ok(manifest) => manifest
+                .as_ref()
+                .and_then(|m| ServerPublicKey::authenticated_manifest_at(m, now).ok()),
+            Err(MailboxError::InvalidServerKey(_)) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(match key {
+            Some(key) => classify_cached_key(key, now),
+            None => CachedManifestState::NeedsRefresh,
+        })
     }
 
     fn load_cached_manifest(
@@ -1148,6 +1240,184 @@ mod tests {
         mailbox.clear_quota_pause().unwrap();
         mailbox.clear_quota_pause().unwrap();
         assert_eq!(pause_rows(&mailbox), 0);
+    }
+
+    #[test]
+    fn manifest_refreshes_on_daily_stride_across_day1_day2_day3() {
+        use blind_rsa_signatures::{DefaultRng, KeyPairSha384PSSZeroDeterministic as KeyPair};
+        use chatter_proto::mailbox_v1::BlindSignatureNextKey;
+        use ed25519_dalek::Signer;
+
+        const HOUR: u64 = 3_600_000_000_000;
+        const STRIDE: u64 = 24 * HOUR;
+        const LIFETIME: u64 = 48 * HOUR;
+        const T0: u64 = 1_700_000_000 * 1_000_000_000;
+
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
+        let pin = signer.verifying_key().to_bytes();
+
+        let keys: Vec<(String, Vec<u8>)> = (1..=5)
+            .map(|i| {
+                let der = KeyPair::generate(&mut DefaultRng, 2048)
+                    .unwrap()
+                    .pk
+                    .to_der()
+                    .unwrap();
+                (format!("k{i}"), der)
+            })
+            .collect();
+
+        let make_manifest = |day: usize| {
+            let start = T0 + (day as u64) * STRIDE;
+            let mut m = GetBlindSignaturePublicKeyResponse {
+                attachment: false,
+                gif: false,
+                key_id: keys[day].0.clone(),
+                public_key: keys[day].1.clone(),
+                valid_from: start,
+                valid_until: start + LIFETIME,
+                next_key: Some(BlindSignatureNextKey {
+                    key_id: keys[day + 1].0.clone(),
+                    public_key: keys[day + 1].1.clone(),
+                    valid_from: start + STRIDE,
+                    valid_until: start + STRIDE + LIFETIME,
+                }),
+                signature: vec![],
+                kt_proof: None,
+            };
+            m.signature = signer
+                .sign(&crate::mailbox::blind_signature::manifest_bytes_for_test(
+                    &m,
+                ))
+                .to_bytes()
+                .to_vec();
+            m
+        };
+
+        let manifests: Vec<_> = (0..4).map(make_manifest).collect();
+
+        // Day 0 -> Day 1 -> Day 2 -> Day 3:
+        // Within each 24h stride window, the current manifest stays Fresh.
+        // Immediately at T + 24h (when next_key activates), the cached manifest
+        // stops being Fresh (PromotedFallback) so refresh_server_key fetches
+        // the next daily manifest without skipping a rotation or riding next_key
+        // down to 1h before expiry.
+        for day in 0..3 {
+            let current = &manifests[day];
+            let next_manifest = &manifests[day + 1];
+            let day_start = T0 + (day as u64) * STRIDE;
+
+            for offset in [0, 12 * HOUR, STRIDE - 1] {
+                let now = day_start + offset;
+                let key = ServerPublicKey::verify_manifest_for_test(current, &pin, now).unwrap();
+                assert!(
+                    matches!(classify_cached_key(key, now), CachedManifestState::Fresh(k) if k.key_id == keys[day].0),
+                    "day {day} offset {offset}: current key must remain fresh before stride boundary"
+                );
+            }
+
+            // Cross the 24h stride boundary: cached manifest promotes next_key
+            // and MUST trigger a refresh instead of returning Fresh.
+            let boundary = day_start + STRIDE;
+            let promoted =
+                ServerPublicKey::verify_manifest_for_test(current, &pin, boundary).unwrap();
+            assert!(promoted.is_promoted());
+            assert_eq!(promoted.key_id, keys[day + 1].0);
+            assert!(
+                matches!(
+                    classify_cached_key(promoted.clone(), boundary),
+                    CachedManifestState::PromotedFallback(_)
+                ),
+                "day {day}: crossing 24h stride must require manifest refresh"
+            );
+
+            // Transient network error during refresh falls back to the
+            // authenticated promoted key; InvalidServerKey fails closed.
+            let fallback = resolve_refresh_result(
+                Err(MailboxError::Network("transient".into())),
+                Some(promoted.clone()),
+                boundary,
+            )
+            .expect("transient network failure should fall back to valid promoted key");
+            assert_eq!(fallback.key_id, keys[day + 1].0);
+
+            assert!(
+                resolve_refresh_result(
+                    Err(MailboxError::InvalidServerKey("bad manifest".into())),
+                    Some(promoted.clone()),
+                    boundary,
+                )
+                .is_err(),
+                "invalid server key must fail closed even with a promoted fallback"
+            );
+
+            // Within 1h of promoted key's expiry, fallback is no longer valid.
+            let near_expiry = promoted.valid_until - MIN_CACHED_KEY_TTL_NS;
+            assert!(
+                matches!(
+                    classify_cached_key(promoted.clone(), near_expiry),
+                    CachedManifestState::NeedsRefresh
+                ),
+                "promoted key within 1h of expiry must require refresh with no fallback"
+            );
+            assert!(
+                resolve_refresh_result(
+                    Err(MailboxError::Network("down".into())),
+                    Some(promoted),
+                    near_expiry,
+                )
+                .is_err()
+            );
+
+            // Fetching the fresh manifest at the 24h stride boundary advances
+            // continuity cleanly with zero skipped rotations.
+            assert!(
+                !manifest_skipped_rotation(current, next_manifest).unwrap(),
+                "day {day} -> {} transition must preserve continuity without skipping rotation",
+                day + 1
+            );
+            let refreshed =
+                ServerPublicKey::verify_manifest_for_test(next_manifest, &pin, boundary).unwrap();
+            assert!(
+                matches!(classify_cached_key(refreshed, boundary), CachedManifestState::Fresh(k) if k.key_id == keys[day + 1].0)
+            );
+        }
+    }
+
+    #[test]
+    fn cached_kt_manifest_requires_refresh_once_next_key_activates() {
+        use crate::mailbox::blind_signature::tests::kt_manifest_vector;
+        let Some(m) = kt_manifest_vector() else {
+            return;
+        };
+        let tm = TokenManager::new(test_db());
+        tm.db
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('mailbox.libsignal_key_manifest', ?1, 'now')",
+                [hex::encode(m.encode_to_vec())],
+            )
+            .unwrap();
+
+        let next = m.next_key.as_ref().unwrap();
+        assert_eq!(
+            tm.get_cached_server_key_at(m.valid_from)
+                .unwrap()
+                .unwrap()
+                .key_id,
+            m.key_id
+        );
+        assert!(
+            tm.get_cached_server_key_at(next.valid_from)
+                .unwrap()
+                .is_none(),
+            "once next_key activates, get_cached_server_key must return None to trigger refresh"
+        );
+        assert!(matches!(
+            tm.get_cached_manifest_state_at(next.valid_from).unwrap(),
+            CachedManifestState::PromotedFallback(k) if k.key_id == next.key_id
+        ));
     }
 
     #[test]

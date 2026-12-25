@@ -135,7 +135,26 @@ impl LinkDeviceService {
                 })
         };
         let svr_salt_username = required(keys::SVR_SALT_USERNAME)?;
-        let full_username = required(keys::FULL_USERNAME)?;
+        // Backfill FULL_USERNAME from SVR_SALT_USERNAME if a legacy recovery or
+        // identity reset left it unset, without ever downgrading a real handle.
+        let full_username = crate::services::auth_service::backfill_full_username_from_salt(
+            &self.settings_repo,
+        )?
+        .ok_or_else(|| {
+            LinkDeviceError::Invalid(format!(
+                "{} missing — log out and in once, then link",
+                keys::FULL_USERNAME
+            ))
+        })?;
+        // Carry the local one-way PIN fingerprint (32 bytes, never the raw PIN
+        // or SVR secret) inside the E2E ProvisionEnvelope via the optional
+        // 32-byte `master_key` slot so linked devices can verify the PIN locally
+        // for SVR backup retry and missing-backup PIN changes.
+        let pin_fingerprint = self
+            .settings_repo
+            .get_bytes(keys::PIN_FINGERPRINT)?
+            .filter(|fp| fp.len() == 32)
+            .unwrap_or_default();
 
         // Mint the single-use Link'n'Sync archive key (§30). It rides ONLY
         // inside the E2E envelope; the server never sees it. The new device
@@ -160,7 +179,7 @@ impl LinkDeviceService {
             number: String::new(),
             provisioning_code,
             profile_key,
-            master_key: vec![],
+            master_key: pin_fingerprint,
             // The privacy settings as they stand here, which the new device
             // adopts (`complete_linking`), as a ConfigurationSync would.
             read_receipts: settings.read_receipts,

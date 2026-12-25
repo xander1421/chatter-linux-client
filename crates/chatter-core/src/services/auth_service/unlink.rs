@@ -12,6 +12,7 @@ impl AuthService {
     ) -> Result<(), StorageError> {
         self.auth_interceptor.clear();
         self.recovery_login_grant.lock().take();
+        self.pending_recovery_full_username.lock().take();
         let wipe = || wipe_switched_account(self.settings_repo.database(), finish);
         #[cfg(feature = "mesh")]
         return self.mesh.wipe_for_account_switch(wipe).await;

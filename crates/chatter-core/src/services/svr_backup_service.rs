@@ -146,9 +146,18 @@ impl SvrBackupService {
         }
     }
 
-    /// The full account handle required for normal backups.
+    /// The account handle for normal backups.
+    ///
+    /// Prefers `keys::FULL_USERNAME` (`nickname.discriminator`). If a recovery
+    /// or identity reset left `FULL_USERNAME` unset on a device that still has
+    /// `keys::SVR_SALT_USERNAME`, backfills and returns the login nickname so
+    /// PIN change, profile visibility restriction, and backup retry are not
+    /// permanently bricked.
     pub fn local_full_username(&self) -> Result<String, SvrBackupError> {
-        self.saved_full_username()?
+        if let Some(full) = self.saved_full_username()? {
+            return Ok(full);
+        }
+        crate::services::auth_service::backfill_full_username_from_salt(&self.settings)?
             .ok_or_else(|| SvrBackupError::Generic("no local username to back up".into()))
     }
 
@@ -577,7 +586,7 @@ impl SvrBackupService {
         new_registration_lock: &[u8; 32],
         new_svr_public_key: &[u8; 32],
     ) -> Result<(), SvrBackupError> {
-        let (aci, mut client) = self.grpc_pool.account_bound_svr_client()?;
+        let (aci, _) = self.grpc_pool.account_bound_svr_client()?;
         // 1. Derive old backup ID (proves ownership of current backup)
         let old_backup_id_hash = derive_backup_id_hash(old_svr_secret, &aci);
 
@@ -595,29 +604,40 @@ impl SvrBackupService {
         // 3. Derive new backup ID
         let new_backup_id_hash = derive_backup_id_hash(new_svr_secret, &aci);
 
-        // 4. Read current version and increment
-        let current_version: u32 = self
-            .settings
-            .get::<u32>(SVR_BACKUP_VERSION_KEY)?
-            .unwrap_or(0);
-        let next_version = current_version + 1;
-
-        // 5. Call server's atomic change-pin RPC
-        let confirmed_version = client
-            .change_pin_backup(
-                encrypted,
-                new_backup_id_hash.to_vec(),
-                old_backup_id_hash.to_vec(),
-                next_version,
-                new_registration_lock.to_vec(),
-                new_svr_public_key.to_vec(),
-            )
-            .await
-            .map_err(classify_pin_rpc_error)?;
-
-        // 6. Persist confirmed version locally
-        self.settings
-            .set(SVR_BACKUP_VERSION_KEY, &confirmed_version)?;
+        // 4. Call server's atomic change-pin RPC, retrying once if this device's
+        //    local SVR_BACKUP_VERSION_KEY is stale (e.g. a linked device whose
+        //    counter starts at 0 while the server holds version N > 0). The
+        //    server verifies old_backup_id_hash BEFORE checking the version, so
+        //    a wrong PIN returns WrongPin rather than version_conflict and
+        //    never triggers a second metered fetch.
+        let confirmed_version = store_retrying_version_conflict(
+            || {
+                let encrypted = encrypted.clone();
+                async move {
+                    let (_, mut client) = self.grpc_pool.account_bound_svr_client()?;
+                    let current_version: u32 = self
+                        .settings
+                        .get::<u32>(SVR_BACKUP_VERSION_KEY)?
+                        .unwrap_or(0);
+                    let next_version = current_version + 1;
+                    let confirmed = client
+                        .change_pin_backup(
+                            encrypted,
+                            new_backup_id_hash.to_vec(),
+                            old_backup_id_hash.to_vec(),
+                            next_version,
+                            new_registration_lock.to_vec(),
+                            new_svr_public_key.to_vec(),
+                        )
+                        .await
+                        .map_err(classify_pin_rpc_error)?;
+                    self.settings.set(SVR_BACKUP_VERSION_KEY, &confirmed)?;
+                    Ok(confirmed)
+                }
+            },
+            || self.refresh_backup_version(old_svr_secret),
+        )
+        .await?;
 
         tracing::info!(
             version = confirmed_version,
@@ -775,6 +795,58 @@ mod conflict_tests {
             })
         ));
         assert_eq!(stores.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn linked_device_stale_version_zero_adopts_server_version_and_succeeds() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = crate::storage::Database::open(&dir.path().join("linked.db"), "testpass").unwrap();
+        db.run_migrations().unwrap();
+        let settings = Arc::new(SettingsRepository::new(Arc::new(db)));
+
+        // Linked device starts with no SVR_BACKUP_VERSION_KEY (defaults to 0)
+        // while the server holds version 3 written by the primary device.
+        assert_eq!(settings.get::<u32>(SVR_BACKUP_VERSION_KEY).unwrap(), None);
+        let server_version = Cell::new(3u32);
+        let attempted_versions = std::cell::RefCell::new(Vec::<u32>::new());
+
+        let confirmed = store_retrying_version_conflict(
+            || {
+                let settings = Arc::clone(&settings);
+                let current = settings
+                    .get::<u32>(SVR_BACKUP_VERSION_KEY)
+                    .unwrap()
+                    .unwrap_or(0);
+                let next = current + 1;
+                attempted_versions.borrow_mut().push(next);
+                let expected = server_version.get() + 1;
+                async move {
+                    if next != expected {
+                        return Err(conflict());
+                    }
+                    settings.set(SVR_BACKUP_VERSION_KEY, &next)?;
+                    Ok(next)
+                }
+            },
+            || {
+                let settings = Arc::clone(&settings);
+                let srv_ver = server_version.get();
+                async move {
+                    // Models refresh_backup_version storing the server's version.
+                    settings.set(SVR_BACKUP_VERSION_KEY, &srv_ver)?;
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect("linked device PIN change must succeed after adopting server version");
+
+        assert_eq!(confirmed, 4);
+        assert_eq!(*attempted_versions.borrow(), vec![1, 4]);
+        assert_eq!(
+            settings.get::<u32>(SVR_BACKUP_VERSION_KEY).unwrap(),
+            Some(4)
+        );
     }
 }
 

@@ -166,6 +166,12 @@ impl LinkDeviceService {
                 "ProvisionMessage.svr_salt_username and full_username are required".into(),
             ));
         }
+        if !provision.master_key.is_empty() && provision.master_key.len() != 32 {
+            return Err(LinkDeviceError::Invalid(
+                "ProvisionMessage.master_key (PIN fingerprint) must be 32 bytes when present"
+                    .into(),
+            ));
+        }
 
         let user_id: crate::domain::ids::UserId = provision
             .aci
@@ -554,6 +560,7 @@ impl LinkDeviceService {
                 .set_string(keys::SVR_SALT_USERNAME, &provision.svr_salt_username)?;
             self.settings_repo
                 .set_string(keys::FULL_USERNAME, &provision.full_username)?;
+            adopt_provisioned_pin_fingerprint(&self.settings_repo, &provision)?;
             adopt_provisioned_settings(&self.settings_repo, &user_id, &provision)?;
             if let Some(ref name) = display_name {
                 self.settings_repo.set_string(keys::DISPLAY_NAME, name)?;
@@ -782,6 +789,20 @@ pub(super) async fn run_flow(
             let _ = tx.send(LinkProgress::Failed(format!("complete failed: {e}")));
         }
     }
+}
+
+/// Adopt the primary's one-way local PIN fingerprint (32 bytes, carried inside
+/// the E2E `ProvisionMessage.master_key` slot) so the linked device can verify
+/// the PIN locally for `retry_svr_backup` and missing-backup PIN changes.
+/// Empty when linking from an older primary; ignored cleanly.
+pub(super) fn adopt_provisioned_pin_fingerprint(
+    settings: &SettingsRepository,
+    provision: &ProvisionMessage,
+) -> Result<(), StorageError> {
+    if provision.master_key.len() == 32 {
+        settings.set_bytes(keys::PIN_FINGERPRINT, &provision.master_key)?;
+    }
+    Ok(())
 }
 
 /// Adopt the primary's privacy settings a [`ProvisionMessage`] carries, as

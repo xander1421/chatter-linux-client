@@ -1,4 +1,4 @@
-use super::new_device::adopt_provisioned_settings;
+use super::new_device::{adopt_provisioned_pin_fingerprint, adopt_provisioned_settings};
 use super::*;
 
 /// Only approved-and-still-open sessions are pending, labelled by their
@@ -440,4 +440,38 @@ fn linked_device_adopts_the_primarys_privacy_settings() {
     assert_eq!(current(&linked), sent);
     assert!(!current(&linked).read_receipts && current(&linked).typing_indicators);
     assert!(!current(&linked).delivery_receipts);
+}
+
+#[test]
+fn linked_device_adopts_provisioned_pin_fingerprint_and_verifies_pin() {
+    let (svc, _db) = setup_service("alice", None);
+    assert_eq!(
+        svc.verify_pin("LinkedPin99!"),
+        PinVerification::NotSetUpOnThisDevice
+    );
+
+    // Primary encodes its one-way 32-byte PIN fingerprint into ProvisionMessage.master_key.
+    let fp = derive_pin_fingerprint("LinkedPin99!", "alice").unwrap();
+    let provision = ProvisionMessage {
+        master_key: fp.to_vec(),
+        ..Default::default()
+    };
+    adopt_provisioned_pin_fingerprint(&svc.settings_repo, &provision).unwrap();
+
+    assert_eq!(svc.verify_pin("LinkedPin99!"), PinVerification::Match);
+    assert_eq!(svc.verify_pin("WrongPin999!"), PinVerification::Mismatch);
+}
+
+#[test]
+fn legacy_provision_without_pin_fingerprint_does_not_corrupt_settings() {
+    let (svc, _db) = setup_service("alice", None);
+    let legacy_provision = ProvisionMessage {
+        master_key: Vec::new(),
+        ..Default::default()
+    };
+    adopt_provisioned_pin_fingerprint(&svc.settings_repo, &legacy_provision).unwrap();
+    assert_eq!(
+        svc.settings_repo.get_bytes(keys::PIN_FINGERPRINT).unwrap(),
+        None
+    );
 }
