@@ -146,6 +146,7 @@ mod v153_exclusion_rotation_marks;
 mod v154_device_receive_pending;
 mod v155_idle_poller_indexes;
 mod v156_delete_for_me_tombstones;
+mod v157_anon_dm_blocked_users_text;
 
 use crate::error::StorageError;
 use chrono::Utc;
@@ -566,4 +567,5 @@ pub fn default_migrations() -> MigrationRunner {
         .register(v154_device_receive_pending::V154DeviceReceivePending)
         .register(v155_idle_poller_indexes::V155IdlePollerIndexes)
         .register(v156_delete_for_me_tombstones::V156DeleteForMeTombstones)
+        .register(v157_anon_dm_blocked_users_text::V157AnonDmBlockedUsersText)
 }

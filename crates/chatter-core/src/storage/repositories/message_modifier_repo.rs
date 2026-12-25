@@ -179,14 +179,25 @@ impl MessageModifierRepository {
         let existing = if let Some(id) = target_id {
             messages.get_with_connection(&tx, id)?
         } else {
-            // Retain the generic API's sender/time resolution for other callers.
-            let id: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM messages WHERE sender_id=?1 AND sent_at=?2",
+            // Retain the generic API's sender/time resolution for other callers,
+            // scoped to live rows and (when provided) the target conversation so
+            // another conversation or a soft-deleted row sharing (sender_id, sent_at)
+            // never shadows the real target.
+            let id: Option<String> = if let Some(conv) = conversation {
+                tx.query_row(
+                    "SELECT id FROM messages WHERE sender_id=?1 AND sent_at=?2 AND is_deleted=0 AND conversation_id=?3",
+                    params![author.to_string(), target_sent_at as i64, conv.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()?
+            } else {
+                tx.query_row(
+                    "SELECT id FROM messages WHERE sender_id=?1 AND sent_at=?2 AND is_deleted=0",
                     params![author.to_string(), target_sent_at as i64],
                     |r| r.get(0),
                 )
-                .optional()?;
+                .optional()?
+            };
             id.map(|id| {
                 id.parse()
                     .map_err(|_| StorageError::InvalidData("Invalid message ID".into()))
@@ -1040,6 +1051,70 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "duplicate"
+        );
+    }
+
+    #[test]
+    fn apply_received_edit_scopes_lookup_by_conversation_and_ignores_soft_deleted() {
+        let (_dir, modifiers, messages) = repos();
+        let author = UserId::new();
+        let conv_a = ChannelId::new();
+        let conv_b = ChannelId::new();
+
+        // Insert two live messages from the same author at the exact same sent_at
+        // in two different conversations.
+        let msg_a = Message::new_text(conv_a, ConversationType::Channel, Some(author), "orig A".into(), 500);
+        let msg_b = Message::new_text(conv_b, ConversationType::Channel, Some(author), "orig B".into(), 500);
+        assert!(messages.insert_or_ignore(&msg_a).unwrap());
+        assert!(messages.insert_or_ignore(&msg_b).unwrap());
+
+        // Edit targeting conv_b must find and update msg_b (never shadowed by msg_a).
+        let edited_b = modifiers
+            .apply_received_edit(&messages, &author, Some(conv_b), 500, "edited B", 600, 0)
+            .unwrap()
+            .expect("edit for conv_b must apply");
+        assert_eq!(edited_b.id, msg_b.id);
+        assert_eq!(edited_b.content, MessageContent::Text("edited B".into()));
+        assert_eq!(
+            messages.get(&msg_a.id).unwrap().unwrap().content,
+            MessageContent::Text("orig A".into()),
+            "conv_a message must remain untouched"
+        );
+
+        // Soft-delete msg_a and test an unscoped (conversation = None) edit for a
+        // fresh pair where the soft-deleted row was inserted first.
+        let conv_deleted = ChannelId::new();
+        let conv_live = ChannelId::new();
+        let mut deleted_row = Message::new_text(
+            conv_deleted,
+            ConversationType::Channel,
+            Some(author),
+            "deleted row".into(),
+            700,
+        );
+        deleted_row.is_deleted = true;
+        let live_row = Message::new_text(
+            conv_live,
+            ConversationType::Channel,
+            Some(author),
+            "live row".into(),
+            700,
+        );
+        assert!(messages.insert_or_ignore(&deleted_row).unwrap());
+        assert!(messages.insert_or_ignore(&live_row).unwrap());
+
+        let edited_live = modifiers
+            .apply_received_edit(&messages, &author, None, 700, "live edited", 800, 0)
+            .unwrap()
+            .expect("live row must not be shadowed by soft-deleted row");
+        assert_eq!(edited_live.id, live_row.id);
+        assert_eq!(
+            edited_live.content,
+            MessageContent::Text("live edited".into())
+        );
+        assert_eq!(
+            messages.get(&deleted_row.id).unwrap().unwrap().content,
+            MessageContent::Text("deleted row".into())
         );
     }
 }

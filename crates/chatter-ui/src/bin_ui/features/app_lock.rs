@@ -3,12 +3,119 @@
 //! whether the app is locked, PIN checks, backoff, the duress wipe.
 
 use std::sync::Arc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::sync::Mutex;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::time::Duration;
 
 use slint::ComponentHandle;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chatter_core::client::AppLockSettings;
 use chatter_core::client::{AppLockError, AppUnlock, ChatterClient, LockTimeout};
 
 use crate::{AppLockPane, MainWindow};
+
+/// Cancellable one-shot timer for locking an unfocused desktop window once
+/// the configured App Lock timeout elapses.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct UnfocusLockTimer {
+    state: Mutex<(u64, Option<tokio::task::JoinHandle<()>>)>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl UnfocusLockTimer {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new((0, None)),
+        }
+    }
+
+    fn cancel(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.0 = guard.0.wrapping_add(1);
+            if let Some(handle) = guard.1.take() {
+                handle.abort();
+            }
+        }
+    }
+
+    fn schedule<F>(&'static self, delay: Duration, on_fire: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
+        guard.0 = guard.0.wrapping_add(1);
+        let generation = guard.0;
+        if let Some(handle) = guard.1.take() {
+            handle.abort();
+        }
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let current = self
+                .state
+                .lock()
+                .ok()
+                .is_some_and(|g| g.0 == generation);
+            if !current {
+                return;
+            }
+            on_fire();
+        });
+        guard.1 = Some(handle);
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+static UNFOCUS_LOCK_TIMER: UnfocusLockTimer = UnfocusLockTimer::new();
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn unfocus_lock_delay(settings: &AppLockSettings) -> Option<Duration> {
+    if !settings.enabled {
+        return None;
+    }
+    let delay = settings.timeout.duration();
+    (!delay.is_zero()).then_some(delay)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn cancel_unfocus_lock_timer() {
+    UNFOCUS_LOCK_TIMER.cancel();
+}
+
+/// Handle a desktop window focus edge: cancel any pending timeout on focus-in,
+/// refresh lock state, and on focus-out schedule a one-shot timer to lock the
+/// unfocused window when the configured finite timeout elapses.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn on_focus_changed(window: &MainWindow, ui_ctx: &Arc<ChatterClient>, focused: bool) {
+    UNFOCUS_LOCK_TIMER.cancel();
+    refresh(window, ui_ctx);
+    if focused || ui_ctx.app_lock_is_locked() {
+        return;
+    }
+    let Ok(settings) = ui_ctx.app_lock_settings() else {
+        return;
+    };
+    let Some(delay) = unfocus_lock_delay(&settings) else {
+        return;
+    };
+    let weak = window.as_weak();
+    let client = ui_ctx.clone();
+    // Add a small margin so wall-clock `SystemTime::now()` in `AppLock` has
+    // reached the deadline when Tokio's monotonic sleep completes.
+    let wait = delay.saturating_add(Duration::from_millis(100));
+    UNFOCUS_LOCK_TIMER.schedule(wait, move || {
+        // Trigger `refresh` on the Slint event loop so the lock screen covers
+        // the unfocused window without waiting for a focus-in event.
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(w) = weak.upgrade() {
+                refresh(&w, &client);
+            }
+        });
+    });
+}
 
 pub(crate) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     refresh(window, ui_ctx);
@@ -19,6 +126,8 @@ pub(crate) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
         let ui_ctx = ui_ctx.clone();
         pane.on_lock_now(move || {
             let Some(w) = weak.upgrade() else { return };
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            cancel_unfocus_lock_timer();
             ui_ctx.lock_app_now();
             clear_inputs(&w.global::<AppLockPane>());
             refresh(&w, &ui_ctx);
@@ -49,9 +158,13 @@ pub(crate) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         // same "checking" state until the relaunch.
                         Ok(AppUnlock::Wiped) => restart_after_wipe(),
                         Ok(AppUnlock::Unlocked) => {
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            cancel_unfocus_lock_timer();
                             pane.set_pin("".into());
                             pane.set_verifying(false);
                             refresh(&w, &ui_ctx);
+                            #[cfg(target_os = "android")]
+                            crate::platform::android::notification_route::open_pending(&w);
                         }
                         Ok(AppUnlock::Wrong { retry_after_secs }) => {
                             pane.set_pin("".into());
@@ -257,5 +370,66 @@ fn restart_after_wipe() {
             }
         }
         std::process::exit(0);
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn unfocus_lock_delay_returns_finite_timeout_only_when_enabled() {
+        let disabled = AppLockSettings {
+            enabled: false,
+            timeout: LockTimeout::OneMinute,
+            duress_enabled: false,
+        };
+        assert_eq!(unfocus_lock_delay(&disabled), None);
+
+        let immediate = AppLockSettings {
+            enabled: true,
+            timeout: LockTimeout::Immediate,
+            duress_enabled: false,
+        };
+        assert_eq!(unfocus_lock_delay(&immediate), None);
+
+        let one_min = AppLockSettings {
+            enabled: true,
+            timeout: LockTimeout::OneMinute,
+            duress_enabled: false,
+        };
+        assert_eq!(unfocus_lock_delay(&one_min), Some(Duration::from_secs(60)));
+    }
+
+    #[tokio::test]
+    async fn unfocus_lock_timer_fires_on_timeout_and_cancels_on_refocus() {
+        static TEST_TIMER: UnfocusLockTimer = UnfocusLockTimer::new();
+
+        // 1. Cancel before timeout prevents firing (Focused(true) cancels timer).
+        let fires = Arc::new(AtomicUsize::new(0));
+        let fires_clone = Arc::clone(&fires);
+        TEST_TIMER.schedule(Duration::from_millis(60), move || {
+            fires_clone.fetch_add(1, Ordering::SeqCst);
+        });
+        TEST_TIMER.cancel();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            fires.load(Ordering::SeqCst),
+            0,
+            "cancelled unfocus timer must not fire"
+        );
+
+        // 2. Uncancelled timer fires after timeout and invokes callback once.
+        let fires_clone = Arc::clone(&fires);
+        TEST_TIMER.schedule(Duration::from_millis(25), move || {
+            fires_clone.fetch_add(1, Ordering::SeqCst);
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(
+            fires.load(Ordering::SeqCst),
+            1,
+            "unfocus timer must fire once timeout elapses"
+        );
     }
 }

@@ -484,59 +484,122 @@ impl AttachmentRepository {
     }
 
     fn cleanup_queued(db: &Database, id: &str) -> Result<(), StorageError> {
-        let (referenced, file_path, thumbnail_path): (bool, Option<String>, Option<String>) = {
+        Self::cleanup_queued_with(db, id, remove_owned_attachment_file)
+    }
+
+    fn cleanup_queued_with<F>(db: &Database, id: &str, mut remove_file: F) -> Result<(), StorageError>
+    where
+        F: FnMut(&std::path::Path) -> std::io::Result<()>,
+    {
+        const PENDING_FILE_PREFIX: &str = "file:";
+
+        if let Some(path) = id.strip_prefix(PENDING_FILE_PREFIX) {
+            return Self::unlink_claimed_file_with(db, path, id, &mut remove_file);
+        }
+
+        // Atomically verify unreferenced status and delete the attachment row
+        // (and its thumbnail row) inside a single transaction FIRST, recording
+        // any claimed file paths in `attachment_cleanup_queue` before releasing
+        // the DB lock. This closes the TOCTOU window where a concurrent forward
+        // inserts into `shared_content` after the reference check and before
+        // file deletion, while preserving file paths for retry if unlinking
+        // fails or the process crashes after commit.
+        let claimed_paths: Vec<String> = {
             let conn = db.connection()?;
-            let referenced = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM shared_content WHERE attachment_id = ?1)",
-                [id],
-                |row| row.get(0),
-            )?;
-            let file_path = conn
-                .query_row(
-                    "SELECT file_path FROM attachments WHERE id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let thumbnail_path = conn
+            let tx = conn.unchecked_transaction()?;
+            let thumbnail_path: Option<String> = tx
                 .query_row(
                     "SELECT local_path FROM thumbnails WHERE attachment_id = ?1",
                     [id],
                     |row| row.get(0),
                 )
                 .optional()?;
-            (referenced, file_path.flatten(), thumbnail_path)
-        };
-        if referenced {
-            // A forwarded message still owns the bytes; its eventual delete
-            // will put this id back in the queue.
-            db.connection()?.execute(
+            let deleted_file_path: Option<Option<String>> = tx
+                .query_row(
+                    "DELETE FROM attachments
+                     WHERE id = ?1
+                       AND NOT EXISTS (SELECT 1 FROM shared_content WHERE attachment_id = ?1)
+                     RETURNING file_path",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let mut paths = Vec::new();
+            if let Some(file_path) = deleted_file_path {
+                tx.execute("DELETE FROM thumbnails WHERE attachment_id = ?1", [id])?;
+                for path in [file_path, thumbnail_path].into_iter().flatten() {
+                    if !path.is_empty() {
+                        let entry = format!("{PENDING_FILE_PREFIX}{path}");
+                        tx.execute(
+                            "INSERT OR IGNORE INTO attachment_cleanup_queue (attachment_id) VALUES (?1)",
+                            [entry.as_str()],
+                        )?;
+                        paths.push(path);
+                    }
+                }
+            }
+            tx.execute(
                 "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1",
                 [id],
             )?;
-            return Ok(());
-        }
-        for path in [file_path, thumbnail_path].into_iter().flatten() {
-            if let Err(error) = remove_owned_attachment_file(std::path::Path::new(&path)) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(StorageError::InvalidData(format!(
-                        "Attachment file cleanup failed: {error}"
-                    )));
-                }
+            tx.commit()?;
+            paths
+        };
+
+        let mut first_error = None;
+        for path in claimed_paths {
+            let entry = format!("{PENDING_FILE_PREFIX}{path}");
+            if let Err(error) = Self::unlink_claimed_file_with(db, &path, &entry, &mut remove_file)
+                && first_error.is_none()
+            {
+                first_error = Some(error);
             }
         }
-        let conn = db.connection()?;
-        let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "DELETE FROM attachments WHERE id = ?1 AND NOT EXISTS
-             (SELECT 1 FROM shared_content WHERE attachment_id = ?1)",
-            [id],
-        )?;
-        tx.execute(
+        first_error.map_or(Ok(()), Err)
+    }
+
+    fn unlink_claimed_file_with<F>(
+        db: &Database,
+        path: &str,
+        queue_entry: &str,
+        remove_file: &mut F,
+    ) -> Result<(), StorageError>
+    where
+        F: FnMut(&std::path::Path) -> std::io::Result<()>,
+    {
+        // Guard retries: if a live attachment or thumbnail now owns this path,
+        // never unlink it; just clear the stale retry entry.
+        let still_owned: bool = {
+            let conn = db.connection()?;
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM attachments WHERE file_path = ?1)
+                     OR EXISTS(SELECT 1 FROM thumbnails WHERE local_path = ?1)",
+                [path],
+                |row| row.get(0),
+            )?
+        };
+        if still_owned {
+            db.connection()?.execute(
+                "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1",
+                [queue_entry],
+            )?;
+            return Ok(());
+        }
+
+        match remove_file(std::path::Path::new(path)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(StorageError::InvalidData(format!(
+                    "Attachment file cleanup failed: {error}"
+                )));
+            }
+        }
+
+        db.connection()?.execute(
             "DELETE FROM attachment_cleanup_queue WHERE attachment_id = ?1",
-            [id],
+            [queue_entry],
         )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -1173,5 +1236,139 @@ mod tests {
 
         // Idempotent second call resets 0 rows.
         assert_eq!(repo.reset_stale_downloading().unwrap(), 0);
+    }
+
+    #[test]
+    fn cleanup_queued_claims_row_before_unlinking_and_preserves_path_for_retry() {
+        use crate::domain::ids::{ChannelId, UserId};
+        use crate::domain::message::{ConversationType, Message, MessageContent, MixedContent};
+        use crate::storage::repositories::UnifiedMessageRepository;
+
+        let dir = tempfile::tempdir().unwrap();
+        let att_dir = dir.path().join("attachments");
+        std::fs::create_dir_all(&att_dir).unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("cleanup_toctou.db"), "fixture").unwrap());
+        db.run_migrations().unwrap();
+        let repo = AttachmentRepository::new(db.clone());
+        let msgs = UnifiedMessageRepository::new(db.clone());
+
+        // 1. Referenced attachment: atomic DELETE returns no row, file is NOT touched.
+        let kept_id = AttachmentId::new();
+        let kept_path = att_dir.join(format!("{kept_id}.enc"));
+        std::fs::write(&kept_path, b"kept").unwrap();
+        let kept_att = Attachment::new(
+            kept_id,
+            FileMetadata::new("kept.jpg".into(), "image/jpeg".into(), 4),
+        );
+        repo.insert_with_file_path(&kept_att, &kept_path).unwrap();
+        let mut msg = Message::new_text(
+            ChannelId::new(),
+            ConversationType::Channel,
+            Some(UserId::new()),
+            String::new(),
+            100,
+        );
+        msg.content = MessageContent::Mixed(MixedContent::attachments_only(vec![kept_id]));
+        msg.attachments = vec![kept_id];
+        msgs.insert(&msg).unwrap();
+        db.connection()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO attachment_cleanup_queue (attachment_id) VALUES (?1)",
+                [kept_id.to_string()],
+            )
+            .unwrap();
+
+        let mut unlinked = Vec::new();
+        AttachmentRepository::cleanup_queued_with(&db, &kept_id.to_string(), |p| {
+            unlinked.push(p.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+        assert!(unlinked.is_empty(), "referenced file must never be unlinked");
+        assert!(repo.get(&kept_id).unwrap().is_some());
+        assert!(kept_path.exists());
+
+        // 2. Unreferenced attachment whose unlink fails transiently:
+        //    row is atomically deleted BEFORE unlink runs, file path is preserved
+        //    in `attachment_cleanup_queue` on error, and retry removes the file and
+        //    clears the queue entry.
+        let orphan_id = AttachmentId::new();
+        let orphan_path = att_dir.join(format!("{orphan_id}.enc"));
+        let thumb_path = att_dir.join(format!("{orphan_id}.thumb"));
+        std::fs::write(&orphan_path, b"orphan").unwrap();
+        std::fs::write(&thumb_path, b"thumb").unwrap();
+        let orphan_att = Attachment::new(
+            orphan_id,
+            FileMetadata::new("orphan.jpg".into(), "image/jpeg".into(), 6),
+        );
+        repo.insert_with_file_path(&orphan_att, &orphan_path)
+            .unwrap();
+        repo.upsert_thumbnail(&Thumbnail {
+            attachment_id: orphan_id,
+            local_path: thumb_path.to_string_lossy().into_owned(),
+            width: 64,
+            height: 64,
+            created_at: chrono::Utc::now(),
+        })
+        .unwrap();
+        db.connection()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO attachment_cleanup_queue (attachment_id) VALUES (?1)",
+                [orphan_id.to_string()],
+            )
+            .unwrap();
+
+        // Fail the main file unlink while letting thumbnail unlink succeed; verify
+        // inside the remove callback that the DB row is ALREADY gone (atomic claim).
+        let err = AttachmentRepository::cleanup_queued_with(&db, &orphan_id.to_string(), |p| {
+            assert!(
+                repo.get(&orphan_id).unwrap().is_none(),
+                "attachment row must be atomically deleted before unlinking files"
+            );
+            if p == orphan_path {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "transient busy",
+                ))
+            } else {
+                remove_file_within(&att_dir, p)
+            }
+        });
+        assert!(err.is_err());
+        assert!(!thumb_path.exists(), "succeeded thumbnail unlink must complete");
+        assert!(orphan_path.exists(), "failed file stays on disk until retry");
+
+        let pending_entries: Vec<String> = {
+            let conn = db.connection().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT attachment_id FROM attachment_cleanup_queue")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            pending_entries,
+            vec![format!("file:{}", orphan_path.to_string_lossy())],
+            "failed unlink path must be preserved in queue for retry"
+        );
+
+        // Retry succeeds and clears the queue entry cleanly.
+        AttachmentRepository::cleanup_queued_with(&db, &pending_entries[0], |p| {
+            remove_file_within(&att_dir, p)
+        })
+        .unwrap();
+        assert!(!orphan_path.exists());
+        let remaining: i64 = db
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM attachment_cleanup_queue", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 0);
     }
 }

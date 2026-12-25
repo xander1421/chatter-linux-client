@@ -468,7 +468,7 @@ impl AnonDmRepository {
         conn.execute(
             "INSERT OR REPLACE INTO anon_dm_blocked_users (id, user_id, blocked_at, reason)
              VALUES (?1, ?2, ?3, ?4)",
-            params![id, user_id.as_bytes().as_slice(), now.to_rfc3339(), reason,],
+            params![id, user_id.to_string(), now.to_rfc3339(), reason],
         )?;
         Ok(())
     }
@@ -478,7 +478,7 @@ impl AnonDmRepository {
         let conn = self.db.connection()?;
         conn.execute(
             "DELETE FROM anon_dm_blocked_users WHERE user_id = ?1",
-            params![user_id.as_bytes().as_slice()],
+            params![user_id.to_string()],
         )?;
         Ok(())
     }
@@ -488,7 +488,7 @@ impl AnonDmRepository {
         let conn = self.db.read_connection()?;
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM anon_dm_blocked_users WHERE user_id = ?1",
-            params![user_id.as_bytes().as_slice()],
+            params![user_id.to_string()],
             |row| row.get(0),
         )?;
         Ok(count > 0)
@@ -504,7 +504,7 @@ impl AnonDmRepository {
         let conn = self.db.connection()?;
         conn.execute(
             "UPDATE anon_dm_blocked_users SET display_name = ?2 WHERE user_id = ?1",
-            params![user_id.as_bytes().as_slice(), name],
+            params![user_id.to_string(), name],
         )?;
         Ok(())
     }
@@ -518,7 +518,7 @@ impl AnonDmRepository {
         let name = conn
             .query_row(
                 "SELECT display_name FROM anon_dm_blocked_users WHERE user_id = ?1",
-                params![user_id.as_bytes().as_slice()],
+                params![user_id.to_string()],
                 |row| row.get::<_, Option<String>>(0),
             )
             .optional()?
@@ -535,8 +535,8 @@ impl AnonDmRepository {
         let mut users = Vec::new();
 
         while let Some(row) = rows.next()? {
-            let user_id_bytes: Vec<u8> = row.get(0)?;
-            if let Some(user_id) = UserId::try_from_slice(&user_id_bytes) {
+            let user_id_str: String = row.get(0)?;
+            if let Ok(user_id) = UserId::from_str(&user_id_str) {
                 users.push(user_id);
             }
         }
@@ -648,6 +648,155 @@ fn row_to_mailbox(row: &rusqlite::Row) -> Result<AnonDmMailbox, rusqlite::Error>
 }
 
 use super::repo_utils::{require_array_32, require_array_64, vec_to_array_32};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ids::ChannelId;
+    use crate::domain::message::{ConversationType, Message};
+    use crate::domain::reaction::ReactionScope;
+    use crate::storage::receive_artifact::{self, ReceiveArtifact, ReceiveKey};
+    use crate::storage::repositories::message_modifier_repo::MessageModifierRepository;
+    use crate::storage::repositories::{SettingsRepository, UnifiedMessageRepository};
+    use prost::Message as ProstMessage;
+
+    fn reaction_artifact(
+        db: &Database,
+        scope: &ReactionScope,
+        own: UserId,
+        sender: UserId,
+        target_author: UserId,
+        emoji: &str,
+        clock: u64,
+    ) -> ReceiveArtifact {
+        use chatter_proto::content_v1::{Content, Reaction, content::Content as Body};
+        let content = Content {
+            content: Some(Body::Reaction(Reaction {
+                emoji: emoji.into(),
+                target_author_aci: target_author.to_string(),
+                target_sent_timestamp: 100,
+                timestamp: clock,
+                remove: false,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let artifact = ReceiveArtifact::new(
+            ReceiveKey {
+                local_account: own.to_string(),
+                local_device: 1,
+                transport: "anon_dm".into(),
+                scope: scope.id.to_string(),
+                envelope_id: format!("env-{clock}"),
+                server_timestamp_ns: clock,
+            },
+            vec![7; 32],
+            sender.to_string(),
+            2,
+            content.encode_to_vec(),
+            3,
+        )
+        .unwrap();
+        receive_artifact::insert(&db.connection().unwrap(), &artifact).unwrap();
+        artifact
+    }
+
+    #[test]
+    fn block_user_stores_text_and_gates_modifiers_and_reactions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("anon_dm_block.db"), "fixture").unwrap());
+        db.run_migrations().unwrap();
+
+        let anon_repo = AnonDmRepository::new(db.clone());
+        let messages = UnifiedMessageRepository::new(db.clone());
+        let modifiers = MessageModifierRepository::new(db.clone());
+        let settings = SettingsRepository::new(db.clone());
+
+        let peer = UserId::new();
+        let own = UserId::new();
+        settings.set("auth.current_user_id", &own.to_string()).unwrap();
+        settings.set("auth.current_device_id", &1u32).unwrap();
+
+        let mut dm = AnonDm::new_initiated(peer);
+        let dm_id = dm.id;
+        dm.status = AnonDmStatus::Active;
+        dm.peer_mailbox_pk = Some([7u8; 32]);
+        dm.peer_device_id = Some(2);
+        anon_repo.insert_conversation(&dm).unwrap();
+        anon_repo.pin_peer_device(&dm_id, 2).unwrap();
+
+        // Store an active AnonDm message owned by us so the peer can react/pin while unblocked.
+        let conv_id: ChannelId = dm_id.to_string().parse().unwrap();
+        let msg = Message::new_text(conv_id, ConversationType::AnonDm, Some(own), "hi".into(), 100);
+        messages.insert(&msg).unwrap();
+
+        // Block peer globally via AnonDmRepository and verify TEXT storage + CRUD.
+        anon_repo.block_user(&peer, Some("spam")).unwrap();
+        anon_repo.set_blocked_display_name(&peer, "Blocked Peer").unwrap();
+        assert!(anon_repo.is_user_blocked(&peer).unwrap());
+        assert_eq!(
+            anon_repo.get_blocked_display_name(&peer).unwrap().as_deref(),
+            Some("Blocked Peer")
+        );
+        assert_eq!(anon_repo.get_blocked_users().unwrap(), vec![peer]);
+        let stored_type: String = db
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT typeof(user_id) FROM anon_dm_blocked_users WHERE user_id = ?1",
+                [peer.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_type, "text");
+
+        // 1. Reaction artifact admission (`allowed` / `refused` in `reactions.rs`)
+        //    refuses the blocked peer and marks the artifact applied without storing a vote.
+        let scope = ReactionScope::new(conv_id, ConversationType::AnonDm);
+        let blocked_art = reaction_artifact(&db, &scope, own, peer, own, "👍", 200);
+        let applied = messages.apply_reaction_artifact(&blocked_art).unwrap();
+        assert!(applied.is_none(), "blocked peer's reaction artifact must be refused");
+        assert!(
+            messages.get_reactions(&scope, &own, 100).unwrap().is_empty(),
+            "blocked peer must not add reactions"
+        );
+
+        // 2. Held reaction replay (`replay_held_reactions` in `reactions.rs`)
+        //    excludes pending reactions from the globally blocked peer.
+        modifiers
+            .queue_reaction(&own, 100, &peer, "🔥", false, &scope, 250, 250)
+            .unwrap();
+        assert!(
+            messages.replay_held_reactions().unwrap().is_empty(),
+            "replay_held_reactions must skip reactions from blocked anon-DM peer"
+        );
+
+        // 3. Modifier authorization (`message_modifier_repo::may_modify`) sees the TEXT block.
+        let now = 2_000_000_000_000_000_000u64;
+        modifiers
+            .queue_pin(&own, 300, &peer, false, Some(conv_id), 350, now)
+            .unwrap();
+        let next_msg =
+            Message::new_text(conv_id, ConversationType::AnonDm, Some(own), "next".into(), 300);
+        let stored = messages.insert_received(&next_msg).unwrap().unwrap();
+        assert!(
+            !stored.is_pinned,
+            "blocked peer's held pin must be denied by may_modify"
+        );
+
+        // 4. Unblocking restores both held-reaction replay and new reaction admission cleanly.
+        anon_repo.unblock_user(&peer).unwrap();
+        assert!(!anon_repo.is_user_blocked(&peer).unwrap());
+        assert!(anon_repo.get_blocked_users().unwrap().is_empty());
+        let replayed = messages.replay_held_reactions().unwrap();
+        assert_eq!(replayed.len(), 1, "unblocked peer's held reaction should replay");
+        let unblocked_art = reaction_artifact(&db, &scope, own, peer, own, "❤️", 400);
+        assert!(
+            messages.apply_reaction_artifact(&unblocked_art).unwrap().is_some(),
+            "unblocked peer's reaction artifact should be admitted"
+        );
+    }
+}
 
 #[cfg(test)]
 mod corrupt_mailbox_tests {

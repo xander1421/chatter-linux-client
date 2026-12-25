@@ -37,14 +37,17 @@ impl ChatterClient {
         self.directories().data_dir().join("attachments")
     }
 
-    /// Upload plaintext is only needed for one send. A process death skips
-    /// TempDir's destructor, so remove any leftovers before a client can send.
+    /// Upload and cross-boundary forward plaintext is only needed for one send.
+    /// A process death skips TempDir's destructor, so remove any leftovers
+    /// before a client can send.
     pub(in crate::client) fn cleanup_staged_upload_temps(&self) -> std::io::Result<()> {
         let attachments = self.staged_upload_attachments_dir();
-        match std::fs::remove_dir_all(attachments.join("staged-upload-tmp")) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        for subdir in ["staged-upload-tmp", "staged-forward-tmp"] {
+            match std::fs::remove_dir_all(attachments.join(subdir)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
         Self::ensure_staged_upload_temp_root(&attachments)?;
         Ok(())
@@ -723,5 +726,43 @@ impl ChatterClient {
         drop(parked);
         // Unreferenced files can be unacknowledged staging writes. Keep them
         // until explicit removal/send/sign-out rather than guessing ownership.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cleanup_staged_upload_temps_sweeps_upload_and_forward_temp_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+
+        let attachments = client.staged_upload_attachments_dir();
+        let upload_leftover = attachments.join("staged-upload-tmp").join("upload-dead").join("a.bin");
+        let forward_leftover = attachments
+            .join("staged-forward-tmp")
+            .join("forward-dead")
+            .join("b.bin");
+        let live_attachment = attachments.join("keep.enc");
+
+        std::fs::create_dir_all(upload_leftover.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(forward_leftover.parent().unwrap()).unwrap();
+        std::fs::write(&upload_leftover, b"upload-plaintext").unwrap();
+        std::fs::write(&forward_leftover, b"forward-plaintext").unwrap();
+        std::fs::write(&live_attachment, b"ciphertext").unwrap();
+
+        client.cleanup_staged_upload_temps().unwrap();
+
+        assert!(!upload_leftover.exists(), "staged-upload-tmp leftover must be swept");
+        assert!(
+            !forward_leftover.exists() && !attachments.join("staged-forward-tmp").exists(),
+            "staged-forward-tmp leftover must be swept on startup/recovery"
+        );
+        assert!(live_attachment.exists(), "live encrypted attachments must remain intact");
     }
 }

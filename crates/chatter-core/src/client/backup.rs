@@ -68,6 +68,19 @@ impl ChatterClient {
         &self,
         pin: &str,
     ) -> Result<crate::services::message_backup_service::BackupStats, ClientError> {
+        use crate::services::link_device_service::PinVerification;
+
+        let verification = self.verify_pin_with_backup(pin).await;
+        if verification != PinVerification::Match {
+            let message = if verification == PinVerification::NotSetUpOnThisDevice {
+                chatter_i18n::tr(
+                    "This account has no key backup to verify your PIN against. Set up your key backup first.",
+                )
+            } else {
+                verification.message()
+            };
+            return Err(ClientError::Validation(message));
+        }
         self.message_backup()
             .upload_to_server(pin)
             .await
@@ -85,5 +98,47 @@ impl ChatterClient {
             .await
             .map(Into::into)
             .map_err(ClientError::BackupRestore)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::repositories::settings_repo::keys;
+
+    #[tokio::test]
+    async fn enable_server_message_backup_rejects_wrong_pin_before_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let settings = &client.auth().settings_repo;
+        settings
+            .set_string(keys::SVR_SALT_USERNAME, "alice")
+            .unwrap();
+        let fp = crate::crypto::svr::derive_pin_fingerprint("CorrectPin99!", "alice").unwrap();
+        settings.set_bytes(keys::PIN_FINGERPRINT, &fp).unwrap();
+
+        // Wrong PIN fails verification locally before touching the server.
+        let err = client
+            .enable_server_message_backup("WrongPin999!")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ClientError::Validation(ref msg) if msg.contains("Incorrect PIN")),
+            "expected wrong-PIN validation error, got {err:?}"
+        );
+
+        // Correct PIN passes verification and reaches upload_to_server (offline error).
+        let err = client
+            .enable_server_message_backup("CorrectPin99!")
+            .await
+            .unwrap_err();
+        assert!(
+            !err.to_string().contains("Incorrect PIN"),
+            "correct PIN must pass verification gate, got {err:?}"
+        );
     }
 }

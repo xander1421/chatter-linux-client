@@ -499,9 +499,25 @@ impl ChatterClient {
         if self.auth().is_logged_in() {
             return Err(AuthError::AlreadyLoggedIn.into());
         }
-        if self.link_device().verify_pin(pin)
-            != crate::services::link_device_service::PinVerification::Match
-        {
+        let pin_allowed = match self.link_device().verify_pin(pin) {
+            crate::services::link_device_service::PinVerification::Match => true,
+            // On a fresh device whose server backup does not exist or was
+            // destroyed, login never had a backup to verify the PIN against
+            // and deliberately left `PIN_FINGERPRINT` unset. Allow a
+            // well-formed PIN here so the explicit password-verified reset
+            // can upload the replacement backup; `StaleBackup` already proved
+            // the current PIN during restore and must still match locally.
+            crate::services::link_device_service::PinVerification::NotSetUpOnThisDevice
+                if matches!(
+                    need,
+                    KeyRecoveryNeed::NoBackup | KeyRecoveryNeed::BackupDestroyed
+                ) =>
+            {
+                crate::crypto::svr::validate_pin_shape(pin).is_ok()
+            }
+            _ => false,
+        };
+        if !pin_allowed {
             self.auth().end_session()?;
             return Err(ClientError::IdentityRecoveryRequired(
                 KeyRecoveryNeed::WrongPin {
@@ -638,6 +654,15 @@ impl ChatterClient {
                 .backup_for_identity_reset(pin, &username, &profile_key)
                 .await
                 .map_err(publish_svr_backup_error)?;
+            let svr_secret = Zeroizing::new(
+                crate::crypto::svr::derive_svr_secret_async(pin, &username)
+                    .await
+                    .map_err(|e| publish_svr_backup_error(SvrBackupError::Crypto(e)))?,
+            );
+            let fp = Zeroizing::new(crate::crypto::svr::pin_fingerprint_from_secret(&svr_secret));
+            settings
+                .set_bytes(keys::PIN_FINGERPRINT, fp.as_slice())
+                .map_err(AuthError::Storage)?;
         }
         crate::services::auth_service::persist_full_username_if_better(settings, &handle)
             .map_err(AuthError::Storage)?;
@@ -676,7 +701,7 @@ impl ChatterClient {
         } else {
             None
         };
-        let Some(backup) = backup else {
+        let Some((backup, pin_fp)) = backup else {
             SvrBackupService::clear_local_backup_version(&self.auth().settings_repo)
                 .map_err(publish_svr_backup_error)?;
             self.upload_identity_reset_backup(pin, None).await?;
@@ -688,7 +713,7 @@ impl ChatterClient {
                 // A PIN change or backup upload already committed. The fetch
                 // authenticated the supplied PIN, so no other guess is needed.
                 verified_backup_private_key(&backup, &staged[1..])?;
-                self.preserve_svr_profile(&backup)?;
+                self.preserve_svr_profile(&backup, Some(&pin_fp))?;
                 self.auth()
                     .set_unidentified_access_key(&backup.profile_key)
                     .await?;
@@ -698,13 +723,13 @@ impl ChatterClient {
                 // A usable backup appeared since the reset was initiated.
                 // Discard only the never-published identity and restore the
                 // key that still owns the account.
-                self.install_verified_svr_backup(published, &backup, true)?;
+                self.install_verified_svr_backup(published, &backup, Some(&pin_fp), true)?;
                 self.signal().clear_account_state();
                 self.messages().reload_session_state(None).await;
                 Ok(false)
             }
             ResetBackupIdentity::Stale => {
-                self.preserve_svr_profile(&backup)?;
+                self.preserve_svr_profile(&backup, Some(&pin_fp))?;
                 Err(ClientError::IdentityRecoveryRequired(
                     KeyRecoveryNeed::StaleBackup,
                 ))
@@ -716,11 +741,15 @@ impl ChatterClient {
         &self,
         pin: &str,
         username: &str,
-    ) -> Result<RestoreResult, SvrBackupError> {
+    ) -> Result<(RestoreResult, zeroize::Zeroizing<[u8; 32]>), SvrBackupError> {
         let secret = zeroize::Zeroizing::new(
             crate::crypto::svr::derive_svr_secret_async(pin, username).await?,
         );
-        self.svr_backup().fetch_and_restore_backup(&secret).await
+        let backup = self.svr_backup().fetch_and_restore_backup(&secret).await?;
+        let pin_fp = zeroize::Zeroizing::new(crate::crypto::svr::pin_fingerprint_from_secret(
+            &secret,
+        ));
+        Ok((backup, pin_fp))
     }
 
     async fn own_identity_at_sign_in(
@@ -1331,8 +1360,8 @@ impl ChatterClient {
             self.fetch_svr_backup(pin, username),
         )
         .await?;
-        let backup = match backup {
-            Ok(backup) => backup,
+        let (backup, pin_fp) = match backup {
+            Ok(pair) => pair,
             Err(error) => {
                 let need = classify_restore_failure(&error);
                 if matches!(
@@ -1349,12 +1378,12 @@ impl ChatterClient {
         };
 
         if !backup_matches_identity(&backup, published.public_key().public_key_bytes()) {
-            self.preserve_svr_profile(&backup)?;
+            self.preserve_svr_profile(&backup, Some(&pin_fp))?;
             result.key_recovery = Some(KeyRecoveryNeed::StaleBackup);
             return Ok(());
         }
 
-        self.install_verified_svr_backup(published, &backup, false)?;
+        self.install_verified_svr_backup(published, &backup, Some(&pin_fp), false)?;
         result.keys_restored = true;
         result.key_recovery = None;
         Ok(())
@@ -1364,6 +1393,7 @@ impl ChatterClient {
         &self,
         published: libsignal_protocol::IdentityKey,
         backup: &RestoreResult,
+        pin_fingerprint: Option<&[u8; 32]>,
         replace_staged: bool,
     ) -> Result<(), ClientError> {
         use crate::error::StorageError;
@@ -1395,6 +1425,10 @@ impl ChatterClient {
         .map_err(AuthError::Storage)?;
         SettingsRepository::set_bytes_with_connection(&tx, keys::PROFILE_KEY, &backup.profile_key)
             .map_err(AuthError::Storage)?;
+        if let Some(fp) = pin_fingerprint {
+            SettingsRepository::set_bytes_with_connection(&tx, keys::PIN_FINGERPRINT, fp)
+                .map_err(AuthError::Storage)?;
+        }
         crate::services::auth_service::persist_full_username_if_better_tx(
             &tx,
             &backup.full_username,
@@ -1410,7 +1444,11 @@ impl ChatterClient {
         Ok(())
     }
 
-    fn preserve_svr_profile(&self, backup: &RestoreResult) -> Result<(), AuthError> {
+    fn preserve_svr_profile(
+        &self,
+        backup: &RestoreResult,
+        pin_fingerprint: Option<&[u8; 32]>,
+    ) -> Result<(), AuthError> {
         use crate::storage::repositories::SettingsRepository;
         use base64::Engine;
         let mut conn = self.auth().settings_repo.database().connection()?;
@@ -1423,6 +1461,9 @@ impl ChatterClient {
                 base64::engine::general_purpose::STANDARD.encode(backup.profile_key),
             );
             SettingsRepository::set_with_connection(&tx, keys::PROFILE_KEY, &*encoded)?;
+        }
+        if let Some(fp) = pin_fingerprint {
+            SettingsRepository::set_bytes_with_connection(&tx, keys::PIN_FINGERPRINT, fp)?;
         }
         crate::services::auth_service::persist_full_username_if_better_tx(
             &tx,
@@ -1842,7 +1883,7 @@ mod tests {
         backup.identity_keypair[..32].copy_from_slice(&pair.private_key().serialize());
         backup.identity_keypair[32..].copy_from_slice(pair.public_key().public_key_bytes());
         client
-            .install_verified_svr_backup(*pair.identity_key(), &backup, true)
+            .install_verified_svr_backup(*pair.identity_key(), &backup, None, true)
             .unwrap();
 
         assert!(key_store.session_peer_ids().unwrap().is_empty());
@@ -2048,9 +2089,20 @@ mod tests {
         reset_backup.identity_keypair[32..].copy_from_slice(pair.public_key().public_key_bytes());
 
         // Restoring an identity-reset backup (bare nickname) must populate FULL_USERNAME.
+        let verified_fp = [0xABu8; 32];
         client
-            .install_verified_svr_backup(*pair.identity_key(), &reset_backup, false)
+            .install_verified_svr_backup(*pair.identity_key(), &reset_backup, Some(&verified_fp), false)
             .unwrap();
+        assert_eq!(
+            client
+                .auth()
+                .settings_repo
+                .get_bytes(keys::PIN_FINGERPRINT)
+                .unwrap()
+                .as_deref(),
+            Some(verified_fp.as_slice()),
+            "verified SVR restore must persist PIN_FINGERPRINT"
+        );
         assert_eq!(client.full_username().as_deref(), Some("owner"));
         assert_eq!(
             client.svr_backup().local_full_username().unwrap(),
@@ -2059,7 +2111,7 @@ mod tests {
 
         // A subsequent restore carrying a discriminated handle upgrades it.
         reset_backup.full_username = "owner.99".to_owned();
-        client.preserve_svr_profile(&reset_backup).unwrap();
+        client.preserve_svr_profile(&reset_backup, None).unwrap();
         assert_eq!(client.full_username().as_deref(), Some("owner.99"));
     }
 
@@ -2197,5 +2249,75 @@ mod tests {
             !err.to_string().contains("Shield isn't set up"),
             "provisioned linked device must pass PIN verification, got {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn accept_new_identity_enforces_pin_verification_for_stale_and_missing_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let settings = &client.auth().settings_repo;
+        settings
+            .set_string(keys::SVR_SALT_USERNAME, "alice")
+            .unwrap();
+
+        // 1. StaleBackup without a proven PIN_FINGERPRINT must fail closed with WrongPin.
+        let err = client
+            .accept_new_identity(
+                KeyRecoveryNeed::StaleBackup,
+                "Password123!",
+                "Unverified99!",
+                Some("BrandNewPin9!"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ClientError::IdentityRecoveryRequired(KeyRecoveryNeed::WrongPin { .. })
+        ));
+
+        // 2. NoBackup with no stored PIN_FINGERPRINT rejects malformed PIN shapes,
+        //    and accepts a valid-shape PIN (advancing past the PIN gate to NotConnected).
+        let bad_shape = client
+            .accept_new_identity(KeyRecoveryNeed::NoBackup, "Password123!", "short", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            bad_shape,
+            ClientError::IdentityRecoveryRequired(KeyRecoveryNeed::WrongPin { .. })
+        ));
+        let valid_shape = client
+            .accept_new_identity(
+                KeyRecoveryNeed::NoBackup,
+                "Password123!",
+                "ValidPin99!",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(valid_shape, ClientError::NotConnected),
+            "NoBackup with valid-shape PIN must advance past PIN gate, got {valid_shape:?}"
+        );
+
+        // 3. When a proven PIN_FINGERPRINT IS stored locally, even NoBackup rejects a wrong PIN.
+        let real_fp = crate::crypto::svr::derive_pin_fingerprint("RealPin999!", "alice").unwrap();
+        settings.set_bytes(keys::PIN_FINGERPRINT, &real_fp).unwrap();
+        let wrong_pin = client
+            .accept_new_identity(
+                KeyRecoveryNeed::NoBackup,
+                "Password123!",
+                "WrongPin99!",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            wrong_pin,
+            ClientError::IdentityRecoveryRequired(KeyRecoveryNeed::WrongPin { .. })
+        ));
     }
 }

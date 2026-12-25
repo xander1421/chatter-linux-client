@@ -74,6 +74,7 @@ pub fn open_pending(window: &crate::MainWindow) {
         return;
     };
     if !client.is_logged_in()
+        || client.app_lock_is_locked()
         || !window.global::<crate::AuthFlow>().get_is_signed_in()
         || window.get_current_view().as_str() != "main"
     {

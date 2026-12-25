@@ -1030,6 +1030,7 @@ pub fn import_frames(conn: &mut Connection, payload: &[u8]) -> Result<ImportSumm
                 .execute(rusqlite::params_from_iter(values))?;
         }
     }
+    index_imported_shared_content(&tx, &retained_ids, &retained_attachments)?;
     // All action evidence is installed before any vote, regardless of frame
     // order. LWW merge applies only to actors absent before this restore.
     // Receipt metadata and duplicate vote IDs are sorted for stable re-export.
@@ -1059,6 +1060,99 @@ pub fn import_frames(conn: &mut Connection, payload: &[u8]) -> Result<ImportSumm
     tx.commit()?;
     summary.rows_skipped = summary.rows_seen.saturating_sub(summary.rows_inserted);
     Ok(summary)
+}
+
+fn index_imported_shared_content(
+    tx: &Connection,
+    retained_ids: &HashSet<String>,
+    retained_attachments: &HashSet<String>,
+) -> Result<(), StorageError> {
+    use crate::domain::attachment::FileMetadata;
+    use crate::domain::ids::{AttachmentId, ChannelId, MessageId};
+    use crate::domain::message::{ConversationType, Message, MessageContent};
+    use crate::storage::repositories::shared_content_repo;
+    use crate::storage::serialization::db_deserialize;
+
+    if retained_ids.is_empty() && retained_attachments.is_empty() {
+        return Ok(());
+    }
+
+    let mut stmt = tx.prepare(
+        "SELECT conversation_type, conversation_id, sent_at, content_json, attachments_blob, is_deleted
+         FROM messages WHERE id = ?1",
+    )?;
+    for id_str in retained_ids {
+        let Ok(msg_id) = id_str.parse::<MessageId>() else {
+            continue;
+        };
+        let row: Option<(String, String, i64, String, Vec<u8>, i32)> = stmt
+            .query_row([id_str], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .optional()?;
+        let Some((
+            conv_type_str,
+            conv_id_str,
+            sent_at,
+            content_json,
+            attachments_blob,
+            is_deleted,
+        )) = row
+        else {
+            continue;
+        };
+        if is_deleted != 0 {
+            continue;
+        }
+        let Ok(conv_type) = ConversationType::from_str_value(&conv_type_str) else {
+            continue;
+        };
+        let Ok(conv_id) = conv_id_str.parse::<ChannelId>() else {
+            continue;
+        };
+        let attachments: Vec<AttachmentId> = if attachments_blob.is_empty() {
+            Vec::new()
+        } else {
+            db_deserialize(&attachments_blob).unwrap_or_default()
+        };
+        let content: MessageContent = serde_json::from_str(&content_json)
+            .unwrap_or_else(|_| MessageContent::Text(String::new()));
+        let mut msg = Message::new_text(conv_id, conv_type, None, String::new(), sent_at as u64);
+        msg.id = msg_id;
+        msg.content = content;
+        msg.attachments = attachments;
+        shared_content_repo::index_message(tx, &msg)?;
+    }
+    drop(stmt);
+
+    let mut att_stmt = tx.prepare("SELECT metadata_blob FROM attachments WHERE id = ?1")?;
+    for att_str in retained_attachments {
+        let Ok(att_id) = att_str.parse::<AttachmentId>() else {
+            continue;
+        };
+        let blob: Option<Vec<u8>> = att_stmt.query_row([att_str], |r| r.get(0)).optional()?;
+        if let Some(blob) = blob
+            && let Ok(meta) = db_deserialize::<FileMetadata>(&blob)
+        {
+            shared_content_repo::resolve_attachment(tx, &att_id, &meta)?;
+        }
+    }
+    drop(att_stmt);
+
+    // Clear stale per-conversation backfill markers so restored history is
+    // always reflected in shared-content drawers and never skipped.
+    tx.execute(
+        "DELETE FROM settings WHERE key LIKE 'shared_content.backfilled.%'",
+        [],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2037,6 +2131,114 @@ mod tests {
                 .unwrap()[0]
                 .count,
             1
+        );
+    }
+
+    #[test]
+    fn import_frames_indexes_shared_content_and_protects_forwarded_attachments() {
+        use crate::domain::attachment::{Attachment, FileMetadata};
+        use crate::domain::ids::{AttachmentId, ChannelId, UserId};
+        use crate::domain::message::{ConversationType, Message, MessageContent, MixedContent};
+        use crate::storage::repositories::{
+            AttachmentRepository, MessageRepository, SharedContentRepository,
+        };
+        use std::sync::Arc;
+
+        let src_dir = tempfile::tempdir().unwrap();
+        let src = Arc::new(test_db(src_dir.path()));
+        let src_atts = AttachmentRepository::new(src.clone());
+        let src_msgs = MessageRepository::new(src.clone());
+
+        let owner = UserId::new();
+        let conv_a = ChannelId::new();
+        let conv_b = ChannelId::new();
+        let att_id = AttachmentId::new();
+        let attachment = Attachment::new(
+            att_id,
+            FileMetadata::new("restored_photo.jpg".into(), "image/jpeg".into(), 2048),
+        );
+        src_atts.insert(&attachment).unwrap();
+
+        let mut msg_a = Message::new_text(
+            conv_a,
+            ConversationType::Channel,
+            Some(owner),
+            String::new(),
+            100,
+        );
+        msg_a.content = MessageContent::Mixed(MixedContent::new(
+            "check https://example.com/restored".into(),
+            vec![att_id],
+        ));
+        msg_a.attachments = vec![att_id];
+        src_msgs.insert(&msg_a).unwrap();
+
+        // Forwarded message in another conversation sharing the exact same attachment ID.
+        let mut msg_b = Message::new_text(
+            conv_b,
+            ConversationType::Channel,
+            Some(owner),
+            String::new(),
+            200,
+        );
+        msg_b.content = MessageContent::Mixed(MixedContent::attachments_only(vec![att_id]));
+        msg_b.attachments = vec![att_id];
+        src_msgs.insert(&msg_b).unwrap();
+
+        let (payload, _) = dump_frames(&src.connection().unwrap(), &owner.to_string()).unwrap();
+
+        // Restore into a fresh DB that also has a stale backfill marker.
+        let dst_dir = tempfile::tempdir().unwrap();
+        let dst = Arc::new(test_db(dst_dir.path()));
+        dst.connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?1, 'true', '2026-01-01')",
+                [format!("shared_content.backfilled.channel.{conv_a}")],
+            )
+            .unwrap();
+        import_frames(&mut dst.connection().unwrap(), &payload).unwrap();
+
+        // 1. Stale backfill marker is cleared.
+        let marker_count: i64 = dst
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key LIKE 'shared_content.backfilled.%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(marker_count, 0);
+
+        // 2. Global search immediately finds restored attachment and link.
+        let shared = SharedContentRepository::new(dst.clone());
+        let photo_hits = shared.search_global("restored_photo.jpg", 10).unwrap();
+        assert_eq!(
+            photo_hits.len(),
+            2,
+            "both original and forwarded messages must be indexed in shared_content"
+        );
+        let link_hits = shared.search_global("example.com/restored", 10).unwrap();
+        assert_eq!(link_hits.len(), 1);
+
+        // 3. Deleting one restored message must NOT cause cleanup_queued to delete the
+        //    shared attachment while the forwarded copy still references it.
+        let dst_msgs = MessageRepository::new(dst.clone());
+        let dst_atts = AttachmentRepository::new(dst.clone());
+        dst_msgs.delete(&msg_a.id).unwrap();
+        dst_atts.delete_unreferenced(&[att_id]).unwrap();
+        assert!(
+            dst_atts.get(&att_id).unwrap().is_some(),
+            "attachment referenced by surviving forwarded message must not be cleaned up"
+        );
+
+        // 4. Deleting the last referencing message allows cleanup_queued to delete the row.
+        dst_msgs.delete(&msg_b.id).unwrap();
+        dst_atts.delete_unreferenced(&[att_id]).unwrap();
+        assert!(
+            dst_atts.get(&att_id).unwrap().is_none(),
+            "attachment with zero remaining references should be cleaned up"
         );
     }
 }
