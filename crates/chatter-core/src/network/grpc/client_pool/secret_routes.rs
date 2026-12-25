@@ -55,7 +55,7 @@ impl GrpcClientPool {
             return Ok(ch);
         }
         #[cfg(feature = "onion")]
-        let token = self.transport_token.read().clone();
+        let token = self.secret_token.read().clone();
         let onion = self
             .onion_addr
             .read()
@@ -87,7 +87,7 @@ impl GrpcClientPool {
     /// The cached channel retains the connection and its idle keepalives.
     #[cfg(feature = "onion")]
     pub async fn preconnect_secret(&self) -> Result<(), NetworkError> {
-        let token = self.transport_token.read().clone();
+        let token = self.secret_token.read().clone();
         let generation = self
             .transport_gen
             .load(std::sync::atomic::Ordering::Acquire);
@@ -100,12 +100,17 @@ impl GrpcClientPool {
             ))?;
         self.validate_onion_tls()?;
         let endpoint = Self::create_endpoint(&onion, self.timeout)?;
-        let channel = endpoint
-            .connect_with_connector(self.secret_onion_connector())
-            .await
-            .map_err(|e| NetworkError::ConnectionFailed(format!("secret onion preconnect: {e}")))?;
-        let channel =
-            GrpcTransport::from_onion(channel, self.transport_mode.clone()).in_generation(token);
+        let channel = tokio::select! {
+            biased;
+            _ = token.cancelled() => {
+                return Err(NetworkError::TransportChanged);
+            }
+            res = endpoint.connect_with_connector(self.secret_onion_connector()) => {
+                res.map_err(|e| NetworkError::ConnectionFailed(format!("secret onion preconnect: {e}")))?
+            }
+        };
+        let channel = GrpcTransport::from_onion(channel, self.transport_mode.clone())
+            .in_generation(token.clone());
         // A completed h2 handshake does not prove the server can answer an
         // RPC after doze. Probe through this same isolated channel before it
         // becomes the cached secret route; the response is never persisted.
@@ -117,7 +122,8 @@ impl GrpcClientPool {
         .await
         .map_err(|_| NetworkError::Timeout)??;
         let mut guard = self.secret_channel.write();
-        if self.onion_addr.read().as_deref() == Some(onion.as_str())
+        if !token.is_cancelled()
+            && self.onion_addr.read().as_deref() == Some(onion.as_str())
             && self
                 .transport_gen
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -130,16 +136,29 @@ impl GrpcClientPool {
     }
 
     /// Invalidate h2 connections after resume or a default-network change.
-    /// The generation fence prevents an in-flight preconnect from publishing a
-    /// connection established on the previous network after this reset.
+    /// Cancelling the generation tokens fences retained handles and open
+    /// streams so they fail fast with `TransportChanged` instead of hanging on
+    /// dead Tor circuits, and the generation counter prevents an in-flight
+    /// preconnect from publishing a connection from the previous network.
     #[cfg(feature = "onion")]
     pub fn invalidate_onion_connections(&self) {
         let mut channel = self.channel.write();
         self.transport_gen
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        *self.secret_channel.write() = None;
+        {
+            let mut secret = self.secret_channel.write();
+            let mut secret_token = self.secret_token.write();
+            secret_token.cancel();
+            *secret_token = tokio_util::sync::CancellationToken::new();
+            *secret = None;
+        }
         *self.secret_health.write() = None;
         if self.transport_mode() == TransportMode::Onion {
+            {
+                let mut token = self.transport_token.write();
+                token.cancel();
+                *token = tokio_util::sync::CancellationToken::new();
+            }
             *channel = None;
             *self.unidentified_channel.write() = None;
             self.private_channels.lock().clear();

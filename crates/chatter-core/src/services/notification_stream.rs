@@ -107,54 +107,106 @@ struct PeerDevicesChangedMeta {
 
 /// Spawn a background task that consumes the typed notification stream.
 ///
-/// Reconnects on failure with exponential backoff (capped at 60s). Runs
-/// indefinitely; caller stores the returned `JoinHandle` and `.abort()`s
-/// it during graceful shutdown (see `ChatterClient::shutdown`).
+/// Reconnects on failure with exponential backoff (capped at 60s). Parks with
+/// no open stream while `streams_active` is false (mobile background model).
+/// Caller stores the returned `JoinHandle` and `.abort()`s it during graceful
+/// shutdown (see `ChatterClient::shutdown`).
 pub fn spawn_grpc_notification_consumer(
     pool: Arc<GrpcClientPool>,
     event_bus: EventBus,
     notifications: Arc<crate::services::notification_service::NotificationService>,
     user_id: UserId,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_grpc_notification_consumer_with_streams_active(
+        pool,
+        event_bus,
+        notifications,
+        user_id,
+        crate::network::connection::subscribe_streams_active(),
+    )
+}
+
+pub(crate) fn spawn_grpc_notification_consumer_with_streams_active(
+    pool: Arc<GrpcClientPool>,
+    event_bus: EventBus,
+    notifications: Arc<crate::services::notification_service::NotificationService>,
+    user_id: UserId,
+    mut streams_active_rx: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut backoff = Duration::from_secs(1);
+        const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
         const MAX_BACKOFF: Duration = Duration::from_secs(60);
+        let mut backoff = INITIAL_BACKOFF;
         // Dedup persists across reconnects so a server-side retry of the
         // same notification (redelivered after the client's previous
         // stream dropped mid-batch) doesn't fire side effects twice.
         let mut recent_ids = RecentIds::new();
 
         loop {
+            if !*streams_active_rx.borrow_and_update() {
+                debug!("notification_stream: parked (app backgrounded)");
+                if !crate::network::connection::await_foreground(&mut streams_active_rx).await {
+                    return;
+                }
+                backoff = INITIAL_BACKOFF;
+                continue;
+            }
+
             let mut client = pool.notification_client();
             let user_id_str = user_id.to_string();
 
             info!(user_id = %user_id_str, "notification_stream: connecting");
-            match client.stream_notifications(Vec::new()).await {
+            let stream_result = tokio::select! {
+                biased;
+                inactive = crate::network::connection::await_streams_inactive(&mut streams_active_rx) => {
+                    if !inactive {
+                        return;
+                    }
+                    debug!("notification_stream: aborted connect (app backgrounded)");
+                    continue;
+                }
+                res = client.stream_notifications(Vec::new()) => res,
+            };
+
+            match stream_result {
                 Ok(stream) => {
                     // Connected — reset backoff for next reconnect.
-                    backoff = Duration::from_secs(1);
+                    backoff = INITIAL_BACKOFF;
                     tokio::pin!(stream);
+                    let mut backgrounded = false;
 
                     loop {
-                        match heartbeat::next_or_silent(
-                            &mut stream,
-                            heartbeat::STREAM_SILENCE_LIMIT,
-                        )
-                        .await
-                        {
-                            Next::Item(Ok(resp)) => {
-                                route_item(&event_bus, &notifications, &mut recent_ids, resp);
-                            }
-                            Next::Item(Err(e)) => {
-                                warn!(error = %e, "notification_stream: item error, reconnecting");
+                        tokio::select! {
+                            biased;
+                            inactive = crate::network::connection::await_streams_inactive(&mut streams_active_rx) => {
+                                if !inactive {
+                                    return;
+                                }
+                                debug!("notification_stream: closing stream (app backgrounded)");
+                                backgrounded = true;
                                 break;
                             }
-                            Next::Ended => break,
-                            Next::Silent => {
-                                warn!("notification_stream: missed its heartbeats, reconnecting");
-                                break;
+                            next = heartbeat::next_or_silent(
+                                &mut stream,
+                                heartbeat::STREAM_SILENCE_LIMIT,
+                            ) => match next {
+                                Next::Item(Ok(resp)) => {
+                                    route_item(&event_bus, &notifications, &mut recent_ids, resp);
+                                }
+                                Next::Item(Err(e)) => {
+                                    warn!(error = %e, "notification_stream: item error, reconnecting");
+                                    break;
+                                }
+                                Next::Ended => break,
+                                Next::Silent => {
+                                    warn!("notification_stream: missed its heartbeats, reconnecting");
+                                    break;
+                                }
                             }
                         }
+                    }
+                    if backgrounded {
+                        continue;
                     }
                     debug!("notification_stream: stream closed by server, reconnecting");
                 }
@@ -163,7 +215,16 @@ pub fn spawn_grpc_notification_consumer(
                 }
             }
 
-            tokio::time::sleep(backoff).await;
+            tokio::select! {
+                biased;
+                inactive = crate::network::connection::await_streams_inactive(&mut streams_active_rx) => {
+                    if !inactive {
+                        return;
+                    }
+                    continue;
+                }
+                () = tokio::time::sleep(backoff) => {}
+            }
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     })
@@ -634,5 +695,66 @@ mod tests {
             shown.is_empty(),
             "content/call notifications were surfaced twice: {shown:?}"
         );
+    }
+
+    /// TR-5 regression: notification stream consumer must park cleanly with no
+    /// network activity while `streams_active == false`, resume on `true`,
+    /// stop reconnecting when backgrounded again, and exit cleanly on shutdown.
+    #[tokio::test]
+    async fn notification_stream_parks_when_streams_inactive_and_resumes_on_active() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let pool = Arc::new(GrpcClientPool::new(&format!("http://{addr}")).unwrap());
+        let bus = EventBus::new();
+        let (service, _) = recording_service();
+        let (active_tx, active_rx) = tokio::sync::watch::channel(false);
+
+        let handle = spawn_grpc_notification_consumer_with_streams_active(
+            pool,
+            bus,
+            service,
+            UserId::new(),
+            active_rx,
+        );
+
+        // Parked while streams_active == false: must not connect.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), listener.accept())
+                .await
+                .is_err(),
+            "notification stream dialed while streams_active == false"
+        );
+
+        // Foregrounding triggers connect immediately.
+        active_tx.send(true).unwrap();
+        let (first_conn, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .expect("notification stream must connect when streams_active becomes true")
+            .unwrap();
+
+        // Backgrounding cancels the in-flight RPC/stream and parks without reconnecting.
+        active_tx.send(false).unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        drop(first_conn);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(120), listener.accept())
+                .await
+                .is_err(),
+            "notification stream reconnected while parked (streams_active == false)"
+        );
+
+        // Foregrounding again resumes connecting cleanly.
+        active_tx.send(true).unwrap();
+        let (_second_conn, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .expect("notification stream must resume after returning to foreground")
+            .unwrap();
+
+        // Closing the watch exits the task cleanly.
+        drop(active_tx);
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("notification stream must exit on shutdown")
+            .unwrap();
     }
 }

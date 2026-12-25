@@ -109,12 +109,9 @@ impl ChatterClient {
                     && pool.transport_mode()
                         == crate::network::grpc::client_pool::TransportMode::Onion
                 {
-                    // The provider owns clones of its old authenticated and
-                    // anonymous channels; replacing pool entries alone cannot
-                    // move its active poll loop to the new network.
-                    if let Some(inbox) = inbox {
-                        inbox.refresh_clients(&pool).await;
-                    }
+                    // Preconnect before swapping the provider's clients so it
+                    // clones the warmed pool connections instead of racing to
+                    // open duplicate Tor circuits.
                     let _ = tokio::join!(
                         async {
                             if let Err(error) = pool.connect().await {
@@ -127,6 +124,17 @@ impl ChatterClient {
                             }
                         }
                     );
+                    // The provider owns clones of its old authenticated and
+                    // anonymous channels; refresh them from the freshly warmed
+                    // pool entries (or fresh generation handles if preconnect
+                    // failed) so the poll loop moves off the invalidated route.
+                    if pool.transport_mode()
+                        == crate::network::grpc::client_pool::TransportMode::Onion
+                        && let Some(inbox) = inbox
+                    {
+                        inbox.refresh_clients(&pool).await;
+                        inbox.wake();
+                    }
                 }
                 if let Err(error) = pool.preconnect_secret().await {
                     tracing::debug!(%error, "secret onion preconnect failed");

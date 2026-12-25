@@ -1326,3 +1326,115 @@ async fn moderation_mute_is_mirrored_and_announced() {
     assert!(is_self);
     assert_eq!(reason.as_deref(), Some("spam"));
 }
+
+/// TR-5 regression: channel event stream reconnects use bounded exponential
+/// backoff (1s..60s) and reset on healthy stream disconnects.
+#[test]
+fn channel_event_stream_uses_bounded_exponential_backoff() {
+    use super::stream::next_reconnect_delay;
+    use std::time::Duration;
+
+    let mut backoff = Duration::from_secs(1);
+    let delays: Vec<Duration> = (0..8)
+        .map(|_| next_reconnect_delay(false, &mut backoff))
+        .collect();
+    assert_eq!(
+        delays,
+        vec![
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+            Duration::from_secs(16),
+            Duration::from_secs(32),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        ]
+    );
+    // Healthy connection resets ladder and reconnects promptly.
+    assert_eq!(
+        next_reconnect_delay(true, &mut backoff),
+        Duration::from_millis(250)
+    );
+    assert_eq!(
+        next_reconnect_delay(false, &mut backoff),
+        Duration::from_secs(1)
+    );
+}
+
+/// TR-5 regression: channel event stream must park cleanly with no network
+/// activity while `streams_active == false`, resume on `true`, stop
+/// reconnecting when backgrounded again, and exit cleanly on shutdown.
+#[tokio::test]
+async fn channel_event_stream_parks_when_streams_inactive_and_resumes_on_active() {
+    use std::time::Duration;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let db = crate::services::channel::membership_log::test_support::test_db();
+    let me = crate::services::channel::membership_log::test_support::who(0xee);
+    let channel_repo = Arc::new(ChannelRepository::new(db.clone()));
+    let event_bus = EventBus::new();
+    let grpc_pool = Arc::new(
+        crate::network::grpc::client_pool::GrpcClientPool::new(&format!("http://{addr}")).unwrap(),
+    );
+    let (log, _, _) = crate::services::channel::membership_log::test_support::device_on(
+        db.clone(),
+        &me,
+        &Default::default(),
+        &[],
+    );
+    let service = Arc::new(ChannelEventService::new(
+        Arc::new(MessageRepository::new(db.clone())),
+        channel_repo,
+        Arc::new(UserRepository::new(db.clone())),
+        grpc_pool,
+        event_bus,
+        Arc::new(crate::storage::repositories::settings_repo::SettingsRepository::new(db)),
+        log,
+    ));
+
+    let (active_tx, active_rx) = tokio::sync::watch::channel(false);
+    let handle = service.start_event_stream_with_streams_active(active_rx);
+
+    // Parked while streams_active == false: must not connect.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), listener.accept())
+            .await
+            .is_err(),
+        "channel event stream dialed while streams_active == false"
+    );
+
+    // Foregrounding opens the stream promptly.
+    active_tx.send(true).unwrap();
+    let (first_conn, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .expect("channel event stream must connect when streams_active becomes true")
+        .unwrap();
+
+    // Backgrounding aborts the active attempt/stream and stays parked.
+    active_tx.send(false).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    drop(first_conn);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), listener.accept())
+            .await
+            .is_err(),
+        "channel event stream reconnected while parked (streams_active == false)"
+    );
+
+    // Foregrounding resumes connecting cleanly.
+    active_tx.send(true).unwrap();
+    let (_second_conn, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .expect("channel event stream must resume after returning to foreground")
+        .unwrap();
+
+    // Dropping the watch exits cleanly.
+    drop(active_tx);
+    tokio::time::timeout(Duration::from_secs(1), handle)
+        .await
+        .expect("channel event stream must exit cleanly on shutdown")
+        .unwrap();
+}

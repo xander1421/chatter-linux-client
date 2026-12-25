@@ -139,12 +139,15 @@ pub struct PutResponse {
 
 #[cfg(feature = "onion")]
 mod tor {
+    use std::pin::Pin;
     use std::sync::Arc;
+    use std::task::{Context, Poll};
     use std::time::Duration;
 
     use http_body_util::{BodyExt, Full};
-    use hyper::body::{Body, Bytes};
+    use hyper::body::{Body, Bytes, Frame, SizeHint};
     use hyper_util::rt::TokioIo;
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
     use tokio_rustls::rustls::ClientConfig;
 
     use arti_client::TorClient;
@@ -155,6 +158,160 @@ mod tor {
         OnionTlsPolicy, connect_inner_tls, pinned_client_config_with_alpn,
         resolve_onion_tls_policy, server_name_from_host,
     };
+
+    /// Chunk size for streaming PUT bodies over Tor so large uploads advance
+    /// incrementally and reset the idle timeout on forward progress instead of
+    /// failing at a fixed whole-request deadline.
+    const UPLOAD_CHUNK_SIZE: usize = 64 * 1024;
+    const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+    const REQUEST_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+    const RESPONSE_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// Fixed-length request body streamed in bounded chunks (`Bytes::split_to`
+    /// is zero-copy). Exact `size_hint` keeps hyper on `Content-Length` rather
+    /// than `Transfer-Encoding: chunked`, preserving S3/RustFS SigV4 PUTs.
+    struct ChunkedBytesBody {
+        data: Bytes,
+        chunk_size: usize,
+    }
+
+    impl ChunkedBytesBody {
+        fn new(data: Bytes, chunk_size: usize) -> Self {
+            Self {
+                data,
+                chunk_size: chunk_size.max(1),
+            }
+        }
+    }
+
+    impl Body for ChunkedBytesBody {
+        type Data = Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            if self.data.is_empty() {
+                return Poll::Ready(None);
+            }
+            let n = self.data.len().min(self.chunk_size);
+            let chunk = self.data.split_to(n);
+            Poll::Ready(Some(Ok(Frame::data(chunk))))
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.data.is_empty()
+        }
+
+        fn size_hint(&self) -> SizeHint {
+            SizeHint::with_exact(self.data.len() as u64)
+        }
+    }
+
+    /// Observes actual bytes accepted by the underlying transport stream so the
+    /// request timeout resets only when upload bytes make forward progress.
+    struct ProgressIo<T> {
+        inner: T,
+        progress: tokio::sync::watch::Sender<u64>,
+    }
+
+    impl<T> ProgressIo<T> {
+        fn new(inner: T, progress: tokio::sync::watch::Sender<u64>) -> Self {
+            Self { inner, progress }
+        }
+
+        fn note_written(&self, n: usize) {
+            if n > 0 {
+                self.progress
+                    .send_modify(|total| *total = total.wrapping_add(n as u64));
+            }
+        }
+    }
+
+    impl<T: AsyncRead + Unpin> AsyncRead for ProgressIo<T> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl<T: AsyncWrite + Unpin> AsyncWrite for ProgressIo<T> {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            let res = Pin::new(&mut self.inner).poll_write(cx, buf);
+            if let Poll::Ready(Ok(n)) = &res {
+                self.note_written(*n);
+            }
+            res
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+
+        fn poll_write_vectored(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            bufs: &[std::io::IoSlice<'_>],
+        ) -> Poll<std::io::Result<usize>> {
+            let res = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
+            if let Poll::Ready(Ok(n)) = &res {
+                self.note_written(*n);
+            }
+            res
+        }
+
+        fn is_write_vectored(&self) -> bool {
+            self.inner.is_write_vectored()
+        }
+    }
+
+    /// Await `fut`, resetting `idle_timeout` each time `progress` advances.
+    async fn with_idle_timeout<F, T>(
+        fut: F,
+        mut progress: tokio::sync::watch::Receiver<u64>,
+        idle_timeout: Duration,
+    ) -> Result<T, ()>
+    where
+        F: std::future::Future<Output = T>,
+    {
+        tokio::pin!(fut);
+        let sleep = tokio::time::sleep(idle_timeout);
+        tokio::pin!(sleep);
+        let _ = progress.borrow_and_update();
+        loop {
+            tokio::select! {
+                biased;
+                res = &mut fut => return Ok(res),
+                changed = progress.changed() => {
+                    if changed.is_ok() {
+                        sleep.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
+                    } else {
+                        return tokio::select! {
+                            biased;
+                            res = &mut fut => Ok(res),
+                            () = &mut sleep => Err(()),
+                        };
+                    }
+                }
+                () = &mut sleep => return Err(()),
+            }
+        }
+    }
 
     struct TorTask<T>(tokio::task::JoinHandle<T>);
     impl<T> Drop for TorTask<T> {
@@ -256,17 +413,22 @@ mod tor {
         }
     }
 
-    /// Drive one HTTP/1.1 request over `io` and return (status, headers, body).
-    async fn send<T>(
+    /// Drive one HTTP/1.1 request over `io` using write-progress-aware idle
+    /// timeouts and return (status, headers, body).
+    async fn send_inner<T, B>(
         io: TokioIo<T>,
-        req: hyper::Request<Full<Bytes>>,
+        req: hyper::Request<B>,
         limit: usize,
+        write_progress: tokio::sync::watch::Receiver<u64>,
+        request_idle_timeout: Duration,
     ) -> Result<(u16, hyper::HeaderMap, Vec<u8>), String>
     where
         T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        B: Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         let (mut sender, conn) = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            HANDSHAKE_TIMEOUT,
             hyper::client::conn::http1::handshake(io),
         )
         .await
@@ -284,11 +446,14 @@ mod tor {
                 tracing::debug!(error = %e, "anon_http: connection closed with error");
             }
         }));
-        let resp =
-            tokio::time::timeout(std::time::Duration::from_secs(30), sender.send_request(req))
-                .await
-                .map_err(|_| "storage response stalled".to_string())?
-                .map_err(|e| format!("HTTP request failed: {e}"))?;
+        let resp = with_idle_timeout(
+            sender.send_request(req),
+            write_progress,
+            request_idle_timeout,
+        )
+        .await
+        .map_err(|()| "storage response stalled".to_string())?
+        .map_err(|e| format!("HTTP request failed: {e}"))?;
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
         let mut incoming = resp.into_body();
@@ -297,7 +462,7 @@ mod tor {
         }
         let mut body = Vec::new();
         while let Some(frame) =
-            tokio::time::timeout(std::time::Duration::from_secs(30), incoming.frame())
+            tokio::time::timeout(RESPONSE_BODY_IDLE_TIMEOUT, incoming.frame())
                 .await
                 .map_err(|_| "storage response stalled".to_string())?
         {
@@ -309,30 +474,65 @@ mod tor {
         Ok((status, headers, body))
     }
 
-    async fn send_with_tls<S>(
+    /// Drive one HTTP/1.1 request over `io` and return (status, headers, body).
+    #[cfg(test)]
+    async fn send<T, B>(
+        io: TokioIo<T>,
+        req: hyper::Request<B>,
+        limit: usize,
+    ) -> Result<(u16, hyper::HeaderMap, Vec<u8>), String>
+    where
+        T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        B: Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let (progress_tx, progress_rx) = tokio::sync::watch::channel(0u64);
+        let tracked = TokioIo::new(ProgressIo::new(io.into_inner(), progress_tx));
+        send_inner(tracked, req, limit, progress_rx, REQUEST_IDLE_TIMEOUT).await
+    }
+
+    async fn send_with_tls<S, B>(
         stream: S,
         policy: OnionTlsPolicy,
         tls_cfg: Option<Arc<ClientConfig>>,
-        req: hyper::Request<Full<Bytes>>,
+        req: hyper::Request<B>,
         limit: usize,
     ) -> Result<(u16, hyper::HeaderMap, Vec<u8>), String>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        B: Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
+        // Wrap the raw underlying stream before TLS so write progress measures
+        // bytes actually accepted by the Tor stream, not merely buffered in TLS.
+        let (progress_tx, progress_rx) = tokio::sync::watch::channel(0u64);
+        let tracked_stream = ProgressIo::new(stream, progress_tx);
         match policy {
             OnionTlsPolicy::PqTls(server_name) => {
                 let cfg = tls_cfg.ok_or_else(|| "storage TLS config unavailable".to_string())?;
                 let tls_start = std::time::Instant::now();
-                let tls =
-                    connect_inner_tls(stream, cfg, server_name, None, Duration::from_secs(30))
-                        .await
-                        .map_err(|_| "storage PQ-TLS handshake failed".to_string())?;
+                let tls = connect_inner_tls(
+                    tracked_stream,
+                    cfg,
+                    server_name,
+                    None,
+                    HANDSHAKE_TIMEOUT,
+                )
+                .await
+                .map_err(|_| "storage PQ-TLS handshake failed".to_string())?;
                 tracing::info!(
                     elapsed_ms = tls_start.elapsed().as_millis(),
                     "storage TLS handshake complete"
                 );
                 let request_start = std::time::Instant::now();
-                let result = send(TokioIo::new(tls), req, limit).await;
+                let result = send_inner(
+                    TokioIo::new(tls),
+                    req,
+                    limit,
+                    progress_rx,
+                    REQUEST_IDLE_TIMEOUT,
+                )
+                .await;
                 tracing::info!(
                     elapsed_ms = request_start.elapsed().as_millis(),
                     "storage HTTP request complete"
@@ -342,7 +542,14 @@ mod tor {
             #[cfg(any(test, feature = "dev-trust-root"))]
             OnionTlsPolicy::DevCleartext => {
                 let request_start = std::time::Instant::now();
-                let result = send(TokioIo::new(stream), req, limit).await;
+                let result = send_inner(
+                    TokioIo::new(tracked_stream),
+                    req,
+                    limit,
+                    progress_rx,
+                    REQUEST_IDLE_TIMEOUT,
+                )
+                .await;
                 tracing::info!(
                     elapsed_ms = request_start.elapsed().as_millis(),
                     "storage HTTP request complete"
@@ -354,13 +561,17 @@ mod tor {
 
     /// Issue `req` to the parsed URL over Tor, layering inner PQ-TLS 1.3 for
     /// all `.onion` and `https://` targets.
-    async fn request(
+    async fn request<B>(
         tor: &SharedTorClient,
         tls_origin: &str,
         p: &ParsedUrl,
-        req: hyper::Request<Full<Bytes>>,
+        req: hyper::Request<B>,
         limit: usize,
-    ) -> Result<(u16, hyper::HeaderMap, Vec<u8>), String> {
+    ) -> Result<(u16, hyper::HeaderMap, Vec<u8>), String>
+    where
+        B: Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
         let policy = resolve_http_tls_policy(p, tls_origin)?;
         let tls_cfg = match &policy {
             OnionTlsPolicy::PqTls(_) => Some(tls_config()?),
@@ -565,7 +776,7 @@ mod tor {
             .uri(&p.path_and_query)
             .header(hyper::header::HOST, host_header(&p))
             .header(hyper::header::CONTENT_TYPE, content_type)
-            .body(Full::new(Bytes::from(body)))
+            .body(ChunkedBytesBody::new(Bytes::from(body), UPLOAD_CHUNK_SIZE))
             .map_err(|e| format!("building PUT request failed: {e}"))?;
         let (status, headers, _body) =
             request(tor, tls_origin, &p, req, super::storage_response_limit()).await?;
@@ -772,6 +983,165 @@ mod tor {
                 "plaintext HTTP server must be rejected"
             );
             let _ = server.await;
+        }
+
+        /// TR-2 regression: a slow multi-chunk PUT upload over Tor taking far
+        /// longer than the 30s idle timeout must succeed as long as bytes keep
+        /// advancing, while preserving exact `Content-Length` (no chunked TE).
+        #[tokio::test(start_paused = true)]
+        async fn chunked_put_succeeds_across_slow_upload_exceeding_idle_timeout() {
+            let payload: Vec<u8> = (0..(512 * 1024)).map(|i| (i % 251) as u8).collect();
+            let expected = payload.clone();
+            let (client, mut server) = tokio::io::duplex(4096);
+
+            let responder = tokio::spawn(async move {
+                let mut headers = Vec::new();
+                let mut byte = [0u8; 1];
+                while !headers.ends_with(b"\r\n\r\n") {
+                    server.read_exact(&mut byte).await.unwrap();
+                    headers.push(byte[0]);
+                }
+                let header_str = String::from_utf8_lossy(&headers).to_ascii_lowercase();
+                assert!(
+                    header_str.contains(&format!("content-length: {}", expected.len())),
+                    "PUT must send exact Content-Length: {header_str}"
+                );
+                assert!(
+                    !header_str.contains("transfer-encoding: chunked"),
+                    "PUT must not use chunked TE: {header_str}"
+                );
+
+                // Drain 8 KiB per second (~64 seconds total, >2x the 30s idle timeout).
+                let mut received = Vec::with_capacity(expected.len());
+                let mut chunk = [0u8; 8192];
+                while received.len() < expected.len() {
+                    let want = (expected.len() - received.len()).min(chunk.len());
+                    server.read_exact(&mut chunk[..want]).await.unwrap();
+                    received.extend_from_slice(&chunk[..want]);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                assert_eq!(received, expected);
+                server
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nETag: \"slow-upload-ok\"\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            });
+
+            let req = hyper::Request::builder()
+                .method(hyper::Method::PUT)
+                .uri("/bucket/big-object")
+                .header(hyper::header::HOST, "storage.onion")
+                .header(hyper::header::CONTENT_TYPE, "application/octet-stream")
+                .body(ChunkedBytesBody::new(
+                    Bytes::from(payload),
+                    UPLOAD_CHUNK_SIZE,
+                ))
+                .unwrap();
+
+            let started = tokio::time::Instant::now();
+            let (status, headers, _body) = send(TokioIo::new(client), req, 1024)
+                .await
+                .expect("slow steady multi-chunk upload must not time out at 30s");
+            assert_eq!(status, 200);
+            assert_eq!(
+                headers.get(hyper::header::ETAG).and_then(|v| v.to_str().ok()),
+                Some("\"slow-upload-ok\"")
+            );
+            assert!(
+                started.elapsed() >= Duration::from_secs(60),
+                "upload must span beyond the 30s idle timeout: {:?}",
+                started.elapsed()
+            );
+            responder.await.unwrap();
+        }
+
+        /// TR-2 regression: a PUT upload that genuinely stalls mid-body with
+        /// zero forward progress must still time out after the idle deadline.
+        #[tokio::test(start_paused = true)]
+        async fn chunked_put_times_out_when_upload_stalls_mid_body() {
+            let payload = vec![0xABu8; 512 * 1024];
+            let (client, mut server) = tokio::io::duplex(4096);
+
+            let _stalled_server = tokio::spawn(async move {
+                let mut headers = Vec::new();
+                let mut byte = [0u8; 1];
+                while !headers.ends_with(b"\r\n\r\n") {
+                    server.read_exact(&mut byte).await.unwrap();
+                    headers.push(byte[0]);
+                }
+                // Read a little bit then stall completely forever.
+                let mut partial = [0u8; 16 * 1024];
+                server.read_exact(&mut partial).await.unwrap();
+                std::future::pending::<()>().await;
+            });
+
+            let req = hyper::Request::builder()
+                .method(hyper::Method::PUT)
+                .uri("/bucket/stalled-body")
+                .header(hyper::header::HOST, "storage.onion")
+                .body(ChunkedBytesBody::new(
+                    Bytes::from(payload),
+                    UPLOAD_CHUNK_SIZE,
+                ))
+                .unwrap();
+
+            let started = tokio::time::Instant::now();
+            let err = send(TokioIo::new(client), req, 1024)
+                .await
+                .expect_err("stalled upload must time out");
+            assert!(err.contains("stalled"), "{err}");
+            assert!(
+                started.elapsed() >= REQUEST_IDLE_TIMEOUT
+                    && started.elapsed() < REQUEST_IDLE_TIMEOUT + Duration::from_secs(2),
+                "unexpected stall timeout duration: {:?}",
+                started.elapsed()
+            );
+        }
+
+        /// TR-2 regression: once the upload body finishes writing, a server
+        /// that hangs without sending response headers must still time out.
+        #[tokio::test(start_paused = true)]
+        async fn chunked_put_times_out_when_response_headers_stall() {
+            let payload = vec![0xCDu8; 128 * 1024];
+            let expected_len = payload.len();
+            let (client, mut server) = tokio::io::duplex(4096);
+
+            let _silent_server = tokio::spawn(async move {
+                let mut headers = Vec::new();
+                let mut byte = [0u8; 1];
+                while !headers.ends_with(b"\r\n\r\n") {
+                    server.read_exact(&mut byte).await.unwrap();
+                    headers.push(byte[0]);
+                }
+                let mut body = vec![0u8; expected_len];
+                server.read_exact(&mut body).await.unwrap();
+                // Entire upload received, but server never sends response headers.
+                std::future::pending::<()>().await;
+            });
+
+            let req = hyper::Request::builder()
+                .method(hyper::Method::PUT)
+                .uri("/bucket/stalled-headers")
+                .header(hyper::header::HOST, "storage.onion")
+                .body(ChunkedBytesBody::new(
+                    Bytes::from(payload),
+                    UPLOAD_CHUNK_SIZE,
+                ))
+                .unwrap();
+
+            let started = tokio::time::Instant::now();
+            let err = send(TokioIo::new(client), req, 1024)
+                .await
+                .expect_err("stalled response headers must time out");
+            assert!(err.contains("stalled"), "{err}");
+            assert!(
+                started.elapsed() >= REQUEST_IDLE_TIMEOUT
+                    && started.elapsed() < REQUEST_IDLE_TIMEOUT + Duration::from_secs(2),
+                "unexpected response-header timeout duration: {:?}",
+                started.elapsed()
+            );
         }
     }
 }
