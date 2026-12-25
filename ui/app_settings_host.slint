@@ -33,7 +33,9 @@ export component AppSettingsHost inherits Rectangle {
         z: -1;
         width: parent.width;
         height: parent.height;
-        bottom-inset: root.compact-layout ? Spacing.bottom-nav-height + Spacing.sm + root.safe-area-bottom : 0px;
+        // Settings is a full-screen pushed page (bottom nav is hidden under it)
+        // hosted inside MainWindow's already-inset content container.
+        bottom-inset: root.safe-area-bottom;
         mobile-platform: root.is-mobile-platform;
         shield-toggled => { root.toggle-anon-mode(); }
         display-name: SidebarPane.user-display-name;

@@ -64,13 +64,39 @@ export component Button inherits Rectangle {
         }
     };
 
+    private property <length> content-preferred-width: root.variant == "icon" ? root.height
+        : root.icon-above-text
+            ? max(root.icon.width > 0 ? Spacing.button-icon : 0px,
+                root.text != "" ? label-measure.preferred-width : 0px) + Spacing.xs * 2
+        : (root.icon.width > 0 ? Spacing.button-icon : 0px)
+            + (root.icon.width > 0 && root.text != "" ? Spacing.sm : 0px)
+            + (root.text != "" ? label-measure.preferred-width : 0px)
+            + Spacing.md * 2;
     min-width: root.variant == "icon" ? root.height : Spacing.button-min-width;
+    preferred-width: root.variant == "icon" ? root.height
+        : max(self.min-width, root.content-preferred-width);
     height: root.touch ? max(Spacing.touch-target-min, root.size == "large" ? 52px : Spacing.button-height)
         : root.size == "small" ? 36px : root.size == "large" ? 48px : Spacing.button-height;
+    horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: root.variant == "icon" ? self.height / 2 : Spacing.radius-md;
 
     property <color> foreground: (root.variant == "primary" || root.variant == "destructive" || root.variant == "danger") ? Colors.on-action : root.variant == "danger-ghost" ? Colors.error : Colors.text-primary;
+
+    // Hidden measurement text so Button propagates its natural content width
+    // to `preferred-width`; the visible layouts live inside conditional branches
+    // of the press-animated Rectangle, which otherwise leaves `preferred-width`
+    // at 0px and collapses buttons to `min-width`.
+    label-measure := Text {
+        x: 0px;
+        y: 0px;
+        visible: false;
+        accessible-role: none;
+        text: root.text;
+        font-family: root.text-font-family;
+        font-size: root.icon-above-text ? Typography.caption : Typography.label;
+        font-weight: root.icon-above-text ? Typography.normal : Typography.medium;
+    }
 
     // Keep opacity on the visual child. A root opacity binding makes Slint
     // inline the whole Button (including its loading animation) at every use.

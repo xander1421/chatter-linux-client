@@ -105,10 +105,11 @@ export component MainWindow inherits Window {
             max(root.virtual-keyboard-size.height, root.composer-keyboard-reserve))
         : root.safe-area-insets.bottom
             + max(root.virtual-keyboard-size.height, root.composer-keyboard-reserve);
-    // These children live inside the already-inset content rectangle. UIKit
-    // home-indicator clearance belongs to that rectangle, not each child.
-    property <length> content-bottom-inset: InputPolicy.keyboard-includes-safe-area
-        ? 0px : root.safe-area-bottom;
+    // Every child inside the main content Rectangle below already has
+    // safe-area-top, safe-area-bottom (nav bar + IME), and desktop-top-inset
+    // applied once by that outer container, so inner hosts must not subtract
+    // safe-area-bottom a second time on any platform (Android or iOS).
+    property <length> content-bottom-inset: 0px;
     private property <length> composer-keyboard-reserve: 0px;
     in-out property <float> remembered-keyboard-height-px: 0;
     in-out property <float> remembered-keyboard-width-px: 0;
@@ -934,8 +935,6 @@ export component MainWindow inherits Window {
             }
 
         AppModalHost {
-            auth-top-inset: root.safe-area-top + root.desktop-top-inset;
-            auth-bottom-inset: root.safe-area-bottom;
             connection-status: root.connection-status;
             server-unreachable: root.server-unreachable;
             connection-reconnect-attempt: root.connection-reconnect-attempt;
