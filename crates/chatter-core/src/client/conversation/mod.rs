@@ -247,11 +247,30 @@ async fn reupload_attachment_across_boundary(
             ))
         })?;
 
-    let temp_dir = tempfile::tempdir().map_err(|e| {
+    let staging_root = crate::services::attachment::attachments_dir().join("staged-forward-tmp");
+    crate::services::attachment::ensure_attachments_dir().map_err(|e| {
         ConversationError::Other(format!(
-            "Failed to create staging directory for forwarded attachment: {e}"
+            "Failed to prepare attachments directory for forwarded attachment: {e}"
         ))
     })?;
+    std::fs::create_dir_all(&staging_root).map_err(|e| {
+        ConversationError::Other(format!(
+            "Failed to create staging root for forwarded attachment: {e}"
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staging_root, std::fs::Permissions::from_mode(0o700));
+    }
+    let temp_dir = tempfile::Builder::new()
+        .prefix("forward-")
+        .tempdir_in(&staging_root)
+        .map_err(|e| {
+            ConversationError::Other(format!(
+                "Failed to create staging directory for forwarded attachment: {e}"
+            ))
+        })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

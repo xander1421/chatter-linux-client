@@ -159,8 +159,12 @@ pub fn wire_forward_message(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                             }
                         }
                         if failed > 0 {
-                            // A failed forward used to look identical to a
-                            // no-op: the button un-spun and nothing else moved.
+                            // Close the forward sheet when every forward failed
+                            // too so the error toast is not hidden behind the
+                            // modal overlay.
+                            if failed == total {
+                                crate::bin_ui::features::back::close(&w, "forward-message");
+                            }
                             let msg = if total == 1 {
                                 chatter_i18n::tr("Could not forward that message")
                             } else {
