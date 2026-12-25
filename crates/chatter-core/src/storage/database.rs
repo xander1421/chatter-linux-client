@@ -163,6 +163,44 @@ impl ReaderPool {
         }
     }
 
+    /// Try to reserve a new reader slot under `READER_POOL_SIZE`.
+    fn try_claim_slot(&self) -> bool {
+        let mut current = self.count.load(Ordering::Acquire);
+        loop {
+            if current >= READER_POOL_SIZE {
+                return false;
+            }
+            match self.count.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Open a reader after claiming a slot; on error release the slot and wake
+    /// one waiter so it can re-attempt slot claim instead of sleeping until timeout.
+    fn open_claimed_reader(&self) -> Result<PooledReader<'_>, StorageError> {
+        match self.open_reader() {
+            Ok(conn) => Ok(PooledReader {
+                conn: Some(conn),
+                pool: self,
+            }),
+            Err(e) => {
+                self.count.fetch_sub(1, Ordering::AcqRel);
+                // Synchronize with waiters checking `try_claim_slot()` under
+                // `available` so `notify_one()` cannot race ahead of `wait_for`.
+                drop(self.available.lock());
+                self.returned.notify_one();
+                Err(e)
+            }
+        }
+    }
+
     /// Acquire a reader connection from the pool.
     fn acquire(&self) -> Result<PooledReader<'_>, StorageError> {
         // Fast path: grab an available connection.
@@ -177,29 +215,13 @@ impl ReaderPool {
         }
 
         // Try to create a new connection if pool isn't full.
-        // compare_exchange prevents the race where two threads both see count < MAX
-        // and both create a connection, exceeding the pool size.
-        let current = self.count.load(Ordering::Relaxed);
-        if current < READER_POOL_SIZE {
-            if self
-                .count
-                .compare_exchange(current, current + 1, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-            {
-                return match self.open_reader() {
-                    Ok(conn) => Ok(PooledReader {
-                        conn: Some(conn),
-                        pool: self,
-                    }),
-                    Err(e) => {
-                        self.count.fetch_sub(1, Ordering::Relaxed);
-                        Err(e)
-                    }
-                };
-            }
+        // Loop on CAS contention until we either claim a slot or observe the pool full.
+        if self.try_claim_slot() {
+            return self.open_claimed_reader();
         }
 
-        // Pool is full and all connections are in use — wait up to 10s for one to be returned.
+        // Pool is full and all connections are in use — wait up to 10s for one to be returned
+        // or for a failed concurrent `open_reader()` to free a slot.
         let mut available = self.available.lock();
         let deadline = Duration::from_secs(10);
         let start = std::time::Instant::now();
@@ -209,6 +231,10 @@ impl ReaderPool {
                     conn: Some(conn),
                     pool: self,
                 });
+            }
+            if self.try_claim_slot() {
+                drop(available);
+                return self.open_claimed_reader();
             }
             let elapsed = start.elapsed();
             if elapsed >= deadline {
@@ -708,5 +734,69 @@ mod blocking_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn reader_pool_concurrent_acquire_opens_full_pool_and_wakes_waiter_on_open_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("reader_pool.db");
+        let db = Arc::new(Database::open(&db_path, "pool-fixture").unwrap());
+        db.connection()
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (42);")
+            .unwrap();
+
+        // 1. All READER_POOL_SIZE threads race on an empty pool simultaneously and
+        //    must all acquire distinct connections concurrently (a single-shot CAS
+        //    race would strand losing threads in `wait_for` until timeout).
+        let start = Arc::new(std::sync::Barrier::new(READER_POOL_SIZE));
+        let all_acquired = Arc::new(std::sync::Barrier::new(READER_POOL_SIZE));
+        let mut handles = Vec::with_capacity(READER_POOL_SIZE);
+        for _ in 0..READER_POOL_SIZE {
+            let db = Arc::clone(&db);
+            let start = Arc::clone(&start);
+            let all_acquired = Arc::clone(&all_acquired);
+            handles.push(std::thread::spawn(move || {
+                start.wait();
+                let reader = db.read_connection().expect("must acquire pooled reader");
+                let val: i64 = reader.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+                assert_eq!(val, 42);
+                all_acquired.wait();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(db.readers.count.load(Ordering::Acquire), READER_POOL_SIZE);
+
+        // 2. If `open_reader()` fails after claiming the final slot, a sleeping
+        //    waiter is woken immediately instead of stalling for the 10s deadline.
+        let bad_pool = Arc::new(ReaderPool::new(
+            dir.path().join("missing-db.db"),
+            Zeroizing::new("x'00'".to_string()),
+        ));
+        bad_pool.count.store(READER_POOL_SIZE - 1, Ordering::Release);
+        assert!(bad_pool.try_claim_slot());
+        assert_eq!(bad_pool.count.load(Ordering::Acquire), READER_POOL_SIZE);
+
+        let waiter_pool = Arc::clone(&bad_pool);
+        let waiter = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let err = waiter_pool.acquire().err().expect("missing DB must fail");
+            (started.elapsed(), err)
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        // Failing open_claimed_reader decrements count and wakes the waiter.
+        assert!(bad_pool.open_claimed_reader().is_err());
+
+        let (elapsed, err) = waiter.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "waiter must wake promptly after failed open_reader(), took {elapsed:?}"
+        );
+        assert!(
+            !matches!(err, StorageError::ConnectionPool(_)),
+            "waiter should retry opening rather than hitting pool exhaustion timeout, got {err:?}"
+        );
     }
 }

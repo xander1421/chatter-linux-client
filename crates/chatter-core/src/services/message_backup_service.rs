@@ -285,14 +285,43 @@ impl MessageBackupService {
     /// it (`SetMessageBackup`), PUT the blob to the presigned URL. One backup
     /// per user — this replaces any previous one.
     pub async fn upload_to_server(&self, pin: &str) -> Result<BackupStats, MessageBackupError> {
+        use subtle::ConstantTimeEq;
+
         // Shape-only: this uses the EXISTING account PIN. Strength rules only
         // apply where a PIN is chosen; a blocklist entry added after this PIN
         // was set must not block the user's own backup (see validate_pin_shape).
         crate::crypto::svr::validate_pin_shape(pin)
             .map_err(|e| MessageBackupError::Generic(format!("invalid PIN: {e}")))?;
-        let (aci, mut client) = self.grpc_pool.account_bound_svr_client()?;
         let username = self.salt_username()?;
-        let (mut kek, backup_id) = self.derive_server_keys(pin, &username, &aci).await?;
+        let stored_fp = self
+            .settings
+            .get_bytes(keys::PIN_FINGERPRINT)?
+            .filter(|fp| fp.len() == 32)
+            .ok_or_else(|| {
+                MessageBackupError::Generic(
+                    "cannot verify account PIN: no local PIN fingerprint".into(),
+                )
+            })?;
+
+        let mut svr_secret = crate::crypto::svr::derive_svr_secret_async(pin, &username).await?;
+        let derived_fp = Zeroizing::new(crate::crypto::svr::pin_fingerprint_from_secret(
+            &svr_secret,
+        ));
+        if derived_fp.ct_eq(stored_fp.as_slice()).unwrap_u8() != 1 {
+            svr_secret.zeroize();
+            return Err(MessageBackupError::Generic("incorrect PIN".into()));
+        }
+
+        let (aci, mut client) = match self.grpc_pool.account_bound_svr_client() {
+            Ok(pair) => pair,
+            Err(e) => {
+                svr_secret.zeroize();
+                return Err(e.into());
+            }
+        };
+        let mut kek = derive_server_kek(&svr_secret);
+        let backup_id = derive_message_backup_id_hash(&svr_secret, &aci);
+        svr_secret.zeroize();
 
         let result = self.build_container(&kek, KEY_MODE_SVR, &[]);
         kek.zeroize();
@@ -823,6 +852,41 @@ mod tests {
         assert!(
             dst.decrypt_and_import(&rekeyed_blob, &old_kek, KEY_MODE_SVR)
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn upload_to_server_rejects_missing_or_wrong_pin_before_rpc() {
+        let (service, _db, _file) = svc_with_db();
+        service
+            .settings
+            .set_string(keys::SVR_SALT_USERNAME, "alice")
+            .unwrap();
+
+        // 1. Missing PIN_FINGERPRINT fails closed before touching network/gRPC.
+        let err = service.upload_to_server("CorrectPin99!").await.unwrap_err();
+        assert!(
+            matches!(err, MessageBackupError::Generic(ref msg) if msg.contains("no local PIN fingerprint")),
+            "expected missing-fingerprint error, got {err:?}"
+        );
+
+        // 2. Wrong PIN fails closed before touching network/gRPC.
+        let fp = crate::crypto::svr::derive_pin_fingerprint("CorrectPin99!", "alice").unwrap();
+        service
+            .settings
+            .set_bytes(keys::PIN_FINGERPRINT, &fp)
+            .unwrap();
+        let err = service.upload_to_server("WrongPin999!").await.unwrap_err();
+        assert!(
+            matches!(err, MessageBackupError::Generic(ref msg) if msg.contains("incorrect PIN")),
+            "expected incorrect-PIN error, got {err:?}"
+        );
+
+        // 3. Correct PIN passes the verification check and reaches the gRPC pool check.
+        let err = service.upload_to_server("CorrectPin99!").await.unwrap_err();
+        assert!(
+            matches!(err, MessageBackupError::Network(_)),
+            "correct PIN must advance past PIN check to gRPC pool, got {err:?}"
         );
     }
 }

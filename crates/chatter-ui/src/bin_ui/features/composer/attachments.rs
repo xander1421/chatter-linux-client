@@ -530,7 +530,8 @@ pub(crate) fn wire_paste_image(
 
         // Start capture before spawning so macOS reads NSPasteboard on the UI
         // thread before TextInput handles the rejected Cmd+V event.
-        let capture = capture_clipboard_image_async();
+        let staging_dir = ui_ctx.directories().cache_dir().to_path_buf();
+        let capture = capture_clipboard_image_async_in(Ok(staging_dir));
         tokio::spawn(async move {
             let path = match capture.await {
                 Ok(path) => path,
@@ -593,20 +594,42 @@ pub(crate) fn wire_paste_image(
 /// and encodes the PNG on a blocking worker; other desktops read and encode on
 /// the blocking worker.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn clipboard_staging_dir() -> Result<PathBuf, String> {
+    if let Some(dir) = PREVIEW_CLIENT.with(|slot| {
+        slot.borrow()
+            .upgrade()
+            .map(|client| client.directories().cache_dir().to_path_buf())
+    }) {
+        return Ok(dir);
+    }
+    chatter_core::system::Directories::new()
+        .map(|dirs| dirs.cache_dir().to_path_buf())
+        .map_err(|e| format!("failed to resolve private cache directory: {e}"))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn capture_clipboard_image_async()
 -> impl std::future::Future<Output = Result<PathBuf, String>> + Send {
+    capture_clipboard_image_async_in(clipboard_staging_dir())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn capture_clipboard_image_async_in(
+    staging_dir: Result<PathBuf, String>,
+) -> impl std::future::Future<Output = Result<PathBuf, String>> + Send {
     #[cfg(target_os = "macos")]
     let captured = crate::platform::clipboard::on_main_thread(read_clipboard_image_rgba)
         .and_then(|inner| inner);
 
     async move {
+        let staging_dir = staging_dir?;
         #[cfg(target_os = "macos")]
         let (width, height, bytes) = captured?;
 
         let encode = move || -> Result<PathBuf, String> {
             #[cfg(not(target_os = "macos"))]
             let (width, height, bytes) = read_clipboard_image_rgba()?;
-            encode_clipboard_image(width, height, bytes)
+            encode_clipboard_image(&staging_dir, width, height, bytes)
         };
 
         match tokio::task::spawn_blocking(encode).await {
@@ -631,15 +654,29 @@ fn read_clipboard_image_rgba() -> Result<(u32, u32, Vec<u8>), String> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn encode_clipboard_image(width: u32, height: u32, bytes: Vec<u8>) -> Result<PathBuf, String> {
+fn encode_clipboard_image(
+    staging_dir: &std::path::Path,
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+) -> Result<PathBuf, String> {
     // arboard yields raw RGBA8; rebuild an image buffer to re-encode as PNG.
     let buffer = image::RgbaImage::from_raw(width, height, bytes)
         .ok_or_else(|| "clipboard image dimensions don't match buffer".to_string())?;
 
+    std::fs::create_dir_all(staging_dir)
+        .map_err(|e| format!("failed to prepare clipboard staging dir: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(staging_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to secure clipboard staging dir: {e}"))?;
+    }
+
     let mut file = tempfile::Builder::new()
         .prefix("chatter-paste-")
         .suffix(".png")
-        .tempfile()
+        .tempfile_in(staging_dir)
         .map_err(|e| format!("failed to create pasted image: {e}"))?;
     image::DynamicImage::ImageRgba8(buffer)
         .write_to(&mut file, image::ImageFormat::Png)
@@ -789,11 +826,30 @@ mod tests {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]
-    fn encode_clipboard_image_writes_png_and_rejects_bad_size() {
-        let err = super::encode_clipboard_image(2, 2, vec![0; 4]).unwrap_err();
-        assert!(err.contains("dimensions"), "unexpected error: {err}");
+    fn encode_clipboard_image_writes_png_in_private_cache_dir_and_rejects_bad_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging_dir = dir.path().join("private-cache");
 
-        let path = super::encode_clipboard_image(1, 1, vec![255, 0, 128, 255]).unwrap();
+        let err = super::encode_clipboard_image(&staging_dir, 2, 2, vec![0; 4]).unwrap_err();
+        assert!(err.contains("dimensions"), "unexpected error: {err}");
+        assert!(
+            !staging_dir.exists(),
+            "invalid image must not create staging files"
+        );
+
+        let path =
+            super::encode_clipboard_image(&staging_dir, 1, 1, vec![255, 0, 128, 255]).unwrap();
+        assert_eq!(
+            path.parent(),
+            Some(staging_dir.as_path()),
+            "clipboard PNG must be staged inside the private cache directory, not system /tmp"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&staging_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "clipboard staging dir must have 0700 mode");
+        }
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));

@@ -18,13 +18,17 @@ impl ChatterClient {
     /// on screen, is marked read (and receipted, subject to the user's
     /// receipt setting). Call from within the tokio runtime.
     pub fn set_app_visible(self: &Arc<Self>, visible: bool) {
+        // Track raw OS foreground visibility so `unlock_app` restores
+        // effective chat visibility only when the app is actually on screen.
+        let was_foreground = self.set_raw_app_foreground(visible);
         // On mobile this also parks every background loop (user-events stream,
         // channel stream, recovery tickers); a desktop window losing focus
         // does not.
         crate::network::connection::set_app_visible(visible);
         // The app lock's background timeout starts and ends here.
         self.services.app_lock.set_visible(visible);
-        let was_visible = self.chat_state().set_app_visible(visible);
+        let effective_visible = visible && !self.app_lock_is_locked();
+        let was_visible = self.chat_state().set_app_visible(effective_visible);
         #[cfg(target_os = "android")]
         if let Some(provider) = self.services.device_inbox_provider.get() {
             provider.set_app_visible(visible);
@@ -32,15 +36,18 @@ impl ChatterClient {
         // BLE scans in bursts when backgrounded or when no peers are connected.
         #[cfg(feature = "mesh")]
         self.mesh().set_app_active(visible);
-        if !visible || was_visible {
+        if visible && (!was_foreground || (effective_visible && !was_visible)) {
+            self.refresh_onion_routes();
+            self.services.grpc_pool.reprobe_failed_quic();
+        }
+        if !effective_visible || was_visible {
             return;
         }
-        // Coming back to the app is activity: an auto-away (5 min without
-        // typing or sending) returns to Online, as reading alone never did.
+        // Coming back to the app while unlocked is activity: an auto-away
+        // (5 min without typing or sending) returns to Online, as reading
+        // alone never did.
         let presence = Arc::clone(self);
         tokio::spawn(async move { presence.record_presence_activity().await });
-        self.refresh_onion_routes();
-        self.services.grpc_pool.reprobe_failed_quic();
         let active = self.chat_state().active_conversation();
         if !active.is_active() {
             return;

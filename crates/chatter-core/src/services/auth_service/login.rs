@@ -226,9 +226,25 @@ impl AuthService {
         self.settings_repo
             .set_string(keys::DEVICE_WAKE_TOPIC, &response.device_wake_topic)?;
 
-        let fp = Zeroizing::new(crate::crypto::svr::pin_fingerprint_from_secret(svr_secret));
-        self.settings_repo
-            .set_bytes(keys::PIN_FINGERPRINT, fp.as_slice())?;
+        // NEVER persist an unverified login PIN into `PIN_FINGERPRINT`:
+        // `LoginFinish` only authenticates username + password (checking
+        // `svr_public_key` on login would create an un-rate-limited PIN
+        // oracle). `PIN_FINGERPRINT` is written only after registration,
+        // verified SVR restore, identity-reset backup upload, device linking,
+        // or verified PIN change. If a verified local fingerprint already
+        // exists on same-device re-login, keep it untouched.
+        if let Some(existing_fp) = self.settings_repo.get_bytes(keys::PIN_FINGERPRINT)? {
+            use subtle::ConstantTimeEq;
+            let supplied_fp =
+                Zeroizing::new(crate::crypto::svr::pin_fingerprint_from_secret(svr_secret));
+            if existing_fp.len() != 32
+                || supplied_fp.ct_eq(existing_fp.as_slice()).unwrap_u8() != 1
+            {
+                tracing::warn!(
+                    "login: supplied PIN does not match stored local PIN fingerprint; keeping existing fingerprint"
+                );
+            }
+        }
 
         // Private friend codes become available once the local identity exists.
         if let Some(pk) = &identity_public_key {
@@ -643,6 +659,80 @@ mod tests {
         assert_eq!(
             settings.get_string(keys::FULL_USERNAME).unwrap().as_deref(),
             Some("recovered_user.55")
+        );
+    }
+
+    #[tokio::test]
+    async fn finish_login_never_writes_or_overwrites_pin_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = test_client(dir.path());
+        let auth = client.auth();
+        let settings = &auth.settings_repo;
+        let owner = UserId::new();
+
+        // 1. Fresh device / reinstall: finish_login must NOT persist an
+        // unverified login PIN into PIN_FINGERPRINT before SVR restore succeeds.
+        let reply = AuthResponse {
+            session: Some(Session {
+                device_id: 2,
+                ..Default::default()
+            }),
+            user_profile: Some(UserProfile {
+                user_id: owner.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = auth
+            .finish_login("alice", &DeviceToken::generate(), &[0xAA; 32], reply)
+            .await
+            .unwrap();
+        assert!(result.key_recovery.is_some());
+        assert_eq!(
+            settings.get_bytes(keys::PIN_FINGERPRINT).unwrap(),
+            None,
+            "fresh-device login must not write PIN_FINGERPRINT before SVR confirms the PIN"
+        );
+
+        // 2. Same-device re-login with an existing verified PIN_FINGERPRINT:
+        // supplying a different (unverified) login PIN must keep the verified
+        // fingerprint untouched instead of overwriting it.
+        crate::services::auth_service::cache_saved_messages_channel(settings, owner).unwrap();
+        auth.identity_manager
+            .generate_identity(&mut StdRng::seed_from_u64(77))
+            .unwrap();
+        let verified_secret = [0x11u8; 32];
+        let verified_fp = crate::crypto::svr::pin_fingerprint_from_secret(&verified_secret);
+        settings
+            .set_bytes(keys::PIN_FINGERPRINT, &verified_fp)
+            .unwrap();
+
+        let wrong_secret = [0x99u8; 32];
+        let same_device_reply = AuthResponse {
+            session: Some(Session {
+                device_id: 3,
+                ..Default::default()
+            }),
+            user_profile: Some(UserProfile {
+                user_id: owner.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = auth
+            .finish_login(
+                "alice",
+                &DeviceToken::generate(),
+                &wrong_secret,
+                same_device_reply,
+            )
+            .await
+            .unwrap();
+        assert!(result.key_recovery.is_none());
+        assert_eq!(
+            settings.get_bytes(keys::PIN_FINGERPRINT).unwrap().as_deref(),
+            Some(verified_fp.as_slice()),
+            "same-device re-login with an unverified PIN must not overwrite PIN_FINGERPRINT"
         );
     }
 }

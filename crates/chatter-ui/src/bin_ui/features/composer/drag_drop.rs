@@ -72,10 +72,11 @@ pub(crate) fn wire_drag_drop(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 }
                 ui_ctx.set_app_visible(*focused);
                 if *focused {
+                    crate::bin_ui::features::app_lock::cancel_unfocus_lock_timer();
                     crate::bin_ui::features::static_images::wake();
                 }
                 if let Some(w) = weak.upgrade() {
-                    crate::bin_ui::features::app_lock::refresh(&w, &ui_ctx);
+                    crate::bin_ui::features::app_lock::on_focus_changed(&w, &ui_ctx, *focused);
                 }
                 EventResult::Propagate
             }
@@ -95,19 +96,26 @@ pub(crate) fn wire_drag_drop(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             }
             // Mouse and keyboard use is presence activity: reading and
             // clicking around kept an auto-away (5 min without typing or
-            // sending) showing Away to contacts. At most once a minute.
+            // sending) showing Away to contacts. At most once a minute, and
+            // never while the app lock screen covers the UI.
             WindowEvent::KeyboardInput { .. }
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. } => {
-                static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) >= 60 {
-                    LAST.store(now, std::sync::atomic::Ordering::Relaxed);
-                    let _rt = crate::rt_handle().enter();
-                    let client = activity_client.clone();
-                    tokio::spawn(async move { client.record_presence_activity().await });
+                let pane_locked = weak
+                    .upgrade()
+                    .is_some_and(|w| w.global::<crate::AppLockPane>().get_locked());
+                if is_unlocked_for_interaction(pane_locked, activity_client.app_lock_is_locked()) {
+                    static LAST: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) >= 60 {
+                        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+                        let _rt = crate::rt_handle().enter();
+                        let client = activity_client.clone();
+                        tokio::spawn(async move { client.record_presence_activity().await });
+                    }
                 }
                 EventResult::Propagate
             }
@@ -118,6 +126,11 @@ pub(crate) fn wire_drag_drop(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     tracing::debug!("Drag and drop file handling wired");
 }
 
+/// Gate desktop drag-drop and presence-activity ticks while locked.
+fn is_unlocked_for_interaction(pane_locked: bool, core_locked: bool) -> bool {
+    !pane_locked && !core_locked
+}
+
 /// Handle a file dropped onto the window.
 fn handle_dropped_file(
     path: PathBuf,
@@ -125,6 +138,12 @@ fn handle_dropped_file(
     weak: &slint::Weak<MainWindow>,
 ) {
     let Some(window) = weak.upgrade() else { return };
+    if !is_unlocked_for_interaction(
+        window.global::<crate::AppLockPane>().get_locked(),
+        chat_state.app_lock_is_locked(),
+    ) {
+        return;
+    }
     if window.get_current_view().as_str() != "main"
         || window.get_active_modal().as_str() != "none"
         || window
@@ -186,4 +205,17 @@ fn show_drop_error(weak: &slint::Weak<MainWindow>, message: String) {
             window.set_toast_visible(true);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_unlocked_for_interaction;
+
+    #[test]
+    fn locked_ui_or_core_blocks_drag_drop_and_presence_activity() {
+        assert!(is_unlocked_for_interaction(false, false));
+        assert!(!is_unlocked_for_interaction(true, false));
+        assert!(!is_unlocked_for_interaction(false, true));
+        assert!(!is_unlocked_for_interaction(true, true));
+    }
 }
