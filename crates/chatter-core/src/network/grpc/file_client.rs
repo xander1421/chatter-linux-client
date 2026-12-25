@@ -425,11 +425,11 @@ mod confirmation_retry_tests {
     async fn complete_multipart_retries_unavailable_with_same_upload_and_stops_on_terminal() {
         let parts = vec![
             chatter_proto::chat_v1::CompletedPart {
-                part_number: 1,
+                number: 1,
                 etag: "\"etag-1\"".into(),
             },
             chatter_proto::chat_v1::CompletedPart {
-                part_number: 2,
+                number: 2,
                 etag: "\"etag-2\"".into(),
             },
         ];

@@ -546,10 +546,10 @@ mod delete_channel_tests {
                     let req = pb::DeleteChannelRequest::decode(payload.as_slice()).unwrap();
                     calls.lock().unwrap().push(req.channel_id);
                     return Ok::<_, Infallible>(
-                        tonic::Status::not_found("channel not found").into_http(),
+                        tonic::Status::not_found("channel not found").into_http::<Body>(),
                     );
                 }
-                Ok(tonic::Status::unimplemented("unexpected rpc").into_http())
+                Ok(tonic::Status::unimplemented("unexpected rpc").into_http::<Body>())
             }
         });
         let server = tokio::spawn(

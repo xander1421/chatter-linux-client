@@ -537,7 +537,11 @@ mod tests {
     use chatter_core::domain::ids::MessageId;
     use std::collections::HashSet;
 
-    fn test_client() -> (Arc<ChatterClient>, tempfile::TempDir) {
+    fn test_client() -> (
+        Arc<ChatterClient>,
+        Arc<chatter_core::testing::storage::Database>,
+        tempfile::TempDir,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let db_path = chatter_core::system::Directories::with_base_dir(dir.path().to_path_buf())
             .unwrap()
@@ -555,7 +559,13 @@ mod tests {
             .data_dir(dir.path().to_str().unwrap())
             .build()
             .unwrap();
-        (client, dir)
+        let passphrase = chatter_core::system::keyring::Keyring::new(db_path.clone())
+            .get_passphrase()
+            .unwrap();
+        let db = Arc::new(
+            chatter_core::testing::storage::Database::open(&db_path, &passphrase).unwrap(),
+        );
+        (client, db, dir)
     }
 
     #[test]
@@ -563,11 +573,22 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();
-        let (client, _dir) = test_client();
+        let (client, db, _dir) = test_client();
         let window = MainWindow::new().unwrap();
 
+        let channel_id = chatter_core::domain::ids::ChannelId::new();
         let expired_id = MessageId::new();
-        let surviving_id = MessageId::new();
+        let surviving_msg = chatter_core::domain::message::Message::new_text(
+            channel_id,
+            chatter_core::domain::message::ConversationType::Channel,
+            Some(UserId::new()),
+            "still here".into(),
+            1_700_000_000_000_000_000,
+        );
+        let surviving_id = surviving_msg.id;
+        chatter_core::testing::storage::MessageRepository::new(db)
+            .insert(&surviving_msg)
+            .unwrap();
 
         // Seed pinned state + pinned bar + pinned modal with two messages.
         client.set_pinned_messages(vec![expired_id, surviving_id]);

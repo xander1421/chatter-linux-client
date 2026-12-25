@@ -940,8 +940,8 @@ async fn desktop_focus_loss_stops_read_marks_but_not_live_streams() {
 /// keep attachments intact in `persist_edit` and `update_message_body`, and
 /// `emit_local_edit_event` must emit the real stored `message_id` + `Mixed`
 /// content instead of a random `MessageId::new()` and plain `Text`.
-#[test]
-fn local_edit_preserves_mixed_captioned_media_and_emits_real_message_id() {
+#[tokio::test]
+async fn local_edit_preserves_mixed_captioned_media_and_emits_real_message_id() {
     use crate::domain::message::{MessageContent, MixedContent};
     use crate::events::DomainEvent;
     use crate::storage::repositories::settings_repo::keys;
@@ -1033,8 +1033,8 @@ fn local_edit_preserves_mixed_captioned_media_and_emits_real_message_id() {
 
 /// C-15(a), (b) & (c): Anon-group edit SQL must scope by `sender_id`, preserve
 /// `MessageContent::Mixed`, and emit the real `message_id`.
-#[test]
-fn anon_group_edit_sql_scopes_by_sender_id_and_preserves_mixed_media() {
+#[tokio::test]
+async fn anon_group_edit_sql_scopes_by_sender_id_and_preserves_mixed_media() {
     use crate::domain::anon_group::AnonGroupId;
     use crate::domain::message::{MessageContent, MixedContent};
     use crate::events::DomainEvent;

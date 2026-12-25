@@ -152,7 +152,7 @@ impl ChannelInbound {
         // Sender-key (group) ciphertext arrives as a GroupEncrypted proto
         // inside `EncryptedData.ciphertext`.
         let mut inbound_quote: Option<content_v1::Quote> = None;
-        let mut disappearing_ttl_secs: Option<u32> = None;
+        let disappearing_ttl_secs: Option<u32>;
         let decrypted = if let Some(chat_v1::message::content::Type::Encrypted(enc)) =
             proto_msg.content.as_ref().and_then(|c| c.r#type.as_ref())
         {

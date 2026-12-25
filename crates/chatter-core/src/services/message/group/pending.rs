@@ -432,8 +432,11 @@ impl MessageService {
                             }
                         };
                         crate::services::gateway::inbound::apply_inbound_quote(&mut message, dm.quote.as_ref(), &messages.message_repo);
+                        let disappearing_ttl_secs = (dm.ephemeral
+                            && dm.ephemeral_ttl_seconds > 0)
+                            .then_some(dm.ephemeral_ttl_seconds);
                         let persisted = super::super::channel_inbound::ChannelInbound::persist_message_admitted(
-                            &messages, &mut message, channel_id,
+                            &messages, &mut message, disappearing_ttl_secs, channel_id,
                             super::super::channel_inbound::PresenceHint::KnownPresent, &write_session,
                         );
                         Ok(persisted.map(|persisted| (message, persisted)))

@@ -659,6 +659,26 @@ mod incoming_calls_regression_tests {
             .unwrap();
         let me = UserId::new();
         client.auth_state().set_logged_in(me, 1, "Me".into());
+        let settings = crate::storage::repositories::SettingsRepository::new(
+            client.services.database.clone(),
+        );
+        settings
+            .set_string(
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                &me.to_string(),
+            )
+            .unwrap();
+        settings
+            .set(
+                crate::storage::repositories::settings_repo::keys::CURRENT_DEVICE_ID,
+                &1u32,
+            )
+            .unwrap();
+        client
+            .messages()
+            .grpc_pool
+            .auth()
+            .set_basic(format!("{me}.1"), "tok".into());
         let revision = client.auth_state().get().session_revision;
         let channel = tonic::transport::Endpoint::from_shared(url.to_string())
             .unwrap()
@@ -943,6 +963,17 @@ mod incoming_calls_regression_tests {
         let mut events = worker.subscribe_call_events();
 
         let dm_peer = UserId::new();
+        let me = client.session_current_user_id().unwrap();
+        client
+            .messages()
+            .user_repo
+            .ensure_user_exists(&dm_peer)
+            .unwrap();
+        client
+            .messages()
+            .user_repo
+            .set_friend_profile_key(&me, &dm_peer, &[0x42; 32])
+            .unwrap();
         let active_dm = Call::new(ChannelId::from(dm_peer), dm_peer, CallType::Voice);
         let active_dm_id = active_dm.id;
         let active_dm_handle = CallHandle::from(active_dm_id.to_string());

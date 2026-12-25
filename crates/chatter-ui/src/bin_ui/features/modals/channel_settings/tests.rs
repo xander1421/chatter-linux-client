@@ -82,8 +82,8 @@ fn channel_settings_save_preserves_clears_and_skips_unchanged_text() {
     );
 }
 
-#[test]
-fn former_channel_settings_hides_server_controls_and_allows_local_delete() {
+#[tokio::test]
+async fn former_channel_settings_hides_server_controls_and_allows_local_delete() {
     let fixture = tempfile::tempdir().unwrap();
     let client = ChatterClient::builder()
         .server_url("https://localhost:1")
@@ -99,7 +99,7 @@ fn former_channel_settings_hides_server_controls_and_allows_local_delete() {
     let db =
         Arc::new(chatter_core::testing::storage::Database::open(&path, &passphrase).unwrap());
     let me = UserId::new();
-    client.auth_state().set_logged_in(me, 1, "Me".into());
+    client.testing_set_logged_in(me, 1, "Me".into());
     SettingsRepository::new(db.clone())
         .set_string(keys::CURRENT_USER_ID, &me.to_string())
         .unwrap();

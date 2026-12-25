@@ -193,8 +193,8 @@ mod upload_attachments_tests {
         assert_eq!(ok_priv.pointers[0].cdn_key, "pa_abcdefghijklmnopqrstuv");
     }
 
-    #[test]
-    fn client_startup_resets_stale_downloading_attachments() {
+    #[tokio::test]
+    async fn client_startup_resets_stale_downloading_attachments() {
         static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
         MOCK_KEYRING.call_once(|| {
             keyring::set_default_store(crate::system::keyring::test_credential_store());
@@ -222,7 +222,7 @@ mod upload_attachments_tests {
             att.status = crate::domain::attachment::AttachmentStatus::Downloading;
             att.content_location = crate::domain::attachment::ContentLocation::NotDownloaded;
             att.remote_url = Some("cdn-wedged".into());
-            client.services.attachment_repo.insert(&att).unwrap();
+            client.services.attachment_service.attachment_repo.insert(&att).unwrap();
             assert_eq!(
                 client.get_attachment(&att_id).unwrap().status,
                 crate::domain::attachment::AttachmentStatus::Downloading

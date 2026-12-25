@@ -778,7 +778,9 @@ mod tests {
     fn server_message_backup_rekey_preserves_history_under_new_pin() {
         let (src, src_db, _f1) = svc_with_db();
         let aci_str = "11111111-1111-1111-1111-111111111111";
-        let aci: libsignal_core::Aci = aci_str.parse().unwrap();
+        let aci = libsignal_core::Aci::from_uuid_bytes(
+            uuid::Uuid::parse_str(aci_str).unwrap().into_bytes(),
+        );
         src.settings
             .set_string(keys::CURRENT_USER_ID, aci_str)
             .unwrap();

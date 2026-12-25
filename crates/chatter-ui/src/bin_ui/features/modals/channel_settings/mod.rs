@@ -360,7 +360,7 @@ struct LocalChannelSettings {
 }
 
 fn build_local_channel_settings(
-    ui_ctx: &ChatterClient,
+    ui_ctx: &Arc<ChatterClient>,
     channel: &chatter_core::domain::channel::Channel,
 ) -> (LocalChannelSettings, bool) {
     let channel_id = channel.id;

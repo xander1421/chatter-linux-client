@@ -53,7 +53,7 @@ struct ActiveDownloadGuard {
 impl ActiveDownloadGuard {
     fn try_acquire(att_id: AttachmentId) -> Option<Self> {
         let mut active = ACTIVE_DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
-        active.insert(att_id).then_some(Self { att_id })
+        active.insert(att_id).then(|| Self { att_id })
     }
 }
 

@@ -156,16 +156,24 @@ async fn a_new_private_group_starts_at_one_day_and_its_first_post_states_it() {
     let svc = f.client.anon_groups();
     let me = svc.current_user_id().unwrap();
 
-    // Headless: there is no server, so creation stops at mailbox
-    // registration — after the group row and its timer are stored.
-    let _ = svc.create_group("new".into(), Vec::new()).await;
+    // Headless: supply an in-memory mailbox so creation completes without a
+    // live Tor server (failed mailbox registration no longer leaks a ghost
+    // group row, per C-3).
     let group = svc
-        .anon_group_repo
-        .list_groups()
-        .unwrap()
-        .into_iter()
-        .find(|g| g.id != f.group_id)
-        .expect("new group stored");
+        .create_group_with_mailbox("new".into(), Vec::new(), |group_id| async move {
+            let now = chrono::Utc::now();
+            Ok(crate::domain::anon_group::AnonGroupMailbox {
+                id: uuid::Uuid::new_v4().to_string(),
+                group_id,
+                public_key: [8; 32],
+                private_key: [9; 64],
+                token_id: "headless".into(),
+                created_at: now,
+                expires_at: now + chrono::Duration::days(30),
+            })
+        })
+        .await
+        .expect("new group created with mailbox");
     let chat = SecretChat::Group(group.id);
     let day = timer(SECRET_CHAT_DEFAULT_SECONDS, INITIAL_TIMER_VERSION);
     assert_eq!(secret_chat_state(&svc.settings_repo, chat), day);

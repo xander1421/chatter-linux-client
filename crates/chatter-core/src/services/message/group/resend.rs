@@ -591,8 +591,8 @@ mod padding_tests {
 
     /// Private-channel sender-key resend must preserve exact disappearing TTLs
     /// (8h = 28_800, 1w = 604_800, 4w = 2_419_200) without clamping to 24h.
-    #[test]
-    fn resend_rebuild_group_content_preserves_8h_1w_4w_disappearing_ttls() {
+    #[tokio::test]
+    async fn resend_rebuild_group_content_preserves_8h_1w_4w_disappearing_ttls() {
         use crate::client::ChatterClient;
         use crate::domain::ids::{ChannelId, UserId};
         use crate::domain::message::{ConversationType, Message};
@@ -634,7 +634,7 @@ mod padding_tests {
             state,
             state_hash,
             excluded: BTreeSet::new(),
-            status: VerificationStatus::Verified,
+            status: VerificationStatus::Ok,
         };
 
         let messages = client.messages();

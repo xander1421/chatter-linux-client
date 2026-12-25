@@ -361,10 +361,22 @@ mod tests {
     #[test]
     fn preserves_exact_ttl_seconds_for_8h_1w_4w_and_custom_without_clamping() {
         let (db, _dir) = test_db();
+        let msg_repo = MessageRepository::new(db.clone());
         let repo = EphemeralRepository::new(db);
 
-        for expected in [30u32, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200, 123_456] {
-            let id = MessageId::new();
+        for (i, expected) in [30u32, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200, 123_456]
+            .into_iter()
+            .enumerate()
+        {
+            let msg = Message::new_text(
+                ChannelId::new(),
+                ConversationType::Channel,
+                Some(UserId::new()),
+                format!("vanishing-{i}"),
+                1_700_000_000_000_000_000 + i as u64,
+            );
+            let id = msg.id;
+            msg_repo.insert(&msg).unwrap();
             repo.insert_armed(&id, expected).unwrap();
             assert_eq!(
                 repo.get_ttl_seconds(&id).unwrap(),

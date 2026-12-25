@@ -1920,8 +1920,8 @@ mod tests {
         assert!(!attachment.exists());
     }
 
-    #[test]
-    fn full_username_candidate_and_persistence_rules() {
+    #[tokio::test]
+    async fn full_username_candidate_and_persistence_rules() {
         use crate::services::auth_service::{
             backfill_full_username_from_salt, full_username_candidate,
             persist_full_username_if_better,

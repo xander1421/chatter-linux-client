@@ -958,7 +958,7 @@ impl ChatterClient {
         format!("ui.composer_drafts.{}", owner.0)
     }
 
-    fn settings_repo(&self) -> crate::storage::repositories::settings_repo::SettingsRepository {
+    pub(crate) fn settings_repo(&self) -> crate::storage::repositories::settings_repo::SettingsRepository {
         crate::storage::repositories::settings_repo::SettingsRepository::new(
             self.services.database.clone(),
         )
