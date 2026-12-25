@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Log
 import org.unifiedpush.android.connector.MessagingReceiver
 import org.unifiedpush.android.connector.UnifiedPush
+import java.util.concurrent.Executors
 
 /**
  * Receives UnifiedPush events from a distributor app (e.g. ntfy) and bridges
@@ -17,7 +18,7 @@ import org.unifiedpush.android.connector.UnifiedPush
  *
  * The native methods are no-ops if the core process is not yet running; a wake
  * additionally boots MessagingService so a cold process catches up via its inbox
- * poll, and the distributor re-emits the endpoint on the next registration.
+ * poll. An endpoint is kept until the server took it (see [flushPending]).
  */
 class UnifiedPushReceiver : MessagingReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,19 +36,33 @@ class UnifiedPushReceiver : MessagingReceiver() {
 
     override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
         Log.i(TAG, "UnifiedPush endpoint received")
+        // One that raced a sign-out belongs to the previous account.
+        val prefs = prefs(context)
+        if (!MessagingService.wasSignedIn(context) || consentedDistributor(
+                UnifiedPush.getSavedDistributor(context), prefs.getString(CONSENTED, null)) == null) return
+        // A reset still waiting would clear this new endpoint.
+        prefs.edit().putString(PENDING_ENDPOINT, endpoint).remove(RESET_PENDING).commit()
         // Make sure the core is running so it can register the endpoint and
         // suppress its own socket.
-        MessagingService.start(context)
-        // A reset still waiting would clear this new endpoint.
-        prefs(context).edit().remove(RESET_PENDING).apply()
-        withNative { nativeOnEndpoint(endpoint) }
+        MessagingService.startForPush(context)
+        flushPending(context)
     }
 
     override fun onMessage(context: Context, message: ByteArray, instance: String) {
+        if (!MessagingService.wasSignedIn(context)) return
         // Boot the core (if the process was killed) so its inbox poll runs; the
         // native nudge coalesces with it when the core is already up.
-        MessagingService.start(context)
-        withNative { nativeOnMessage() }
+        MessagingService.startForPush(context)
+        // Without a foreground service the process may be frozen as soon as the
+        // broadcast ends, so hold it until the catch-up has been handed over.
+        val pending = goAsync()
+        Thread({
+            try {
+                withNative { nativeOnMessage() }
+            } finally {
+                pending?.finish()
+            }
+        }, "ChatterPushWake").start()
     }
 
     override fun onRegistrationFailed(context: Context, instance: String) {
@@ -60,9 +75,6 @@ class UnifiedPushReceiver : MessagingReceiver() {
         reset(context)
     }
 
-    private external fun nativeOnEndpoint(endpoint: String)
-    private external fun nativeOnMessage()
-
     companion object {
         private const val TAG = "UnifiedPushReceiver"
 
@@ -70,6 +82,11 @@ class UnifiedPushReceiver : MessagingReceiver() {
         private const val DECLINED = "declined_distributors"
         private const val CONSENTED = "consented_distributor"
         private const val RESET_PENDING = "reset_pending"
+        private const val PENDING_ENDPOINT = "pending_endpoint"
+        // One thread, so a reset and a new endpoint reach the server in order.
+        private val worker = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "ChatterPushRegistration").apply { isDaemon = true }
+        }
         private val SHIELD_BLOCKED = setOf(
             "org.unifiedpush.android.connector.MESSAGE",
             "org.unifiedpush.android.connector.NEW_ENDPOINT",
@@ -89,10 +106,10 @@ class UnifiedPushReceiver : MessagingReceiver() {
 
         private fun shieldEnabled(): Boolean = withNative { nativeShieldEnabled() } ?: true
 
-        /** Clear the server endpoint now, or as soon as [flushReset] can. */
+        /** Clear the server endpoint now, or as soon as [flushPending] can. */
         private fun reset(context: Context) {
-            prefs(context).edit().putBoolean(RESET_PENDING, true).commit()
-            flushReset(context)
+            prefs(context).edit().putBoolean(RESET_PENDING, true).remove(PENDING_ENDPOINT).commit()
+            flushPending(context)
         }
 
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -102,7 +119,7 @@ class UnifiedPushReceiver : MessagingReceiver() {
          * prompt, else null. A distributor saved without that consent (builds
          * before the prompt enrolled the first one installed) is unregistered
          * here, and the user is asked like on a fresh install; the server
-         * endpoint and the core's flag are cleared by [flushReset].
+         * endpoint and the core's flag are cleared by [flushPending].
          */
         private fun chosenDistributor(context: Context): String? {
             val saved = UnifiedPush.getAckDistributor(context)
@@ -110,7 +127,7 @@ class UnifiedPushReceiver : MessagingReceiver() {
             if (saved != null && chosen == null) {
                 Log.i(TAG, "UnifiedPush distributor saved without consent; unregistering")
                 UnifiedPush.unregisterApp(context)
-                prefs(context).edit().putBoolean(RESET_PENDING, true).commit()
+                prefs(context).edit().putBoolean(RESET_PENDING, true).remove(PENDING_ENDPOINT).commit()
             }
             return chosen
         }
@@ -118,25 +135,37 @@ class UnifiedPushReceiver : MessagingReceiver() {
         /**
          * Re-register with the distributor the user chose, if any. Never picks
          * one. Safe to call repeatedly (register is idempotent per distributor).
+         * Shield never contacts a distributor.
          */
         fun registerIfChosen(context: Context) {
+            if (shieldEnabled()) return
             try {
                 if (chosenDistributor(context) != null) UnifiedPush.registerApp(context)
             } catch (e: Throwable) {
                 Log.w(TAG, "UnifiedPush register failed", e)
             }
-            flushReset(context)
+            flushPending(context)
         }
 
         /**
-         * After a reset, have the core clear the server endpoint and go back to
-         * its own socket. Kept pending until the core is up and out of Shield.
+         * Hand the core a pending reset (clear the server endpoint, go back to
+         * its own socket) or a pending endpoint. Either stays pending until the
+         * core is up, out of Shield, and the server accepted it.
          */
-        fun flushReset(context: Context) {
-            val prefs = prefs(context)
-            if (!prefs.getBoolean(RESET_PENDING, false)) return
-            if (shieldEnabled()) return
-            if (withNative { nativeResetEndpoint() } == true) prefs.edit().remove(RESET_PENDING).apply()
+        fun flushPending(context: Context) {
+            val prefs = prefs(context.applicationContext)
+            if (pendingPush(prefs.getBoolean(RESET_PENDING, false), prefs.getString(PENDING_ENDPOINT, null)) == null) return
+            worker.execute {
+                // Read again: a sign-out or new choice may have run meanwhile.
+                val push = pendingPush(prefs.getBoolean(RESET_PENDING, false), prefs.getString(PENDING_ENDPOINT, null))
+                if (push == null || shieldEnabled()) return@execute
+                if (push.isEmpty()) {
+                    if (withNative { nativeResetEndpoint() } == true) prefs.edit().remove(RESET_PENDING).commit()
+                } else if (withNative { nativeOnEndpoint(push) } == true &&
+                    prefs.getString(PENDING_ENDPOINT, null) == push) {
+                    prefs.edit().remove(PENDING_ENDPOINT).commit()
+                }
+            }
         }
 
         /** Installed distributors the user has not been asked about yet. */
@@ -173,15 +202,31 @@ class UnifiedPushReceiver : MessagingReceiver() {
             prefs.edit().putStringSet(DECLINED, declined).apply()
         }
 
-        /** Implemented in Rust: true once the core took the reset. */
+        /** Implemented in Rust. Blocks; true once the server cleared the endpoint. */
         @JvmStatic
         private external fun nativeResetEndpoint(): Boolean
+
+        /** Implemented in Rust. Blocks; true once the server registered [endpoint]. */
+        @JvmStatic
+        private external fun nativeOnEndpoint(endpoint: String): Boolean
+
+        /** Implemented in Rust. Blocks until the inbox catch-up was started. */
+        @JvmStatic
+        private external fun nativeOnMessage()
 
         @JvmStatic
         private external fun nativeShieldEnabled(): Boolean
 
-        /** Stop using UnifiedPush and fall back to the own-SSE socket. */
+        /**
+         * Sign-out or wipe: leave the distributor and forget the consent, so
+         * neither reaches the next account. The caller runs [flushPending] if
+         * the core is to clear the server endpoint too.
+         */
         fun disable(context: Context) {
+            val prefs = prefs(context)
+            if (UnifiedPush.getSavedDistributor(context) == null && !prefs.contains(CONSENTED) &&
+                !prefs.contains(PENDING_ENDPOINT)) return
+            prefs.edit().remove(CONSENTED).remove(PENDING_ENDPOINT).putBoolean(RESET_PENDING, true).commit()
             try {
                 UnifiedPush.unregisterApp(context)
             } catch (e: Throwable) {
@@ -200,6 +245,10 @@ internal fun pickableDistributors(
     installed: List<String>,
     declined: Set<String>,
 ): List<String> = if (chosen != null) emptyList() else installed.filterNot { it in declined }
+
+/** What to hand the core next: "" for a reset, which wins over an endpoint, or null for nothing. */
+internal fun pendingPush(reset: Boolean, endpoint: String?): String? =
+    if (reset) "" else endpoint?.takeIf { it.isNotEmpty() }
 
 /** [saved] counts as chosen only if it is the distributor the user consented to. */
 internal fun consentedDistributor(saved: String?, consented: String?): String? =

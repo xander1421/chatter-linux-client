@@ -79,14 +79,22 @@ impl ChatterClient {
         true
     }
 
-    /// Enable UnifiedPush: persist the distributor endpoint, register it with the
-    /// server (which then POSTs content-free wakes there), and drop this device's
-    /// own direct ntfy SSE socket immediately.
+    /// Enable UnifiedPush: register the distributor endpoint with the server
+    /// (which then POSTs content-free wakes there), and only once it accepted,
+    /// persist it and drop this device's own direct ntfy SSE socket. A failed
+    /// registration must leave that socket as the working wake path.
     pub async fn set_unified_push_endpoint(
         &self,
         endpoint: String,
     ) -> Result<(), crate::error::NetworkError> {
         use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+        let revision = self.auth_state().get().session_revision;
+        let mut auth = self.services.grpc_pool.auth_client();
+        auth.register_push_endpoint(endpoint.clone()).await?;
+        if !self.auth_state().session_is_current(revision) {
+            // Registered for an account that signed out meanwhile.
+            return Err(crate::error::NetworkError::Unauthenticated);
+        }
         let settings = SettingsRepository::new(self.services.database.clone());
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, &endpoint);
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENABLED, "true");
@@ -94,8 +102,7 @@ impl ChatterClient {
         if let Some(tx) = self.push_shutdown.lock().take() {
             let _ = tx.send(());
         }
-        let mut auth = self.services.grpc_pool.auth_client();
-        auth.register_push_endpoint(endpoint).await
+        Ok(())
     }
 
     /// Disable UnifiedPush: clear the server registration and the stored flag, so
@@ -293,6 +300,33 @@ mod tests {
         client.unified_push_enabled.store(false, Ordering::Release);
         client.configure_push("https://localhost:1").unwrap();
         assert!(client.push_shutdown.lock().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_refused_endpoint_keeps_the_own_push_socket() {
+        use crate::storage::repositories::settings_repo::{SettingsRepository, keys};
+        let (client, _dir) = client();
+        client
+            .auth_state()
+            .set_logged_in(crate::domain::ids::UserId::new(), 1, String::new());
+        let settings = SettingsRepository::new(client.services.database.clone());
+        let (stop, mut stopped) = tokio::sync::broadcast::channel(1);
+        *client.push_shutdown.lock() = Some(stop);
+
+        // Nothing listens on the fixture server, so the registration fails.
+        assert!(
+            client
+                .set_unified_push_endpoint("https://push.example.invalid/up".into())
+                .await
+                .is_err()
+        );
+        assert!(!client.unified_push_active());
+        assert!(client.push_shutdown.lock().is_some());
+        assert!(stopped.try_recv().is_err());
+        assert_ne!(
+            settings.get_string(keys::UNIFIED_PUSH_ENABLED).unwrap(),
+            Some("true".into())
+        );
     }
 
     #[test]

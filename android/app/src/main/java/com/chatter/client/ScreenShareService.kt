@@ -28,6 +28,8 @@ import android.util.Log
 /** Owns the projection and its typed foreground-service lifetime. */
 class ScreenShareService : Service() {
     private external fun nativeOnScreenStarted(token: Long, width: Int, height: Int, metered: Boolean)
+    /** False once Rust stopped [token] or refused its dimensions. Implemented in call_actions.rs. */
+    private external fun nativeScreenShareAccepted(token: Long): Boolean
     private external fun nativeOnScreenFrame(token: Long, rgba: ByteBuffer, rowStride: Int, pixelStride: Int, width: Int, height: Int, timestampUs: Long, metered: Boolean)
     private external fun nativeOnScreenStopped(token: Long)
     private external fun nativeTargetFps(): Int
@@ -116,21 +118,9 @@ class ScreenShareService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val requestedToken = intent?.takeIf { it.action == START }?.getLongExtra(TOKEN, 0L) ?: 0L
-        if (token != 0L) {
-            // A second start must not stop the projection already owned by this
-            // service. Tell its caller that this separate request did not start.
-            if (requestedToken != 0L && requestedToken != token) nativeOnScreenStopped(requestedToken)
-            return START_NOT_STICKY
-        }
-        if (requestedToken == 0L) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val start = intent ?: return START_NOT_STICKY
-        token = requestedToken
-        targetFps = start.getIntExtra(FPS, 30).coerceIn(1, 30)
-        updateNetwork(SystemClock.elapsedRealtimeNanos())
         try {
+            // Promote every start first, even a withdrawn one: stopping before
+            // startForeground crashes the app.
             val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, CHANNEL)
@@ -143,13 +133,28 @@ class ScreenShareService : Service() {
             } else {
                 startForeground(ID, notification)
             }
+        } catch (error: Exception) {
+            Log.e("ScreenShare", "Foreground promotion failed", error)
+            refuseStart(requestedToken, startId)
+            return START_NOT_STICKY
+        }
+        // A second start must not stop the projection already owned by this
+        // service, and a withdrawn one must never reach getMediaProjection.
+        if (token != 0L || intent == null || !gate.promote(requestedToken)) {
+            refuseStart(requestedToken, startId)
+            return START_NOT_STICKY
+        }
+        token = requestedToken
+        try {
+            targetFps = intent.getIntExtra(FPS, 30).coerceIn(1, 30)
+            updateNetwork(SystemClock.elapsedRealtimeNanos())
             val manager = getSystemService(MediaProjectionManager::class.java)
             @Suppress("DEPRECATION")
             val consent = if (Build.VERSION.SDK_INT >= 33)
-                start.getParcelableExtra(DATA, Intent::class.java)
-                else start.getParcelableExtra(DATA)
+                intent.getParcelableExtra(DATA, Intent::class.java)
+                else intent.getParcelableExtra(DATA)
             val granted = consent ?: error("Missing projection consent")
-            val projection = manager.getMediaProjection(start.getIntExtra(RESULT, 0), granted)
+            val projection = manager.getMediaProjection(intent.getIntExtra(RESULT, 0), granted)
                 ?: error("MediaProjection unavailable")
             this.projection = projection
             val metrics = DisplayMetrics()
@@ -179,6 +184,11 @@ class ScreenShareService : Service() {
             }, handler)
             // Install dimensions before ImageReader can deliver its first frame.
             nativeOnScreenStarted(token, width, height, metered)
+            // The share may have been stopped while consent and setup ran.
+            if (!nativeScreenShareAccepted(token)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
             display = projection.createVirtualDisplay("Chatter screen", width, height,
                 metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface, null, handler)
@@ -189,11 +199,22 @@ class ScreenShareService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Tell the caller this start did not happen; a projection already running here continues. */
+    private fun refuseStart(refused: Long, startId: Int) {
+        if (refused == token && refused != 0L) return
+        gate.release(refused)
+        if (refused != 0L) nativeOnScreenStopped(refused)
+        if (token != 0L) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         if (!stopping) {
             stopping = true
             val ended = token
             token = 0L
+            gate.release(ended)
             runCatching { reader?.setOnImageAvailableListener(null, null) }
             // ImageReader.close invalidates plane memory. Wait for the one
             // synchronous JNI borrower before releasing its backing storage.
@@ -220,14 +241,24 @@ class ScreenShareService : Service() {
         private const val DATA = "data"
         private const val FPS = "fps"
 
+        // Main thread only: Activity callbacks and Service lifecycle callbacks.
+        private val gate = ForegroundTokenGate()
+
         fun start(context: Context, token: Long, resultCode: Int, data: Intent, fps: Int = 30) {
-            context.startForegroundService(Intent(context, ScreenShareService::class.java)
-                .setAction(START).putExtra(TOKEN, token).putExtra(RESULT, resultCode)
-                .putExtra(DATA, data).putExtra(FPS, fps))
+            check(!gate.busy) { "Screen share already starting or active" }
+            gate.request(token)
+            try {
+                context.startForegroundService(Intent(context, ScreenShareService::class.java)
+                    .setAction(START).putExtra(TOKEN, token).putExtra(RESULT, resultCode)
+                    .putExtra(DATA, data).putExtra(FPS, fps))
+            } catch (error: Exception) {
+                gate.release(token)
+                throw error
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, ScreenShareService::class.java))
+            if (gate.cancel()) context.stopService(Intent(context, ScreenShareService::class.java))
         }
     }
 }

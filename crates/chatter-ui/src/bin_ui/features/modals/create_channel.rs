@@ -147,10 +147,23 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                     // which race-lost the value between pick and create).
                                     if let Some(w) = weak.upgrade() {
                                         if !fence.owns_ui(&w, &ui_ctx) {
+                                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                                            crate::platform::clipboard::discard_picked(&path);
                                             return;
                                         }
-                                        w.global::<crate::ModalHostState>()
-                                            .set_create_channel_icon_url(path_string.into());
+                                        let host = w.global::<crate::ModalHostState>();
+                                        // Create reads the file again, so its copy goes only
+                                        // when another pick replaces it or the channel exists.
+                                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                                        {
+                                            let replaced = host.get_create_channel_icon_url();
+                                            if !replaced.is_empty() {
+                                                crate::platform::clipboard::discard_picked(
+                                                    std::path::Path::new(replaced.as_str()),
+                                                );
+                                            }
+                                        }
+                                        host.set_create_channel_icon_url(path_string.into());
                                     }
                                     match crate::bin_ui::slint_conversions::memory_to_slint_image(
                                         &data,
@@ -174,6 +187,8 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                                 });
                             }
                             Err(e) => {
+                                #[cfg(any(target_os = "android", target_os = "ios"))]
+                                crate::platform::clipboard::discard_picked(&path);
                                 tracing::error!("[CHANNEL_ICON] Failed to read picked file: {}", e)
                             }
                         }
@@ -255,6 +270,10 @@ pub fn wire_create_channel(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     .await
                 {
                     Ok(channel) => {
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        if let Some(icon) = pending_icon.as_deref() {
+                            crate::platform::clipboard::discard_picked(icon);
+                        }
                         let channel_id = channel.id;
                         let channel_id_str: SharedString = channel_id.to_string().into();
                         let channel_name = channel.name.clone();

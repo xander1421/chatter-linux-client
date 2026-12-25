@@ -96,11 +96,16 @@ pub(super) fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     };
                     match backup_document::create().await {
                         Ok(true) => {
-                            let status = match backup_document::write_document(staged.path()) {
-                                Ok(()) => {
+                            // Moves `staged` in, so the file outlives the copy.
+                            let written = tokio::task::spawn_blocking(move || {
+                                backup_document::write_document(staged.path())
+                            })
+                            .await;
+                            let status = match written {
+                                Ok(Ok(())) => {
                                     chatter_i18n::trf("Backup exported ({} rows)", &[&stats.rows])
                                 }
-                                Err(_) => chatter_i18n::tr("Could not save the backup file."),
+                                _ => chatter_i18n::tr("Could not save the backup file."),
                             };
                             set_message_backup_status(&weak, status);
                         }

@@ -175,7 +175,8 @@ fn wire_copy(window: &MainWindow) {
                 let copied = crate::platform::clipboard::set_text(
                     &chatter_i18n::tr("Device link"),
                     &url,
-                    false,
+                    // Whoever opens this link can link their device to the account.
+                    true,
                 )
                 .is_ok();
                 show_copy_result(&w, &url, copied);

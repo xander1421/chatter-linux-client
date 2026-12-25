@@ -405,8 +405,8 @@ pub(super) fn wire(window: &MainWindow, ctx: &Arc<ChatterClient>) {
                 let result = match picked {
                     Some(path) => tokio::task::spawn_blocking(move || {
                         let result = read_avatar(&path);
-                        #[cfg(target_os = "ios")]
-                        let _ = std::fs::remove_file(path);
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        crate::platform::clipboard::discard_picked(&path);
                         result
                     })
                     .await

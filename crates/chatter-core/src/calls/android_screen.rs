@@ -112,6 +112,15 @@ pub fn started(token: u64, width: u32, height: u32, metered: bool) {
     // Readiness requires a captured frame, not just display allocation.
 }
 
+/// Whether `token` is still the wanted share and [`started`] took its
+/// dimensions. Kotlin asks before it lets the display produce frames.
+pub fn accepted(token: u64) -> bool {
+    STATE
+        .lock()
+        .as_ref()
+        .is_some_and(|capture| capture.token == token && capture.width != 0)
+}
+
 pub fn install_source(token: u64, source: NativeVideoSource) -> bool {
     let mut guard = STATE.lock();
     let Some(capture) = guard.as_mut().filter(|capture| capture.token == token) else {

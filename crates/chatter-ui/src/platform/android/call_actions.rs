@@ -290,40 +290,77 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeCallWindowClea
     .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
-/// JNI entry point: authenticated, single-use headless Decline.
+/// Whether core still wants this screen share. False if it was stopped while
+/// Android set up the projection, so Kotlin ends it before the first frame.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chatter_client_ScreenShareService_nativeScreenShareAccepted(
+    _env: jni::EnvUnowned<'_>,
+    _this: jni::objects::JObject,
+    token: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    chatter_core::calls::android_screen::accepted(token as u64)
+}
+
+/// Whether the camera's V plane starts one byte after its U plane, i.e. the two
+/// overlap as NV12. False for NV21, planar, and buffers without an address.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chatter_client_MainActivity_nativeChromaIsNv12(
+    mut env: jni::EnvUnowned<'_>,
+    _this: jni::objects::JObject,
+    u: jni::objects::JByteBuffer,
+    v: jni::objects::JByteBuffer,
+) -> jni::sys::jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let (Ok(u), Ok(v)) = (
+            env.get_direct_buffer_address(&u),
+            env.get_direct_buffer_address(&v),
+        ) else {
+            return Ok(false);
+        };
+        Ok(!u.is_null() && v as usize == u as usize + 1)
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+/// Under the 10 s Android allows a foreground broadcast.
+const DECLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// JNI entry point: authenticated, single-use headless Decline. Runs on the
+/// receiver's own thread and blocks, so the broadcast and its wake lock outlast
+/// the request. False if the decline is still running after [`DECLINE_WAIT`].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chatter_client_CallActionReceiver_nativeOnCallAction(
     mut env: jni::EnvUnowned<'_>,
     _class: JClass,
     call_id: JString,
     capability: JString,
-) {
+) -> jni::sys::jboolean {
     env.with_env(|env| -> jni::errors::Result<_> {
         Ok((|| {
             let call_id: String = match (call_id).try_to_string(&env) {
                 Ok(s) => s.into(),
                 Err(e) => {
                     tracing::warn!(error = %e, "nativeOnCallAction: bad call_id");
-                    return;
+                    return true;
                 }
             };
             let Ok(capability) = (capability).try_to_string(&env).map(String::from) else {
-                return;
+                return true;
             };
             if !super::notifications::consume_and_cancel_call_consent(
                 &call_id,
                 super::notifications::call_consent::DECLINE,
                 &capability,
             ) {
-                return;
+                return true;
             }
 
             let Some(client) = CALL_CLIENT.get().cloned() else {
                 tracing::warn!("nativeOnCallAction: call client not registered");
-                return;
+                return true;
             };
 
-            crate::rt_handle().spawn(async move {
+            let decline = crate::rt_handle().spawn(async move {
                 let result = client.decline_presented_incoming_call(&call_id).await;
                 if let Err(e) = result {
                     tracing::warn!(error = %e, call_id, "call notification action failed");
@@ -331,6 +368,10 @@ pub extern "system" fn Java_com_chatter_client_CallActionReceiver_nativeOnCallAc
                     tracing::info!(call_id, "call notification action handled");
                 }
             });
+            // Timing out drops the handle, which leaves the decline running.
+            crate::rt_handle()
+                .block_on(async { tokio::time::timeout(DECLINE_WAIT, decline).await })
+                .is_ok()
         })())
     })
     .resolve::<jni::errors::LogErrorAndDefault>()

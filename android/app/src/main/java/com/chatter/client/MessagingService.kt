@@ -56,6 +56,7 @@ class MessagingService : Service() {
         // Every startForegroundService request must be promoted, even if the
         // activity returned to the foreground before this command ran.
         if (pendingStarts > 0) pendingStarts--
+        running = true
         if (stopRequested || !wasSignedIn(this)) {
             if (pendingStarts == 0) stopSelf(startId)
         } else if (!coreReadyInProcess && !nativeStartupPending) {
@@ -80,7 +81,7 @@ class MessagingService : Service() {
                     nativeStartupPending = false
                     if (ready && !stopRequested && wasSignedIn(this)) {
                         coreReadyInProcess = true
-                        UnifiedPushReceiver.flushReset(this)
+                        UnifiedPushReceiver.flushPending(this)
                     } else if (pendingStarts == 0) {
                         stopSelf()
                     }
@@ -108,6 +109,11 @@ class MessagingService : Service() {
         if (!stopRequested && wasSignedIn(this)) scheduleRestartSoon(this)
     }
 
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
@@ -119,6 +125,9 @@ class MessagingService : Service() {
         private var pendingStarts = 0
         private var stopRequested = false
         private var coreReadyInProcess = false
+        private var running = false
+        /** The app is on screen, so the Activity keeps the core running. */
+        var appVisible = false
         fun wasSignedIn(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(SIGNED_IN, false)
@@ -130,18 +139,38 @@ class MessagingService : Service() {
             // Core calls this at the beginning of start(), before its inbox
             // poller exists. Only a successful nativeStartHeadless may mark
             // this process ready; it also waits for Activity startup if needed.
-            if (!signedIn) coreReadyInProcess = false
+            if (!signedIn) {
+                coreReadyInProcess = false
+                // The distributor and the consent belong to this account.
+                UnifiedPushReceiver.disable(context)
+                UnifiedPushReceiver.flushPending(context)
+            }
         }
-        fun start(context: Context) {
+
+        /**
+         * A push arrived. Started over a visible app, the service would never be
+         * stopped again; started while running, it would register with the
+         * distributor again, which answers with another endpoint.
+         */
+        fun startForPush(context: Context) {
+            if (!pushNeedsService(wasSignedIn(context), appVisible, running)) return
+            // The alarm carries the exemption this broadcast lacked.
+            if (!start(context)) scheduleRestartSoon(context)
+        }
+
+        /** False when Android refused the start. */
+        fun start(context: Context): Boolean {
             stopRequested = false
             pendingStarts++
             try {
                 // POST_NOTIFICATIONS denial does not prohibit an FGS: Android
                 // shows it in Active apps instead of the notification drawer.
                 context.startForegroundService(Intent(context, MessagingService::class.java))
+                return true
             } catch (_: Exception) {
                 pendingStarts--
                 Log.w("MessagingService", "Foreground messaging start refused")
+                return false
             }
         }
         fun stop(context: Context) {
@@ -217,3 +246,6 @@ class MessagingService : Service() {
         }
     }
 }
+
+internal fun pushNeedsService(signedIn: Boolean, appVisible: Boolean, running: Boolean): Boolean =
+    signedIn && !appVisible && !running

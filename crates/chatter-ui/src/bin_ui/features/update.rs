@@ -367,21 +367,22 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
                 Ok(path) => {
                     #[cfg(target_os = "android")]
                     {
+                        // Before the hand-off: the installer reports a refusal from its
+                        // own thread, and that "error" must land after this state.
+                        let installing = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(window) = installing.upgrade() {
+                                window
+                                    .global::<UpdateGlobal>()
+                                    .set_state("installing".into());
+                            }
+                        });
                         let install = update::android_handoff_version_code(&path, &download_manifest)
                             .and_then(|code| crate::platform::android::activity::install_verified_update(
                                 &path.to_string_lossy(), code,
                             ));
                         match install {
-                            Ok(()) => {
-                                tracing::info!("Android update installer handoff");
-                                let _ = slint::invoke_from_event_loop(move || {
-                                    if let Some(window) = weak.upgrade() {
-                                        window
-                                            .global::<UpdateGlobal>()
-                                            .set_state("installing".into());
-                                    }
-                                });
-                            }
+                            Ok(()) => tracing::info!("Android update installer handoff"),
                             Err(error) => { tracing::warn!(kind = %error, "Android update installer handoff failed"); show_error(weak, error) },
                         }
                     }

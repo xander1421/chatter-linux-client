@@ -1,5 +1,9 @@
 package com.chatter.client
 
+import android.app.ActivityOptions
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -131,6 +135,11 @@ object UpdateInstaller {
 
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        if (intent.action == ACTION_DISMISSED) {
+            reportFailure("")
+            return
+        }
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             android.util.Log.i("UpdateInstaller", "system installer needs user confirmation")
@@ -140,11 +149,24 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             }
-            if (confirmation != null) {
-                confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(confirmation)
+            if (confirmation == null) {
+                reportFailure("")
+                return
             }
-        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Android 10+ drops a background activity start without an exception.
+            val opened = MessagingService.appVisible && try {
+                context.startActivity(confirmation)
+                true
+            } catch (error: Exception) {
+                android.util.Log.w("UpdateInstaller", "install confirmation could not open", error)
+                false
+            }
+            if (!opened && !notifyConfirmation(context, notifications, confirmation)) reportFailure("")
+            return
+        }
+        notifications.cancel(CONFIRM_ID)
+        if (status == PackageInstaller.STATUS_SUCCESS) {
             android.util.Log.i("UpdateInstaller", "system installer completed update")
         } else {
             val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
@@ -154,7 +176,38 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         }
     }
 
+    /** Offer the confirmation as a notification; false if the user would not see it. */
+    private fun notifyConfirmation(context: Context, notifications: NotificationManager, confirmation: Intent): Boolean = try {
+        notifications.createNotificationChannel(
+            NotificationChannel(CONFIRM_CHANNEL, "App updates", NotificationManager.IMPORTANCE_HIGH))
+        val options = if (Build.VERSION.SDK_INT >= 34) {
+            @Suppress("DEPRECATION")
+            ActivityOptions.makeBasic().setPendingIntentCreatorBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+        } else null
+        val open = PendingIntent.getActivity(context, CONFIRM_ID, confirmation,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE, options)
+        // Swiping it away must not leave the update pill waiting forever.
+        val dismissed = PendingIntent.getBroadcast(context, CONFIRM_ID,
+            Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_DISMISSED),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        notifications.notify(CONFIRM_ID, Notification.Builder(context, CONFIRM_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Chatter update ready")
+            .setContentText("Tap to install")
+            .setContentIntent(open).setDeleteIntent(dismissed).setAutoCancel(true).build())
+        notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(CONFIRM_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    } catch (error: Exception) {
+        android.util.Log.w("UpdateInstaller", "install confirmation notification failed", error)
+        false
+    }
+
     companion object {
+        private const val ACTION_DISMISSED = "com.chatter.client.UPDATE_CONFIRM_DISMISSED"
+        private const val CONFIRM_CHANNEL = "chatter_update"
+        private const val CONFIRM_ID = 0x5550
+
         /** Put the sidebar update pill into its error state with [reason]. */
         fun reportFailure(reason: String) {
             // The library is loaded whenever an update was started from the app.

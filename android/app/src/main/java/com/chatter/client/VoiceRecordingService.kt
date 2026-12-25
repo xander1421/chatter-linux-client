@@ -27,12 +27,9 @@ class VoiceRecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val incoming = intent?.getLongExtra("token", 0L) ?: 0L
         synchronized(Companion) {
-            if (incoming == 0L || incoming != requested) {
-                stopSelf(startId)
-                return START_NOT_STICKY
-            }
-            token = incoming
             try {
+                // Promote first, even for a withdrawn request: stopping before
+                // startForeground crashes the app.
                 val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(this, CHANNEL)
@@ -44,23 +41,33 @@ class VoiceRecordingService : Service() {
                 } else {
                     startForeground(ID, notification)
                 }
+                if (!gate.promote(incoming)) {
+                    stopStale(startId)
+                    return START_NOT_STICKY
+                }
+                token = incoming
                 cpuLock?.let { if (it.isHeld) it.release() }
                 cpuLock = getSystemService(PowerManager::class.java)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatter:voice-recording")
                     .also { it.acquire(310_000L) } // Core caps capture at five minutes.
-                ready = token
             } catch (_: Exception) {
-                requested = 0L
-                ready = 0L
-                stopSelf()
+                gate.release(incoming)
+                stopStale(startId)
             }
         }
         return START_NOT_STICKY // Never resume microphone capture after process death.
     }
 
+    /** End this start only; a recording this instance already owns continues. */
+    private fun stopStale(startId: Int) {
+        if (gate.isPromoted(token)) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         synchronized(Companion) {
-            if (requested == token) { requested = 0L; ready = 0L }
+            gate.release(token)
         }
         cpuLock?.let { if (it.isHeld) it.release() }
         cpuLock = null
@@ -73,32 +80,28 @@ class VoiceRecordingService : Service() {
         private const val CHANNEL = "chatter_voice_recording"
         private const val ID = 0x5652
         private var next = 0L
-        private var requested = 0L
-        private var ready = 0L
+        private val gate = ForegroundTokenGate()
 
         @Synchronized fun start(context: Context): Long {
-            if (requested != 0L) return 0L
+            if (gate.busy) return 0L
             val token = ++next
-            requested = token
-            ready = 0L
+            gate.request(token)
             try {
                 context.startForegroundService(Intent(context, VoiceRecordingService::class.java).putExtra("token", token))
             } catch (_: Exception) {
-                requested = 0L
+                gate.release(token)
                 return 0L
             }
             return token
         }
 
         @Synchronized fun status(token: Long): Int =
-            if (token == 0L || requested != token) -1 else if (ready == token) 1 else 0
+            if (!gate.wants(token)) -1 else if (gate.isPromoted(token)) 1 else 0
 
         @Synchronized fun stop(context: Context, token: Long) {
             // A cancelled permission/startup task must never stop a newer recording.
-            if (token == 0L || requested != token) return
-            requested = 0L
-            ready = 0L
-            context.stopService(Intent(context, VoiceRecordingService::class.java))
+            if (!gate.wants(token)) return
+            if (gate.cancel()) context.stopService(Intent(context, VoiceRecordingService::class.java))
         }
     }
 }

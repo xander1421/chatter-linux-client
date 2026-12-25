@@ -107,12 +107,18 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeOnBackupDocume
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         let path: String = path.try_to_string(&env)?.into();
-        if let Some(tx) = OPEN_PENDING
+        let waiter = OPEN_PENDING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
-            let _ = tx.send((!path.is_empty()).then(|| PathBuf::from(path)));
+            .take();
+        let picked = (!path.is_empty()).then(|| PathBuf::from(path));
+        // Nobody waits any more: the staged copy is ours to remove.
+        let unclaimed = match waiter {
+            Some(tx) => tx.send(picked).err().flatten(),
+            None => picked,
+        };
+        if let Some(path) = unclaimed {
+            let _ = std::fs::remove_file(path);
         }
         Ok(())
     })

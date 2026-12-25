@@ -77,7 +77,14 @@ pub fn intercept_attachment(ui_ctx: &Arc<ChatterClient>, weak: slint::Weak<MainW
 
         // Core decides single-packet versus streamed, and refuses anything over
         // the cap. The UI does not get to guess which.
-        match ui_ctx.mesh_send_file(&path) {
+        let sent = ui_ctx.mesh_send_file(&path);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if sent.is_err()
+            || std::fs::metadata(&path).is_ok_and(|file| file.len() <= SINGLE_PACKET_BYTES)
+        {
+            crate::platform::clipboard::discard_picked(&path);
+        }
+        match sent {
             Ok(message_id) => {
                 tracing::info!(
                     %message_id,
@@ -101,6 +108,13 @@ pub fn intercept_attachment(ui_ctx: &Arc<ChatterClient>, weak: slint::Weak<MainW
 
     true
 }
+
+/// Core has read a file this small in full when `mesh_send_file` returns
+/// (`MAX_SINGLE_PACKET_FILE_BYTES` in chatter-mesh). A larger one is read from its
+/// path chunk by chunk for minutes afterwards, so its picker copy has to stay;
+/// `MainActivity.sweepLeftoverCopies` removes it on the next launch.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const SINGLE_PACKET_BYTES: u64 = 32 * 1024;
 
 /// The platform's file picker, restricted to a single file.
 ///
