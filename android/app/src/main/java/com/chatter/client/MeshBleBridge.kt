@@ -510,9 +510,11 @@ object MeshBleBridge {
         val adapter = adapterOf(context) ?: return null
         val id = centralId(address)
 
-        centralLinks[id]?.let {
-            Log.d(TAG, "connect($address): link already exists")
-            return id
+        centralLinks[id]?.let { existing ->
+            if (existing.markHandedOut()) {
+                Log.d(TAG, "connect($address): link already exists")
+                return id
+            }
         }
 
         val device = try {
@@ -524,33 +526,48 @@ object MeshBleBridge {
         }
 
         val link = CentralLink(id, device, firstWrite)
-        centralLinks.putIfAbsent(id, link)?.let { return id }
+        while (true) {
+            val existing = centralLinks.putIfAbsent(id, link) ?: break
+            if (existing.markHandedOut()) return id
+            centralLinks.remove(id, existing)
+        }
 
         val gatt = guard("connect/connectGatt", null as BluetoothGatt?) {
-            device.connectGatt(context, false, gattClientCallback, BluetoothDevice.TRANSPORT_LE)
+            device.connectGatt(
+                context,
+                false,
+                createGattClientCallback(link),
+                BluetoothDevice.TRANSPORT_LE,
+            )
         }
         if (gatt == null) {
-            centralLinks.remove(id)
             Log.w(TAG, "connect($address): connectGatt refused")
-            return null
         }
-        link.gatt = gatt
-
         val watchdog = Runnable {
             if (!link.announced) failCentral(link, "did not become writable in time")
         }
-        link.watchdog = watchdog
-        handler.postDelayed(watchdog, CONNECT_TIMEOUT_MS)
-        return id
+        return finishCentralConnect(
+            links = centralLinks,
+            link = link,
+            gatt = gatt,
+            timeout = watchdog,
+            scheduleWatchdog = { handler.postDelayed(it, CONNECT_TIMEOUT_MS) },
+            unscheduleWatchdog = { handler.removeCallbacks(it) },
+            closeGatt = ::closeBluetoothGatt,
+        )
     }
 
     /** Drop a link. `(Ljava/lang/String;)V` */
     @Suppress("unused")
     fun disconnect(link: String) {
-        centralLinks.remove(link)?.let { central ->
-            cancelWatchdog(central)
-            closeCentral(central)
-            emitDisconnected(link)
+        if (disconnectCentralLink(
+                links = centralLinks,
+                id = link,
+                closeGatt = ::closeBluetoothGatt,
+                cancelWatchdog = ::cancelWatchdog,
+                emitDisconnected = ::emitDisconnected,
+            )
+        ) {
             return
         }
         peripheralLinks.remove(link)?.let { peripheral ->
@@ -954,9 +971,8 @@ object MeshBleBridge {
         else -> "code $code"
     }
 
-    private val gattClientCallback = createGattClientCallback()
-
     internal fun discoverOnce(link: CentralLink, gatt: BluetoothGatt) {
+        if (!isActiveCentralGatt(centralLinks, link, gatt)) return
         if (!link.discoveryStarted.compareAndSet(false, true)) return
         val ok = guard("discoverServices", false) { gatt.discoverServices() }
         if (!ok) failCentral(link, "discoverServices refused")
@@ -975,27 +991,29 @@ object MeshBleBridge {
     }
 
     internal fun cancelWatchdog(link: CentralLink) {
-        link.watchdog?.let { handler.removeCallbacks(it) }
-        link.watchdog = null
+        link.takeWatchdog()?.let { handler.removeCallbacks(it) }
     }
 
     /** Tear a central link down and tell Rust, exactly once. */
     internal fun failCentral(link: CentralLink, reason: String) {
-        if (centralLinks.remove(link.id) == null) return
-        Log.w(TAG, "central link ${link.id}: $reason")
-        cancelWatchdog(link)
-        closeCentral(link)
-        // Rust has held this id since connect() returned it, so it is told either
-        // way — a link that never became writable still has to be reaped.
-        emitDisconnected(link.id)
+        failCentralLink(
+            links = centralLinks,
+            link = link,
+            closeGatt = ::closeBluetoothGatt,
+            cancelWatchdog = ::cancelWatchdog,
+            emitDisconnected = ::emitDisconnected,
+            onRemoved = { Log.w(TAG, "central link ${link.id}: $reason") },
+        )
     }
 
-    internal fun closeCentral(link: CentralLink) {
-        if (!link.closed.compareAndSet(false, true)) return
-        val gatt = link.gatt ?: return
+    internal fun closeBluetoothGatt(gatt: BluetoothGatt) {
         guard("disconnect", Unit) { gatt.disconnect() }
         // close() releases the client interface. There are few of them, and the
         // state that would need the disconnect callback is already gone.
+        guard("close", Unit) { gatt.close() }
+    }
+
+    internal fun closeStaleBluetoothGatt(gatt: BluetoothGatt) {
         guard("close", Unit) { gatt.close() }
     }
 
@@ -1112,7 +1130,7 @@ object MeshBleBridge {
     // --- Sending -------------------------------------------------------------------
 
     private fun sendAsCentral(link: CentralLink, bytes: ByteArray): Boolean {
-        if (!link.announced) {
+        if (!link.announced || link.closed.get()) {
             Log.w(TAG, "send(${link.id}): link not writable yet")
             return false
         }
@@ -1276,12 +1294,12 @@ object MeshBleBridge {
     // --- Teardown ---------------------------------------------------------------------
 
     private fun dropAllLinks() {
-        for (id in centralLinks.keys.toList()) {
-            val link = centralLinks.remove(id) ?: continue
-            cancelWatchdog(link)
-            closeCentral(link)
-            emitDisconnected(id)
-        }
+        dropAllCentralLinks(
+            links = centralLinks,
+            closeGatt = ::closeBluetoothGatt,
+            cancelWatchdog = ::cancelWatchdog,
+            emitDisconnected = ::emitDisconnected,
+        )
         for (id in peripheralLinks.keys.toList()) {
             val link = peripheralLinks.remove(id) ?: continue
             // Hang up the remote central too. Closing the GATT server alone

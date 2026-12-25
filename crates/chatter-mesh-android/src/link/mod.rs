@@ -117,6 +117,12 @@ fn role_tag(role: LinkRole) -> &'static str {
     }
 }
 
+/// Kotlin's central handle convention (`MeshBleBridge.centralId`): `c:` plus
+/// the uppercased Bluetooth address.
+fn central_handle(address: &str) -> String {
+    format!("c:{}", address.to_ascii_uppercase())
+}
+
 /// One line describing an event, for logs.
 ///
 /// Never includes payload bytes. Mesh traffic is other people's ciphertext, and
@@ -175,6 +181,16 @@ struct Conn {
 struct Opened {
     id: LinkId,
     displaced: Option<LinkId>,
+}
+
+/// Pre-registration held across `bridge::connect` so an immediate
+/// `nativeOnDisconnected` arriving before `bridge::connect` returns is
+/// observed instead of dropped.
+enum OutboundReservation {
+    /// A fresh, not-yet-visible entry created for this connect attempt.
+    New { id: LinkId, handle: String },
+    /// An entry that already existed for `handle` before this connect call.
+    Existing { id: LinkId, handle: String },
 }
 
 /// A link that has just become writable.
@@ -247,6 +263,64 @@ impl Connections {
             };
         }
         self.open(LinkRole::Central, handle, max_write, true)
+    }
+
+    /// Pre-register an outbound attempt before invoking Kotlin `connect`.
+    ///
+    /// New entries start invisible (`visible: false`) so an immediate
+    /// `nativeOnDisconnected` removes the slot quietly instead of emitting
+    /// `Disconnected` for a `LinkId` the caller never received.
+    fn begin_outbound(&mut self, handle: &str, max_write: usize) -> OutboundReservation {
+        if let Some(id) = self.find(handle) {
+            return OutboundReservation::Existing {
+                id,
+                handle: handle.to_string(),
+            };
+        }
+        let Opened { id, .. } = self.open(LinkRole::Central, handle, max_write, false);
+        OutboundReservation::New {
+            id,
+            handle: handle.to_string(),
+        }
+    }
+
+    /// Remove an uncommitted pre-registration when `bridge::connect` fails.
+    fn abort_outbound(&mut self, reservation: &OutboundReservation) {
+        if let OutboundReservation::New { id, .. } = reservation {
+            let removable = self
+                .by_id
+                .get(id)
+                .is_some_and(|conn| !conn.visible && !conn.writable);
+            if removable {
+                self.remove(id);
+            }
+        }
+    }
+
+    /// Commit a pre-registered outbound attempt after `bridge::connect` returns.
+    ///
+    /// Returns `None` if an immediate disconnect or adapter teardown already
+    /// removed the reserved entry while `bridge::connect` was in flight.
+    fn finish_outbound(
+        &mut self,
+        reservation: &OutboundReservation,
+        handle: &str,
+    ) -> Option<LinkId> {
+        let (id, expected_handle) = match reservation {
+            OutboundReservation::New { id, handle }
+            | OutboundReservation::Existing { id, handle } => (id, handle.as_str()),
+        };
+        if let Some(conn) = self.by_id.get_mut(id) {
+            if conn.handle == handle {
+                conn.visible = true;
+                return Some(id.clone());
+            }
+        }
+        if expected_handle == handle {
+            return None;
+        }
+        self.abort_outbound(reservation);
+        Some(self.open_outbound(handle, DEFAULT_MAX_WRITE).id)
     }
 
     /// Make the link for `handle` writable, opening one if there is none.
@@ -427,12 +501,59 @@ impl Shared {
     ///
     /// The id is visible immediately — the caller is holding it — but not
     /// writable: `Connected` waits for Kotlin to confirm the write path.
+    #[cfg(test)]
     fn open_central(&self, handle: &str) -> LinkId {
         let Opened { id, displaced } = { self.conns().open_outbound(handle, DEFAULT_MAX_WRITE) };
         if let Some(old) = displaced {
             self.emit(LinkEvent::Disconnected { link: old });
         }
         id
+    }
+
+    /// Run an outbound central connect with pre-registration so an immediate
+    /// `nativeOnDisconnected` arriving during `connect_fn` cannot leak a slot.
+    pub(super) fn connect_central_with(
+        &self,
+        address: &str,
+        connect_fn: impl FnOnce() -> Result<String, LinkError>,
+    ) -> Result<LinkId, LinkError> {
+        if self.stopped() {
+            return Err(error::stopped());
+        }
+
+        let expected_handle = central_handle(address);
+        let reservation = {
+            self.conns()
+                .begin_outbound(&expected_handle, DEFAULT_MAX_WRITE)
+        };
+
+        let handle = match connect_fn() {
+            Ok(handle) if !handle.is_empty() => handle,
+            Ok(_) => {
+                self.conns().abort_outbound(&reservation);
+                return Err(error::connect_failed(
+                    address,
+                    "connect() returned an empty handle, which names no connection",
+                ));
+            }
+            Err(err) => {
+                self.conns().abort_outbound(&reservation);
+                return Err(err);
+            }
+        };
+
+        if self.stopped() {
+            self.conns().abort_outbound(&reservation);
+            return Err(error::stopped());
+        }
+
+        match { self.conns().finish_outbound(&reservation, &handle) } {
+            Some(id) => Ok(id),
+            None => Err(error::connect_failed(
+                address,
+                "disconnected before connect() returned",
+            )),
+        }
     }
 
     /// Kotlin says this connection is writable now.

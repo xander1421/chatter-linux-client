@@ -704,6 +704,116 @@ fn disconnect_announces_the_link_and_forgets_it() {
 }
 
 #[test]
+fn immediate_disconnect_during_outbound_connect_leaks_zero_conn_slots() {
+    // M-5 regression: Kotlin can fire nativeOnDisconnected (e.g. fast GATT_ERROR 133)
+    // before bridge::connect returns to Rust. Pre-registering the handle catches that
+    // disconnect so connect fails cleanly instead of inserting a zombie Conn slot.
+    let shared = shared(8);
+    let result = shared.connect_central_with("aa:bb:cc:dd:ee:ff", || {
+        shared.close_link(PEER);
+        Ok(PEER.to_string())
+    });
+
+    assert!(
+        matches!(result, Err(LinkError::ConnectFailed { .. })),
+        "expected ConnectFailed when disconnected mid-connect, got {result:?}"
+    );
+    assert_eq!(shared.conns().len(), 0, "no Conn slot may leak");
+    assert!(
+        drain_events(&shared).is_empty(),
+        "must not emit Disconnected for a LinkId the caller never received"
+    );
+}
+
+#[test]
+fn bridge_connect_failure_and_empty_handle_clean_up_preregistered_slot() {
+    let shared = shared(8);
+
+    let failed = shared.connect_central_with("AA:BB:CC:DD:EE:FF", || {
+        Err(error::connect_failed("AA:BB:CC:DD:EE:FF", "connectGatt refused"))
+    });
+    assert!(matches!(failed, Err(LinkError::ConnectFailed { .. })));
+    assert_eq!(shared.conns().len(), 0);
+
+    let empty = shared.connect_central_with("AA:BB:CC:DD:EE:FF", || Ok(String::new()));
+    assert!(matches!(empty, Err(LinkError::ConnectFailed { .. })));
+    assert_eq!(shared.conns().len(), 0);
+
+    // A failed second connect must not evict an already-live link to the same peer.
+    shared.establish(LinkRole::Central, PEER, 244);
+    let live_id = shared.conns().find(PEER).expect("live link exists");
+    drain_events(&shared);
+    let failed_again = shared.connect_central_with("AA:BB:CC:DD:EE:FF", || {
+        Err(error::connect_failed("AA:BB:CC:DD:EE:FF", "transient failure"))
+    });
+    assert!(matches!(failed_again, Err(LinkError::ConnectFailed { .. })));
+    assert_eq!(shared.conns().len(), 1);
+    assert_eq!(shared.conns().find(PEER), Some(live_id));
+}
+
+#[test]
+fn immediate_connected_during_outbound_connect_reuses_preregistered_id() {
+    let shared = shared(8);
+    let id = shared
+        .connect_central_with("AA:BB:CC:DD:EE:FF", || {
+            shared.establish(LinkRole::Central, PEER, 244);
+            Ok(PEER.to_string())
+        })
+        .expect("connect should succeed with the established id");
+
+    assert_eq!(shared.conns().len(), 1);
+    assert_eq!(shared.conns().max_write(&id), Some(244));
+    assert_eq!(
+        drain_events(&shared),
+        vec![LinkEvent::Connected {
+            link: id,
+            role: LinkRole::Central,
+            max_write: 244,
+            inbound: None,
+        }]
+    );
+}
+
+#[test]
+fn immediate_connected_then_disconnected_during_outbound_connect_leaks_zero_slots() {
+    let shared = shared(8);
+    let result = shared.connect_central_with("AA:BB:CC:DD:EE:FF", || {
+        shared.establish(LinkRole::Central, PEER, 244);
+        shared.close_link(PEER);
+        Ok(PEER.to_string())
+    });
+
+    assert!(matches!(result, Err(LinkError::ConnectFailed { .. })));
+    assert_eq!(shared.conns().len(), 0);
+    let events = drain_events(&shared);
+    match &events[..] {
+        [
+            LinkEvent::Connected { link: c, .. },
+            LinkEvent::Disconnected { link: d },
+        ] => assert_eq!(c, d),
+        other => panic!("expected paired Connected + Disconnected, got {other:?}"),
+    }
+}
+
+#[test]
+fn normal_outbound_connect_commits_visible_slot_and_reports_later_disconnect() {
+    let shared = shared(8);
+    let id = shared
+        .connect_central_with("AA:BB:CC:DD:EE:FF", || Ok(PEER.to_string()))
+        .expect("connect should commit reservation");
+
+    assert_eq!(shared.conns().len(), 1);
+    assert!(drain_events(&shared).is_empty());
+
+    shared.close_link(PEER);
+    assert_eq!(shared.conns().len(), 0);
+    assert_eq!(
+        drain_events(&shared),
+        vec![LinkEvent::Disconnected { link: id }]
+    );
+}
+
+#[test]
 fn the_link_is_usable_from_several_tasks_at_once() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<AndroidLink>();
