@@ -139,7 +139,9 @@ pub(crate) fn retain_deposit(
     let row: String = conn.query_row("SELECT id FROM messages WHERE conversation_id=?1 AND conversation_type=?2 AND sender_id=?3 AND sent_at=?4 AND is_deleted=0", params![conversation,kind,owner,data.timestamp as i64], |r| r.get(0))?;
     let ledger = (kind == "anon_group")
         .then(|| crate::services::anon_group::send_ledger::key(&owner, &conversation, inner));
-    conn.execute("UPDATE settings SET value=json_set(value,'$.mailbox',json(?2),'$.row',?3,'$.ledger',?4,'$.conversation',?5,'$.kind',?6,'$.lease_until',?7) WHERE key=?1 AND json_extract(value,'$.ciphertext') IS NULL AND json_extract(value,'$.confirmed')=0", params![key,serde_json::to_string(mailbox).unwrap(),row,ledger,conversation,kind,chrono::Utc::now().timestamp()+90])?;
+    let mailbox_json = serde_json::to_string(mailbox)
+        .map_err(|_| StorageError::InvalidData("Cannot retain anonymous mailbox".into()))?;
+    conn.execute("UPDATE settings SET value=json_set(value,'$.mailbox',json(?2),'$.row',?3,'$.ledger',?4,'$.conversation',?5,'$.kind',?6,'$.lease_until',?7) WHERE key=?1 AND json_extract(value,'$.ciphertext') IS NULL AND json_extract(value,'$.confirmed')=0", params![key,mailbox_json,row,ledger,conversation,kind,chrono::Utc::now().timestamp()+90])?;
     drop(conn);
     schedule_changed(db, &owner);
     // Destination first, bytes last: recovery never sees an envelope without
@@ -234,6 +236,7 @@ pub(crate) async fn retry_pending(
             conn.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND sender_id=?2 AND is_deleted=0)",params![id,owner],|r|r.get::<_,bool>(0))?
         };
         if !valid {
+            confirm(db, &key)?;
             continue;
         }
         if matches!(record.kind, RetainedKind::AnonGroup) {
@@ -250,6 +253,7 @@ pub(crate) async fn retry_pending(
                 || !repo.is_member(&group, &me)?
                 || !repo.current_post_recipient(&group, &peer, &mailbox)?
             {
+                confirm(db, &key)?;
                 continue;
             }
         } else {
@@ -262,6 +266,7 @@ pub(crate) async fn retry_pending(
                     dm.is_ready() && dm.peer_id == peer && dm.peer_mailbox_pk == Some(mailbox)
                 })
             {
+                confirm(db, &key)?;
                 continue;
             }
         }
@@ -487,6 +492,234 @@ mod tests {
             prepare(&db, "other-owner", "peer", b"exact-padded-envelope").unwrap(),
             Admission::First(_)
         ));
+    }
+
+    /// TR-11 regression: permanently invalid retained anonymous deposits
+    /// (deleted message, blocked/rotated anon DM, left/rotated anon group)
+    /// must be retired immediately with ciphertext cleared so they do not
+    /// linger at rest or poll every 90s forever.
+    #[tokio::test]
+    async fn dead_anonymous_deposits_are_retired_and_cleared_on_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(
+            Database::open(&dir.path().join("dead_deposits.db"), "test-only").unwrap(),
+        );
+        db.run_migrations()
+            .expect("migrate throwaway test database");
+        let owner = crate::domain::UserId::new();
+        let owner_str = owner.to_string();
+        crate::storage::repositories::SettingsRepository::new(db.clone())
+            .set(
+                crate::storage::settings_keys::CURRENT_USER_ID,
+                &owner_str,
+            )
+            .unwrap();
+        let pool = std::sync::Arc::new(
+            crate::network::grpc::client_pool::GrpcClientPool::new("https://127.0.0.1:1").unwrap(),
+        );
+
+        let make_due_now = |db: &Database, key: &str| {
+            db.connection()
+                .unwrap()
+                .execute(
+                    "UPDATE settings SET value=json_set(value,'$.lease_until',0,'$.next_attempt',0) WHERE key=?1",
+                    params![key],
+                )
+                .unwrap();
+            schedule_changed(db, &owner_str);
+        };
+
+        let assert_retired = |db: &Database, key: &str, msg_id: &str, label: &str| {
+            let raw: String = db
+                .read_connection()
+                .unwrap()
+                .query_row(
+                    "SELECT value FROM settings WHERE key=?1",
+                    params![key],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                val,
+                serde_json::json!({"confirmed": true}),
+                "{label}: tombstone must clear ciphertext and mark confirmed"
+            );
+            assert!(
+                !retained_row(db, &owner_str, msg_id),
+                "{label}: row must no longer be retained"
+            );
+        };
+
+        // 1. Deleted message (!valid branch)
+        let dm_deleted = crate::domain::anon_dm::AnonDmId::new();
+        let peer_deleted = crate::domain::UserId::new();
+        let content_deleted = chatter_proto::content_v1::Content {
+            kt_head: None,
+            content: Some(chatter_proto::content_v1::content::Content::AnonDmMessage(
+                Box::new(chatter_proto::content_v1::AnonDmMessage {
+                    conversation_id: dm_deleted.to_vec(),
+                    inner_content: Some(Box::new(
+                        crate::services::gateway::builders::build_text_content("deleted", 101),
+                    )),
+                }),
+            )),
+            timestamp: 101,
+            padding: vec![1],
+            ephemeral_reply_to: None,
+        };
+        let msg_deleted = crate::domain::message::Message::new_text(
+            dm_deleted.into(),
+            crate::domain::message::ConversationType::AnonDm,
+            Some(owner),
+            "deleted".into(),
+            101,
+        );
+        crate::storage::MessageRepository::new(db.clone())
+            .insert_outgoing(&msg_deleted)
+            .unwrap();
+        let Admission::First(key_deleted) = prepare(
+            &db,
+            &owner_str,
+            &peer_deleted.to_string(),
+            b"envelope-deleted",
+        )
+        .unwrap() else {
+            panic!("expected first admission");
+        };
+        retain_deposit(
+            &db,
+            &key_deleted,
+            b"secret-ciphertext-deleted",
+            &[1; 32],
+            &content_deleted,
+        )
+        .unwrap();
+        db.connection()
+            .unwrap()
+            .execute(
+                "UPDATE messages SET is_deleted=1 WHERE id=?1",
+                params![msg_deleted.id.to_string()],
+            )
+            .unwrap();
+        make_due_now(&db, &key_deleted);
+
+        // 2. Blocked anon-DM peer branch
+        let peer_blocked = crate::domain::UserId::new();
+        let mut blocked_conv = crate::domain::anon_dm::AnonDm::new_initiated(peer_blocked);
+        blocked_conv.status = crate::domain::anon_dm::AnonDmStatus::Active;
+        blocked_conv.peer_mailbox_pk = Some([2; 32]);
+        let dm_repo = crate::storage::repositories::AnonDmRepository::new(db.clone());
+        dm_repo.insert_conversation(&blocked_conv).unwrap();
+        let content_blocked = chatter_proto::content_v1::Content {
+            kt_head: None,
+            content: Some(chatter_proto::content_v1::content::Content::AnonDmMessage(
+                Box::new(chatter_proto::content_v1::AnonDmMessage {
+                    conversation_id: blocked_conv.id.to_vec(),
+                    inner_content: Some(Box::new(
+                        crate::services::gateway::builders::build_text_content("blocked", 102),
+                    )),
+                }),
+            )),
+            timestamp: 102,
+            padding: vec![2],
+            ephemeral_reply_to: None,
+        };
+        let msg_blocked = crate::domain::message::Message::new_text(
+            blocked_conv.id.into(),
+            crate::domain::message::ConversationType::AnonDm,
+            Some(owner),
+            "blocked".into(),
+            102,
+        );
+        crate::storage::MessageRepository::new(db.clone())
+            .insert_outgoing(&msg_blocked)
+            .unwrap();
+        let Admission::First(key_blocked) = prepare(
+            &db,
+            &owner_str,
+            &peer_blocked.to_string(),
+            b"envelope-blocked",
+        )
+        .unwrap() else {
+            panic!("expected first admission");
+        };
+        retain_deposit(
+            &db,
+            &key_blocked,
+            b"secret-ciphertext-blocked",
+            &[2; 32],
+            &content_blocked,
+        )
+        .unwrap();
+        dm_repo.block_user(&peer_blocked, Some("spam")).unwrap();
+        make_due_now(&db, &key_blocked);
+
+        // 3. Left / non-ready anon-group branch
+        let peer_group = crate::domain::UserId::new();
+        let mut group = crate::domain::anon_group::AnonGroup::new_as_owner("gone".into(), owner);
+        group.bootstrap_complete = true;
+        let group_repo = crate::storage::repositories::AnonGroupRepository::new(db.clone());
+        group_repo.insert_group(&group).unwrap();
+        let content_group = chatter_proto::content_v1::Content {
+            kt_head: None,
+            content: Some(chatter_proto::content_v1::content::Content::AnonGroupMessage(
+                Box::new(chatter_proto::content_v1::AnonGroupMessage {
+                    group_id: group.id.to_vec(),
+                    inner_content: Some(Box::new(
+                        crate::services::gateway::builders::build_text_content("left-group", 103),
+                    )),
+                }),
+            )),
+            timestamp: 103,
+            padding: vec![3],
+            ephemeral_reply_to: None,
+        };
+        let msg_group = crate::domain::message::Message::new_text(
+            group.id.into(),
+            crate::domain::message::ConversationType::AnonGroup,
+            Some(owner),
+            "left-group".into(),
+            103,
+        );
+        crate::storage::MessageRepository::new(db.clone())
+            .insert_outgoing(&msg_group)
+            .unwrap();
+        let Admission::First(key_group) = prepare(
+            &db,
+            &owner_str,
+            &peer_group.to_string(),
+            b"envelope-left-group",
+        )
+        .unwrap() else {
+            panic!("expected first admission");
+        };
+        retain_deposit(
+            &db,
+            &key_group,
+            b"secret-ciphertext-group",
+            &[3; 32],
+            &content_group,
+        )
+        .unwrap();
+        // Owner is no longer a member (and recipient is absent) -> permanently dead.
+        make_due_now(&db, &key_group);
+
+        assert!(read_next_due(&db, &owner_str).unwrap().is_some());
+
+        retry_pending(&db, &pool, &owner_str, None, None)
+            .await
+            .unwrap();
+
+        assert_retired(&db, &key_deleted, &msg_deleted.id.to_string(), "deleted message");
+        assert_retired(&db, &key_blocked, &msg_blocked.id.to_string(), "blocked anon DM");
+        assert_retired(&db, &key_group, &msg_group.id.to_string(), "left anon group");
+        assert_eq!(
+            read_next_due(&db, &owner_str).unwrap(),
+            None,
+            "no dead rows may remain scheduled for future polling"
+        );
+        assert!(!retry_is_due(&db, &owner_str).unwrap());
     }
 }
 

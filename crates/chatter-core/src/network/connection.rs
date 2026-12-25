@@ -172,6 +172,19 @@ pub async fn await_foreground(rx: &mut tokio::sync::watch::Receiver<bool>) -> bo
     }
 }
 
+/// Wait until live streams are paused (`false`). Returns `true` when
+/// transitioned to inactive, or `false` if the watch channel closed.
+pub(crate) async fn await_streams_inactive(rx: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+    loop {
+        if !*rx.borrow_and_update() {
+            return true;
+        }
+        if rx.changed().await.is_err() {
+            return false;
+        }
+    }
+}
+
 /// Whether the chatter server can be reached right now.
 ///
 /// This exists because none of the three things that look like they answer that

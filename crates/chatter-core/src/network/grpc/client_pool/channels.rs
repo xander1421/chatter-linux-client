@@ -100,6 +100,16 @@ impl GrpcClientPool {
         *self.quic_probe.write() = QuicProbeState::Failed;
     }
 
+    #[cfg(all(test, feature = "quic"))]
+    pub(crate) fn set_quic_probe_state_for_test(&self, state: QuicProbeState) {
+        *self.quic_probe.write() = state;
+    }
+
+    #[cfg(all(test, feature = "quic"))]
+    pub(crate) fn set_quic_endpoint_for_test(&self, endpoint: quinn::Endpoint) {
+        *self.quic_endpoint.lock() = Some(endpoint);
+    }
+
     /// Lazily bind and reuse one shared [`quinn::Endpoint`] for a transport class
     /// (authenticated clearnet vs anonymous/private routes).
     #[cfg(feature = "quic")]

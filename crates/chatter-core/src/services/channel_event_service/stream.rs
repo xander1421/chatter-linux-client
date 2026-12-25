@@ -14,38 +14,99 @@ pub(super) fn unannounced_invites<T>(
         .collect()
 }
 
+const INITIAL_RECONNECT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+const MAX_RECONNECT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
+const HEALTHY_RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Compute the wait before the next reconnect attempt and advance `backoff`.
+/// A stream that stayed up past `HEALTHY_STREAM_AFTER` resets the ladder and
+/// reconnects promptly; failures back off exponentially up to 60s.
+pub(super) fn next_reconnect_delay(
+    healthy: bool,
+    backoff: &mut std::time::Duration,
+) -> std::time::Duration {
+    if healthy {
+        *backoff = INITIAL_RECONNECT_BACKOFF;
+        HEALTHY_RECONNECT_DELAY
+    } else {
+        let wait = *backoff;
+        *backoff = (*backoff * 2).min(MAX_RECONNECT_BACKOFF);
+        wait
+    }
+}
+
+enum StreamExit {
+    Ended,
+    Backgrounded,
+    Closed,
+}
+
 impl ChannelEventService {
     /// Start the channel event stream.
     ///
     /// This spawns a background task that owns the gRPC stream,
     /// handles reconnection logic, and emits domain events.
     pub fn start_event_stream(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.start_event_stream_with_streams_active(
+            crate::network::connection::subscribe_streams_active(),
+        )
+    }
+
+    pub(crate) fn start_event_stream_with_streams_active(
+        self: Arc<Self>,
+        mut streams_active_rx: tokio::sync::watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            let mut backoff = INITIAL_RECONNECT_BACKOFF;
             loop {
+                if !*streams_active_rx.borrow_and_update() {
+                    tracing::debug!("Channel event stream parked: app backgrounded");
+                    if !crate::network::connection::await_foreground(&mut streams_active_rx).await {
+                        return;
+                    }
+                    backoff = INITIAL_RECONNECT_BACKOFF;
+                    continue;
+                }
+
                 let mut connected_at = None;
-                let outcome = self.run_stream_with_retry(&mut connected_at).await;
+                let outcome = self
+                    .run_stream_with_retry(&mut connected_at, &mut streams_active_rx)
+                    .await;
                 // The server ending a subscription is not the end of it: it used
                 // to `break` here, leaving this client without channel events
-                // until restart. A stream that had been healthy reconnects at
-                // once; failures to (re)connect wait 5 s.
-                let healthy = connected_at.is_some_and(|t: std::time::Instant| {
+                // until restart. A stream that had been healthy reconnects
+                // promptly; failures back off exponentially (1s..60s).
+                let healthy = connected_at.is_some_and(|t: tokio::time::Instant| {
                     t.elapsed() >= heartbeat::HEALTHY_STREAM_AFTER
                 });
                 match outcome {
-                    Ok(()) => tracing::info!("Channel event stream ended; reconnecting"),
+                    Ok(StreamExit::Closed) => return,
+                    Ok(StreamExit::Backgrounded) => {
+                        backoff = INITIAL_RECONNECT_BACKOFF;
+                        continue;
+                    }
+                    Ok(StreamExit::Ended) => {
+                        tracing::info!("Channel event stream ended; reconnecting")
+                    }
                     Err(ChannelEventError::Network(
                         crate::error::NetworkError::TransportChanged,
                     )) => {
+                        backoff = INITIAL_RECONNECT_BACKOFF;
                         continue;
                     }
                     Err(e) => tracing::warn!("Channel event stream error: {}; reconnecting", e),
                 }
-                let wait = if healthy {
-                    std::time::Duration::from_millis(250)
-                } else {
-                    std::time::Duration::from_secs(5)
-                };
-                tokio::time::sleep(wait).await;
+                let wait = next_reconnect_delay(healthy, &mut backoff);
+                tokio::select! {
+                    biased;
+                    inactive = crate::network::connection::await_streams_inactive(&mut streams_active_rx) => {
+                        if !inactive {
+                            return;
+                        }
+                        backoff = INITIAL_RECONNECT_BACKOFF;
+                    }
+                    () = tokio::time::sleep(wait) => {}
+                }
             }
         })
     }
@@ -53,27 +114,48 @@ impl ChannelEventService {
     /// Run the event stream with automatic retry on failure.
     async fn run_stream_with_retry(
         &self,
-        connected_at: &mut Option<std::time::Instant>,
-    ) -> Result<(), ChannelEventError> {
+        connected_at: &mut Option<tokio::time::Instant>,
+        streams_active_rx: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Result<StreamExit, ChannelEventError> {
         let mut channel_client = self.grpc_pool.channel_client();
 
         // Stream events for all channels
-        let mut stream = channel_client.stream_channel_events(None).await?;
+        let mut stream = tokio::select! {
+            biased;
+            inactive = crate::network::connection::await_streams_inactive(streams_active_rx) => {
+                return Ok(if inactive { StreamExit::Backgrounded } else { StreamExit::Closed });
+            }
+            res = channel_client.stream_channel_events(None) => res?,
+        };
 
-        *connected_at = Some(std::time::Instant::now());
+        *connected_at = Some(tokio::time::Instant::now());
         tracing::info!("Channel event stream started");
 
         // Invitations reach an invitee only as a live push on this stream, so
         // one sent while it was down (app backgrounded, reconnecting) was
         // invisible until the next start. Refetch after subscribing, so
         // nothing falls between the fetch and the stream.
-        self.announce_missed_invites().await;
+        tokio::select! {
+            biased;
+            inactive = crate::network::connection::await_streams_inactive(streams_active_rx) => {
+                return Ok(if inactive { StreamExit::Backgrounded } else { StreamExit::Closed });
+            }
+            () = self.announce_missed_invites() => {}
+        }
         // Membership changes relayed while the stream was down: fetch and
         // verify them now, in the background, ahead of their messages.
         self.catch_up_membership_logs();
 
         loop {
-            match heartbeat::next_or_silent(&mut stream, heartbeat::STREAM_SILENCE_LIMIT).await {
+            let next = tokio::select! {
+                biased;
+                inactive = crate::network::connection::await_streams_inactive(streams_active_rx) => {
+                    tracing::debug!("Channel event stream closing: app backgrounded");
+                    return Ok(if inactive { StreamExit::Backgrounded } else { StreamExit::Closed });
+                }
+                next = heartbeat::next_or_silent(&mut stream, heartbeat::STREAM_SILENCE_LIMIT) => next,
+            };
+            match next {
                 Next::Item(Ok(event)) => {
                     // Read the old name before the update is merged locally.
                     let rename = self.rename_in(&event);
@@ -104,7 +186,7 @@ impl ChannelEventService {
                     tracing::error!("Channel event stream error: {}", e);
                     return Err(e.into());
                 }
-                Next::Ended => return Ok(()),
+                Next::Ended => return Ok(StreamExit::Ended),
                 Next::Silent => {
                     return Err(ChannelEventError::Stream(
                         "missed its heartbeats".to_string(),

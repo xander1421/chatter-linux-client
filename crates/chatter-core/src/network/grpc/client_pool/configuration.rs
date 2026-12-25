@@ -72,6 +72,7 @@ impl GrpcClientPool {
             #[cfg(feature = "onion")]
             unidentified_health: Arc::new(RwLock::new(None)),
             secret_channel: Arc::new(RwLock::new(None)),
+            secret_token: Arc::new(RwLock::new(tokio_util::sync::CancellationToken::new())),
             #[cfg(feature = "onion")]
             secret_health: Arc::new(RwLock::new(None)),
             #[cfg(feature = "quic")]
@@ -206,6 +207,11 @@ impl GrpcClientPool {
         let mut secret = self.secret_channel.write();
         let mut current = self.onion_addr.write();
         if *current != addr {
+            {
+                let mut token = self.secret_token.write();
+                token.cancel();
+                *token = tokio_util::sync::CancellationToken::new();
+            }
             *secret = None;
             #[cfg(feature = "onion")]
             {
@@ -331,10 +337,17 @@ impl GrpcClientPool {
         *channel = None;
         *self.unidentified_channel.write() = None;
         self.private_channels.lock().clear();
-        self.disconnect_secret();
+        {
+            let mut secret = self.secret_channel.write();
+            let mut secret_token = self.secret_token.write();
+            secret_token.cancel();
+            *secret_token = tokio_util::sync::CancellationToken::new();
+            *secret = None;
+        }
         #[cfg(feature = "onion")]
         {
             *self.unidentified_health.write() = None;
+            *self.secret_health.write() = None;
         }
         Ok(())
     }

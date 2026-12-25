@@ -23,6 +23,8 @@ use quic_enabled::RawTransport;
 pub(crate) use quic_enabled::{
     build_quic_with_endpoint, new_client_endpoint, probe_quic_with_endpoint,
 };
+#[cfg(all(test, feature = "quic"))]
+pub(crate) use quic_enabled::client_endpoint;
 
 #[cfg(not(feature = "quic"))]
 type RawTransport = tonic::transport::Channel;
@@ -602,20 +604,80 @@ mod quic_enabled {
             .unwrap_or(host))
     }
 
-    /// Resolve the normalized host:port, preserving an explicit port.
-    async fn resolve(uri: &http::Uri) -> Result<std::net::SocketAddr, BoxError> {
+    /// Happy Eyeballs connection attempt delay (RFC 8305 §5) between launching
+    /// successive probe attempts when the previous address is still pending.
+    const PROBE_STAGGER: Duration = Duration::from_millis(250);
+
+    /// Resolve all socket addresses for the normalized host:port, preserving an
+    /// explicit port.
+    async fn resolve_all(uri: &http::Uri) -> Result<Vec<std::net::SocketAddr>, BoxError> {
         let normalized = quic_uri(uri.clone())?;
         let authority = normalized
             .authority()
             .ok_or("QUIC endpoint URI has no host")?
             .as_str();
         if let Ok(addr) = authority.parse() {
-            return Ok(addr);
+            return Ok(vec![addr]);
         }
-        tokio::net::lookup_host(authority)
-            .await?
-            .next()
-            .ok_or_else(|| BoxError::from(format!("no addresses resolved for {authority}")))
+        let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host(authority).await?.collect();
+        if addrs.is_empty() {
+            return Err(BoxError::from(format!(
+                "no addresses resolved for {authority}"
+            )));
+        }
+        Ok(addrs)
+    }
+
+    /// Interleave IPv6 and IPv4 addresses (RFC 8305 §4) while preserving
+    /// resolver order within each family, so an unreachable AAAA record set
+    /// cannot starve an IPv4 A record during bounded QUIC probing.
+    fn interleave_address_families(
+        addrs: Vec<std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        let Some(first) = addrs.first() else {
+            return addrs;
+        };
+        let first_is_v6 = first.is_ipv6();
+        let mut primary = std::collections::VecDeque::new();
+        let mut secondary = std::collections::VecDeque::new();
+        for addr in addrs {
+            if addr.is_ipv6() == first_is_v6 {
+                primary.push_back(addr);
+            } else {
+                secondary.push_back(addr);
+            }
+        }
+        let mut ordered = Vec::with_capacity(primary.len() + secondary.len());
+        while !primary.is_empty() || !secondary.is_empty() {
+            if let Some(addr) = primary.pop_front() {
+                ordered.push(addr);
+            }
+            if let Some(addr) = secondary.pop_front() {
+                ordered.push(addr);
+            }
+        }
+        ordered
+    }
+
+    /// Bind a dual-stack IPv6 UDP endpoint (`[::]:0`, where `quinn::Endpoint::client`
+    /// explicitly sets `IPV6_V6ONLY = false` to support `bindv6only=1` Linux hosts),
+    /// falling back cleanly to IPv4 (`0.0.0.0:0`) on IPv6-disabled hosts
+    /// (`EAFNOSUPPORT` / `EADDRNOTAVAIL`).
+    fn bind_client_endpoint_with<E>(
+        mut bind: impl FnMut(std::net::SocketAddr) -> Result<E, std::io::Error>,
+    ) -> Result<E, std::io::Error> {
+        let v6 = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0));
+        match bind(v6) {
+            Ok(endpoint) => Ok(endpoint),
+            Err(error) => {
+                tracing::debug!(
+                    %error,
+                    "IPv6 dual-stack QUIC bind failed; falling back to IPv4"
+                );
+                let v4 = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0));
+                bind(v4)
+            }
+        }
     }
 
     #[cfg(test)]
@@ -624,33 +686,36 @@ mod quic_enabled {
 
         #[tokio::test]
         async fn https_without_explicit_port_uses_443() {
-            let address = resolve(&"https://127.0.0.1".parse().unwrap())
+            let addresses = resolve_all(&"https://127.0.0.1".parse().unwrap())
                 .await
                 .expect("a normal HTTPS origin must be probeable over QUIC");
-            assert_eq!(address, "127.0.0.1:443".parse().unwrap());
+            assert_eq!(addresses, vec!["127.0.0.1:443".parse().unwrap()]);
         }
 
         #[tokio::test]
         async fn explicit_https_port_is_preserved() {
-            let address = resolve(&"https://127.0.0.1:9443".parse().unwrap())
+            let addresses = resolve_all(&"https://127.0.0.1:9443".parse().unwrap())
                 .await
                 .unwrap();
-            assert_eq!(address, "127.0.0.1:9443".parse().unwrap());
+            assert_eq!(addresses, vec!["127.0.0.1:9443".parse().unwrap()]);
         }
 
         #[tokio::test]
         async fn ipv6_https_without_port_uses_443() {
-            let address = resolve(&"https://[::1]".parse().unwrap()).await.unwrap();
-            assert_eq!(address, "[::1]:443".parse().unwrap());
+            let addresses = resolve_all(&"https://[::1]".parse().unwrap()).await.unwrap();
+            assert_eq!(addresses, vec!["[::1]:443".parse().unwrap()]);
         }
 
         #[tokio::test]
         async fn hostname_https_defaults_to_443() {
-            let address = resolve(&"https://localhost".parse().unwrap())
+            let addresses = resolve_all(&"https://localhost".parse().unwrap())
                 .await
                 .unwrap();
-            assert_eq!(address.port(), 443);
-            assert!(address.ip().is_loopback());
+            assert!(!addresses.is_empty());
+            for address in addresses {
+                assert_eq!(address.port(), 443);
+                assert!(address.ip().is_loopback());
+            }
         }
 
         #[tokio::test]
@@ -677,6 +742,132 @@ mod quic_enabled {
             assert_eq!(uri.path_and_query().unwrap().as_str(), "/rpc?x=1");
             assert!(quic_uri("http://chat.offai.app".parse().unwrap()).is_err());
         }
+
+        #[test]
+        fn interleave_address_families_alternates_v6_and_v4() {
+            let v6_a: std::net::SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+            let v6_b: std::net::SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+            let v4_a: std::net::SocketAddr = "198.51.100.1:443".parse().unwrap();
+            assert_eq!(
+                interleave_address_families(vec![v6_a, v6_b, v4_a]),
+                vec![v6_a, v4_a, v6_b]
+            );
+        }
+
+        /// TR-9 regression: on IPv6-disabled Linux hosts where binding `[::]:0`
+        /// fails with `EAFNOSUPPORT`, endpoint creation must fall back to
+        /// `0.0.0.0:0` and bind a working IPv4 QUIC endpoint.
+        #[tokio::test]
+        async fn client_endpoint_falls_back_to_ipv4_when_ipv6_bind_fails() {
+            let mut attempted = Vec::new();
+            let endpoint = bind_client_endpoint_with(|addr| {
+                attempted.push(addr);
+                if addr.is_ipv6() {
+                    Err(std::io::Error::from_raw_os_error(libc::EAFNOSUPPORT))
+                } else {
+                    quinn::Endpoint::client(addr)
+                }
+            })
+            .expect("IPv4 fallback must bind when IPv6 returns EAFNOSUPPORT");
+
+            assert_eq!(
+                attempted,
+                vec![
+                    std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0)),
+                    std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0)),
+                ]
+            );
+            assert!(endpoint.local_addr().unwrap().is_ipv4());
+        }
+
+        fn spawn_local_quic_server(
+            pki: &crate::network::pq_tls::test_pki::Pki,
+        ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+            use rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768;
+            let tls = crate::network::pq_tls::test_pki::server_config(
+                pki,
+                vec![X25519MLKEM768],
+                &[b"h3"],
+            );
+            let quic_tls = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+            let server = quinn::Endpoint::server(
+                quinn::ServerConfig::with_crypto(Arc::new(quic_tls)),
+                "127.0.0.1:0".parse().unwrap(),
+            )
+            .unwrap();
+            let addr = server.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                while let Some(incoming) = server.accept().await {
+                    tokio::spawn(async move {
+                        let _ = incoming.await;
+                    });
+                }
+            });
+            (addr, handle)
+        }
+
+        /// TR-9 regression: an IPv4-only endpoint probing a dual-stack target
+        /// (`[::1]` + `127.0.0.1`) must continue past the IPv6 address failure
+        /// and succeed on IPv4 instead of stopping after `.next()`.
+        #[tokio::test]
+        async fn probe_quic_falls_back_from_ipv6_to_ipv4_on_ipv4_only_endpoint() {
+            let pki = crate::network::pq_tls::test_pki::for_domain("localhost");
+            let (v4_addr, server) = spawn_local_quic_server(&pki);
+
+            let tls = crate::network::pq_tls::client_config(
+                crate::network::pq_tls::roots_from_pem(&pki.ca_pem).unwrap(),
+            );
+            let mut v4_endpoint = quinn::Endpoint::client(std::net::SocketAddr::from((
+                std::net::Ipv4Addr::UNSPECIFIED,
+                0,
+            )))
+            .unwrap();
+            v4_endpoint.set_default_client_config(quic_client_config(tls).unwrap());
+
+            let dead_v6: std::net::SocketAddr = format!("[::1]:{}", v4_addr.port()).parse().unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                probe_quic_addresses(vec![dead_v6, v4_addr], "localhost", v4_endpoint, PROBE_STAGGER),
+            )
+            .await
+            .expect("probe must not time out")
+            .expect("probe must fall back past unreachable IPv6 to working IPv4");
+
+            server.abort();
+            let _ = server.await;
+        }
+
+        /// TR-9 regression: when the first resolved address silently drops UDP
+        /// packets (blackholed AAAA on a broken IPv6 path), the probe must
+        /// stagger onto the next address and succeed within the probe timeout.
+        #[tokio::test]
+        async fn probe_quic_falls_back_past_blackholed_address_to_working_address() {
+            let pki = crate::network::pq_tls::test_pki::for_domain("localhost");
+            let (working_addr, server) = spawn_local_quic_server(&pki);
+            let blackhole = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let blackhole_addr = blackhole.local_addr().unwrap();
+
+            let tls = crate::network::pq_tls::client_config(
+                crate::network::pq_tls::roots_from_pem(&pki.ca_pem).unwrap(),
+            );
+            let endpoint = client_endpoint(tls).unwrap();
+
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                probe_quic_addresses(
+                    vec![blackhole_addr, working_addr],
+                    "localhost",
+                    endpoint,
+                    Duration::from_millis(50),
+                ),
+            )
+            .await
+            .expect("probe must fall back past blackholed address within timeout")
+            .expect("working address must succeed after stagger");
+
+            server.abort();
+            let _ = server.await;
+        }
     }
 
     /// Bind a local QUIC client endpoint trusting only the pinned chatter CA.
@@ -684,12 +875,11 @@ mod quic_enabled {
         client_endpoint(crate::network::pq_tls::pinned_client_config()?)
     }
 
-    pub(super) fn client_endpoint(
+    pub(crate) fn client_endpoint(
         tls_config: rustls::ClientConfig,
     ) -> Result<quinn::Endpoint, BoxError> {
         let client_config = quic_client_config(tls_config)?;
-        let bind_addr = std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0));
-        let mut endpoint = quinn::Endpoint::client(bind_addr)?;
+        let mut endpoint = bind_client_endpoint_with(quinn::Endpoint::client)?;
         endpoint.set_default_client_config(client_config);
         Ok(endpoint)
     }
@@ -729,7 +919,9 @@ mod quic_enabled {
     }
 
     /// Probe whether `uri` is reachable over QUIC/HTTP3 using an existing
-    /// shared [`quinn::Endpoint`]: resolves, performs a real handshake, then
+    /// shared [`quinn::Endpoint`]: resolves all addresses, iterates across
+    /// address families with Happy-Eyeballs staggering so an unreachable AAAA
+    /// record does not block an IPv4 fallback, performs a real handshake, then
     /// explicitly closes the probe connection so it does not linger on the
     /// shared endpoint.
     pub(crate) async fn probe_quic_with_endpoint(
@@ -737,10 +929,74 @@ mod quic_enabled {
         endpoint: quinn::Endpoint,
     ) -> Result<(), BoxError> {
         let host = quic_server_name(uri)?.to_string();
-        let addr = resolve(uri).await?;
-        let conn = endpoint.connect(addr, &host)?.await?;
-        conn.close(0u32.into(), b"probe");
-        Ok(())
+        let addrs = resolve_all(uri).await?;
+        probe_quic_addresses(addrs, &host, endpoint, PROBE_STAGGER).await
+    }
+
+    async fn probe_quic_addresses(
+        addrs: Vec<std::net::SocketAddr>,
+        host: &str,
+        endpoint: quinn::Endpoint,
+        stagger: Duration,
+    ) -> Result<(), BoxError> {
+        use futures::stream::{FuturesUnordered, StreamExt};
+
+        let mut remaining = interleave_address_families(addrs).into_iter();
+        let mut in_flight: FuturesUnordered<_> = FuturesUnordered::new();
+        let mut last_error: Option<BoxError> = None;
+
+        let start_next = |remaining: &mut std::vec::IntoIter<std::net::SocketAddr>,
+                          in_flight: &mut FuturesUnordered<_>,
+                          last_error: &mut Option<BoxError>|
+         -> bool {
+            for addr in remaining.by_ref() {
+                match endpoint.connect(addr, host) {
+                    Ok(connecting) => {
+                        in_flight.push(async move { connecting.await.map_err(BoxError::from) });
+                        return true;
+                    }
+                    Err(err) => {
+                        *last_error = Some(err.into());
+                    }
+                }
+            }
+            false
+        };
+
+        start_next(&mut remaining, &mut in_flight, &mut last_error);
+
+        loop {
+            if in_flight.is_empty()
+                && !start_next(&mut remaining, &mut in_flight, &mut last_error)
+            {
+                return Err(last_error
+                    .unwrap_or_else(|| BoxError::from("no addresses resolved for QUIC probe")));
+            }
+            let has_more = remaining.len() > 0;
+            let next_outcome = if has_more {
+                tokio::select! {
+                    outcome = in_flight.next() => Some(outcome),
+                    () = tokio::time::sleep(stagger) => None,
+                }
+            } else {
+                Some(in_flight.next().await)
+            };
+
+            match next_outcome {
+                Some(Some(Ok(conn))) => {
+                    conn.close(0u32.into(), b"probe");
+                    return Ok(());
+                }
+                Some(Some(Err(err))) => {
+                    last_error = Some(err);
+                    start_next(&mut remaining, &mut in_flight, &mut last_error);
+                }
+                Some(None) => {}
+                None => {
+                    start_next(&mut remaining, &mut in_flight, &mut last_error);
+                }
+            }
+        }
     }
 }
 

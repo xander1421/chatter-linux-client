@@ -131,6 +131,9 @@ pub struct GrpcClientPool {
     /// Tor circuit to the pinned `.onion`, whatever `transport_mode` is; never
     /// built over the direct transport. See [`Self::secret_channel`].
     secret_channel: Arc<RwLock<Option<GrpcTransport>>>,
+    /// Generation token for secret-chat handles so `invalidate_onion_connections`
+    /// retires stale secret Tor circuits even while `transport_mode` is Direct.
+    secret_token: Arc<RwLock<tokio_util::sync::CancellationToken>>,
     #[cfg(feature = "onion")]
     secret_health: Arc<RwLock<Option<Instant>>>,
     /// Cached QUIC reachability, probed once and reused. Only ever consulted
@@ -439,6 +442,67 @@ mod tests {
         assert!(pool.secret_health.read().is_none());
         assert!(pool.unidentified_channel().is_current());
         assert!(pool.private_post_channel(channel_id).is_current());
+    }
+
+    /// TR-6 regression: `invalidate_onion_connections` in Onion mode must
+    /// cancel and replace the generation tokens so retained handles and open
+    /// streams fail immediately with `TransportChanged` instead of hanging on
+    /// stale Tor circuits.
+    #[cfg(feature = "onion")]
+    #[tokio::test]
+    async fn invalidate_onion_connections_retires_active_handles_in_onion_mode() {
+        let pool = Arc::new(GrpcClientPool::new("https://localhost:50051").unwrap());
+        pool.set_onion_address(Some(format!("http://{}.onion:443", "a".repeat(56))));
+        pool.set_transport_mode(TransportMode::Onion).unwrap();
+
+        let authed = pool.channel();
+        let anonymous = pool.unidentified_channel();
+        let channel_id = crate::domain::ChannelId::new();
+        let private_post = pool.private_post_channel(channel_id);
+        let secret = pool.secret_channel().unwrap();
+        assert!(authed.is_current());
+        assert!(anonymous.is_current());
+        assert!(private_post.is_current());
+        assert!(secret.is_current());
+
+        pool.invalidate_onion_connections();
+
+        assert!(!authed.is_current(), "authenticated Onion handle must be invalidated");
+        assert!(!anonymous.is_current(), "anonymous Onion handle must be invalidated");
+        assert!(!private_post.is_current(), "private-post Onion handle must be invalidated");
+        assert!(!secret.is_current(), "secret Onion handle must be invalidated");
+        assert!(pool.try_channel().is_none());
+
+        // Subsequent handles use the new live generation.
+        assert!(pool.channel().is_current());
+        assert!(pool.unidentified_channel().is_current());
+        assert!(pool.private_post_channel(channel_id).is_current());
+        assert!(pool.secret_channel().unwrap().is_current());
+    }
+
+    /// TR-6 regression: in Direct mode, `invalidate_onion_connections` must
+    /// retire the Tor-only secret channel without disturbing active Direct
+    /// handles.
+    #[cfg(feature = "onion")]
+    #[tokio::test]
+    async fn invalidate_onion_connections_in_direct_mode_retires_secret_only() {
+        let pool = Arc::new(GrpcClientPool::new("https://localhost:50051").unwrap());
+        pool.set_onion_address(Some(format!("http://{}.onion:443", "a".repeat(56))));
+        assert_eq!(pool.transport_mode(), TransportMode::Direct);
+
+        let direct = pool.channel();
+        let anonymous = pool.unidentified_channel();
+        let secret = pool.secret_channel().unwrap();
+        assert!(direct.is_current());
+        assert!(anonymous.is_current());
+        assert!(secret.is_current());
+
+        pool.invalidate_onion_connections();
+
+        assert!(direct.is_current(), "Direct handle must survive onion invalidation");
+        assert!(anonymous.is_current(), "Direct anonymous handle must survive onion invalidation");
+        assert!(!secret.is_current(), "secret Tor handle must be invalidated even in Direct mode");
+        assert!(pool.secret_channel().unwrap().is_current());
     }
 
     /// A direct-URL change while on onion (the sign-in form re-applies its
