@@ -122,6 +122,96 @@ impl CallSignalingService {
         }
     }
 
+    /// Register an incoming-call accept attempt so hangup during "Answering..."
+    /// cancels it synchronously. A fresh attempt replaces any prior cancelled
+    /// entry for the same `id` (e.g. rejoining a group call later).
+    #[cfg(feature = "media")]
+    pub(crate) fn register_accept_attempt(
+        &self,
+        id: &str,
+        attempt: crate::services::call_signaling::CallStartAttempt,
+    ) {
+        let mut attempts = self.accept_attempts.lock();
+        // Keep active in-flight attempts and prune stale cancelled markers for
+        // other calls once a fresh accept begins.
+        attempts.retain(|k, a| k == id || !a.is_cancelled());
+        attempts.insert(id.to_string(), attempt);
+    }
+
+    /// Synchronously cancel an in-flight accept for `id`.
+    #[cfg(feature = "media")]
+    pub(crate) fn cancel_accept(&self, id: &str) -> bool {
+        let attempts = self.accept_attempts.lock();
+        if let Some(attempt) = attempts.get(id) {
+            let was_active = !attempt.is_cancelled();
+            attempt.cancel();
+            was_active
+        } else {
+            false
+        }
+    }
+
+    /// Synchronously cancel every active in-flight incoming accept.
+    /// Returns `true` if at least one non-cancelled in-flight accept was cancelled.
+    #[cfg(feature = "media")]
+    pub(crate) fn cancel_all_pending_accepts(&self) -> bool {
+        let attempts = self.accept_attempts.lock();
+        let mut cancelled_any = false;
+        for attempt in attempts.values() {
+            if !attempt.is_cancelled() {
+                attempt.cancel();
+                cancelled_any = true;
+            }
+        }
+        cancelled_any
+    }
+
+    #[cfg(feature = "media")]
+    pub(crate) fn accept_was_cancelled(&self, id: &str) -> bool {
+        self.accept_attempts
+            .lock()
+            .get(id)
+            .is_some_and(|a| a.is_cancelled())
+    }
+
+    /// Linearization point for completing an incoming accept.
+    ///
+    /// Atomically checks cancellation under `accept_attempts`:
+    /// - returns `true` and removes `id` iff `attempt` was not cancelled
+    ///   (any later `end_active_call` will see `orchestrator.active` and tear down normally);
+    /// - returns `false` if `attempt` was cancelled (caller MUST roll back).
+    #[cfg(feature = "media")]
+    pub(crate) fn finish_accept_attempt(
+        &self,
+        id: &str,
+        attempt: &crate::services::call_signaling::CallStartAttempt,
+    ) -> bool {
+        let mut attempts = self.accept_attempts.lock();
+        if attempt.is_cancelled() || attempts.get(id).is_some_and(|a| a.is_cancelled()) {
+            attempt.cancel();
+            return false;
+        }
+        if attempts.get(id).is_some_and(|a| a.same_owner(attempt)) {
+            attempts.remove(id);
+        }
+        true
+    }
+
+    #[cfg(feature = "media")]
+    pub(crate) fn remove_unfailed_accept_attempt(
+        &self,
+        id: &str,
+        attempt: &crate::services::call_signaling::CallStartAttempt,
+    ) {
+        let mut attempts = self.accept_attempts.lock();
+        if attempts
+            .get(id)
+            .is_some_and(|a| a.same_owner(attempt) && !a.is_cancelled())
+        {
+            attempts.remove(id);
+        }
+    }
+
     /// Roll back only the named setup; delayed cleanup cannot disconnect a
     /// replacement room. Signaling and server notification are best effort.
     #[cfg(feature = "media")]
@@ -248,6 +338,11 @@ impl CallSignalingService {
                 attempt.cancel();
             }
             attempts.clear();
+            let mut accepts = self.accept_attempts.lock();
+            for attempt in accepts.values() {
+                attempt.cancel();
+            }
+            accepts.clear();
         }
         #[cfg(feature = "media")]
         self.start_groups.lock().clear();

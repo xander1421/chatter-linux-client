@@ -251,6 +251,20 @@ pub(super) fn reset_dm_media_key(
     room_manager: &Arc<RoomManager>,
     key: Vec<u8>,
 ) -> bool {
+    reset_dm_media_key_with(
+        active_call,
+        key,
+        chrono::Utc::now(),
+        |epoch, current, next| room_manager.reset_shared_key(epoch, current, next),
+    )
+}
+
+pub(super) fn reset_dm_media_key_with(
+    active_call: &Rc<RefCell<Option<ActiveCallState>>>,
+    key: Vec<u8>,
+    now: chrono::DateTime<chrono::Utc>,
+    install: impl FnMut(u32, Vec<u8>, Vec<u8>) -> bool,
+) -> bool {
     let key = zeroize::Zeroizing::new(key);
     let Ok(root) = <[u8; 32]>::try_from(key.as_slice()) else {
         return false;
@@ -260,15 +274,59 @@ pub(super) fn reset_dm_media_key(
     let Some(state) = guard.as_mut() else {
         return false;
     };
-    let Ok(candidate) = CallKeyState::new(&root, state.key_state.call_id()) else {
+    let Ok(mut candidate) = CallKeyState::new(&root, state.key_state.call_id()) else {
         return false;
     };
-    // The callee installs this derived media key, never the raw ECDH root.
-    if !room_manager.reset_shared_key(candidate.current_key_vec()) {
+    let target = state
+        .call
+        .started_at
+        .map(|start| {
+            let epoch = wall_clock_epoch(start, now);
+            if epoch > MAX_RATCHET_CATCH_UP {
+                tracing::error!(
+                    epoch,
+                    "DM key reset wall-clock epoch out of range; keeping epoch 0"
+                );
+                0
+            } else {
+                epoch
+            }
+        })
+        .unwrap_or(0);
+    // Synchronize the real key chain up to the current wall-clock epoch,
+    // overwriting any placeholder slots and pre-installing epoch + 1 so
+    // callee frames at target (or +/-1 epoch skew) decrypt immediately.
+    if install_catch_up_window(&mut candidate, target, install).is_err() {
         return false;
     }
     state.key_state = candidate;
     true
+}
+
+/// Synchronize a freshly connected key chain to the wall-clock epoch (and
+/// pre-install `epoch + 1`) before any media track is published.
+pub(super) fn sync_joined_media_key(
+    key_state: &mut CallKeyState,
+    started_at: Option<chrono::DateTime<chrono::Utc>>,
+    room_manager: &RoomManager,
+) -> Result<(), CallError> {
+    let target = started_at
+        .map(|start| {
+            let epoch = wall_clock_epoch(start, chrono::Utc::now());
+            if epoch > MAX_RATCHET_CATCH_UP {
+                tracing::error!(
+                    epoch,
+                    "Joined call wall-clock epoch out of range; keeping epoch 0"
+                );
+                0
+            } else {
+                epoch
+            }
+        })
+        .unwrap_or(0);
+    install_catch_up_window(key_state, target, |epoch, current, next| {
+        room_manager.set_ratcheted_shared_key(epoch, current, next)
+    })
 }
 
 pub(super) fn rotate_group_media_key(

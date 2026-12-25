@@ -24,11 +24,49 @@ use super::timers::{
     start_call_timer, start_video_frame_timer, stop_call_timer, stop_video_frame_timer,
 };
 
+struct PendingAcceptUi {
+    call_id: String,
+    revision: u64,
+    attempt: chatter_core::client::calls::CallStartAttempt,
+}
+
 thread_local! {
     // Only a user's tap dismisses an identity. Unrelated async rendering is
     // never inferred to be dismissal merely because the modal is hidden.
     static DISMISSED_INCOMING: std::cell::RefCell<std::collections::HashSet<(u64, String)>> = Default::default();
+    static ACCEPT: std::cell::RefCell<(u64, Option<PendingAcceptUi>)> = const { std::cell::RefCell::new((0, None)) };
+}
 
+/// Synchronously invalidate an in-flight incoming accept when the user taps
+/// End Call during the "Answering..." transition (or on session change).
+pub(super) fn cancel_pending_accept() -> Option<(String, u64)> {
+    ACCEPT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        slot.1.take().map(|pending| {
+            pending.attempt.cancel();
+            (pending.call_id, pending.revision)
+        })
+    })
+}
+
+fn current_accept(generation: u64) -> bool {
+    ACCEPT.with(|slot| {
+        let slot = slot.borrow();
+        slot.0 == generation
+            && slot
+                .1
+                .as_ref()
+                .is_some_and(|pending| !pending.attempt.is_cancelled())
+    })
+}
+
+fn finish_accept_slot(generation: u64) {
+    ACCEPT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.0 == generation {
+            slot.1 = None;
+        }
+    });
 }
 
 fn dismiss_incoming(revision: u64, call: &str) {
@@ -126,6 +164,7 @@ fn queue_accept(
     revision: u64,
     shield_confirmed: bool,
 ) {
+    cancel_pending_accept();
     dismiss_incoming(revision, &call_id_str);
     if let Some(w) = weak.upgrade() {
         load_presented_incoming(&w, &ui_ctx, revision, &call_id_str);
@@ -148,6 +187,18 @@ fn queue_accept(
         })
         .unwrap_or(false);
 
+    let attempt = chatter_core::client::calls::CallStartAttempt::new(shield_confirmed);
+    let generation = ACCEPT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        slot.0 = slot.0.wrapping_add(1);
+        slot.1 = Some(PendingAcceptUi {
+            call_id: call_id_str.clone(),
+            revision,
+            attempt: attempt.clone(),
+        });
+        slot.0
+    });
+
     // Swap the modal for the call view now; the accept flow repaints
     // it with the real call on success.
     if let Some(w) = weak.upgrade() {
@@ -158,7 +209,7 @@ fn queue_accept(
             .set_incoming_call_replaces_active(false);
     }
 
-    slint::spawn_local(async move {
+    let _ = slint::spawn_local(async move {
         // Answering without the microphone joins a call nobody can
         // hear, so wait for the prompt's answer first (see
         // outgoing.rs). Refused: say why and decline, rather than
@@ -171,7 +222,11 @@ fn queue_accept(
                 perms.push(permissions::CAMERA);
             }
             permissions::ensure(&perms).await;
+            if !current_accept(generation) || attempt.is_cancelled() {
+                return;
+            }
             if let Some((message, name)) = denied_call_permission(is_video) {
+                finish_accept_slot(generation);
                 if ui_ctx.call_session_is_current(revision) {
                     fail_incoming_call(&weak, &ui_ctx, revision, &call_id_str, message);
                     permissions::show_call_permission_denied(name);
@@ -188,6 +243,10 @@ fn queue_accept(
         if let Err(error) =
             chatter_core::media::AudioRecorder::request_microphone_permission().await
         {
+            if !current_accept(generation) || attempt.is_cancelled() {
+                return;
+            }
+            finish_accept_slot(generation);
             if ui_ctx.call_session_is_current(revision) {
                 fail_incoming_call(&weak, &ui_ctx, revision, &call_id_str, &error);
             }
@@ -198,6 +257,9 @@ fn queue_accept(
             });
             return;
         }
+        if !current_accept(generation) || attempt.is_cancelled() {
+            return;
+        }
         tracing::info!(target: "call_setup::accept_permissions_ready", "Call setup diagnostic");
         tokio::spawn(accept(
             weak,
@@ -205,10 +267,10 @@ fn queue_accept(
             call_id_str,
             replaces_active,
             revision,
-            shield_confirmed,
+            attempt,
+            generation,
         ));
-    })
-    .unwrap();
+    });
 }
 
 async fn accept(
@@ -217,23 +279,31 @@ async fn accept(
     call_id: String,
     replaces_active: bool,
     revision: u64,
-    shield_confirmed: bool,
+    attempt: chatter_core::client::calls::CallStartAttempt,
+    generation: u64,
 ) {
-    if !ui_ctx.call_session_is_current(revision) {
+    if !ui_ctx.call_session_is_current(revision) || attempt.is_cancelled() {
+        let _ = slint::invoke_from_event_loop(move || finish_accept_slot(generation));
         return;
     }
     match ui_ctx
-        .accept_presented_incoming_call_in_session(
-            &call_id,
-            replaces_active,
-            revision,
-            shield_confirmed,
-        )
+        .accept_presented_incoming_call_attempt(&call_id, replaces_active, revision, attempt.clone())
         .await
     {
-        Ok(accepted) => render_accepted_call(&weak, &ui_ctx, accepted, revision),
+        Ok(accepted) => {
+            if attempt.is_cancelled() {
+                ui_ctx.finish_cancelled_accept(&call_id, revision).await;
+                let _ = slint::invoke_from_event_loop(move || finish_accept_slot(generation));
+                return;
+            }
+            render_accepted_call_guarded(&weak, &ui_ctx, accepted, revision, Some((generation, attempt)));
+        }
         Err(chatter_core::client::ClientError::ShieldCallConfirmationRequired) => {
             let _ = slint::invoke_from_event_loop(move || {
+                finish_accept_slot(generation);
+                if attempt.is_cancelled() {
+                    return;
+                }
                 let Some(window) = weak.upgrade() else { return };
                 if !is_current_ring(&ui_ctx, revision, &call_id) {
                     return;
@@ -251,6 +321,11 @@ async fn accept(
             });
         }
         Err(e) => {
+            let _ = slint::invoke_from_event_loop(move || finish_accept_slot(generation));
+            if attempt.is_cancelled() {
+                tracing::info!(call_id, "Incoming call accept cancelled by user hangup");
+                return;
+            }
             tracing::error!(error = %e, "Failed to accept incoming call");
             // The answering view went up on the tap; take it down and say why.
             fail_incoming_call(
@@ -315,11 +390,22 @@ fn fail_incoming_call(
 }
 
 /// Paint the Slint active-call view from the client's accept result.
+#[cfg_attr(not(test), allow(dead_code))]
 fn render_accepted_call(
     weak: &slint::Weak<MainWindow>,
     ui_ctx: &Arc<ChatterClient>,
     accepted: AcceptedIncomingCall,
     revision: u64,
+) {
+    render_accepted_call_guarded(weak, ui_ctx, accepted, revision, None);
+}
+
+fn render_accepted_call_guarded(
+    weak: &slint::Weak<MainWindow>,
+    ui_ctx: &Arc<ChatterClient>,
+    accepted: AcceptedIncomingCall,
+    revision: u64,
+    guard: Option<(u64, chatter_core::client::calls::CallStartAttempt)>,
 ) {
     // Timers use a cheap Arc-backed handle to shared video frames.
     let shared_frames = match ui_ctx.call_video_frames() {
@@ -357,22 +443,31 @@ fn render_accepted_call(
                 .avatar_bytes;
             let ui_ctx = ui_ctx.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                if let Some((generation, attempt)) = guard {
+                    let alive = current_accept(generation) && !attempt.is_cancelled();
+                    finish_accept_slot(generation);
+                    if !alive {
+                        return;
+                    }
+                }
                 let Some(w) = weak.upgrade() else { return };
-                if !ui_ctx.call_session_is_current(revision) {
+                let identity = setup.call_id.to_string();
+                if !ui_ctx.call_session_is_current(revision)
+                    || ui_ctx.incoming_accept_was_cancelled(&identity)
+                {
                     return;
                 }
                 if w.global::<crate::CallView>()
                     .get_active_call_data()
                     .call_id
                     .as_str()
-                    != setup.call_id.to_string()
+                    != identity
                 {
                     return;
                 }
                 let Some(worker) = ui_ctx.call_service().get() else {
                     return;
                 };
-                let identity = setup.call_id.to_string();
                 worker.with_current_active_presentation(revision, &identity, || {
                     let local_initials = initials_from_name(&my_display_name);
                     let remote_initials = initials_from_name(&peer_name);
@@ -447,22 +542,31 @@ fn render_accepted_call(
             let frames = shared_frames.clone();
             let ui_ctx = ui_ctx.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                if let Some((generation, attempt)) = guard {
+                    let alive = current_accept(generation) && !attempt.is_cancelled();
+                    finish_accept_slot(generation);
+                    if !alive {
+                        return;
+                    }
+                }
                 let Some(w) = weak.upgrade() else { return };
-                if !ui_ctx.call_session_is_current(revision) {
+                let identity = setup.call_id.to_string();
+                if !ui_ctx.call_session_is_current(revision)
+                    || ui_ctx.incoming_accept_was_cancelled(&identity)
+                {
                     return;
                 }
                 if w.global::<crate::CallView>()
                     .get_active_call_data()
                     .call_id
                     .as_str()
-                    != setup.call_id.to_string()
+                    != identity
                 {
                     return;
                 }
                 let Some(worker) = ui_ctx.call_service().get() else {
                     return;
                 };
-                let identity = setup.call_id.to_string();
                 worker.with_current_active_presentation(revision, &identity, || {
                     // Keep the remote tiles already up: the answering view's
                     // caller tile, and any `ParticipantJoined` for the people
@@ -649,12 +753,14 @@ pub fn wire_orchestrator_events(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
                         rx = rx.resubscribe();
                         let reset_ctx = ui_ctx.clone(); let reset_weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
+                            cancel_pending_accept();
                             if reset_ctx.auth_snapshot().session_revision != next { return; }
                             if let Some(w) = reset_weak.upgrade() {
                                 super::reconcile_shield_confirmation(&w, next, None);
                                 super::super::auth::initial_data::hide_incoming_call(&w);
                                 w.global::<crate::CallView>().set_incoming_call_replaces_active(false);
                                 w.global::<crate::CallView>().set_active_call_visible(false);
+                                w.global::<crate::CallView>().set_active_call_data(ActiveCallData::default());
                             }
                         });
                     }
@@ -981,6 +1087,7 @@ fn handle_orchestrator_event(
                 if !w.global::<crate::CallView>().get_active_call_visible()
                     || !ui_ctx.call_session_is_current(revision)
                     || ui_ctx.call_start_was_cancelled(call.as_str())
+                    || ui_ctx.incoming_accept_was_cancelled(call.as_str())
                 { return; }
                 let Some(worker) = ui_ctx.call_service().get() else { return };
                 worker.with_current_active_presentation(revision, call.as_str(), || {

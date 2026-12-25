@@ -510,6 +510,8 @@ mod setup_cancellation_actor_tests {
             .cmd_tx
             .send(CallCommand::TestPrimeCall {
                 call: replacement,
+                kind: OrchestratedCallKind::DmStandard,
+                peer_id: None,
                 response: tx,
             })
             .await
@@ -836,5 +838,386 @@ mod incoming_expiry_tests {
                 .is_empty()
         );
         worker.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod accept_cancel_and_replace_tests {
+    use super::*;
+    use std::convert::Infallible;
+    use std::time::Duration;
+    use tonic::body::Body;
+
+    struct GrpcFrames(std::collections::VecDeque<http_body::Frame<bytes::Bytes>>);
+
+    impl http_body::Body for GrpcFrames {
+        type Data = bytes::Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(self.0.pop_front().map(Ok))
+        }
+    }
+
+    fn grpc_ok_empty() -> http::Response<Body> {
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("grpc-status", "0".parse().unwrap());
+        http::Response::builder()
+            .header("content-type", "application/grpc")
+            .body(Body::new(GrpcFrames(std::collections::VecDeque::from([
+                http_body::Frame::data(bytes::Bytes::from_static(&[0, 0, 0, 0, 0])),
+                http_body::Frame::trailers(trailers),
+            ]))))
+            .unwrap()
+    }
+
+    async fn spawn_recording_call_server(
+        hold_join: Option<(
+            Arc<tokio::sync::Notify>,
+            Arc<tokio::sync::Notify>,
+        )>,
+    ) -> (String, Arc<parking_lot::Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let incoming = futures::stream::unfold(listener, |listener| async {
+            Some((listener.accept().await.map(|(socket, _)| socket), listener))
+        });
+        let paths = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let recorded = paths.clone();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let recorded = recorded.clone();
+            let hold_join = hold_join.clone();
+            async move {
+                let path = request.uri().path().to_string();
+                recorded.lock().push(path.clone());
+                if path.ends_with("/JoinCall") {
+                    if let Some((entered, release)) = hold_join {
+                        entered.notify_waiters();
+                        release.notified().await;
+                    }
+                    return Ok::<_, Infallible>(
+                        tonic::Status::unavailable("test join").into_http::<Body>(),
+                    );
+                }
+                if path.ends_with("/LeaveCall") || path.ends_with("/EndCall") {
+                    return Ok(grpc_ok_empty());
+                }
+                Ok(tonic::Status::unimplemented("fixture").into_http::<Body>())
+            }
+        });
+        let server = tokio::spawn(async move {
+            let _ = tonic::transport::Server::builder()
+                .serve_with_incoming(service, incoming)
+                .await;
+        });
+        (url, paths, server)
+    }
+
+    fn worker_for_url(url: &str) -> CallWorkerHandle {
+        let channel = tonic::transport::Endpoint::from_shared(url.to_string())
+            .unwrap()
+            .connect_lazy();
+        CallWorkerHandle::spawn(CallClient::new(
+            channel.into(),
+            crate::network::grpc::interceptors::AuthInterceptor::new(),
+        ))
+    }
+
+    /// C-2: Hanging up while an incoming call is in "Answering..." / `JoinCall`
+    /// cancels the in-flight join immediately, sends server `LeaveCall` undo,
+    /// prevents mic/camera publication, and rejects any late `OrchMarkConnected`
+    /// resurrection.
+    #[tokio::test]
+    async fn hangup_during_answering_cancels_inflight_join_and_rejects_resurrection() {
+        use crate::services::call_signaling::{CallStartAttempt, GroupCallInvites};
+
+        for kind in [
+            OrchestratedCallKind::DmStandard,
+            OrchestratedCallKind::GroupChannel,
+        ] {
+            let join_entered = Arc::new(tokio::sync::Notify::new());
+            let join_release = Arc::new(tokio::sync::Notify::new());
+            let (url, paths, server) =
+                spawn_recording_call_server(Some((join_entered.clone(), join_release.clone())))
+                    .await;
+            let worker = worker_for_url(&url);
+            let mut events = worker.subscribe_call_events();
+
+            let call_id = CallId::new();
+            let call_handle = CallHandle::from(call_id.to_string());
+            let peer = UserId::new();
+            let invites = Arc::new(GroupCallInvites::default());
+            if kind == OrchestratedCallKind::GroupChannel {
+                invites.store_group_call_invite(call_handle.as_str());
+            }
+
+            worker.orch_present_incoming(
+                call_handle.clone(),
+                kind,
+                peer,
+                "Caller".into(),
+                true,
+                true,
+                String::new(),
+                (kind == OrchestratedCallKind::DmStandard).then(|| {
+                    (
+                        [3u8; 32],
+                        vec![0u8; crate::crypto::call_key_provider::MLKEM768_EK_LEN],
+                    )
+                }),
+                None,
+                peer.to_string(),
+            );
+            worker.incoming_presentation_snapshot().await.unwrap();
+
+            let attempt = CallStartAttempt::new(true);
+            let accept_worker = worker.with_accept_attempt(attempt.clone());
+            accept_worker
+                .orch_accept_presented(call_handle.clone(), false, invites.clone())
+                .await
+                .unwrap();
+
+            // While in "Answering...", orch_active_kind() reports the pending accept kind.
+            assert_eq!(worker.orch_active_kind().await, Some(kind));
+
+            let join_handle = tokio::spawn({
+                let w = accept_worker.clone();
+                let me = UserId::new();
+                async move {
+                    match kind {
+                        OrchestratedCallKind::DmStandard => w.join_call(call_id, &[9u8; 32], me).await,
+                        OrchestratedCallKind::GroupChannel => w.join_group_call(call_id, me).await,
+                    }
+                }
+            });
+
+            // Wait until JoinCall RPC is actively in flight on the server.
+            tokio::time::timeout(Duration::from_secs(5), join_entered.notified())
+                .await
+                .expect("JoinCall RPC reached server");
+
+            // User taps End Call during "Answering..." -> cancel token fires while JoinCall is blocked!
+            attempt.cancel();
+
+            // JoinCall must abort promptly with CallEnded WITHOUT waiting for join_release.
+            let join_result = tokio::time::timeout(Duration::from_secs(5), join_handle)
+                .await
+                .expect("cancelled JoinCall must abort promptly")
+                .unwrap();
+            assert!(
+                matches!(join_result, Err(CallError::CallEnded)),
+                "expected CallEnded after cancel, got {join_result:?}"
+            );
+
+            // Any late OrchMarkConnected for this cancelled accept must be rejected.
+            assert!(matches!(
+                accept_worker
+                    .orch_mark_connected_reliably(call_handle.clone(), kind, peer, true)
+                    .await,
+                Err(CallError::CallEnded)
+            ));
+
+            // No active call, no connected room, no published tracks, and undo LeaveCall was sent.
+            assert!(worker.active_call().await.is_none());
+            assert_eq!(worker.orch_active_kind().await, None);
+            assert_eq!(worker.room_state().await, RoomState::Disconnected);
+            let observed_paths = paths.lock().clone();
+            assert!(
+                observed_paths.iter().any(|p| p.ends_with("/LeaveCall")),
+                "expected LeaveCall undo after cancelled JoinCall, saw {observed_paths:?}"
+            );
+            assert!(
+                !observed_paths.iter().any(|p| p.ends_with("/EndCall")),
+                "must never call EndCall on cancelled JoinCall, saw {observed_paths:?}"
+            );
+            let observed_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+            assert!(
+                !observed_events
+                    .iter()
+                    .any(|e| matches!(e, CallOrchestratorEvent::ActiveConnected { .. })),
+                "cancelled accept must never emit ActiveConnected: {observed_events:?}"
+            );
+
+            join_release.notify_waiters();
+            worker.shutdown();
+            server.abort();
+        }
+    }
+
+    /// C-2: An accept cancelled before `OrchAcceptPresented` runs on the actor
+    /// must not disturb an existing active call.
+    #[tokio::test]
+    async fn cancelled_accept_before_orch_accept_preserves_existing_active_call() {
+        use crate::services::call_signaling::{CallStartAttempt, GroupCallInvites};
+
+        let (url, _, server) = spawn_recording_call_server(None).await;
+        let worker = worker_for_url(&url);
+        let mut events = worker.subscribe_call_events();
+
+        let existing = Call::new(ChannelId::new(), UserId::new(), CallType::Voice);
+        let existing_id = existing.id;
+        worker
+            .test_prime_call_with_kind(existing, OrchestratedCallKind::GroupChannel, None)
+            .await;
+
+        let incoming_handle = CallHandle::from(CallId::new().to_string());
+        worker.orch_present_incoming(
+            incoming_handle.clone(),
+            OrchestratedCallKind::DmStandard,
+            UserId::new(),
+            "New Caller".into(),
+            false,
+            true,
+            String::new(),
+            Some((
+                [1u8; 32],
+                vec![0u8; crate::crypto::call_key_provider::MLKEM768_EK_LEN],
+            )),
+            None,
+            String::new(),
+        );
+        worker.incoming_presentation_snapshot().await.unwrap();
+        // Drain IncomingPresented.
+        while events.try_recv().is_ok() {}
+
+        let attempt = CallStartAttempt::new(true);
+        attempt.cancel();
+        let result = worker
+            .with_accept_attempt(attempt)
+            .orch_accept_presented(incoming_handle, true, Arc::new(GroupCallInvites::default()))
+            .await;
+        assert!(matches!(result, Err(CallError::CallEnded)));
+        assert_eq!(worker.active_call().await.unwrap().id, existing_id);
+        assert_eq!(
+            worker.orch_active_kind().await,
+            Some(OrchestratedCallKind::GroupChannel)
+        );
+        assert!(
+            !std::iter::from_fn(|| events.try_recv().ok())
+                .any(|e| matches!(e, CallOrchestratorEvent::ActiveEnded { .. })),
+            "cancelled accept must not end the existing active call"
+        );
+
+        worker.shutdown();
+        server.abort();
+    }
+
+    /// C-10: Replacing an active group call sends server `LeaveCall` (never
+    /// `EndCall`), emits exactly one `ActiveEnded { ReplacedByIncoming }`, and
+    /// leaves the replacement call active without clobbering it.
+    #[tokio::test]
+    async fn replacing_active_group_call_uses_leave_call_not_end_call_and_emits_single_active_ended() {
+        use crate::services::call_signaling::GroupCallInvites;
+
+        let (url, paths, server) = spawn_recording_call_server(None).await;
+        let worker = worker_for_url(&url);
+        let mut events = worker.subscribe_call_events();
+
+        let group_call = Call::new(ChannelId::new(), UserId::new(), CallType::Video);
+        let group_handle = CallHandle::from(group_call.id.to_string());
+        worker
+            .test_prime_call_with_kind(group_call, OrchestratedCallKind::GroupChannel, None)
+            .await;
+
+        let incoming_call = Call::new(ChannelId::new(), UserId::new(), CallType::Voice);
+        let incoming_handle = CallHandle::from(incoming_call.id.to_string());
+        let incoming_peer = UserId::new();
+        worker.orch_present_incoming(
+            incoming_handle.clone(),
+            OrchestratedCallKind::DmStandard,
+            incoming_peer,
+            "DM Caller".into(),
+            false,
+            true,
+            String::new(),
+            Some((
+                [5u8; 32],
+                vec![0u8; crate::crypto::call_key_provider::MLKEM768_EK_LEN],
+            )),
+            None,
+            incoming_peer.to_string(),
+        );
+        worker.incoming_presentation_snapshot().await.unwrap();
+        while events.try_recv().is_ok() {}
+
+        let snapshot = worker
+            .orch_accept_presented(
+                incoming_handle.clone(),
+                true,
+                Arc::new(GroupCallInvites::default()),
+            )
+            .await
+            .unwrap();
+        let replaced = snapshot
+            .replaced_active
+            .expect("replacing active group call must report displaced call");
+        assert_eq!(replaced.call, group_handle);
+        assert_eq!(replaced.kind, OrchestratedCallKind::GroupChannel);
+
+        // Tear down displaced group call via leave_replaced_call.
+        worker.leave_replaced_call(replaced.call.clone()).await.unwrap();
+
+        // Install and connect the replacement call.
+        worker
+            .test_prime_call_with_kind(
+                incoming_call,
+                OrchestratedCallKind::DmStandard,
+                Some(incoming_peer),
+            )
+            .await;
+        worker
+            .orch_mark_connected_reliably(
+                incoming_handle.clone(),
+                OrchestratedCallKind::DmStandard,
+                incoming_peer,
+                false,
+            )
+            .await
+            .unwrap();
+
+        // A stale/duplicate leave_replaced_call for the old call must not touch the new call.
+        worker.leave_replaced_call(group_handle.clone()).await.unwrap();
+
+        let observed_paths = paths.lock().clone();
+        assert_eq!(
+            observed_paths
+                .iter()
+                .filter(|p| p.ends_with("/LeaveCall"))
+                .count(),
+            1,
+            "must send LeaveCall for replaced group call, saw {observed_paths:?}"
+        );
+        assert!(
+            !observed_paths.iter().any(|p| p.ends_with("/EndCall")),
+            "must NEVER send EndCall when replacing a group call, saw {observed_paths:?}"
+        );
+
+        let observed_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        let ended_events: Vec<_> = observed_events
+            .iter()
+            .filter(|e| matches!(e, CallOrchestratorEvent::ActiveEnded { .. }))
+            .collect();
+        assert_eq!(
+            ended_events,
+            vec![&CallOrchestratorEvent::ActiveEnded {
+                call: group_handle,
+                reason: CallEndReason::ReplacedByIncoming,
+            }],
+            "must emit ActiveEnded exactly once with ReplacedByIncoming; all events: {observed_events:?}"
+        );
+        assert_eq!(
+            worker.orch_active_kind().await,
+            Some(OrchestratedCallKind::DmStandard)
+        );
+        assert_eq!(
+            worker.active_call().await.unwrap().id.to_string(),
+            incoming_handle.as_str()
+        );
+
+        worker.shutdown();
+        server.abort();
     }
 }

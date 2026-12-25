@@ -41,19 +41,35 @@ impl ChatterClient {
 
     /// End the active call regardless of kind.
     ///
-    /// Resolves the call kind from the orchestrator — the connected call, or
+    /// Cancels any in-flight incoming accept immediately (so hanging up during
+    /// "Answering..." aborts the join and prevents mic/camera publication), or
+    /// resolves the call kind from the orchestrator — the connected call, or
     /// our DM call still ringing, so cancelling it sends the hangup — and
     /// dispatches to the correct wire-level tear-down. UI code should call
     /// this from its "End call" button instead of branching between
     /// `end_dm_call` / `end_group_call` based on view state.
     #[cfg(feature = "media")]
     pub async fn end_active_call(&self) -> Result<(), ClientError> {
-        use crate::services::call_worker::OrchestratedCallKind;
-
+        if self.call_signaling().cancel_all_pending_accepts() {
+            // The in-flight accept owns rolling back JoinCall, disconnecting
+            // media, and sending hangup/decline once woken by cancellation.
+            tracing::info!("end_active_call: cancelled in-flight incoming accept");
+            return Ok(());
+        }
         let worker = self
             .call_service()
             .get()
             .ok_or_else(|| ClientError::Inbox("call service not initialized".into()))?;
+        self.end_active_call_inner(worker).await
+    }
+
+    #[cfg(feature = "media")]
+    pub(super) async fn end_active_call_inner(
+        &self,
+        worker: &CallWorkerHandle,
+    ) -> Result<(), ClientError> {
+        use crate::services::call_worker::OrchestratedCallKind;
+
         let kind = match worker.orch_active_kind().await {
             Some(k) => k,
             None => {

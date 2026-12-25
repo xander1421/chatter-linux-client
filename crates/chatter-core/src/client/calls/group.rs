@@ -459,6 +459,9 @@ impl ChatterClient {
             .parse::<crate::domain::ids::CallId>()
             .map_err(|_| ClientError::Inbox("malformed group call id".into()))?;
         tracing::info!(stage = "join_group_call_core_entry", call_id = %call, elapsed_us = 0u64, "Call stage");
+        if worker.accept_is_cancelled() {
+            return Err(ClientError::CallEnded);
+        }
         let user_id = self
             .session_current_user_id()
             .ok_or_else(|| ClientError::Inbox("Not logged in".into()))?;
@@ -467,10 +470,27 @@ impl ChatterClient {
         let joined = worker
             .join_group_call(call, user_id)
             .await
-            .map_err(|e| ClientError::Inbox(e.to_string()))?;
+            .map_err(|e| match e {
+                crate::error::CallError::CallEnded => ClientError::CallEnded,
+                other => ClientError::Inbox(other.to_string()),
+            })?;
+
+        if worker.accept_is_cancelled() {
+            worker
+                .rollback_setup(crate::services::call_worker::CallHandle::from(call_id))
+                .await;
+            self.call_signaling().take_group_call_invite(call_id);
+            return Err(ClientError::CallEnded);
+        }
 
         // Only the key authority's passes; the others are dropped there.
         for pending in self.call_signaling().take_group_call_invite(call_id) {
+            if worker.accept_is_cancelled() {
+                worker
+                    .rollback_setup(crate::services::call_worker::CallHandle::from(call_id))
+                    .await;
+                return Err(ClientError::CallEnded);
+            }
             self.install_participant_group_key(
                 worker,
                 call,
@@ -481,6 +501,12 @@ impl ChatterClient {
                 false,
             )
             .await;
+        }
+        if worker.accept_is_cancelled() {
+            worker
+                .rollback_setup(crate::services::call_worker::CallHandle::from(call_id))
+                .await;
+            return Err(ClientError::CallEnded);
         }
         if let Some(handle) = spawn_group_key_wait(
             self.device_inbox_provider().get().cloned(),

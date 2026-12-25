@@ -55,28 +55,15 @@ impl CallSignalingService {
         Ok(())
     }
 
-    /// End an active group/channel call: file its Call row, then leave the
-    /// room.
-    ///
-    /// No DM hangup is sent — a channel call has many members, not a single
-    /// peer. Departure is signalled by the LiveKit `ParticipantDisconnected`
-    /// event when we leave the room; the initiator rekeys for the remaining
-    /// members via the participant-departed path. The last participant out
-    /// posts ENDED to the channel (O9), so members who never joined see the
-    /// call end too; anyone else only files their own row.
     #[cfg(feature = "media")]
-    pub async fn end_group_call(
+    fn file_or_post_group_call_ended(
         &self,
-        call_worker: &CallWorkerHandle,
+        call: &crate::domain::call::Call,
         duration_secs: i64,
-    ) -> Result<(), CallSignalingError> {
+        last_out: bool,
+    ) {
         use crate::services::message::ChannelCallPhase;
 
-        let call = call_worker
-            .active_call()
-            .await
-            .ok_or(CallSignalingError::NoPendingCall)?;
-        let last_out = call_worker.remote_participant_identities().await.is_empty();
         let call_id = call.id.to_string();
         let duration = u32::try_from(duration_secs.max(0)).unwrap_or(u32::MAX);
         let is_video = matches!(call.call_type, crate::domain::call::CallType::Video);
@@ -114,6 +101,29 @@ impl CallSignalingService {
                 tracing::warn!(error = %e, "Failed to file group call row");
             }
         }
+    }
+
+    /// End an active group/channel call: file its Call row, then leave the
+    /// room.
+    ///
+    /// No DM hangup is sent — a channel call has many members, not a single
+    /// peer. Departure is signalled by the LiveKit `ParticipantDisconnected`
+    /// event when we leave the room; the initiator rekeys for the remaining
+    /// members via the participant-departed path. The last participant out
+    /// posts ENDED to the channel (O9), so members who never joined see the
+    /// call end too; anyone else only files their own row.
+    #[cfg(feature = "media")]
+    pub async fn end_group_call(
+        &self,
+        call_worker: &CallWorkerHandle,
+        duration_secs: i64,
+    ) -> Result<(), CallSignalingError> {
+        let call = call_worker
+            .active_call()
+            .await
+            .ok_or(CallSignalingError::NoPendingCall)?;
+        let last_out = call_worker.remote_participant_identities().await.is_empty();
+        self.file_or_post_group_call_ended(&call, duration_secs, last_out);
 
         // Leave the room — this is what tears down media + audio.
         if let Err(e) = call_worker.leave_call(CallEndReason::LocalHangup).await {
@@ -121,6 +131,83 @@ impl CallSignalingService {
         }
 
         Ok(())
+    }
+
+    /// Tear down a DM call that was displaced by accepting a newer incoming call:
+    /// clear pending state, send a DM `CallHangup` to the displaced peer, and
+    /// leave via `LeaveCall` (never `EndCall`, and without emitting a duplicate
+    /// `ActiveEnded` since `OrchAcceptPresented` already emitted `ReplacedByIncoming`).
+    #[cfg(feature = "media")]
+    pub async fn leave_replaced_dm_call(
+        &self,
+        call_worker: &CallWorkerHandle,
+        replaced_call: &CallHandle,
+        peer_id: Option<UserId>,
+    ) {
+        {
+            let mut slot = self.pending_dm_call.lock();
+            if slot
+                .as_ref()
+                .is_some_and(|p| p.call_id.to_string() == replaced_call.as_str())
+            {
+                slot.take();
+            }
+        }
+
+        let active = call_worker
+            .active_call()
+            .await
+            .filter(|c| c.id.to_string() == replaced_call.as_str());
+        let hangup_channel = active
+            .as_ref()
+            .map(|c| c.channel_id)
+            .or_else(|| peer_id.filter(|p| *p != UserId::from_uuid(uuid::Uuid::nil())).map(ChannelId::from));
+
+        if let Some(channel_id) = hangup_channel {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                self.send_call_hangup(&channel_id, replaced_call.as_str(), CallHangupReason::Normal),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, call_id = %replaced_call.as_str(), "Replaced DM call hangup failed");
+                }
+                Err(_) => {
+                    tracing::warn!(call_id = %replaced_call.as_str(), "Replaced DM call hangup timed out");
+                }
+            }
+        }
+
+        if let Err(e) = call_worker.leave_replaced_call(replaced_call.clone()).await {
+            tracing::debug!(error = %e, call_id = %replaced_call.as_str(), "Leave replaced DM call failed");
+        }
+    }
+
+    /// Tear down a group/channel call displaced by accepting a newer incoming call:
+    /// file/post its ended row and leave via `LeaveCall` (never `EndCall`, so the
+    /// channel call continues for remaining members, and without emitting a duplicate
+    /// `ActiveEnded` since `OrchAcceptPresented` already emitted `ReplacedByIncoming`).
+    #[cfg(feature = "media")]
+    pub async fn leave_replaced_group_call(
+        &self,
+        call_worker: &CallWorkerHandle,
+        replaced_call: &CallHandle,
+    ) {
+        if let Some(call) = call_worker
+            .active_call()
+            .await
+            .filter(|c| c.id.to_string() == replaced_call.as_str())
+        {
+            let duration_secs = call.duration_seconds();
+            let last_out = call_worker.remote_participant_identities().await.is_empty();
+            self.file_or_post_group_call_ended(&call, duration_secs, last_out);
+        }
+
+        if let Err(e) = call_worker.leave_replaced_call(replaced_call.clone()).await {
+            tracing::debug!(error = %e, call_id = %replaced_call.as_str(), "Leave replaced group call failed");
+        }
     }
 
     /// Handle remote hangup: disconnect locally. The Call bubble is filed by

@@ -18,13 +18,52 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 
+/**
+ * Tracks foreground-service start/stop intent on the main looper so a `stop()`
+ * that races ahead of `onStartCommand()` prevents acquiring wakelocks or
+ * leaving a zombie foreground service, while a rapid `stop()` -> `start()`
+ * before `onDestroy()` still dispatches a fresh start intent.
+ */
+internal class CallMediaServiceGate {
+    var desired: Boolean = false
+        private set
+    var running: Boolean = false
+        private set
+
+    /** Mark service desired; returns true if a new `startForegroundService` intent should be sent. */
+    fun requestStart(): Boolean {
+        val alreadyRunning = running && desired
+        desired = true
+        return !alreadyRunning
+    }
+
+    /** Mark service undesired. */
+    fun requestStop() {
+        desired = false
+    }
+
+    /** Called after `startForeground()` succeeds in `onStartCommand()`. Returns true iff service should stay active. */
+    fun onStartCommandDelivered(): Boolean {
+        if (!desired) {
+            running = false
+            return false
+        }
+        running = true
+        return true
+    }
+
+    fun onReleased() {
+        running = false
+    }
+}
+
 /** Call media owns its lifecycle independently of Activity visibility. */
 class CallMediaService : Service(), LifecycleOwner {
     private val registry = LifecycleRegistry(this)
     override val lifecycle: Lifecycle get() = registry
     private var cpuLock: PowerManager.WakeLock? = null
     private var camera = false
-    private var stopping = false
+    private var promotionFailed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -35,9 +74,9 @@ class CallMediaService : Service(), LifecycleOwner {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (stopping) {
+        if (promotionFailed) {
             finishCameraRequests(null)
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         try {
@@ -55,11 +94,22 @@ class CallMediaService : Service(), LifecycleOwner {
             } else {
                 startForeground(ID, notification)
             }
-            // Acquire only after promotion; a failed upgrade also releases the old lock.
+            // If stop() raced ahead of onStartCommand, satisfy Android's foreground
+            // start contract above, then immediately tear down without acquiring locks.
+            if (!serviceGate.onStartCommandDelivered()) {
+                releaseMedia()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            // Acquire only after promotion and while the call is still active.
             if (cpuLock == null) {
                 cpuLock = getSystemService(PowerManager::class.java)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatter:call-media")
-                    .also { it.acquire() }
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatter:call-media")
+                    ?.also {
+                        it.setReferenceCounted(false)
+                        it.acquire()
+                    }
             }
             registry.currentState = Lifecycle.State.STARTED
             currentService = this
@@ -67,7 +117,7 @@ class CallMediaService : Service(), LifecycleOwner {
         } catch (error: Exception) {
             // startForeground runs asynchronously, outside the enqueue caller's catch.
             Log.w(TAG, "Call media foreground promotion failed", error)
-            stopping = true
+            promotionFailed = true
             releaseMedia()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -76,8 +126,13 @@ class CallMediaService : Service(), LifecycleOwner {
     }
 
     private fun releaseMedia() {
-        if (currentService === this) currentService = null
-        registry.currentState = Lifecycle.State.DESTROYED
+        if (currentService === this) {
+            currentService = null
+            serviceGate.onReleased()
+        }
+        if (registry.currentState != Lifecycle.State.DESTROYED) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
         finishCameraRequests(null)
         cpuLock?.let { if (it.isHeld) it.release() }
         cpuLock = null
@@ -96,6 +151,7 @@ class CallMediaService : Service(), LifecycleOwner {
         private const val ID = 0x434d
         // Called on the main looper, as are Service lifecycle callbacks.
         private var currentService: CallMediaService? = null
+        private val serviceGate = CallMediaServiceGate()
         private val cameraReady = mutableListOf<(LifecycleOwner?) -> Unit>()
 
         private fun finishCameraRequests(owner: LifecycleOwner?) {
@@ -108,21 +164,25 @@ class CallMediaService : Service(), LifecycleOwner {
         }
 
         fun start(context: Context) {
+            val app = context.applicationContext
+            val shouldLaunch = serviceGate.requestStart()
             // The active call UI can precede the first microphone grant. Permission
             // completion and Activity resume explicitly retry even with routing active.
-            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED || currentService != null) return
+            if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED || !shouldLaunch) return
             try {
-                context.startForegroundService(Intent(context, CallMediaService::class.java))
+                app.startForegroundService(Intent(app, CallMediaService::class.java))
             } catch (error: Exception) {
                 Log.w(TAG, "Call media service start rejected", error)
             }
         }
 
         fun withCamera(context: Context, ready: (LifecycleOwner?) -> Unit) {
-            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            val app = context.applicationContext
+            if (!serviceGate.desired ||
+                app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED ||
-                context.checkSelfPermission(Manifest.permission.CAMERA) !=
+                app.checkSelfPermission(Manifest.permission.CAMERA) !=
                 PackageManager.PERMISSION_GRANTED) {
                 ready(null)
                 return
@@ -134,7 +194,7 @@ class CallMediaService : Service(), LifecycleOwner {
             }
             cameraReady.add(ready)
             try {
-                context.startForegroundService(Intent(context, CallMediaService::class.java)
+                app.startForegroundService(Intent(app, CallMediaService::class.java)
                     .putExtra("camera", true))
             } catch (error: Exception) {
                 cameraReady.remove(ready)
@@ -144,8 +204,10 @@ class CallMediaService : Service(), LifecycleOwner {
         }
 
         fun stop(context: Context) {
+            val app = context.applicationContext
+            serviceGate.requestStop()
             finishCameraRequests(null)
-            context.stopService(Intent(context, CallMediaService::class.java))
+            app.stopService(Intent(app, CallMediaService::class.java))
         }
     }
 }
