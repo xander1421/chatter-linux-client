@@ -204,13 +204,7 @@ impl ChatterClient {
                 // `sending` row with no error: queued in the sealed outbox.
                 let outbox_queued = !result.bootstrap_initiated && result.send_error.is_none();
                 if !confirmed && let Some(message) = result.message.as_mut() {
-                    *message = if matches!(
-                        message.failure_reason.as_deref(),
-                        Some(
-                            crate::services::message::core::VERIFYING_KEY
-                                | crate::services::message::core::SHIELD_VERIFYING_KEY
-                        )
-                    ) {
+                    *message = if preserves_queued_wait_reason(message.failure_reason.as_deref()) {
                         self.messages()
                             .get_message_local(&message.id)
                             .map_err(|error| (error.into(), original_row.clone()))?
@@ -638,10 +632,14 @@ impl ChatterClient {
                 );
                 // A friend DM retry that returned is settled by its owner (the
                 // sealed DM outbox or the Shield bootstrap); relabelling could
-                // revive a row the outbox just settled `failed`.
+                // revive a row the outbox just settled `failed`. Queued wait
+                // reasons (key verification, blind credentials, endorsements,
+                // group settings) are likewise preserved instead of clobbered
+                // into "Delivery unconfirmed".
                 if !confirmed
                     && updated.conversation_type
                         != crate::domain::message::ConversationType::ServerDm
+                    && !preserves_queued_wait_reason(updated.failure_reason.as_deref())
                 {
                     updated = service.finish_retry_row(
                         &updated.id,
@@ -957,5 +955,50 @@ impl ChatterClient {
     /// device, one batch per sweep, for the open chat to drop.
     pub fn subscribe_expired_messages(&self) -> tokio::sync::broadcast::Receiver<ExpiredMessages> {
         self.expired_messages.subscribe()
+    }
+}
+
+/// Non-transport queued-wait failure reasons written by core before any wire
+/// deposit occurs. `outgoing.rs` must keep these intact rather than relabelling
+/// the bubble as `"Delivery unconfirmed"`.
+fn preserves_queued_wait_reason(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some(
+            crate::services::message::core::VERIFYING_KEY
+                | crate::services::message::core::SHIELD_VERIFYING_KEY
+                | crate::services::message::core::WAITING_FOR_ANONYMOUS_CREDENTIALS
+                | crate::services::message::core::WAITING_FOR_ENDORSEMENTS
+                | crate::services::message::core::WAITING_FOR_GROUP_SETTINGS
+        )
+    )
+}
+
+#[cfg(test)]
+mod queued_wait_reason_tests {
+    use super::preserves_queued_wait_reason;
+    use crate::services::message::core;
+
+    #[test]
+    fn preserves_explicit_queued_waits_without_clobbering_unconfirmed() {
+        for reason in [
+            core::VERIFYING_KEY,
+            core::SHIELD_VERIFYING_KEY,
+            core::WAITING_FOR_ANONYMOUS_CREDENTIALS,
+            core::WAITING_FOR_ENDORSEMENTS,
+            core::WAITING_FOR_GROUP_SETTINGS,
+        ] {
+            assert!(
+                preserves_queued_wait_reason(Some(reason)),
+                "expected queued wait reason {reason:?} to be preserved"
+            );
+        }
+        assert!(!preserves_queued_wait_reason(None));
+        assert!(!preserves_queued_wait_reason(Some(
+            core::DELIVERY_UNCONFIRMED
+        )));
+        assert!(!preserves_queued_wait_reason(Some(
+            "Waiting for connection"
+        )));
     }
 }

@@ -133,7 +133,7 @@ impl LinkDeviceService {
     }
 
     /// Name this install reports to the server (shown in Active Sessions):
-    /// the platform label when known, else e.g. "Android (0.1.0)".
+    /// the platform label when known, else e.g. "Linux Desktop (0.1.68)".
     /// Link, login and register all send it.
     pub fn current_device_name() -> String {
         match PLATFORM_DEVICE_LABEL.get() {
@@ -141,7 +141,7 @@ impl LinkDeviceService {
             None => format!(
                 "{} ({})",
                 Self::current_device_info(),
-                env!("CARGO_PKG_VERSION")
+                crate::update::installed_version_name()
             ),
         }
     }
