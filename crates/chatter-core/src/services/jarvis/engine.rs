@@ -479,4 +479,43 @@ mod silo_selection_tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn an_unserved_model_falls_back_to_a_served_one_and_sticks() {
+        use crate::ai_protocol::BackendError;
+        use crate::cloud_ai::scripted::ScriptedBackend;
+        let backend = ScriptedBackend::new(
+            vec![
+                Err(BackendError::ModelNotFound("old".into())),
+                Ok("first"),
+                Ok("second"),
+            ],
+            &["served"],
+        );
+        let requests = backend.requests.clone();
+        let shared = shared_unconfigured();
+        shared.set_cloud(Some(JarvisEngine::cloud(
+            AnyCloudBackend::Scripted(backend),
+            "old".into(),
+        )));
+        for expected in ["first", "second"] {
+            let reply = shared
+                .complete_conversation_in(
+                    AiAccess::LocalOrCloud,
+                    Silo::Cloud,
+                    user("q"),
+                    SampleParams::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply, expected);
+        }
+        let models: Vec<_> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.0.clone())
+            .collect();
+        assert_eq!(models, ["old", "served", "served"]);
+    }
 }

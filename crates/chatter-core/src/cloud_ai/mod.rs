@@ -4,6 +4,8 @@
 
 pub mod anthropic;
 pub mod broker;
+#[cfg(all(test, feature = "jarvis"))]
+pub(crate) mod scripted;
 
 use std::time::Duration;
 
@@ -143,6 +145,8 @@ impl CloudSettings {
 pub enum AnyCloudBackend {
     Anthropic(AnthropicBackend),
     Broker(BrokerBackend),
+    #[cfg(all(test, feature = "jarvis"))]
+    Scripted(scripted::ScriptedBackend),
 }
 
 impl AnyCloudBackend {
@@ -176,6 +180,8 @@ impl AnyCloudBackend {
     pub fn kind(&self) -> CloudProviderKind {
         match self {
             Self::Anthropic(_) | Self::Broker(_) => CloudProviderKind::Anthropic,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(_) => CloudProviderKind::Anthropic,
         }
     }
 }
@@ -185,6 +191,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.health_check().await,
             Self::Broker(b) => b.health_check().await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.health_check().await,
         }
     }
 
@@ -197,6 +205,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.chat(model, messages, params).await,
             Self::Broker(b) => b.chat(model, messages, params).await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.chat(model, messages, params).await,
         }
     }
 
@@ -204,6 +214,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.embed(model, texts).await,
             Self::Broker(b) => b.embed(model, texts).await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.embed(model, texts).await,
         }
     }
 
@@ -211,6 +223,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.list_models().await,
             Self::Broker(b) => b.list_models().await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.list_models().await,
         }
     }
 
@@ -218,6 +232,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.pull_model(name).await,
             Self::Broker(b) => b.pull_model(name).await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.pull_model(name).await,
         }
     }
 
@@ -225,6 +241,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.delete_model(name).await,
             Self::Broker(b) => b.delete_model(name).await,
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.delete_model(name).await,
         }
     }
 
@@ -232,6 +250,8 @@ impl LocalAIBackend for AnyCloudBackend {
         match self {
             Self::Anthropic(b) => b.name(),
             Self::Broker(b) => b.name(),
+            #[cfg(all(test, feature = "jarvis"))]
+            Self::Scripted(b) => b.name(),
         }
     }
 }

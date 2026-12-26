@@ -344,12 +344,13 @@ impl ChatterClient {
     /// Header line for the memory browser: the AI channel's stored turns and
     /// summaries plus the real fact and entity totals.
     pub fn jarvis_memory_stats_label(&self) -> String {
+        let Some(owner) = self.auth_state().get().current_user_id else {
+            return String::new();
+        };
+        let context = crate::domain::jarvis::JarvisContext::general().for_remote(&owner);
         let facts = self.jarvis_memory_facts();
         let current = facts.iter().filter(|f| f.valid_until.is_none()).count();
-        match self
-            .jarvis()
-            .get_memory_stats(&crate::domain::jarvis::JarvisContext::general())
-        {
+        match self.jarvis().get_memory_stats(&context) {
             Ok(stats) => memory_stats_label(&stats, facts.len(), current),
             Err(e) => {
                 tracing::warn!("Jarvis memory stats unavailable: {e}");
@@ -387,6 +388,19 @@ impl ChatterClient {
             .await?;
         // No automatic local extraction, indexing or extra summary requests.
         Ok(reply)
+    }
+
+    /// [`Self::jarvis_ask`] for the captured account: not sent, or abandoned,
+    /// once that session is over.
+    pub async fn jarvis_ask_for_session(
+        &self,
+        context: &crate::domain::jarvis::JarvisContext,
+        query: &str,
+        owner: JarvisSessionOwner,
+    ) -> Result<String, crate::services::jarvis::JarvisError> {
+        self.while_jarvis_session(owner, self.jarvis_ask(context, query, Some(&owner.user_id)))
+            .await
+            .unwrap_or_else(|| Err(session_changed()))
     }
 
     /// Gate a Jarvis turn on the conversation's own AI switch.
@@ -435,14 +449,17 @@ impl ChatterClient {
     /// Returns `(query_display, result)` — the first value is the
     /// canonical slash-command string for UI rendering, the second is the
     /// assistant's reply (or a `JarvisError`).
-    pub async fn jarvis_execute(
+    ///
+    /// Runs for the captured account only, like [`Self::jarvis_ask_for_session`].
+    pub async fn jarvis_execute_for_session(
         &self,
         cmd: crate::services::jarvis::JarvisCommand,
         context: &crate::domain::jarvis::JarvisContext,
-        author_id: Option<&crate::domain::ids::UserId>,
+        owner: JarvisSessionOwner,
     ) -> (String, Result<String, crate::services::jarvis::JarvisError>) {
-        self.jarvis_execute_in_context(cmd, context, author_id, None)
+        self.while_jarvis_session(owner, self.jarvis_execute_in_context(cmd, context, owner))
             .await
+            .unwrap_or_else(|| (String::new(), Err(session_changed())))
     }
 
     /// Execute an inline slash command for the captured account and conversation.
@@ -461,35 +478,34 @@ impl ChatterClient {
                 )),
             );
         };
-        if !self.jarvis_session_is_current(owner) {
-            return (
-                String::new(),
-                Err(JarvisError::ContextBuilding("Session changed".into())),
-            );
-        }
+        self.jarvis_execute_for_session(cmd, &context, owner).await
+    }
+
+    /// Run `turn` while the captured session lasts; `None` once it is over.
+    async fn while_jarvis_session<T>(
+        &self,
+        owner: JarvisSessionOwner,
+        turn: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
         let mut auth_changes = self.auth_state().subscribe();
         if !self.jarvis_session_is_current(owner) {
-            return (
-                String::new(),
-                Err(JarvisError::ContextBuilding("Session changed".into())),
-            );
+            return None;
         }
-        let command =
-            self.jarvis_execute_in_context(cmd, &context, Some(&owner.user_id), Some(owner));
-        tokio::pin!(command);
+        tokio::pin!(turn);
         loop {
             tokio::select! {
-                result = &mut command => return result,
+                result = &mut turn => return Some(result),
                 _ = auth_changes.recv() => {
                     if !self.jarvis_session_is_current(owner) {
-                        return (String::new(), Err(JarvisError::ContextBuilding("Session changed".into())));
+                        return None;
                     }
                 }
             }
         }
     }
 
-    fn jarvis_session_is_current(&self, owner: JarvisSessionOwner) -> bool {
+    /// Whether the account and session captured in `owner` are still active.
+    pub fn jarvis_session_is_current(&self, owner: JarvisSessionOwner) -> bool {
         let auth = self.auth_state().get();
         auth.current_user_id == Some(owner.user_id) && auth.session_revision == owner.revision
     }
@@ -498,8 +514,7 @@ impl ChatterClient {
         &self,
         cmd: crate::services::jarvis::JarvisCommand,
         context: &crate::domain::jarvis::JarvisContext,
-        author_id: Option<&crate::domain::ids::UserId>,
-        owner: Option<JarvisSessionOwner>,
+        owner: JarvisSessionOwner,
     ) -> (String, Result<String, crate::services::jarvis::JarvisError>) {
         use crate::services::jarvis::JarvisCommand as JC;
 
@@ -511,7 +526,7 @@ impl ChatterClient {
 
         let (query_display, state_message, result) = match cmd {
             JC::Ask(query) => {
-                let r = self.jarvis_ask(context, &query, author_id).await;
+                let r = self.jarvis_ask(context, &query, Some(&owner.user_id)).await;
                 (format!("/ask {}", query), query, r)
             }
             JC::Summarize => {
@@ -521,24 +536,19 @@ impl ChatterClient {
             JC::Knowledge(entity) => {
                 let label = format!("/knowledge {}", entity);
                 let query = format!("What do you know about {}?", entity);
-                let r = self.jarvis_ask(context, &query, author_id).await;
+                let r = self.jarvis_ask(context, &query, Some(&owner.user_id)).await;
                 (label.clone(), label, r)
             }
             JC::Remember(fact) => {
                 let label = format!("/remember {}", fact);
                 let query = format!("Please remember this fact: {}", fact);
-                let r = self.jarvis_ask(context, &query, author_id).await;
+                let r = self.jarvis_ask(context, &query, Some(&owner.user_id)).await;
                 (label.clone(), label, r)
             }
         };
 
-        if owner.is_some_and(|owner| !self.jarvis_session_is_current(owner)) {
-            return (
-                query_display,
-                Err(crate::services::jarvis::JarvisError::ContextBuilding(
-                    "Session changed".into(),
-                )),
-            );
+        if !self.jarvis_session_is_current(owner) {
+            return (query_display, Err(session_changed()));
         }
         self.jarvis_state()
             .add_user_message(&state_message, channel_label.as_deref());
@@ -567,6 +577,10 @@ impl ChatterClient {
         })?;
         self.jarvis_ask(context, "Summarize this remote conversation, highlighting main topics, decisions and next steps.", Some(&owner)).await
     }
+}
+
+fn session_changed() -> crate::services::jarvis::JarvisError {
+    crate::services::jarvis::JarvisError::ContextBuilding("Session changed".into())
 }
 
 /// "40 messages · 1 summary (40 folded) · 5 facts (3 current) · 12 entities".
@@ -712,5 +726,79 @@ mod tests {
         // A later whole-word mention still counts; multibyte text is safe.
         assert_eq!(parse_jarvis_mention("x@jarvis é @jarvis ok"), Some("ok"));
         assert_eq!(parse_jarvis_mention("é@"), None);
+    }
+
+    fn test_client() -> (std::sync::Arc<super::ChatterClient>, tempfile::TempDir) {
+        static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+        MOCK_KEYRING.call_once(|| {
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let client = super::ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .expect("build client");
+        (client, dir)
+    }
+
+    #[tokio::test]
+    async fn memory_stats_count_only_the_signed_in_owners_remote_history() {
+        use crate::domain::ids::UserId;
+        let (client, _dir) = test_client();
+        assert_eq!(client.jarvis_memory_stats_label(), "");
+
+        let (owner, other) = (UserId::new(), UserId::new());
+        let general = JarvisContext::general();
+        let memory = crate::storage::repositories::JarvisMemoryRepository::new(
+            client.services.database.clone(),
+        );
+        for (context, turns) in [
+            (general.clone(), 5),
+            (general.for_remote(&other), 3),
+            (general.for_remote(&owner), 2),
+        ] {
+            for _ in 0..turns {
+                memory
+                    .insert_conversation(&JarvisConversation::user_message(&context, "q".into()))
+                    .unwrap();
+            }
+        }
+        client
+            .services
+            .auth_state
+            .set_logged_in(owner, 1, "Ana".into());
+        let label = client.jarvis_memory_stats_label();
+        assert!(label.starts_with("2 messages · "), "{label}");
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_abandoned_when_its_session_ends() {
+        use crate::domain::ids::UserId;
+        let (client, _dir) = test_client();
+        client
+            .services
+            .auth_state
+            .set_logged_in(UserId::new(), 1, "Ana".into());
+        let auth = client.auth_snapshot();
+        let owner = super::JarvisSessionOwner {
+            user_id: auth.current_user_id.unwrap(),
+            revision: auth.session_revision,
+        };
+        assert_eq!(
+            client.while_jarvis_session(owner, async { 1 }).await,
+            Some(1)
+        );
+        // Ends while the turn is in flight.
+        let ended = tokio::join!(
+            client.while_jarvis_session(owner, std::future::pending::<()>()),
+            async { client.services.auth_state.invalidate_session() }
+        );
+        assert!(ended.0.is_none());
+        // Already over: never started.
+        let result = client
+            .jarvis_ask_for_session(&JarvisContext::general(), "q", owner)
+            .await;
+        assert!(result.unwrap_err().to_string().contains("Session changed"));
     }
 }

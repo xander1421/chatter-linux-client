@@ -17,9 +17,11 @@ use crate::ai_protocol::{
     AvailableModel, BackendError, ChatMessage, ChatResponse, ChatRole, GenerateParams,
     LocalAIBackend,
 };
+use crate::error::NetworkError;
 use crate::network::grpc::client_pool::GrpcClientPool;
 use chatter_proto::chat_v1::ChatTurn;
 use std::sync::Arc;
+use tonic::{Code, Status};
 
 /// Cloud backend that routes through our own metered broker.
 pub struct BrokerBackend {
@@ -62,6 +64,23 @@ fn split_system(messages: &[ChatMessage]) -> (Option<String>, Vec<ChatTurn>) {
     (system, turns)
 }
 
+/// Classify a refused completion. The server's messages are
+/// `ErrInsufficientBalance` and `ErrModelNotServed` (`internal/services/ai/types`).
+fn completion_error(model: &str, status: &Status) -> BackendError {
+    match status.code() {
+        // An exhausted balance is a normal, actionable state, not an outage —
+        // surface it so the UI can say "top up".
+        Code::ResourceExhausted if status.message().contains("insufficient token balance") => {
+            BackendError::Unavailable(format!("out of tokens: {}", status.message()))
+        }
+        // Lets the engine fall back to a model the broker does serve.
+        Code::InvalidArgument if status.message().contains("model not served") => {
+            BackendError::ModelNotFound(model.to_string())
+        }
+        _ => BackendError::InferenceFailed(NetworkError::from_status(status).to_string()),
+    }
+}
+
 impl LocalAIBackend for BrokerBackend {
     async fn health_check(&self) -> Result<bool, BackendError> {
         // Quota is the cheapest authenticated round-trip and also tells us the
@@ -91,18 +110,7 @@ impl LocalAIBackend for BrokerBackend {
             .ai_client()
             .complete(model, system.as_deref(), turns, params.max_tokens)
             .await
-            .map_err(|e| {
-                // An exhausted balance is a normal, actionable state, not an
-                // outage — surface it so the UI can say "top up" rather than
-                // "something went wrong".
-                let msg = e.to_string();
-                if msg.contains("resource_exhausted") || msg.contains("insufficient token balance")
-                {
-                    BackendError::Unavailable(format!("out of tokens: {msg}"))
-                } else {
-                    BackendError::InferenceFailed(msg)
-                }
-            })?;
+            .map_err(|status| completion_error(model, &status))?;
 
         if resp.content.is_empty() {
             return Err(BackendError::InvalidResponse(
@@ -210,5 +218,33 @@ mod tests {
                 t.role
             );
         }
+    }
+
+    #[test]
+    fn an_empty_balance_is_told_apart_from_a_rate_limit() {
+        let broke = Status::resource_exhausted("insufficient token balance");
+        assert!(matches!(
+            completion_error("m", &broke),
+            BackendError::Unavailable(msg) if msg.contains("out of tokens")
+        ));
+        let limited = Status::resource_exhausted("too many requests");
+        assert!(matches!(
+            completion_error("m", &limited),
+            BackendError::InferenceFailed(msg) if msg == "rate limited"
+        ));
+    }
+
+    #[test]
+    fn an_unserved_model_is_a_missing_model() {
+        let unserved = Status::invalid_argument("model not served by this broker");
+        assert!(matches!(
+            completion_error("old-model", &unserved),
+            BackendError::ModelNotFound(model) if model == "old-model"
+        ));
+        let invalid = Status::invalid_argument("messages: value is required");
+        assert!(matches!(
+            completion_error("m", &invalid),
+            BackendError::InferenceFailed(_)
+        ));
     }
 }
