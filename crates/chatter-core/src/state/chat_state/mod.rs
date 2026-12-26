@@ -149,24 +149,27 @@ impl ChatState {
 
     /// Set the active channel.
     ///
-    /// Clears the active thread index when changing channels.
+    /// Closes every thread panel: they belong to the channel being left.
     pub fn set_active_channel(&self, channel_id: ChannelId) {
         self.store.update(|state| {
             Self::switch_attachment_tray(state, Some(channel_id));
             state.active_channel_id = Some(channel_id);
+            state.open_threads.clear();
             state.active_thread_index = None;
         });
     }
 
     /// Set the typed active conversation.
     ///
-    /// Also updates `active_channel_id` for backward compatibility.
+    /// Also updates `active_channel_id` for backward compatibility, and
+    /// closes every thread panel, as [`Self::set_active_channel`] does.
     pub fn set_active_conversation(&self, conversation: ActiveConversation) {
         self.store.update(|state| {
             Self::switch_attachment_tray(state, conversation.channel_id());
             state.active_channel_id = conversation.channel_id();
             state.active_conversation = conversation;
             state.opening_unread_dismissed = false;
+            state.open_threads.clear();
             state.active_thread_index = None;
         });
     }

@@ -19,6 +19,8 @@ pub struct ActivityItem {
     pub time_label: String,
     pub section: String,
     pub unread: bool,
+    /// Stored type of the conversation the row is about, if any.
+    pub conversation_type: Option<String>,
 }
 
 impl ActivityItem {
@@ -76,6 +78,11 @@ impl ActivityService {
         // Times come from the sender (a message's own timestamp); a skewed or
         // forged one in the future would hold the row at the top as "now".
         item.created_at_ms = item.created_at_ms.min(Utc::now().timestamp_millis());
+        // A secret chat's text lives only in its message row, which its timer
+        // and "Delete chat" remove; no copy is kept here.
+        if matches!(item.conversation_type, Some("anon_dm" | "anon_group")) {
+            item.preview = "";
+        }
         let conn = self.db.connection()?;
         // One row per thread: a newer reply refreshes it and marks it unread
         // again. Every other row is recorded once (a re-delivered message or a
@@ -105,6 +112,18 @@ impl ActivityService {
         conn.execute(
             "DELETE FROM activity_items WHERE owner_id=?1 AND created_at_ms<?2",
             params![owner, cutoff],
+        )?;
+        // Text stored before `record` left it out of secret-chat rows.
+        conn.execute(
+            "UPDATE activity_items SET preview='' WHERE owner_id=?1 AND preview!=''
+             AND conversation_type IN ('anon_dm','anon_group')",
+            [&owner],
+        )?;
+        // An ended secret chat leaves nothing behind, whichever side ended it.
+        conn.execute(
+            "DELETE FROM activity_items WHERE owner_id=?1 AND conversation_type='anon_dm'
+             AND conversation_id NOT IN (SELECT id FROM anon_dm_conversations)",
+            [&owner],
         )?;
         // A row stamped in the future (before `record` capped times) would stay
         // first and read "now" for good; bring it back to the present.
@@ -179,6 +198,7 @@ impl ActivityService {
                         chatter_i18n::tr("Earlier")
                     },
                     unread: row.get::<_, i64>(7)? != 0,
+                    conversation_type: row.get(8)?,
                 },
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
@@ -212,14 +232,29 @@ impl ActivityService {
             .collect())
     }
 
-    pub fn unread_count(&self, owner: UserId) -> Result<u32, StorageError> {
+    /// Unread rows whose conversation type (`None` = about no conversation)
+    /// is `visible`.
+    pub fn unread_count(
+        &self,
+        owner: UserId,
+        visible: impl Fn(Option<&str>) -> bool,
+    ) -> Result<u32, StorageError> {
         Self::prune(&*self.db.connection()?, owner)?;
         let conn = self.db.read_connection()?;
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM activity_items WHERE owner_id=?1 AND unread=1",
-            [owner.to_string()],
-            |row| row.get(0),
+        let mut stmt = conn.prepare(
+            "SELECT conversation_type, COUNT(*) FROM activity_items
+             WHERE owner_id=?1 AND unread=1 GROUP BY conversation_type",
         )?;
+        let rows = stmt.query_map([owner.to_string()], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut count = 0;
+        for row in rows {
+            let (kind, unread) = row?;
+            if visible(kind.as_deref()) {
+                count += unread;
+            }
+        }
         Ok(count.min(u32::MAX as i64) as u32)
     }
 
@@ -256,21 +291,61 @@ impl ActivityService {
     }
 
     /// Drop the rows about a message deleted for everyone: a mention or reply
-    /// that no longer exists. A thread's summary row stays with the thread.
+    /// that no longer exists. A thread's summary row stays with the thread,
+    /// without the deleted reply's text.
     pub fn forget_message(&self, owner: UserId, message_id: &str) -> Result<(), StorageError> {
         let conn = self.db.connection()?;
-        if conn.execute(
+        let threads = format!("{THREAD_ACTIVITY_PREFIX}%");
+        let dropped = conn.execute(
             "DELETE FROM activity_items WHERE owner_id=?1 AND message_id=?2 AND id NOT LIKE ?3",
-            params![
-                owner.to_string(),
-                message_id,
-                format!("{THREAD_ACTIVITY_PREFIX}%")
-            ],
+            params![owner.to_string(), message_id, threads],
+        )?;
+        let blanked = conn.execute(
+            "UPDATE activity_items SET preview='', message_id=NULL
+             WHERE owner_id=?1 AND message_id=?2 AND id LIKE ?3",
+            params![owner.to_string(), message_id, threads],
+        )?;
+        if dropped + blanked != 0 {
+            let _ = self.changed.send(());
+        }
+        Ok(())
+    }
+
+    /// Drop every row about one conversation (a secret chat that ended).
+    pub fn forget_conversation(
+        &self,
+        owner: UserId,
+        conversation_id: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.db.connection()?;
+        if conn.execute(
+            "DELETE FROM activity_items WHERE owner_id=?1 AND conversation_id=?2",
+            params![owner.to_string(), conversation_id],
         )? != 0
         {
             let _ = self.changed.send(());
         }
         Ok(())
+    }
+
+    /// Delete every row, thread summaries included, about messages whose
+    /// disappearing timer ran out. For the reaper, which has only the
+    /// database; [`Self::notify_changed`] then refreshes the feed.
+    pub(crate) fn delete_expired(
+        db: &Database,
+        message_ids: &[crate::domain::ids::MessageId],
+    ) -> Result<(), StorageError> {
+        let conn = db.connection()?;
+        let mut stmt = conn.prepare("DELETE FROM activity_items WHERE message_id=?1")?;
+        for id in message_ids {
+            stmt.execute([id.to_string()])?;
+        }
+        Ok(())
+    }
+
+    /// Rows changed outside this service.
+    pub(crate) fn notify_changed(&self) {
+        let _ = self.changed.send(());
     }
 
     pub fn mark_read(&self, owner: UserId, id: &str) -> Result<(), StorageError> {
@@ -616,7 +691,7 @@ mod tests {
         assert!(unread.contains(&"thread:root".to_string()));
         assert!(unread.contains(&"reply:m2".to_string()));
         service.mark_thread_read(owner, "root").unwrap();
-        assert_eq!(service.unread_count(owner).unwrap(), 1);
+        assert_eq!(service.unread_count(owner, |_| true).unwrap(), 1);
     }
 
     #[test]
@@ -646,5 +721,75 @@ mod tests {
         assert_eq!((thread.preview.as_str(), thread.unread), ("second", true));
         assert_eq!((reply.preview.as_str(), reply.unread), ("once", false));
         assert_eq!(items.len(), 2);
+    }
+
+    fn service() -> (tempfile::TempDir, ActivityService) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("activity.db"), "test-only").unwrap();
+        db.run_migrations().unwrap();
+        (dir, ActivityService::new(Arc::new(db)))
+    }
+
+    fn stored(service: &ActivityService) -> Vec<(String, String)> {
+        let conn = service.db.connection().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id, preview FROM activity_items ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_deleted_message_leaves_no_text_in_any_row() {
+        let (_dir, service) = service();
+        let owner = UserId::new();
+        let now = Utc::now().timestamp_millis();
+        for id in ["reply:m1", "thread:root"] {
+            let mut row = item(id, "secret", now);
+            row.message_id = Some("m1");
+            service.record(owner, row).unwrap();
+        }
+        service.forget_message(owner, "m1").unwrap();
+        assert_eq!(stored(&service), [("thread:root".into(), String::new())]);
+    }
+
+    #[test]
+    fn secret_chat_rows_store_no_text_and_go_with_the_chat() {
+        let (_dir, service) = service();
+        let owner = UserId::new();
+        let now = Utc::now().timestamp_millis();
+        let dm = crate::domain::anon_dm::AnonDm::new_initiated(UserId::new());
+        let dms = crate::storage::repositories::AnonDmRepository::new(service.db.clone());
+        dms.insert_conversation(&dm).unwrap();
+        let conversation = dm.id.to_string();
+        let record = |id: &str| {
+            let mut row = item(id, "secret", now);
+            row.conversation_id = Some(&conversation);
+            row.conversation_type = Some("anon_dm");
+            service.record(owner, row).unwrap();
+        };
+        record("reply:m1");
+        assert_eq!(stored(&service), [("reply:m1".into(), String::new())]);
+
+        // Text an earlier version stored is scrubbed on the next read.
+        service
+            .db
+            .connection()
+            .unwrap()
+            .execute("UPDATE activity_items SET preview='secret'", [])
+            .unwrap();
+        service.unread_count(owner, |_| true).unwrap();
+        assert_eq!(stored(&service), [("reply:m1".into(), String::new())]);
+
+        service.forget_conversation(owner, &conversation).unwrap();
+        assert!(stored(&service).is_empty());
+
+        // Deleted here: no event names it, the next read drops the rows.
+        record("reply:m2");
+        dms.delete_conversation(&dm.id).unwrap();
+        assert_eq!(service.unread_count(owner, |_| true).unwrap(), 0);
+        assert!(stored(&service).is_empty());
     }
 }

@@ -32,19 +32,18 @@ pub(crate) fn wire_mention_triggered(window: &MainWindow, ui_ctx: Arc<ChatterCli
             }
 
             // Spawn async task to fetch enriched suggestions from core.
+            let conversation = ui_ctx.active_conversation();
+            let session_revision = ui_ctx.session_revision();
             tokio::spawn(async move {
-                let channel_id = match ui_ctx.chat_snapshot().active_channel_id {
-                    Some(id) => id,
-                    None => return,
-                };
-                let suggestions = ui_ctx
-                    .search_mention_suggestions(&channel_id, &query_str[1..])
-                    .await;
+                let name = query_str.strip_prefix('@').unwrap_or(&query_str);
+                let suggestions = ui_ctx.search_mention_suggestions(&conversation, name).await;
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
                         if w.global::<crate::ChatPane>().get_mention_query().as_str()
                             != query_str.as_str()
+                            || ui_ctx.active_conversation() != conversation
+                            || ui_ctx.session_revision() != session_revision
                         {
                             return;
                         }

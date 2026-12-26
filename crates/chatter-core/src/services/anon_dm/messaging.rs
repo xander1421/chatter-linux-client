@@ -461,33 +461,22 @@ impl AnonDmService {
 
         let peer_mailbox_pk = dm.peer_mailbox_pk.unwrap();
 
-        // Name (under our profile key) and avatar pointer travel only with
-        // the profile key, which `get_my_profile_key` withholds from anon
-        // peers unless our visibility is "everyone": a stranger never reads
-        // our real name or sees our avatar otherwise.
+        // Everything about us travels only with the profile key, which
+        // `get_my_profile_key` withholds from anon peers unless our visibility
+        // is "everyone": a stranger never reads our real name otherwise.
         let profile_key = self.get_my_profile_key();
-        let (encrypted_display_name, avatar, pk_bytes) = if let Some(pk) = &profile_key {
-            let enc_name = display_name.as_deref().and_then(|name| {
-                crate::crypto::profile_crypto::encrypt_display_name(pk, name).ok()
-            });
-            (enc_name, self.my_avatar_pointer().await, Some(pk.to_vec()))
-        } else {
-            (None, None, None)
+        let avatar = match &profile_key {
+            Some(_) => self.my_avatar_pointer().await,
+            None => None,
         };
-
-        // Build profile update message
-        let profile_update = AnonDmProfileUpdate {
-            conversation_id: conversation_id.as_bytes().to_vec(),
-            encrypted_display_name,
+        let profile_update = build_profile_update(
+            conversation_id,
+            profile_key.as_ref(),
+            display_name.as_deref(),
+            avatar,
             avatar_url,
             bio,
-            timestamp: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64,
-            avatar,
-            profile_key: pk_bytes,
-        };
+        );
 
         let content = Content {
             kt_head: None,
@@ -694,6 +683,11 @@ impl AnonDmService {
 
         if message_timestamps.is_empty() {
             tracing::debug!("[ANON_DM_SEND_RECEIPT] No timestamps - skipping");
+            return Ok(());
+        }
+
+        if !crate::inbox::handlers::base_anon::AnonInboxBackend::accepts_read_receipts(self) {
+            tracing::debug!("[ANON_DM_SEND_RECEIPT] Read receipts are off - skipping");
             return Ok(());
         }
 
@@ -924,6 +918,57 @@ where
         emoji, remove, author, target, None, clock,
     );
     send(dm, content).await
+}
+
+/// A profile update; without the profile key it says nothing about us.
+fn build_profile_update(
+    conversation_id: &AnonDmId,
+    profile_key: Option<&[u8; 32]>,
+    display_name: Option<&str>,
+    avatar: Option<content_v1::AttachmentPointer>,
+    avatar_url: Option<String>,
+    bio: Option<String>,
+) -> AnonDmProfileUpdate {
+    AnonDmProfileUpdate {
+        conversation_id: conversation_id.as_bytes().to_vec(),
+        encrypted_display_name: profile_key.zip(display_name).and_then(|(key, name)| {
+            crate::crypto::profile_crypto::encrypt_display_name(key, name).ok()
+        }),
+        avatar_url: profile_key.and(avatar_url),
+        bio: profile_key.and(bio),
+        timestamp: TimestampNanos::now().as_u64(),
+        avatar: profile_key.and(avatar),
+        profile_key: profile_key.map(|key| key.to_vec()),
+    }
+}
+
+#[cfg(test)]
+mod profile_update_tests {
+    use super::*;
+
+    #[test]
+    fn profile_update_is_empty_without_the_profile_key() {
+        let build = |key: Option<&[u8; 32]>| {
+            build_profile_update(
+                &AnonDmId::new(),
+                key,
+                Some("Alice"),
+                Some(Default::default()),
+                Some("https://example.com/a.png".into()),
+                Some("bio".into()),
+            )
+        };
+        let withheld = build(None);
+        assert_eq!(withheld.encrypted_display_name, None);
+        assert_eq!(withheld.avatar, None);
+        assert_eq!(withheld.avatar_url, None);
+        assert_eq!(withheld.bio, None);
+        assert_eq!(withheld.profile_key, None);
+
+        let shared = build(Some(&[3; 32]));
+        assert!(shared.encrypted_display_name.is_some() && shared.avatar.is_some());
+        assert!(shared.avatar_url.is_some() && shared.bio.is_some());
+    }
 }
 
 #[cfg(test)]

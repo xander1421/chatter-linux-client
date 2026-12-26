@@ -150,6 +150,28 @@ mod tests {
         assert_eq!(data.open_threads[0].root_message_id, id2);
     }
 
+    /// A thread left open in one channel must not become the active one when
+    /// a thread in the next channel closes.
+    #[test]
+    fn switching_conversation_closes_every_thread() {
+        let state = ChatState::new();
+        let (first, second) = (ChannelId::new(), ChannelId::new());
+        for typed in [false, true] {
+            state.open_thread(first, MessageId::new());
+            state.open_thread(first, MessageId::new());
+            if typed {
+                state.set_active_conversation(ActiveConversation::Channel(second));
+            } else {
+                state.set_active_channel(second);
+            }
+            assert!(state.get().open_threads.is_empty());
+            let root = MessageId::new();
+            state.open_thread(second, root);
+            state.close_thread(root);
+            assert!(state.active_thread().is_none());
+        }
+    }
+
     #[test]
     fn test_active_thread() {
         let state = ChatState::new();

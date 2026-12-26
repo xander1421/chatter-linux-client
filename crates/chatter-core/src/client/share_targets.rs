@@ -9,6 +9,8 @@
 //! * nothing while signed out, and nothing at all while an app lock is
 //!   *enabled* (the lock engages after a timeout nothing here can observe, so
 //!   "currently locked" is not a safe test);
+//! * nothing in Shield: a friend's name in another app's share sheet ties this
+//!   device to the account Shield is hiding;
 //! * nothing at the default level, `None` ("nothing leaks to the OS");
 //! * friend DMs from `NameOnly` up: a notification there already shows that
 //!   person's name;
@@ -73,7 +75,7 @@ impl ChatterClient {
     /// The chats to publish to the share sheet right now. Empty whenever the
     /// policy in the module docs says nothing may leave the app.
     pub fn share_targets(&self) -> Vec<ShareTarget> {
-        if !self.is_logged_in() || self.app_lock_blocks_sharing() {
+        if !self.is_logged_in() || self.anon_mode_enabled() || self.app_lock_blocks_sharing() {
             return Vec::new();
         }
         let level = self.notification_detail_level();
@@ -112,7 +114,7 @@ impl ChatterClient {
         key: &str,
     ) -> Option<crate::state::ActiveConversation> {
         use crate::state::ActiveConversation;
-        if !self.is_logged_in() || self.app_lock_blocks_sharing() {
+        if !self.is_logged_in() || self.anon_mode_enabled() || self.app_lock_blocks_sharing() {
             return None;
         }
         let level = self.notification_detail_level();
@@ -209,5 +211,64 @@ mod tests {
         ] {
             assert!(!shareable(&kind, NameAndMessage), "{kind:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn shield_publishes_and_resolves_no_share_target() {
+        use crate::domain::ids::UserId;
+        static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+        MOCK_KEYRING.call_once(|| {
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let (me, friend) = (UserId::new(), UserId::new());
+        client.auth_state().set_logged_in(me, 1, "me".into());
+        client
+            .messages()
+            .settings_repo
+            .set_string(
+                crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID,
+                &me.to_string(),
+            )
+            .unwrap();
+        // `is_logged_in` also wants the device's token.
+        client
+            .messages()
+            .settings_repo
+            .set_bytes(
+                crate::storage::repositories::settings_repo::keys::DEVICE_AUTH_TOKEN,
+                &[1; 32],
+            )
+            .unwrap();
+        let users = &client.messages().user_repo;
+        users.ensure_user_exists(&me).unwrap();
+        users.ensure_user_exists(&friend).unwrap();
+        let mut friendship = crate::domain::user::Friendship::new_request(me, friend);
+        friendship.accept();
+        users.insert_friendship(&friendship).unwrap();
+        client
+            .set_notification_detail_level(NotificationDetailLevel::NameOnly)
+            .unwrap();
+
+        let targets = client.share_targets();
+        assert_eq!(targets.len(), 1);
+        assert!(
+            client
+                .conversation_for_share_target(&targets[0].key)
+                .is_some()
+        );
+
+        client.anon_mode.store(true, Ordering::Release);
+        assert!(client.share_targets().is_empty());
+        assert!(
+            client
+                .conversation_for_share_target(&targets[0].key)
+                .is_none()
+        );
     }
 }

@@ -298,6 +298,12 @@ pub trait AnonInboxBackend {
         Ok(())
     }
 
+    /// Whether incoming read receipts are honoured: the mutual
+    /// "read receipts" setting. Default: true.
+    fn accepts_read_receipts(&self) -> bool {
+        true
+    }
+
     /// Whether incoming delivery receipts are honoured: the mutual
     /// "delivery receipts" setting. Default: true.
     fn accepts_delivery_receipts(&self) -> bool {
@@ -374,6 +380,19 @@ pub fn dispatch_common_content<B: AnonInboxBackend>(
                 {
                     return CommonDispatchOutcome::Dropped;
                 }
+                // The stored id, read before the row goes: what was recorded
+                // under it (Activity rows, notifications) is dropped by id.
+                // The sender-scoped id first; two members can share a timestamp.
+                let target_ts = delete.target_sent_timestamp;
+                let message_id = match backend.has_data_message(id, sender_id, target_ts) {
+                    Ok(true) => {
+                        MessageId::from_secret_sender_timestamp(&channel_id, sender_id, target_ts)
+                    }
+                    Ok(false) => backend
+                        .get_message_id_by_timestamp(id, target_ts)
+                        .unwrap_or_else(|| MessageId::from_timestamp(target_ts)),
+                    Err(e) => return CommonDispatchOutcome::Failed(e),
+                };
                 // Announce only a delete that removed a row: the backend
                 // matches (sender, timestamp), so a member naming someone
                 // else's message deletes nothing and must not blank it on
@@ -386,7 +405,7 @@ pub fn dispatch_common_content<B: AnonInboxBackend>(
                             "Deleted message (delete-for-everyone)"
                         );
                         events.push(DomainEvent::MessageDeleted {
-                            message_id: MessageId::from_timestamp(delete.target_sent_timestamp),
+                            message_id,
                             author_id: *sender_id,
                             channel_id: Some(channel_id),
                             target_sent_timestamp: delete.target_sent_timestamp,
@@ -537,6 +556,9 @@ pub fn dispatch_common_content<B: AnonInboxBackend>(
 
         Some(ContentKind::Receipt(receipt)) => {
             if receipt.r#type == receipt_message::Type::Read as i32 {
+                if !backend.accepts_read_receipts() {
+                    return CommonDispatchOutcome::Handled(events);
+                }
                 if let Err(error) = backend.persist_delivery_status(id, &receipt.timestamps, "read")
                 {
                     return CommonDispatchOutcome::Failed(crate::error::StorageError::InvalidData(
@@ -650,6 +672,11 @@ mod tests {
         row_matched: bool,
     }
 
+    /// The id `DeleteOnly` holds its one row under.
+    fn stored_id() -> MessageId {
+        MessageId::from_uuid(uuid::Uuid::from_u128(7))
+    }
+
     impl AnonInboxBackend for DeleteOnly {
         type Id = AnonGroupId;
         fn conversation_type(&self) -> ConversationType {
@@ -704,8 +731,38 @@ mod tests {
             unreachable!()
         }
         fn get_message_id_by_timestamp(&self, _: &AnonGroupId, _: u64) -> Option<MessageId> {
-            None
+            Some(stored_id())
         }
+        fn accepts_read_receipts(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_read_receipt_is_ignored_when_the_backend_refuses_them() {
+        let dispatch = |kind: receipt_message::Type| {
+            let content = Content {
+                content: Some(content_v1::content::Content::Receipt(
+                    content_v1::ReceiptMessage {
+                        r#type: kind as i32,
+                        timestamps: vec![42],
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            };
+            match dispatch_common_content(
+                &AnonGroupId::new(),
+                &UserId::new(),
+                &content,
+                &DeleteOnly { row_matched: false },
+            ) {
+                CommonDispatchOutcome::Handled(events) => events.len(),
+                _ => panic!("a receipt must be handled"),
+            }
+        };
+        assert_eq!(dispatch(receipt_message::Type::Read), 0);
+        assert_eq!(dispatch(receipt_message::Type::Delivery), 1);
     }
 
     fn delete_events(row_matched: bool) -> usize {
@@ -726,7 +783,10 @@ mod tests {
         ) {
             CommonDispatchOutcome::Handled(events) => events
                 .iter()
-                .filter(|e| matches!(e, DomainEvent::MessageDeleted { .. }))
+                .filter(|e| {
+                    matches!(e, DomainEvent::MessageDeleted { message_id, .. }
+                        if *message_id == stored_id())
+                })
                 .count(),
             _ => panic!("delete must be handled"),
         }

@@ -32,7 +32,7 @@ fn refresh_status(window: &MainWindow, client: &ChatterClient) {
     );
 }
 
-fn refresh(window: &MainWindow, client: &Arc<ChatterClient>) {
+pub(crate) fn refresh(window: &MainWindow, client: &Arc<ChatterClient>) {
     let request = REFRESH_REQUEST.fetch_add(1, Ordering::Relaxed) + 1;
     let weak = window.as_weak();
     window.global::<ActivityGlobal>().set_loading(true);

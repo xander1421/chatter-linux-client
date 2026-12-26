@@ -135,6 +135,13 @@ impl AnonInboxBackend for AnonDmService {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    /// Fails closed, like the delivery-receipt setting: unreadable reads as off.
+    fn accepts_read_receipts(&self) -> bool {
+        self.settings_repo
+            .get_bool(crate::storage::repositories::settings_repo::keys::SEND_READ_RECEIPTS)
+            .is_ok_and(|enabled| enabled.unwrap_or(true))
+    }
+
     fn accepts_delivery_receipts(&self) -> bool {
         crate::services::configuration_sync::delivery_receipts_enabled(&self.settings_repo)
     }

@@ -160,10 +160,15 @@ fn close_hidden_conversation(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 /// and used to keep the other mode's rows: a refresh while in Shield painted
 /// its anon-peer list, and leaving Shield left "0 Friends" up until some
 /// later refresh happened to run.
+/// The Activity feed and the system share sheet follow the mode too, and
+/// neither hears of the change by itself.
 fn refresh_sidebar(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     crate::bin_ui::features::sidebar::refresh_chat_list(window, ui_ctx);
     crate::bin_ui::features::auth::initial_data::refresh_friends_list_for_mode(
         window.as_weak(),
         ui_ctx.clone(),
     );
+    crate::bin_ui::features::activity::refresh(window, ui_ctx);
+    #[cfg(target_os = "android")]
+    crate::platform::android::share_targets::refresh(ui_ctx);
 }
