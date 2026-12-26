@@ -4,100 +4,51 @@
 //! (`ChatterClient::jarvis_mention`); this renders the turn and routes the
 //! query to the JarvisService.
 
-use slint::ComponentHandle;
 use std::sync::Arc;
 
-use chatter_core::client::ChatterClient;
+use chatter_core::client::{ChatterClient, JarvisRow};
 use chatter_core::domain::jarvis::JarvisContext;
 use slint::Weak;
 
+use super::turn::{TurnOwner, begin_turn, finish_turn};
 use crate::MainWindow;
 
 /// Handle a @Jarvis mention asynchronously.
 ///
-/// Sets thinking state, adds thinking placeholder to chat, calls JarvisService,
-/// and replaces placeholder with actual response.
-pub async fn handle_jarvis_mention(
+/// Adds a thinking placeholder to the chat, asks Jarvis, and replaces the
+/// placeholder with the response if `owner`'s chat is still open.
+pub(crate) async fn handle_jarvis_mention(
     ui_ctx: &Arc<ChatterClient>,
-    query: &str,
+    query: String,
     context: JarvisContext,
+    owner: TurnOwner,
     weak_window: Weak<MainWindow>,
 ) {
-    // Set thinking state
-    ui_ctx.jarvis_state().set_thinking(true);
-
-    // Add thinking placeholder to chat and update header indicator
-    let thinking_id = {
-        let weak = weak_window.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(w) = weak.upgrade() {
-                w.global::<crate::JarvisPane>().set_jarvis_thinking(true);
-                let id = super::local_messages::add_jarvis_thinking_placeholder(&w);
-                let _ = tx.send(id);
-            }
-        });
-        rx.recv().ok()
-    };
-
-    // Get current user ID
-    let author_id = ui_ctx.auth_snapshot().current_user_id;
-
-    // Add user message to Jarvis state
-    ui_ctx
-        .jarvis_state()
-        .add_user_message(query, Some(&context.context_id));
-
-    // Call Jarvis
-    match ui_ctx.jarvis_ask(&context, query, author_id.as_ref()).await {
-        Ok(response) => {
-            // Add assistant response to state
-            ui_ctx.jarvis_state().add_assistant_message(&response);
-
-            // Update UI - replace thinking placeholder with actual response
-            let response_clone = response.clone();
-            let query_clone = query.to_string();
-            let thinking_id_clone = thinking_id.clone();
-            let jarvis_state = ui_ctx.jarvis_state().clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                jarvis_state.set_thinking(false);
-                if let Some(w) = weak_window.upgrade() {
-                    w.global::<crate::JarvisPane>().set_jarvis_thinking(false);
-                    if let Some(tid) = thinking_id_clone {
-                        super::local_messages::replace_thinking_with_response(
-                            &w,
-                            &tid,
-                            &query_clone,
-                            &response_clone,
-                        );
-                    }
-                    tracing::info!("Jarvis response displayed: {} chars", response_clone.len());
-                }
-            });
-        }
-        Err(e) => {
-            tracing::error!("Jarvis error: {}", e);
-            let error_msg = chatter_i18n::trf("I encountered an error: {}", &[&e]);
-            ui_ctx.jarvis_state().add_assistant_message(&error_msg);
-
-            let query_clone = query.to_string();
-            let thinking_id_clone = thinking_id.clone();
-            let jarvis_state = ui_ctx.jarvis_state().clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                jarvis_state.set_thinking(false);
-                if let Some(w) = weak_window.upgrade() {
-                    w.global::<crate::JarvisPane>().set_jarvis_thinking(false);
-                    if let Some(tid) = thinking_id_clone {
-                        super::local_messages::replace_thinking_with_response(
-                            &w,
-                            &tid,
-                            &query_clone,
-                            &error_msg,
-                        );
-                    }
-                    tracing::warn!("Jarvis error displayed: {}", error_msg);
-                }
-            });
-        }
+    let thinking = JarvisRow::thinking();
+    let thinking_id = thinking.id.clone();
+    if !begin_turn(&weak_window, ui_ctx, &owner, vec![thinking]).await {
+        return;
     }
+
+    let result = ui_ctx
+        .jarvis_ask_for_session(&context, &query, owner.session)
+        .await;
+    let response = result.unwrap_or_else(|e| {
+        tracing::error!("Jarvis error: {}", e);
+        chatter_i18n::trf("I encountered an error: {}", &[&e])
+    });
+
+    let reply = JarvisRow::inline_reply(&query, &response);
+    finish_turn(
+        weak_window,
+        ui_ctx.clone(),
+        owner,
+        thinking_id,
+        reply,
+        move |client| {
+            let state = client.jarvis_state();
+            state.add_user_message(&query, Some(&context.context_id));
+            state.add_assistant_message(&response);
+        },
+    );
 }

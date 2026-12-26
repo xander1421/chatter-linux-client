@@ -11,7 +11,8 @@ use slint::ModelRc;
 
 use chatter_core::client::{ChatterClient, JarvisRow, jarvis_channel_reply_text};
 
-use super::local_messages::{push_rows, row_to_item};
+use super::local_messages::row_to_item;
+use super::turn::{TurnOwner, begin_turn, finish_turn};
 use crate::{MainWindow, MessageItemData, run_ui};
 
 /// Whether a Slint-side channel-id string refers to the virtual assistant channel.
@@ -65,39 +66,35 @@ pub async fn load_jarvis_channel_into_ui(
 }
 
 /// Handle a send in the AI channel: append the user's message, show the
-/// thinking placeholder, ask Jarvis, replace with the reply. Never networks.
-pub async fn handle_jarvis_channel_send(
+/// thinking placeholder, ask Jarvis, replace with the reply if `owner`'s view
+/// is still open. A reply that is not shown is still in the stored history.
+pub(crate) async fn handle_jarvis_channel_send(
     ui_ctx: Arc<ChatterClient>,
     text: String,
+    owner: TurnOwner,
     weak: slint::Weak<MainWindow>,
 ) {
     use chatter_core::domain::jarvis::JarvisContext;
 
-    let author_id = ui_ctx.auth_snapshot().current_user_id;
     let own_row = JarvisRow::own(&ui_ctx.jarvis_own_name(), &text);
     let thinking_row = JarvisRow::thinking();
     let thinking_id = thinking_row.id.clone();
-
-    // Append the user's message + thinking placeholder on the UI thread.
-    run_ui!(weak.clone(), |w| {
-        w.global::<crate::JarvisPane>().set_jarvis_thinking(true);
-        push_rows(&w, None, vec![own_row, thinking_row]);
-    });
+    if !begin_turn(&weak, &ui_ctx, &owner, vec![own_row, thinking_row]).await {
+        return;
+    }
 
     // `general()` context == the AI channel identity; ask persists both sides.
     let context = JarvisContext::general();
     let result = if let Some(cmd) = super::parse_slash_command(&text) {
         ui_ctx
-            .jarvis_execute(cmd, &context, author_id.as_ref())
+            .jarvis_execute_for_session(cmd, &context, owner.session)
             .await
             .1
     } else {
-        ui_ctx.jarvis_ask(&context, &text, author_id.as_ref()).await
+        ui_ctx
+            .jarvis_ask_for_session(&context, &text, owner.session)
+            .await
     };
     let reply = JarvisRow::reply(&jarvis_channel_reply_text(&result));
-
-    run_ui!(weak, |w| {
-        w.global::<crate::JarvisPane>().set_jarvis_thinking(false);
-        push_rows(&w, Some(&thinking_id), vec![reply]);
-    });
+    finish_turn(weak, ui_ctx, owner, thinking_id, reply, |_| {});
 }

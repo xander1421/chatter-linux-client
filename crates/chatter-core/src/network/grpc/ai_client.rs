@@ -32,13 +32,16 @@ impl AiClient {
     ///
     /// The prompt is assembled on this device; the server never reads the
     /// conversation it came from.
+    ///
+    /// Returns the raw status: `NetworkError` drops the message that tells an
+    /// empty token balance from a rate limit.
     pub async fn complete(
         &self,
         model: &str,
         system: Option<&str>,
         turns: Vec<ChatTurn>,
         max_tokens: u32,
-    ) -> Result<CompleteResponse, NetworkError> {
+    ) -> Result<CompleteResponse, tonic::Status> {
         let request = CompleteRequest {
             model: model.to_string(),
             messages: turns,
@@ -46,12 +49,7 @@ impl AiClient {
             system: system.unwrap_or_default().to_string(),
         };
 
-        let response = self
-            .inner
-            .clone()
-            .complete(request)
-            .await
-            .map_err(|s| NetworkError::from_status(&s))?;
+        let response = self.inner.clone().complete(request).await?;
 
         Ok(response.into_inner())
     }

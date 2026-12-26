@@ -642,10 +642,14 @@ pub fn wire_send(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                         return false;
                     }
                     let ui_ctx = ui_ctx_jarvis.clone();
+                    let Some(owner) = crate::bin_ui::features::jarvis::TurnOwner::capture(&ui_ctx)
+                    else {
+                        return false;
+                    };
                     let weak = weak_window.clone();
                     tokio::spawn(async move {
                         crate::bin_ui::features::jarvis::handle_jarvis_channel_send(
-                            ui_ctx, text, weak,
+                            ui_ctx, text, owner, weak,
                         )
                         .await;
                     });
@@ -691,10 +695,14 @@ pub fn wire_send(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 ui_ctx_jarvis.jarvis_mention(&chat_state.active_conversation(), &text)
             {
                 let ui_ctx = ui_ctx_jarvis.clone();
+                let Some(owner) = crate::bin_ui::features::jarvis::TurnOwner::capture(&ui_ctx)
+                else {
+                    return false;
+                };
                 let weak = weak_window.clone();
                 tokio::spawn(async move {
                     crate::bin_ui::features::jarvis::handle_jarvis_mention(
-                        &ui_ctx, &query, context, weak,
+                        &ui_ctx, query, context, owner, weak,
                     )
                     .await;
                 });
