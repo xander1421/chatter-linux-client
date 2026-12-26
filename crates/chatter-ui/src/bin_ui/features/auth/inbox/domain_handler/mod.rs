@@ -181,26 +181,33 @@ pub async fn handle_domain_event(
         }
 
         // Receipt events: update checkmarks (✓✓) in the Slint message model.
+        // Only for the open secret chat or private group they belong to.
         DomainEvent::MessagesDelivered {
-            message_timestamps, ..
+            recipient_id,
+            message_timestamps,
+            ..
         } => {
-            if matches!(
-                ui_ctx.active_conversation(),
-                chatter_core::state::ActiveConversation::AnonDm(_)
-                    | chatter_core::state::ActiveConversation::AnonGroup(_)
-            ) {
+            // The event names no conversation; its sender must be in this one.
+            let from_open_chat = match ui_ctx.active_conversation() {
+                chatter_core::state::ActiveConversation::AnonDm(id) => ui_ctx
+                    .get_anon_dm_conversation(&id)
+                    .is_some_and(|dm| dm.peer_id == recipient_id),
+                chatter_core::state::ActiveConversation::AnonGroup(id) => {
+                    ui_ctx.get_anon_group_member(&id, &recipient_id).is_some()
+                }
+                _ => false,
+            };
+            if from_open_chat {
                 messaging::handle_delivery_status_update(window, message_timestamps, "delivered");
             }
         }
 
         DomainEvent::MessagesRead {
-            message_timestamps, ..
+            message_timestamps,
+            channel_id,
+            ..
         } => {
-            if matches!(
-                ui_ctx.active_conversation(),
-                chatter_core::state::ActiveConversation::AnonDm(_)
-                    | chatter_core::state::ActiveConversation::AnonGroup(_)
-            ) {
+            if receipt_is_for_open_chat(&ui_ctx.active_conversation(), channel_id) {
                 messaging::handle_delivery_status_update(window, message_timestamps, "read");
             }
         }
@@ -908,5 +915,36 @@ pub async fn handle_domain_event(
             });
             crate::bin_ui::features::auth::load_initial_data(window.clone(), ui_ctx).await;
         }
+    }
+}
+
+/// A read receipt moves ticks only in the secret chat or private group it
+/// names; other conversations get theirs from `MessageDeliveryChanged`.
+fn receipt_is_for_open_chat(
+    open: &chatter_core::state::ActiveConversation,
+    channel_id: Option<chatter_core::domain::ids::ChannelId>,
+) -> bool {
+    open.is_anon() && channel_id.is_some_and(|id| open.is_for_channel(id))
+}
+
+#[cfg(test)]
+mod receipt_scope_tests {
+    use super::receipt_is_for_open_chat;
+    use chatter_core::domain::anon_dm::AnonDmId;
+    use chatter_core::domain::ids::ChannelId;
+    use chatter_core::state::ActiveConversation;
+
+    #[test]
+    fn a_read_receipt_moves_ticks_only_in_its_own_secret_chat() {
+        let (open, other) = (AnonDmId::new(), AnonDmId::new());
+        let conversation = ActiveConversation::AnonDm(open);
+        assert!(receipt_is_for_open_chat(&conversation, Some(open.into())));
+        assert!(!receipt_is_for_open_chat(&conversation, Some(other.into())));
+        assert!(!receipt_is_for_open_chat(&conversation, None));
+        let channel = ChannelId::new();
+        assert!(!receipt_is_for_open_chat(
+            &ActiveConversation::Channel(channel),
+            Some(channel)
+        ));
     }
 }

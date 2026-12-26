@@ -215,6 +215,7 @@ impl SharedContentRepository {
              LEFT JOIN attachments a ON a.id = s.attachment_id
              WHERE s.conversation_type = ?1 AND s.conversation_id = ?2
                AND s.category = ?3
+               AND m.is_deleted = 0
                AND (?6 IS NULL OR m.sender_id = ?6)
              ORDER BY s.sent_at DESC, s.rowid DESC
              LIMIT ?4 OFFSET ?5",
@@ -318,6 +319,7 @@ impl SharedContentRepository {
              JOIN messages m ON m.id = s.message_id
              WHERE s.conversation_type = ?1 AND s.conversation_id = ?2
                AND s.category != 'unsorted'
+               AND m.is_deleted = 0
                AND (?3 IS NULL OR m.sender_id = ?3)
              GROUP BY s.category",
         )?;
@@ -674,6 +676,43 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn a_soft_deleted_message_leaves_the_tabs_and_their_counts() {
+        let db = setup_db();
+        let atts = AttachmentRepository::new(db.clone());
+        let msgs = UnifiedMessageRepository::new(db.clone());
+        let shared = SharedContentRepository::new(db.clone());
+        let conv = ChannelId::new();
+        let att = attachment("photo.jpg", "image/jpeg", false);
+        atts.insert(&att).unwrap();
+        let msg = message(
+            &conv,
+            100,
+            MessageContent::Mixed(MixedContent::attachments_only(vec![att.id])),
+            vec![att.id],
+        );
+        msgs.insert(&msg).unwrap();
+        let kind = msg.conversation_type.clone();
+        let shown = || {
+            let rows = shared
+                .list(&kind, &conv.to_string(), SharedCategory::Photo, 10, 0)
+                .unwrap();
+            (
+                rows.len(),
+                shared.counts(&kind, &conv.to_string()).unwrap().len(),
+            )
+        };
+        assert_eq!(shown(), (1, 1));
+        db.connection()
+            .unwrap()
+            .execute(
+                "UPDATE messages SET is_deleted = 1 WHERE id = ?1",
+                [msg.id.to_string()],
+            )
+            .unwrap();
+        assert_eq!(shown(), (0, 0));
     }
 
     /// The categorisation table itself — the thing the tabs are built on.

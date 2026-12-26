@@ -84,6 +84,8 @@ pub(super) fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
         if !client.recording_context_is_current(conversation) {
             return;
         }
+        // Playback would be recorded, and would hold the audio session.
+        w.global::<crate::ChatPane>().invoke_mini_player_close();
         let ticket = generation.fetch_add(1, Ordering::SeqCst) + 1;
         w.global::<crate::ChatPane>().set_composer_emoji_picker_visible(false);
         w.global::<crate::ChatPane>().set_composer_gif_picker_visible(false);
@@ -354,4 +356,76 @@ async fn send_recording(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_becoming_active_closes_the_mini_player() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        window.show().unwrap();
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = closed.clone();
+        window
+            .global::<crate::ChatPane>()
+            .on_mini_player_close(move || count.set(count.get() + 1));
+        let settle = || {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+            slint::platform::update_timers_and_animations();
+        };
+        settle();
+        assert_eq!(closed.get(), 0);
+        let view = window.global::<crate::CallView>();
+        view.set_active_call_visible(true);
+        settle();
+        assert_eq!(closed.get(), 1);
+        view.set_active_call_visible(false);
+        settle();
+        assert_eq!(closed.get(), 1, "ending a call closes nothing");
+    }
+
+    #[test]
+    fn starting_a_recording_closes_the_mini_player() {
+        i_slint_backend_testing::init_no_event_loop();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = chatter_core::system::Directories::with_base_dir(dir.path().to_path_buf())
+            .unwrap()
+            .database_path();
+        // Off the real keyring: the marker must exist before the client opens.
+        std::fs::write(
+            db_path
+                .parent()
+                .unwrap()
+                .join(chatter_core::system::keyring::NO_KEYRING_MARKER),
+            b"",
+        )
+        .unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let window = MainWindow::new().unwrap();
+        wire(&window, &client);
+        let conversation = chatter_core::state::ActiveConversation::Channel(
+            chatter_core::domain::ids::ChannelId::new(),
+        );
+        client.select_conversation(conversation);
+        assert!(client.recording_context_is_current(conversation));
+        // Cancel at the first thing the start does after deciding to record,
+        // so no microphone is opened.
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = closed.clone();
+        window
+            .global::<crate::ChatPane>()
+            .on_mini_player_close(move || count.set(count.get() + 1));
+        window.global::<VoiceRecording>().invoke_start();
+        window.global::<VoiceRecording>().invoke_cancel();
+        assert_eq!(closed.get(), 1);
+    }
 }

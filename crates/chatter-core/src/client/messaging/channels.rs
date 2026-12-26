@@ -399,6 +399,8 @@ impl ChatterClient {
         Ok(out)
     }
 
+    /// Server-side channel search. Finds nothing in Shield: the query would
+    /// reach the server in the clear, tied to the account.
     pub async fn search_channels_filtered(
         &self,
         query: &str,
@@ -406,6 +408,9 @@ impl ChatterClient {
         offset: u32,
         type_filter: Vec<crate::domain::channel::ChannelType>,
     ) -> Result<Vec<crate::domain::channel::Channel>, crate::services::channel::ChannelError> {
+        if self.anon_mode_enabled() {
+            return Ok(Vec::new());
+        }
         self.channels()
             .search_channels(query, limit, offset, type_filter)
             .await

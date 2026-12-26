@@ -153,19 +153,25 @@ fn wire_thread_composer(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 let Some(thread) = client.active_thread() else {
                     return;
                 };
+                let conversation = client.active_conversation();
+                if !conversation.is_for_channel(thread.channel_id) {
+                    return;
+                }
+                let session_revision = client.session_revision();
                 let requested = query.clone();
                 let weak = weak.clone();
                 let client = client.clone();
                 tokio::spawn(async move {
-                    let suggestions = client
-                        .search_mention_suggestions(&thread.channel_id, &query.as_str()[1..])
-                        .await;
+                    let name = query.strip_prefix('@').unwrap_or(&query);
+                    let suggestions = client.search_mention_suggestions(&conversation, name).await;
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(w) = weak.upgrade() else { return };
                         if w.global::<crate::ChatPane>()
                             .get_thread_root_message_id()
                             .as_str()
                             != thread.root_message_id.to_string()
+                            || client.active_conversation() != conversation
+                            || client.session_revision() != session_revision
                         {
                             return;
                         }
@@ -548,7 +554,9 @@ fn wire_close_thread(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 clear_thread_reply(&w);
                 render_thread_attachments(&w, &[]);
             }
-            if let Some(thread) = client.active_thread() {
+            // One panel shows them all: closing only the active thread would
+            // make the one opened before it active, and keep the panel up.
+            while let Some(thread) = client.active_thread() {
                 client.close_thread(thread.root_message_id);
             }
             let _ = slint::invoke_from_event_loop(move || {
@@ -1277,6 +1285,43 @@ mod tests {
             content: text.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn closing_the_panel_closes_every_open_thread() {
+        i_slint_backend_testing::init_no_event_loop();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = chatter_core::system::Directories::with_base_dir(dir.path().to_path_buf())
+            .unwrap()
+            .database_path();
+        // Off the real keyring: the marker must exist before the client opens.
+        std::fs::write(
+            db_path
+                .parent()
+                .unwrap()
+                .join(chatter_core::system::keyring::NO_KEYRING_MARKER),
+            b"",
+        )
+        .unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let window = MainWindow::new().unwrap();
+        wire_close_thread(&window, &client);
+        let channel = chatter_core::domain::ids::ChannelId::new();
+        client.select_conversation(chatter_core::state::ActiveConversation::Channel(channel));
+        client.open_thread(channel, MessageId::new());
+        client.open_thread(channel, MessageId::new());
+
+        window
+            .global::<crate::ChatPane>()
+            .invoke_close_thread_clicked();
+        assert!(client.active_thread().is_none());
+        assert!(client.chat_snapshot().open_threads.is_empty());
     }
 
     #[test]

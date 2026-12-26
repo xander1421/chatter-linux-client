@@ -526,6 +526,9 @@ pub fn reap_expired(
         .iter()
         .filter_map(|id| messages.get(id).ok().flatten())
         .collect();
+    // The Activity feed copies a message's text into its row; first, so a
+    // failure below leaves the message expired and the next pass retries.
+    crate::services::activity_service::ActivityService::delete_expired(db, &ids)?;
     // Replies retain a copy of their parent's text (and sometimes a media
     // thumbnail). Remove those copies before deleting the parent row.
     messages.redact_expired_reply_quotes(&gone)?;
@@ -568,6 +571,70 @@ mod tests {
         assert_eq!(timer_label(90), "90 seconds");
         assert_eq!(timer_short_label(28_800), "8h");
         assert_eq!(timer_short_label(0), "");
+    }
+
+    #[test]
+    fn an_expired_message_takes_its_activity_rows_with_it() {
+        use crate::services::activity_service::{ActivityService, NewActivity};
+        use crate::storage::repositories::ephemeral_repo::EphemeralRepository;
+        use crate::storage::repositories::settings_repo::keys;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Arc::new(Database::open(&dir.path().join("t.db"), "testpass").expect("db"));
+        db.run_migrations().expect("migrations");
+        let me = UserId::new();
+        SettingsRepository::new(db.clone())
+            .set_string(keys::CURRENT_USER_ID, &me.to_string())
+            .expect("me");
+        let message = Message::new_text(
+            ChannelId::from(UserId::new()),
+            ConversationType::ServerDm,
+            Some(me),
+            "secret".into(),
+            1,
+        );
+        MessageRepository::new(db.clone())
+            .insert(&message)
+            .expect("insert");
+        EphemeralRepository::new(db.clone())
+            .insert_armed(&message.id, 0)
+            .expect("arm");
+        let activity = ActivityService::new(db.clone());
+        let (expired, kept) = (
+            message.id.to_string(),
+            crate::domain::ids::MessageId::new().to_string(),
+        );
+        for (id, message_id) in [
+            ("reply:m1", &expired),
+            ("thread:root", &expired),
+            ("reply:m2", &kept),
+        ] {
+            activity
+                .record(
+                    me,
+                    NewActivity {
+                        id,
+                        kind: "reply",
+                        actor_id: None,
+                        actor_name: "",
+                        detail: "",
+                        preview: "secret",
+                        conversation_id: None,
+                        conversation_type: None,
+                        message_id: Some(message_id),
+                        created_at_ms: chrono::Utc::now().timestamp_millis(),
+                    },
+                )
+                .expect("record");
+        }
+        assert_eq!(reap_expired(&db).expect("reap").len(), 1);
+        let left: Vec<_> = activity
+            .list(me, true, |_| Default::default())
+            .expect("list")
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(left, ["reply:m2"]);
     }
 
     /// Signal: our own message's timer runs from the send, a received one's

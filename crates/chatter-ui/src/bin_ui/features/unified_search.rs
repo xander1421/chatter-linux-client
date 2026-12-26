@@ -510,6 +510,13 @@ fn clear_search_rows(w: &MainWindow) {
         .set_unified_search_query_is_handle(false);
 }
 
+/// Whether a query may go to the server's public-channel search. Never in
+/// Shield, and never while the search is scoped to one chat: that text is
+/// about the chat's messages, which only this device holds.
+fn discovers_channels(query: &str, category: &str, in_chat: &str, shield: bool) -> bool {
+    !shield && in_chat.is_empty() && !query.trim().is_empty() && matches!(category, "all" | "chats")
+}
+
 /// On query change: filter conversations (sync, core) + search messages (bg).
 fn wire_changed(
     window: &MainWindow,
@@ -596,16 +603,15 @@ fn wire_changed(
             // section so a public channel can be found and joined from search.
             // Only for the conversation-bearing categories; member channels are
             // dropped here because they already list under "Jump to".
-            if !query_str.trim().is_empty()
-                && weak.upgrade().is_some_and(|w| {
-                    matches!(
-                        w.global::<crate::SearchPane>()
-                            .get_unified_search_category()
-                            .as_str(),
-                        "all" | "chats"
-                    )
-                })
-            {
+            if weak.upgrade().is_some_and(|w| {
+                let pane = w.global::<crate::SearchPane>();
+                discovers_channels(
+                    &query_str,
+                    pane.get_unified_search_category().as_str(),
+                    pane.get_unified_search_in().as_str(),
+                    ui_ctx.anon_mode_enabled(),
+                )
+            }) {
                 let channels_ctx = ui_ctx.clone();
                 let channels_requests = requests.clone();
                 let channels_weak = weak.clone();
@@ -1267,6 +1273,16 @@ fn should_clear_empty_message_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_unscoped_query_outside_shield_reaches_channel_search() {
+        assert!(discovers_channels("rust", "all", "", false));
+        assert!(discovers_channels("rust", "chats", "", false));
+        assert!(!discovers_channels("rust", "all", "", true));
+        assert!(!discovers_channels("rust", "all", "some-chat-id", false));
+        assert!(!discovers_channels("  ", "all", "", false));
+        assert!(!discovers_channels("rust", "messages", "", false));
+    }
 
     #[test]
     fn person_query_drops_one_leading_at() {

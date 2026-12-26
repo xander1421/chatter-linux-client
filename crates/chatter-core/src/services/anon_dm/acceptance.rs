@@ -259,8 +259,14 @@ impl AnonDmService {
         // Update with peer's mailbox, display name, avatar, and activate
         dm.peer_mailbox_pk = Some(responder_mailbox_pk);
         dm.peer_profile_key = profile_key;
-        dm.peer_display_name = peer_display_name;
-        dm.peer_avatar = peer_avatar;
+        // An acceptance that shares no profile says nothing about the peer:
+        // keep the name and avatar we already hold for them.
+        if let Some(name) = peer_display_name.filter(|name| !name.is_empty()) {
+            dm.peer_display_name = Some(name);
+        }
+        if let Some(avatar) = peer_avatar.filter(|avatar| !avatar.is_empty()) {
+            dm.peer_avatar = Some(avatar);
+        }
         dm.status = AnonDmStatus::Active;
         dm.updated_at = Utc::now();
         self.anon_dm_repo.update_conversation(&dm)?;
@@ -526,7 +532,7 @@ impl AnonDmService {
     ///
     /// # Returns
     ///
-    /// On success, returns the decrypted profile.
+    /// On success, returns the peer profile the chat now holds.
     /// On failure, returns an error (caller should log and ignore).
     pub fn handle_acceptance_encrypted(
         &self,
@@ -552,27 +558,16 @@ impl AnonDmService {
             }
         });
 
-        // Decrypt display name - use "Unknown" as fallback
-        let display_name = match (&profile_key_arr, &encrypted_display_name) {
-            (Some(pk), Some(encrypted)) if !encrypted.is_empty() => {
-                match profile_crypto::decrypt_display_name(pk, encrypted) {
-                    Ok(name) if !name.is_empty() => name,
-                    _ => "Unknown".to_string(),
-                }
-            }
-            _ => "Unknown".to_string(),
-        };
+        let display_name = profile_key_arr
+            .as_ref()
+            .zip(encrypted_display_name.as_ref())
+            .and_then(|(pk, encrypted)| profile_crypto::decrypt_display_name(pk, encrypted).ok())
+            .filter(|name| !name.is_empty());
 
         tracing::debug!(
             has_avatar = avatar.is_some(),
             "Decrypted responder profile from AnonDmAccept"
         );
-
-        let profile = DecryptedPeerProfile {
-            display_name: display_name.clone(),
-            avatar: avatar.clone(),
-            profile_key: profile_key_arr,
-        };
 
         // Store the acceptance with decrypted data
         self.handle_acceptance(
@@ -581,10 +576,22 @@ impl AnonDmService {
             peer_device_id,
             responder_mailbox_pk,
             profile_key_arr,
-            Some(display_name),
+            display_name,
             avatar,
         )?;
 
-        Ok(profile)
+        // What the chat now shows: the caller announces it to the UI, which
+        // must not replace a kept name with a placeholder.
+        let dm = self
+            .anon_dm_repo
+            .get_conversation(&conversation_id)?
+            .ok_or(AnonDmError::ConversationNotFound(conversation_id))?;
+        Ok(DecryptedPeerProfile {
+            display_name: dm
+                .peer_display_name
+                .unwrap_or_else(|| "Unknown".to_string()),
+            avatar: dm.peer_avatar,
+            profile_key: profile_key_arr,
+        })
     }
 }

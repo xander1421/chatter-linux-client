@@ -57,20 +57,34 @@ impl ChatterClient {
         }
     }
 
+    /// Whether a row about a conversation of this stored type may be shown,
+    /// counted or opened now: Shield hides what the chat list hides
+    /// ([`Self::visible_in_mode`]), and any type it does not know.
+    fn activity_visible(&self, conversation_type: Option<&str>) -> bool {
+        !self.anon_mode_enabled()
+            || conversation_type.is_none_or(|kind| {
+                ConversationType::from_str_value(kind).is_ok_and(|kind| self.visible_in_mode(&kind))
+            })
+    }
+
     pub fn activity_items(&self) -> Result<Vec<ActivityItem>, crate::error::StorageError> {
         let Some(owner) = self.auth_snapshot().current_user_id else {
             return Ok(Vec::new());
         };
         let show_preview =
             self.notification_detail_level() == NotificationDetailLevel::NameAndMessage;
-        self.activity.list(owner, show_preview, |user_ids| {
+        let mut items = self.activity.list(owner, show_preview, |user_ids| {
             self.users().get_display_names(user_ids)
-        })
+        })?;
+        items.retain(|item| self.activity_visible(item.conversation_type.as_deref()));
+        Ok(items)
     }
 
     pub fn activity_unread_count(&self) -> Result<u32, crate::error::StorageError> {
         match self.auth_snapshot().current_user_id {
-            Some(owner) => self.activity.unread_count(owner),
+            Some(owner) => self
+                .activity
+                .unread_count(owner, |kind| self.activity_visible(kind)),
             None => Ok(0),
         }
     }
@@ -79,6 +93,7 @@ impl ChatterClient {
         self.auth_snapshot()
             .current_user_id
             .and_then(|owner| self.activity.target(owner, id).ok().flatten())
+            .filter(|target| self.activity_visible(target.conversation_type.as_deref()))
     }
 
     pub fn activity_mark_read(&self, id: &str) {
@@ -128,6 +143,7 @@ impl ChatterClient {
             self.sync_mesh_invitations(owner);
         }
         let mut events = self.services.event_bus.subscribe_domain();
+        let mut expired = self.subscribe_expired_messages();
         let mut offline = self.subscribe_offline_snapshots();
         let mut auth = self.subscribe_auth_snapshots();
         let client = self.clone();
@@ -137,6 +153,13 @@ impl ChatterClient {
                     event = events.recv() => match event {
                         Ok(event) => client.capture_activity_event(event),
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    },
+                    // The reaper already deleted the rows.
+                    gone = expired.recv() => match gone {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            client.activity.notify_changed();
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     },
                     state = offline.recv() => match state {
@@ -292,6 +315,14 @@ impl ChatterClient {
             DomainEvent::MessageDeleted { message_id, .. } => {
                 if let Err(e) = self.activity.forget_message(owner, &message_id.to_string()) {
                     tracing::warn!(error = %e, "Could not drop a deleted message's Activity rows");
+                }
+            }
+            DomainEvent::AnonDmEnded { conversation_id } => {
+                if let Err(e) = self
+                    .activity
+                    .forget_conversation(owner, &conversation_id.to_string())
+                {
+                    tracing::warn!(error = %e, "Could not drop an ended secret chat's Activity rows");
                 }
             }
             // A withdrawn reaction takes its row with it, as in Telegram.
@@ -533,4 +564,66 @@ fn named_mention(text: &str, name: &str) -> bool {
             .next()
             .is_none_or(|next| !next.is_alphanumeric() && next != '_')
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ids::{ChannelId, UserId};
+
+    #[tokio::test]
+    async fn shield_hides_channel_rows_from_the_feed_the_count_and_opening() {
+        static MOCK_KEYRING: std::sync::Once = std::sync::Once::new();
+        MOCK_KEYRING.call_once(|| {
+            keyring::set_default_store(crate::system::keyring::test_credential_store());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let client = ChatterClient::builder()
+            .server_url("https://localhost:1")
+            .data_dir(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let me = UserId::new();
+        client.auth_state().set_logged_in(me, 1, "me".into());
+        let conversation = ChannelId::new().to_string();
+        for (id, kind, conversation_type) in [
+            ("mention:m1", "mention", Some("channel")),
+            ("invite:c1", "invite", Some("channel")),
+            ("reply:m2", "reply", Some("server_dm")),
+            ("device-linked:1", "device-linked", None),
+        ] {
+            client.record_activity(
+                me,
+                NewActivity {
+                    id,
+                    kind,
+                    actor_id: None,
+                    actor_name: "",
+                    detail: "",
+                    preview: "",
+                    conversation_id: conversation_type.map(|_| conversation.as_str()),
+                    conversation_type,
+                    message_id: None,
+                    created_at_ms: chrono::Utc::now().timestamp_millis(),
+                },
+            );
+        }
+        assert_eq!(client.activity_items().unwrap().len(), 4);
+        assert_eq!(client.activity_unread_count().unwrap(), 4);
+        assert!(client.activity_target("mention:m1").is_some());
+
+        client.anon_mode.store(true, Ordering::Release);
+        let mut shown: Vec<_> = client
+            .activity_items()
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        shown.sort();
+        assert_eq!(shown, ["device-linked:1", "reply:m2"]);
+        assert_eq!(client.activity_unread_count().unwrap(), 2);
+        assert!(client.activity_target("mention:m1").is_none());
+        assert!(client.activity_target("invite:c1").is_none());
+        assert!(client.activity_target("reply:m2").is_some());
+    }
 }

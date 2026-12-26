@@ -411,7 +411,7 @@ impl AnonDmService {
             *our_mailbox_pk,
             our_identity_key,
             our_delivery_token,
-            sender_display_name.unwrap_or(""),
+            init_display_name(profile_key, sender_display_name),
             intro_message.unwrap_or_default(),
             None, // No avatar in Phase 1 (no PFS, payload size cap)
         );
@@ -543,6 +543,12 @@ impl AnonDmService {
     }
 }
 
+/// The name a private-code request carries: ours only alongside the profile
+/// key, which is withheld when our visibility does not cover anon peers.
+fn init_display_name<'a>(profile_key: Option<&[u8; 32]>, name: Option<&'a str>) -> &'a str {
+    profile_key.and(name).unwrap_or("")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +566,83 @@ mod tests {
             AnonDmError::from(PairwiseError::Token(MailboxError::Storage("test".into()))),
             AnonDmError::CryptoError(_)
         ));
+    }
+
+    #[test]
+    fn private_code_request_names_us_only_with_the_profile_key() {
+        assert_eq!(init_display_name(Some(&[1; 32]), Some("Alice")), "Alice");
+        assert_eq!(init_display_name(None, Some("Alice")), "");
+        assert_eq!(init_display_name(Some(&[1; 32]), None), "");
+    }
+
+    /// An acceptance that shares no profile (visibility off) keeps the name
+    /// and avatar we already hold; one that shares a name replaces it.
+    #[tokio::test]
+    async fn acceptance_without_a_profile_keeps_the_known_name_and_avatar() {
+        let (_dir, client) = client();
+        let svc = client.anon_dms();
+        let peer = UserId::new();
+        let mut dm = AnonDm::new_initiated(peer);
+        dm.peer_display_name = Some("Alice".into());
+        dm.peer_avatar = Some(vec![1, 2, 3]);
+        svc.anon_dm_repo.insert_conversation(&dm).unwrap();
+
+        let profile = svc
+            .handle_acceptance_encrypted(dm.id, peer, 2, [7; 32], None, None, None)
+            .unwrap();
+        // The caller announces this profile, so it must be the kept one too.
+        assert_eq!(profile.display_name, "Alice");
+        assert_eq!(profile.avatar, Some(vec![1, 2, 3]));
+        let stored = svc.anon_dm_repo.get_conversation(&dm.id).unwrap().unwrap();
+        assert!(stored.is_ready());
+        assert_eq!(stored.peer_display_name.as_deref(), Some("Alice"));
+        assert_eq!(stored.peer_avatar, Some(vec![1, 2, 3]));
+
+        let key = [9; 32];
+        let name = crate::crypto::profile_crypto::encrypt_display_name(&key, "Alicia").unwrap();
+        svc.handle_acceptance_encrypted(
+            dm.id,
+            peer,
+            2,
+            [7; 32],
+            Some(key.to_vec()),
+            Some(name),
+            None,
+        )
+        .unwrap();
+        let stored = svc.anon_dm_repo.get_conversation(&dm.id).unwrap().unwrap();
+        assert_eq!(stored.peer_display_name.as_deref(), Some("Alicia"));
+
+        // Nobody's name known: nothing is stored in its place.
+        let unnamed = AnonDm::new_initiated(UserId::new());
+        svc.anon_dm_repo.insert_conversation(&unnamed).unwrap();
+        svc.handle_acceptance_encrypted(unnamed.id, unnamed.peer_id, 1, [7; 32], None, None, None)
+            .unwrap();
+        let stored = svc
+            .anon_dm_repo
+            .get_conversation(&unnamed.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.peer_display_name, None);
+    }
+
+    /// "Read receipts" is mutual: off, none is sent and none is honoured.
+    #[tokio::test]
+    async fn read_receipt_setting_gates_secret_chat_receipts_both_ways() {
+        use crate::inbox::handlers::base_anon::AnonInboxBackend;
+        let (_dir, client) = client();
+        let svc = client.anon_dms();
+        let mut dm = AnonDm::new_initiated(UserId::new());
+        dm.status = AnonDmStatus::Active;
+        dm.peer_mailbox_pk = Some([7; 32]);
+        svc.anon_dm_repo.insert_conversation(&dm).unwrap();
+
+        assert!(svc.accepts_read_receipts());
+        // No route in this build: an attempted send is an error.
+        assert!(svc.send_read_receipt(&dm.id, vec![1]).await.is_err());
+        client.set_read_receipts_enabled(false).unwrap();
+        assert!(!svc.accepts_read_receipts());
+        assert!(svc.send_read_receipt(&dm.id, vec![1]).await.is_ok());
     }
 
     #[tokio::test]
