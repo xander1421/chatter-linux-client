@@ -4118,6 +4118,25 @@ fn folders_hide_identified_conversations_while_anon_mode_is_on() {
         .expect("offline ChatterClient::build");
 
     let channel = "33333333-3333-3333-3333-333333333333";
+    // Seed a backing `channels` row: `list_sections_with_conversations` prunes
+    // orphaned folder entries whose channel no longer exists (C-16).
+    let channel_id: chatter_core::domain::ids::ChannelId = channel.parse().expect("valid uuid");
+    let db_path = chatter_core::system::Directories::with_base_dir(tmp.path().to_path_buf())
+        .expect("directories")
+        .database_path();
+    let db = std::sync::Arc::new(
+        chatter_core::testing::storage::Database::open(&db_path, "ui-wiring-harness-passphrase")
+            .expect("open fixture db"),
+    );
+    let row = chatter_core::domain::channel::Channel::new(
+        channel_id,
+        "Work Channel".into(),
+        chatter_core::domain::ChannelType::Public,
+        chatter_core::domain::ids::UserId::new(),
+    );
+    chatter_core::testing::storage::repositories::channel_repo::ChannelRepository::new(db)
+        .insert(&row)
+        .expect("insert channel fixture");
     let section = client
         .create_section("Work", "\u{1F4C1}", None)
         .expect("create_section");
