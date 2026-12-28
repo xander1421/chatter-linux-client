@@ -104,14 +104,28 @@ fn wire_picker(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let weak = weak.clone();
             let kind = kind.to_string();
             let query = query.to_string();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(120));
+            let generation_cache = crate::bin_ui::decode_cache::thumbnail_generation();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
                 if generation.load(Ordering::Relaxed) != ticket
                     || ui_ctx.auth_snapshot().session_revision != session
                 {
                     return;
                 }
-                let rows = ui_ctx.search_filter_options(&kind, &query);
+                let ui_ctx_bg = ui_ctx.clone();
+                let Ok(rows) = tokio::task::spawn_blocking(move || {
+                    let rows = ui_ctx_bg.search_filter_options(&kind, &query);
+                    for option in &rows {
+                        if let Some(bytes) = option.avatar.as_deref() {
+                            crate::bin_ui::decode_cache::avatar_guarded(bytes, generation_cache);
+                        }
+                    }
+                    rows
+                })
+                .await
+                else {
+                    return;
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
                     if generation.load(Ordering::Relaxed) != ticket
@@ -369,9 +383,27 @@ fn wire_opened(
                         .set_unified_search_in_label("".into());
                 }
                 *previous_mode = Some(mode);
-                set_recents(&w, ui_ctx.recent_searches());
-                lock_unpoisoned(&requests).invalidate(ui_ctx.auth_snapshot().session_revision, "");
-                clear_search_rows(&w);
+                let recents_ctx = ui_ctx.clone();
+                let recents_weak = weak.clone();
+                let session = ui_ctx.auth_snapshot().session_revision;
+                tokio::task::spawn_blocking(move || {
+                    let recents = recents_ctx.recent_searches();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if recents_ctx.auth_snapshot().session_revision != session
+                            || recents_ctx.anon_mode_enabled() != mode
+                        {
+                            return;
+                        }
+                        if let Some(w) = recents_weak.upgrade() {
+                            if w.global::<crate::SearchPane>().get_unified_search_open() {
+                                set_recents(&w, recents);
+                            }
+                        }
+                    });
+                });
+                lock_unpoisoned(&requests).invalidate(session, "");
+                // `invoke_unified_search_changed` clears rows immediately; skip
+                // doing it twice on the opening frame.
                 w.global::<crate::SearchPane>()
                     .invoke_unified_search_changed(
                         w.global::<crate::SearchPane>().get_unified_search_query(),
@@ -457,7 +489,20 @@ fn wire_closed(
                     .trim()
                     .to_string();
                 if !query.is_empty() {
-                    set_recents(&w, ui_ctx.remember_search(&query));
+                    let remember_ctx = ui_ctx.clone();
+                    let remember_weak = weak.clone();
+                    let session = ui_ctx.auth_snapshot().session_revision;
+                    tokio::task::spawn_blocking(move || {
+                        let recents = remember_ctx.remember_search(&query);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if remember_ctx.auth_snapshot().session_revision != session {
+                                return;
+                            }
+                            if let Some(w) = remember_weak.upgrade() {
+                                set_recents(&w, recents);
+                            }
+                        });
+                    });
                 }
                 // A scope set by "Search in chat" ends with that search; the
                 // next Ctrl+K searches everything again.
@@ -558,14 +603,21 @@ fn wire_changed(
             let conversations_requests = requests.clone();
             let conversations_weak = weak.clone();
             let conversations_query = query_str.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(160));
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(160)).await;
                 if !lock_unpoisoned(&conversations_requests)
                     .pending(ticket, conversations_ctx.auth_snapshot().session_revision)
                 {
                     return;
                 }
-                let entries = conversations_ctx.quick_switcher_entries(&conversations_query);
+                let ctx_bg = conversations_ctx.clone();
+                let Ok(entries) = tokio::task::spawn_blocking(move || {
+                    ctx_bg.quick_switcher_entries(&conversations_query)
+                })
+                .await
+                else {
+                    return;
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = conversations_weak.upgrade() else {
                         return;
@@ -730,23 +782,31 @@ fn wire_changed(
             } else {
                 return;
             };
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(160));
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(160)).await;
                 if !lock_unpoisoned(&requests)
                     .pending(ticket, ui_ctx.auth_snapshot().session_revision)
                 {
                     return;
                 }
-                let (results, mut counts, thumbnails, kinds) = search_messages(
-                    &ui_ctx,
-                    &query_str,
-                    &category,
-                    &sort,
-                    &date,
-                    &from,
-                    &in_chat,
-                    &page_limits,
-                );
+                let ctx_bg = ui_ctx.clone();
+                let Ok((results, mut counts, thumbnails, kinds)) =
+                    tokio::task::spawn_blocking(move || {
+                        search_messages(
+                            &ctx_bg,
+                            &query_str,
+                            &category,
+                            &sort,
+                            &date,
+                            &from,
+                            &in_chat,
+                            &page_limits,
+                        )
+                    })
+                    .await
+                else {
+                    return;
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         let ids = results

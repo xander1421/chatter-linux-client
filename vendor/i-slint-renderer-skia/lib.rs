@@ -403,11 +403,12 @@ struct SkiaSharedContextInner {
 #[derive(Clone, Default)]
 pub struct SkiaSharedContext(#[allow(dead_code)] Rc<SkiaSharedContextInner>);
 
-/// Cap Skia's desktop GPU resource cache to 48 MiB instead of the 256 MiB
-/// upstream default so dismissed viewers and scroll history do not hold
-/// hundreds of megabytes of unlocked textures and scratch surfaces.
+/// Cap Skia's GPU resource cache so dismissed viewers and scroll history do not
+/// hold hundreds of megabytes of unlocked textures and scratch surfaces.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) const DESKTOP_SKIA_RESOURCE_CACHE_LIMIT: usize = 48 * 1024 * 1024;
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_SKIA_RESOURCE_CACHE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Use the SkiaRenderer when implementing a custom Slint platform where you deliver events to
 /// Slint and want the scene to be rendered using Skia as underlying graphics library.
@@ -1087,18 +1088,21 @@ impl SkiaRenderer {
             ctx.flush(None);
             #[cfg(target_os = "android")]
             drop(flush_trace);
-            if self.gpu_cleanup_pending.replace(false) {
+            if self.gpu_cleanup_pending.get() && !window.has_active_animations() {
+                self.gpu_cleanup_pending.set(false);
                 #[cfg(target_os = "android")]
                 let _cleanup_trace =
                     renderer_trace::Section::new(c"Chatter Skia GPU cache cleanup");
-                // A dismissed full-screen component can leave its offscreen layers
-                // in Skia's scratch cache after its item resources are released.
+                // A dismissed full-screen component can leave oversized offscreen layers
+                // in Skia's scratch cache after its item resources are released. Wait until
+                // animations settle and purge only scratch surfaces so uploaded avatars,
+                // icons, and glyph atlases survive screen/tab transitions.
                 let screen_bytes = (window.size().width as usize)
                     .saturating_mul(window.size().height as usize)
                     .saturating_mul(4);
                 if ctx.resource_cache_purgeable_bytes() >= screen_bytes {
                     ctx.purge_unlocked_resources(
-                        skia_safe::gpu::PurgeResourceOptions::AllResources,
+                        skia_safe::gpu::PurgeResourceOptions::ScratchResourcesOnly,
                     );
                 }
             }

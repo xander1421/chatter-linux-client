@@ -10,7 +10,7 @@
 //! Constants are inlined rather than read back over JNI — they are frozen ABI
 //! in `android.view.HapticFeedbackConstants` and have been since API 3.
 
-use super::activity::{activity, clear_exception, with_jni_env};
+use super::activity::perform_haptic;
 
 /// `HapticFeedbackConstants.LONG_PRESS` — the tick Android itself uses when a
 /// long-press arms. Matching it means our hold feels like every other hold on
@@ -24,59 +24,10 @@ const CONTEXT_CLICK: i32 = 6;
 /// "that worked".
 const REJECT: i32 = 17;
 
-/// Fire one haptic on the Activity's decor view.
-///
-/// Every failure path is a `warn` and a return. A missing buzz is not worth
-/// risking anything above it, and this is called from UI callbacks where an
-/// unwrap would take the window down.
+/// Fire one haptic asynchronously on the Activity's decor view without blocking
+/// the native UI thread on VibratorService IPC.
 fn perform(effect: i32) {
-    let activity = match activity() {
-        Ok(a) => a,
-        // Pre-`onCreate`. Nothing is on screen to be held, so nothing is lost.
-        Err(e) => {
-            tracing::debug!("haptics: no activity yet ({e})");
-            return;
-        }
-    };
-    let attached = with_jni_env(|env| {
-        let result = (|| -> Result<(), jni::errors::Error> {
-            let window = env
-                .call_method(
-                    activity,
-                    jni::jni_str!("getWindow"),
-                    jni::jni_sig!("()Landroid/view/Window;"),
-                    &[],
-                )?
-                .l()?;
-            let view = env
-                .call_method(
-                    &window,
-                    jni::jni_str!("getDecorView"),
-                    jni::jni_sig!("()Landroid/view/View;"),
-                    &[],
-                )?
-                .l()?;
-            // The Z return is "was a haptic actually played" — false when the user
-            // has feedback disabled or the view opted out. That is a legitimate
-            // outcome, not an error, so it is discarded.
-            env.call_method(
-                &view,
-                jni::jni_str!("performHapticFeedback"),
-                jni::jni_sig!("(I)Z"),
-                &[jni::objects::JValue::Int(effect)],
-            )?;
-            Ok(())
-        })();
-
-        if let Err(e) = result {
-            clear_exception(env);
-            tracing::warn!("haptics: performHapticFeedback failed ({e})");
-        }
-        Ok(())
-    });
-    if let Err(e) = attached {
-        tracing::warn!("haptics: no JNI env ({e})");
-    }
+    perform_haptic(effect);
 }
 
 /// A hold gesture just armed and its menu is about to open.

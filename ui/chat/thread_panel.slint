@@ -53,12 +53,12 @@ export component ThreadPanel inherits Rectangle {
     // settle after initialization, so clear a premature entrance before the
     // next open even if no change callback fired during mounting.
     Timer {
-        interval: 16ms;
+        interval: 1ms;
         running: !root.visible && root.entered;
         triggered => { root.entered = false; root.panel-progress = 0; }
     }
     Timer {
-        interval: 16ms;
+        interval: 1ms;
         running: root.visible && !root.entered && !Appearance.reduce-motion;
         triggered => { root.entered = true; root.panel-progress = 1; }
     }
@@ -202,6 +202,7 @@ export component ThreadPanel inherits Rectangle {
                 // Full-screen on a phone → back chevron, leading edge.
                 if root.mobile: DismissButton {
                     back: true;
+                    plain: true;
                     clicked => { root.close-clicked(); }
                 }
 
@@ -257,6 +258,7 @@ export component ThreadPanel inherits Rectangle {
                 // The docked panel closes from the trailing edge.
                 if !root.mobile: DismissButton {
                     back: false;
+                    plain: true;
                     clicked => { root.close-clicked(); }
                 }
             }

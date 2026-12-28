@@ -181,22 +181,39 @@ pub fn wire_emoji_loader(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     // Inserted first; then the pick is remembered for whoever is
                     // signed in at this moment.
                     w.invoke_insert_composer_emoji(emoji.clone());
-                    if let Some(scope) = ui_ctx.picker_history_scope() {
-                        ui_ctx.record_recent_emoji(scope, &emoji);
-                    }
-                    // The Recent tab reorders in place, so a repeat pick needs no
-                    // tab round trip to show up first.
-                    if w.global::<crate::ChatPane>().get_composer_emoji_category()
+                    let refresh_recent = w
+                        .global::<crate::ChatPane>()
+                        .get_composer_emoji_category()
                         == RECENT_CATEGORY
                         && w.global::<crate::ChatPane>()
                             .get_composer_emoji_search()
-                            .is_empty()
-                    {
-                        w.global::<crate::ChatPane>().set_composer_emoji_list(model(
-                            with_recent_emoji(&ui_ctx, |recent| {
-                                emoji_data::listing(RECENT_CATEGORY, 0, recent)
-                            }),
-                        ));
+                            .is_empty();
+                    if let Some(scope) = ui_ctx.picker_history_scope() {
+                        let ui_ctx = ui_ctx.clone();
+                        let emoji_str = emoji.to_string();
+                        let weak_recent = weak.clone();
+                        tokio::task::spawn_blocking(move || {
+                            ui_ctx.record_recent_emoji(scope, &emoji_str);
+                            if refresh_recent {
+                                let rows = with_recent_emoji(&ui_ctx, |recent| {
+                                    emoji_data::listing(RECENT_CATEGORY, 0, recent)
+                                });
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = weak_recent.upgrade() {
+                                        if w.global::<crate::ChatPane>()
+                                            .get_composer_emoji_category()
+                                            == RECENT_CATEGORY
+                                            && w.global::<crate::ChatPane>()
+                                                .get_composer_emoji_search()
+                                                .is_empty()
+                                        {
+                                            w.global::<crate::ChatPane>()
+                                                .set_composer_emoji_list(model(rows));
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     }
                     // Deliberately left OPEN. Picking an emoji for the composer is
                     // usually not the last thing you do — closing after each one

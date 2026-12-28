@@ -24,14 +24,8 @@ use chatter_core::ui::markdown::{MarkdownBlock, StyledParagraph, parse_blocks, s
 /// and live rows (`to_slint_with_user`), edits (`apply_edit`), the sender's
 /// own echo (`features/chat/helpers.rs` `build_own_message_item`) and local
 /// Jarvis rows. A path that set `content` itself drew the raw markers.
-pub fn body_fields(
-    raw: &str,
-    members: &[MentionMember],
-    broadcast: bool,
-) -> (slint::SharedString, ModelRc<RichTextBlock>) {
-    let trimmed = raw.trim();
-    let blocks = parse_blocks(trimmed, members, broadcast);
-    let plain = match blocks.as_slice() {
+fn build_rich_blocks(blocks: &[MarkdownBlock]) -> ModelRc<RichTextBlock> {
+    let plain = match blocks {
         [] => true,
         [MarkdownBlock::Inline(paras)] => paras
             .iter()
@@ -42,7 +36,7 @@ pub fn body_fields(
         Vec::new()
     } else {
         blocks
-            .into_iter()
+            .iter()
             .map(|b| match b {
                 MarkdownBlock::Inline(paras) => RichTextBlock {
                     plain: paras
@@ -52,22 +46,29 @@ pub fn body_fields(
                         .join("\n")
                         .into(),
                     text: slint::StyledText::from_paragraphs(
-                        paras.into_iter().map(styled_paragraph),
+                        paras.iter().cloned().map(styled_paragraph),
                     ),
                     ..Default::default()
                 },
                 MarkdownBlock::Code(code) => RichTextBlock {
-                    plain: code.into(),
+                    plain: code.as_str().into(),
                     is_code_block: true,
                     ..Default::default()
                 },
             })
             .collect()
     };
-    (
-        strip_markdown(trimmed).into(),
-        ModelRc::new(VecModel::from(rows)),
-    )
+    ModelRc::new(VecModel::from(rows))
+}
+
+pub fn body_fields(
+    raw: &str,
+    members: &[MentionMember],
+    broadcast: bool,
+) -> (slint::SharedString, ModelRc<RichTextBlock>) {
+    let trimmed = raw.trim();
+    let blocks = parse_blocks(trimmed, members, broadcast);
+    (strip_markdown(trimmed).into(), build_rich_blocks(&blocks))
 }
 
 /// Core's paragraph as the vendored Slint `StyledTextParagraph`. The style
@@ -125,6 +126,9 @@ pub struct MessageDisplayData {
     /// The sender's avatar at row size, shared by every row of that sender
     /// (`decode_cache::avatar`).
     pub sender_avatar_decoded: Option<crate::bin_ui::decode_cache::Pixels>,
+    /// Markdown blocks and stripped text pre-parsed off the UI thread during
+    /// `prepare_rows` for non-call messages whose body is viewer-independent.
+    pub preparsed_body: Option<std::sync::Arc<(String, Vec<MarkdownBlock>)>>,
 }
 
 impl From<MessageRow> for MessageDisplayData {
@@ -139,6 +143,7 @@ impl From<MessageRow> for MessageDisplayData {
             prepared_generation: None,
             reply_to_thumbnail_decoded: None,
             sender_avatar_decoded: None,
+            preparsed_body: None,
         }
     }
 }
@@ -231,11 +236,23 @@ impl MessageDisplayData {
                 (slint::Image::default(), false, 0, 0)
             };
 
-        let (content, rich_content) = body_fields(
-            &viewer.body,
-            &self.row.mention_members,
-            self.row.mention_broadcast,
-        );
+        let (content, rich_content) = if !self.row.is_call {
+            if let Some(parsed) = &self.preparsed_body {
+                (parsed.0.as_str().into(), build_rich_blocks(&parsed.1))
+            } else {
+                body_fields(
+                    &viewer.body,
+                    &self.row.mention_members,
+                    self.row.mention_broadcast,
+                )
+            }
+        } else {
+            body_fields(
+                &viewer.body,
+                &self.row.mention_members,
+                self.row.mention_broadcast,
+            )
+        };
 
         MessageItemData {
             // Multi-select marking is applied by features::chat::selection after
@@ -385,6 +402,16 @@ pub async fn prepare_display_media_guarded(
             return display;
         }
         for row in &mut display {
+            if !row.row.is_call && row.preparsed_body.is_none() {
+                let trimmed = row.row.content.trim();
+                let blocks = parse_blocks(
+                    trimmed,
+                    &row.row.mention_members,
+                    row.row.mention_broadcast,
+                );
+                row.preparsed_body =
+                    Some(std::sync::Arc::new((strip_markdown(trimmed), blocks)));
+            }
             if generation != crate::bin_ui::decode_cache::thumbnail_generation() {
                 break;
             }

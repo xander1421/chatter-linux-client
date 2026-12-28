@@ -19,7 +19,7 @@ members = [
 # (which requires `-Z sanitizer=address` and a nightly toolchain) gets pulled
 # into normal `cargo build` resolution. It lives under chatter-core/fuzz/ and
 # is built standalone via `cargo +nightly fuzz run …`.
-exclude = ["crates/chatter-core/fuzz", "tools/ui-preview"]
+exclude = ["crates/chatter-core/fuzz", "tools/ui-preview", "tools/anim-bench"]
 resolver = "3"
 
 # chatter-core keeps its own `version = "0.1.0"`: its CARGO_PKG_VERSION is the
@@ -291,6 +291,33 @@ opt-level = 3
 [profile.release.package.memmap2]
 opt-level = 3
 
+# UI rendering, Skia backdrop/shadow paths, text shaping, image decode, and UI
+# glue are frame-budget hot on older mobile CPUs (Adreno 630 / SD845). Keeping
+# `chatter-ui-slint` at the default `"z"` keeps generated Slint glue compact.
+[profile.release.package.i-slint-core]
+opt-level = 3
+
+[profile.release.package.i-slint-renderer-skia]
+opt-level = 3
+
+[profile.release.package.i-slint-backend-android-activity]
+opt-level = 3
+
+[profile.release.package.parley]
+opt-level = 3
+
+[profile.release.package.fontique]
+opt-level = 3
+
+[profile.release.package.euclid]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.chatter-ui]
+opt-level = 3
+
 
 # =============================================================================
 # Release-Dev Profile — Optimized binary for perf/RSS testing against the local
@@ -307,6 +334,7 @@ opt-level = 3
 [profile.release-dev]
 inherits = "release"
 opt-level = 3
+codegen-units = 16
 overflow-checks = false
 strip = "debuginfo"
 lto = "thin"

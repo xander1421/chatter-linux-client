@@ -23,7 +23,8 @@ thread_local! {
     #[cfg(test)]
     static INPUT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CENTER: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
-    static LENS: OnceCell<Result<RuntimeEffect, String>> = const { OnceCell::new() };
+    static LENS_PLAIN: OnceCell<Result<RuntimeEffect, String>> = const { OnceCell::new() };
+    static LENS_GROUP: OnceCell<Result<RuntimeEffect, String>> = const { OnceCell::new() };
 }
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
@@ -62,6 +63,85 @@ fn compile_shader(body: &str) -> Result<RuntimeEffect, String> {
     RuntimeEffect::make_for_shader(&format!("{COMMON_SOURCE}{body}"), None)
 }
 
+// Plain single-panel glass lens: no group union uniforms or branches, flat
+// interior exits before computing normals/dispersion, and normalized optical
+// quantities stay in FP16 (`half`) for Adreno wave occupancy.
+const LENS_PLAIN_SOURCE: &str = r#"
+uniform float2 size;
+uniform float radius;
+uniform float strength;
+uniform float bevelWidth;
+uniform float pinch;
+
+const half DISPERSION = 0.20;
+const half2 LIGHT = half2(-0.6, -0.8);
+
+float bevel(float depth, float invWidth) {
+    float t = min(depth * invWidth, 1.0);
+    return 1.0 - sqrt(max(t * (2.0 - t), 0.0));
+}
+
+float lensShift(float depth) {
+    float invW = 1.0 / bevelWidth;
+    float inner = bevel(depth, invW);
+    float outer = bevel(depth, 1.0 / max(bevelWidth * 0.25, 1.0));
+    float shift = strength * bevelWidth * (0.32 * outer - 1.7 * inner);
+    if (pinch > 0.0) {
+        float shoulder = sin(3.14159265 * min(depth * invW, 1.0));
+        shift += pinch * shoulder * shoulder;
+    }
+    return shift;
+}
+
+half4 main(float2 p) {
+    float2 halfSize = size * 0.5;
+    float2 center = p - halfSize;
+    float2 inset = halfSize - abs(center);
+    float2 corner = radius - inset;
+    bool curved = corner.x > 0.0 && corner.y > 0.0;
+    float cornerLength = curved ? length(corner) : 0.0;
+    float depth = max(curved ? radius - cornerLength : min(inset.x, inset.y), 0.0);
+    float2 lo = float2(0.5);
+    float2 hi = max(size - 0.5, lo);
+    if (depth >= bevelWidth) {
+        return contrast(source.eval(clamp(p, lo, hi)));
+    }
+    half2 normal = half2(curved ? sign(center) * corner / max(cornerLength, 0.001)
+        : (corner.x > corner.y ? float2(sign(center.x), 0.0) : float2(0.0, sign(center.y))));
+    half facing = dot(normal, LIGHT);
+    float shift = lensShift(depth);
+    float2 at = p + float2(normal) * shift;
+    half4 color = source.eval(clamp(at, lo, hi));
+    half near = max(facing, 0.0);
+    half far = max(-facing, 0.0);
+    float spread = shift * float(DISPERSION) * mix(1.0, -0.55, smoothstep(0.0, 0.5, float(far)));
+    if (abs(spread) > 0.35) {
+        float2 split = float2(normal) * spread;
+        color.r = source.eval(clamp(at + split, lo, hi)).r;
+        color.b = source.eval(clamp(at - split, lo, hi)).b;
+    }
+
+    color = contrast(color);
+    half body = half(1.0 - smoothstep(0.0, bevelWidth, depth));
+    half shade = 0.18 * near * body * body;
+    half3 transmitted = min(color.rgb * color.rgb * 0.45, half3(color.a));
+    color.rgb = mix(color.rgb, transmitted, shade);
+    color.rgb = mix(color.rgb, half3(color.a), 0.10 * far * body * body);
+
+    half line = half((depth - 0.8) * 0.49);
+    half profile = max(1.0 - line * line, 0.0);
+    profile = profile * profile * profile;
+    half direction = 0.8 * near * near + far;
+    half glint = facing * facing;
+    glint *= glint;
+    half rim = (0.075 + 0.39 * direction + 0.45 * glint) * profile;
+    half3 reflected = mix(half3(color.a), min(color.rgb * 1.5 + color.a * 0.15,
+                                             half3(color.a)), 0.25);
+    color.rgb = min(mix(color.rgb, reflected, rim), half3(color.a));
+    return color;
+}
+"#;
+
 const LENS_SOURCE: &str = r#"
 uniform float2 size;
 uniform float radius;
@@ -74,21 +154,22 @@ uniform float4 group;
 uniform float2 centers;
 uniform float4 groupTint;
 
-const float DISPERSION = 0.20;
-const float2 LIGHT = float2(-0.6, -0.8);
+const half DISPERSION = 0.20;
+const half2 LIGHT = half2(-0.6, -0.8);
 
-float bevel(float depth, float width) {
-    float u = 1.0 - min(depth / width, 1.0);
-    return 1.0 - sqrt(max(1.0 - u * u, 0.0));
+float bevel(float depth, float invWidth) {
+    float t = min(depth * invWidth, 1.0);
+    return 1.0 - sqrt(max(t * (2.0 - t), 0.0));
 }
 
 float lensShift(float depth) {
-    float inner = bevel(depth, bevelWidth);
-    float outer = bevel(depth, max(bevelWidth * 0.25, 1.0));
+    float invW = 1.0 / bevelWidth;
+    float inner = bevel(depth, invW);
+    float outer = bevel(depth, 1.0 / max(bevelWidth * 0.25, 1.0));
     float shift = strength * bevelWidth * (0.32 * outer - 1.7 * inner);
     // The raised shoulder is reserved for strong, clear lenses.
     if (pinch > 0.0) {
-        float shoulder = sin(3.14159265 * min(depth / bevelWidth, 1.0));
+        float shoulder = sin(3.14159265 * min(depth * invW, 1.0));
         shift += pinch * shoulder * shoulder;
     }
     return shift;
@@ -106,7 +187,7 @@ half4 main(float2 p) {
     float depth = curved ? radius - cornerLength : min(inset.x, inset.y);
     float2 normal = curved ? sign(center) * corner / max(cornerLength, 0.001)
         : (corner.x > corner.y ? float2(sign(center.x), 0.0) : float2(0.0, sign(center.y)));
-    float mask = 1.0;
+    half mask = 1.0;
     if (group.x > 0.0) {
         // Smooth union of signed distances. The same blend weights interpolate
         // their gradients so the neck has one refracted contour, no inner rims.
@@ -122,62 +203,60 @@ half4 main(float2 p) {
             normal = mix(normal, v / max(d, 0.001), h);
             normal /= max(length(normal), 0.15);
         }
-        mask = clamp(depth + 0.5, 0.0, 1.0);
+        mask = half(clamp(depth + 0.5, 0.0, 1.0));
         if (mask <= 0.0) return half4(0.0);
     }
     depth = max(depth, 0.0);
     float2 lo = float2(0.5);
     float2 hi = max(size - 0.5, lo);
-    float2 at = p;
-    float facing = 0.0;
-    float shift = 0.0;
+    half4 color;
     if (depth < bevelWidth) {
-        facing = dot(normal, LIGHT);
+        half2 hnorm = half2(normal);
+        half facing = dot(hnorm, LIGHT);
         // A steep inward bend compresses the scene, then mirrors it at the
         // outline. The shallower opposing ring softens that bend at the lip.
-        shift = lensShift(depth);
-        at = p + normal * shift;
-    }
-    half4 color = source.eval(clamp(at, lo, hi));
-    float near = max(facing, 0.0);
-    float far = max(-facing, 0.0);
-    // Dispersion reverses where the light leaves the body.
-    float spread = shift * DISPERSION * mix(1.0, -0.55, smoothstep(0.0, 0.5, far));
-    if (abs(spread) > 0.35) {
-        float2 split = normal * spread;
-        color.r = source.eval(clamp(at + split, lo, hi)).r;
-        color.b = source.eval(clamp(at - split, lo, hi)).b;
-    }
-
-    color = contrast(color);
-    if (depth < bevelWidth) {
+        float shift = lensShift(depth);
+        float2 at = p + normal * shift;
+        color = source.eval(clamp(at, lo, hi));
+        half near = max(facing, 0.0);
+        half far = max(-facing, 0.0);
+        // Dispersion reverses where the light leaves the body.
+        float spread = shift * float(DISPERSION) * mix(1.0, -0.55, smoothstep(0.0, 0.5, float(far)));
+        if (abs(spread) > 0.35) {
+            float2 split = normal * spread;
+            color.r = source.eval(clamp(at + split, lo, hi)).r;
+            color.b = source.eval(clamp(at - split, lo, hi)).b;
+        }
+        color = contrast(color);
         // Light crossing the bevel darkens the near wall and fills the far
         // wall. The reflected shadow carries the hue of the refracted scene.
         half body = half(1.0 - smoothstep(0.0, bevelWidth, depth));
-        half shade = half(0.18 * near) * body * body;
+        half shade = 0.18 * near * body * body;
         half3 transmitted = min(color.rgb * color.rgb * 0.45, half3(color.a));
         color.rgb = mix(color.rgb, transmitted, shade);
-        color.rgb = mix(color.rgb, half3(color.a), half(0.10 * far) * body * body);
+        color.rgb = mix(color.rgb, half3(color.a), 0.10 * far * body * body);
 
         // The near and far arcs catch light at different angles. A weak base
         // keeps the rim continuous on the sides perpendicular to the light.
-        float line = (depth - 0.8) * 0.49;
-        float profile = max(1.0 - line * line, 0.0);
+        half line = half((depth - 0.8) * 0.49);
+        half profile = max(1.0 - line * line, 0.0);
         profile = profile * profile * profile;
-        float direction = 0.8 * near * near + far;
+        half direction = 0.8 * near * near + far;
         // Thin opposed glints, separated by quieter side arcs. Let the grazing
         // light travel with the normal as contours join and split.
-        float glint = facing * facing;
+        half glint = facing * facing;
         glint *= glint;
-        half rim = half((0.075 + 0.39 * direction + 0.45 * glint) * profile);
+        half rim = (0.075 + 0.39 * direction + 0.45 * glint) * profile;
         half3 reflected = mix(half3(color.a), min(color.rgb * 1.5 + color.a * 0.15,
                                                  half3(color.a)), 0.25);
         color.rgb = min(mix(color.rgb, reflected, rim), half3(color.a));
+    } else {
+        color = contrast(source.eval(clamp(p, lo, hi)));
     }
     if (group.x > 0.0) {
         color.rgb = mix(color.rgb, half3(groupTint.rgb), half(groupTint.a));
         color.a = mix(color.a, 1.0, half(groupTint.a));
-        color *= half(mask);
+        color *= mask;
     }
     return color;
 }
@@ -335,25 +414,39 @@ pub(crate) fn glass_filter(
         .or_else(|| backdrop_input(bounds, blur, saturation, brightness))?;
     let mut output = input.clone();
     if refraction > 0.0 {
-        let effect = LENS.with(|cell| {
-            cell.get_or_init(|| {
-                let effect = compile_shader(LENS_SOURCE);
-                if let Err(error) = &effect {
-                    i_slint_core::debug_log!("Backdrop refraction shader unavailable: {error}");
-                }
-                effect
+        let grouped = glass.panel_top > 0.0;
+        let effect = if grouped {
+            LENS_GROUP.with(|cell| {
+                cell.get_or_init(|| {
+                    let effect = compile_shader(LENS_SOURCE);
+                    if let Err(error) = &effect {
+                        i_slint_core::debug_log!("Backdrop group refraction shader unavailable: {error}");
+                    }
+                    effect
+                })
+                .clone()
             })
-            .clone()
-        });
+        } else {
+            LENS_PLAIN.with(|cell| {
+                cell.get_or_init(|| {
+                    let effect = compile_shader(LENS_PLAIN_SOURCE);
+                    if let Err(error) = &effect {
+                        i_slint_core::debug_log!("Backdrop refraction shader unavailable: {error}");
+                    }
+                    effect
+                })
+                .clone()
+            })
+        };
         if let Ok(effect) = effect {
-            output = refract(effect, bounds, refraction, radius, glass, output)?;
+            output = refract(effect, grouped, bounds, refraction, radius, glass, output)?;
             if glass.raster_aligned
-                && glass.panel_top == 0.0
+                && !grouped
                 && let Some(split) = raster_panel(bounds, radius, glass.tone, &input, &output)
             {
                 output = split;
             }
-        } else if glass.panel_top > 0.0 {
+        } else if grouped {
             return None;
         }
     }
@@ -381,15 +474,11 @@ fn backdrop_input(
     #[cfg(test)]
     INPUT_BUILDS.with(|count| count.set(count.get() + 1));
     let scale = blur_downscale(blur);
-    let mut result = if blur <= 0.0 {
-        None
-    } else if scale < 1.0 {
-        // Blur at reduced resolution, retaining the physical sigma and cropping
-        // after upsampling. A Gaussian of radius `blur` destroys detail finer
-        // than itself, so the pre-blur downsample is invisible in the result
-        // while the convolution runs on `scale^2` of the pixels. The tier
-        // deepens with the radius (see `blur_downscale`): chat chrome blurs
-        // ~100-126px physical and so take the quarter-resolution path.
+    let needs_color = saturation != 1.0 || brightness != 0.0;
+    if blur > 0.0 && scale < 1.0 {
+        // Blur at reduced resolution, retaining the physical sigma, and apply
+        // the linear color matrix at that same reduced resolution (1/4th or
+        // 1/16th as many pixels) before upsampling back to physical space.
         let down = image_filters::matrix_transform(
             &skia_safe::Matrix::scale((scale, scale)),
             skia_safe::FilterMode::Linear,
@@ -401,25 +490,54 @@ fn backdrop_input(
             bounds.right * scale,
             bounds.bottom * scale,
         );
-        let blurred = image_filters::blur(
+        let mut low = image_filters::blur(
             (blur * scale, blur * scale),
             skia_safe::TileMode::Clamp,
             down,
             low_bounds,
-        );
-        // Cubic B-spline reconstruction smooths mid-radius blur. At quarter
-        // resolution the broad Gaussian already removes that detail, so keep
-        // the cheaper linear reconstruction for the wide chrome surfaces.
-        let sampling: skia_safe::SamplingOptions = if scale == 0.5 {
+        )?;
+        // Apply the linear color matrix at 1/16th resolution when running at
+        // 0.25x (where upsampling is linear, so linear matrix commutes with
+        // bilinear reconstruction). At 0.5x keep color_filter after upsampling
+        // so CPU raster CubicResampler keeps its exact pipeline and parity.
+        let color_at_low = needs_color && scale <= 0.25;
+        if color_at_low {
+            low = image_filters::color_filter(
+                skia_safe::color_filters::matrix_row_major(
+                    &color_matrix(saturation, brightness),
+                    None,
+                ),
+                low,
+                low_bounds,
+            )?;
+        }
+        // Cubic B-spline reconstruction smooths small/mid-radius blur. At wide
+        // radii (>= 16px physical) the Gaussian already removes high-frequency
+        // detail, so linear reconstruction matches visually with 16x fewer taps.
+        let sampling: skia_safe::SamplingOptions = if scale == 0.5 && blur < 16.0 {
             skia_safe::CubicResampler { b: 1.0, c: 0.0 }.into()
         } else {
             skia_safe::FilterMode::Linear.into()
         };
-        image_filters::matrix_transform(
+        let mut upsampled = image_filters::matrix_transform(
             &skia_safe::Matrix::scale((1.0 / scale, 1.0 / scale)),
             sampling,
-            blurred,
-        )
+            low,
+        )?;
+        if needs_color && !color_at_low {
+            upsampled = image_filters::color_filter(
+                skia_safe::color_filters::matrix_row_major(
+                    &color_matrix(saturation, brightness),
+                    None,
+                ),
+                upsampled,
+                bounds,
+            )?;
+        }
+        return Some(upsampled);
+    }
+    let mut result = if blur <= 0.0 {
+        None
     } else {
         // Small blurs keep full-resolution detail.
         image_filters::blur((blur, blur), skia_safe::TileMode::Clamp, None, bounds)
@@ -428,7 +546,7 @@ fn backdrop_input(
     // and its intermediate texture. Keep it only when it is the one stage that
     // materialises the backdrop source for a refraction-only filter (blur
     // produced nothing).
-    if saturation != 1.0 || brightness != 0.0 || result.is_none() {
+    if needs_color || result.is_none() {
         result = image_filters::color_filter(
             skia_safe::color_filters::matrix_row_major(&color_matrix(saturation, brightness), None),
             result,
@@ -483,6 +601,7 @@ const MAX_BEVEL: f32 = 24.0;
 
 fn refract(
     effect: RuntimeEffect,
+    grouped: bool,
     bounds: Rect,
     refraction: f32,
     radius: f32,
@@ -493,19 +612,21 @@ fn refract(
     builder
         .set_uniform_float("tone", &[glass.tone.clamp(-1., 1.)])
         .ok()?;
-    builder
-        .set_uniform_float(
-            "group",
-            &[
-                glass.panel_top,
-                glass.orb_radius,
-                glass.orb_y,
-                2. * glass.join_distance,
-            ],
-        )
-        .ok()?;
-    builder.set_uniform_float("centers", &glass.centers).ok()?;
-    builder.set_uniform_float("groupTint", &glass.tint).ok()?;
+    if grouped {
+        builder
+            .set_uniform_float(
+                "group",
+                &[
+                    glass.panel_top,
+                    glass.orb_radius,
+                    glass.orb_y,
+                    2. * glass.join_distance,
+                ],
+            )
+            .ok()?;
+        builder.set_uniform_float("centers", &glass.centers).ok()?;
+        builder.set_uniform_float("groupTint", &glass.tint).ok()?;
+    }
     builder
         .set_uniform_float("size", &[bounds.width(), bounds.height()])
         .ok()?;
@@ -988,7 +1109,10 @@ mod tests {
     #[test]
     fn grouped_glass_returns_none_when_lens_shader_fails() {
         std::thread::spawn(|| {
-            LENS.with(|cell| {
+            LENS_GROUP.with(|cell| {
+                let _ = cell.set(Err("simulated SkSL failure".into()));
+            });
+            LENS_PLAIN.with(|cell| {
                 let _ = cell.set(Err("simulated SkSL failure".into()));
             });
             let bounds = Rect::from_wh(128.0, 128.0);

@@ -40,7 +40,7 @@ component ModalHeader inherits GlassSurface {
 
         if root.full-screen && !root.root-screen: DismissButton {
             back: true;
-            plain: root.plain-header;
+            plain: root.plain-header || root.use-glass;
             clicked => { root.close(); }
         }
 
@@ -57,7 +57,7 @@ component ModalHeader inherits GlassSurface {
 
         if root.show-more: HeaderButton {
             touch: true;
-            plain: !root.use-glass;
+            plain: true;
             icon: Icons.more-vertical;
             label: @tr("More options");
             clicked => { root.more-clicked(); }

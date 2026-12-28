@@ -382,7 +382,10 @@ impl i_slint_core::platform::Platform for AndroidPlatform {
                 }
                 watchdog.or_else(|| vsync.watchdog_wait(now))
             };
-            vsync.set_animating(animating && has_surface);
+            // Keep Choreographer chained while a redraw is still awaiting its vsync permit:
+            // mid-vsync wakes call update_timers_and_animations() which temporarily clears
+            // active_animations until the next render re-evaluates animated properties.
+            vsync.set_animating((animating || self.window.pending_redraw.get()) && has_surface);
             if front_buffer_on {
                 // Front-buffer (single-buffer) only while a finger is actively
                 // dragging (the motion vote); revert to double-buffer for flings,

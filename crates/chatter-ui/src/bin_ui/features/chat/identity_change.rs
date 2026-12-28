@@ -56,7 +56,16 @@ pub fn refresh_own(w: &MainWindow, client: &ChatterClient) {
 /// Always writes all four properties, including the cleared case — a prompt
 /// left over from a previous conversation would offer to pin the wrong key.
 pub fn refresh(w: &MainWindow, ui_ctx: &ChatterClient, peer: &UserId) {
-    match ui_ctx.identity_change_prompt(peer) {
+    apply_prompt(w, peer, ui_ctx.identity_change_prompt(peer));
+}
+
+/// Apply an `identity_change_prompt` result precomputed off the UI thread.
+pub fn apply_prompt<E: std::fmt::Display>(
+    w: &MainWindow,
+    peer: &UserId,
+    prompt: Result<Option<chatter_core::client::IdentityChangePrompt>, E>,
+) {
+    match prompt {
         Ok(Some(prompt)) => {
             tracing::warn!(
                 peer = %peer,

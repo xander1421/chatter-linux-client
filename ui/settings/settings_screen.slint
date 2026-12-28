@@ -403,9 +403,9 @@ export component SettingsScreen inherits Rectangle {
                 viewport-height: content-layout.preferred-height;
 
                 content-layout := VerticalLayout {
+                    x: Spacing.md * (1 - root.page-entry);
                     width: parent.width;
                     padding: root.content-padding;
-                    padding-left: root.content-padding + Spacing.md * (1 - root.page-entry);
                     padding-top: root.content-padding + (root.compact-mode ? root.compact-tabs-height + root.page-gutter : Spacing.none);
                     padding-bottom: root.content-padding + root.bottom-inset;
                     spacing: Spacing.panel-gutter;

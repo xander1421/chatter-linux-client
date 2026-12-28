@@ -404,16 +404,19 @@ pub(crate) async fn load_channel_into_ui_owned(
         .session_current_user_id()
         .map(|id| id.to_string())
         .unwrap_or_default();
+    let actions =
+        ui_ctx.conversation_actions(chatter_core::state::ActiveConversation::Channel(channel_id));
     let ui_ctx_gifs = ui_ctx.clone();
 
     crate::bin_ui::features::history_owner::apply_if_current(&weak, page, move |w, page| {
         super::apply_unread_anchor(&w, &page);
         metadata.apply(&w);
-        crate::bin_ui::converters::set_conversation_kind(
+        crate::bin_ui::converters::set_conversation_kind_with_actions(
             &w,
             &ui_ctx_gifs,
             &conversation_type,
             private_channel,
+            actions,
         );
         w.global::<crate::ChatPane>().set_is_dm(false);
         w.global::<crate::ChatPane>().set_member_count(member_count);

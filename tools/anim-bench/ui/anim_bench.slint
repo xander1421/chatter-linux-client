@@ -1,0 +1,176 @@
+import { Appearance } from "../../../ui/theme/appearance.slint";
+import { Colors } from "../../../ui/theme/colors.slint";
+import { Materials } from "../../../ui/theme/materials.slint";
+import { Spacing } from "../../../ui/theme/spacing.slint";
+import { Typography } from "../../../ui/theme/typography.slint";
+import { GlassSurface, GlassGroup } from "../../../ui/components/glass_surface.slint";
+import { PopupSurface } from "../../../ui/components/popup_surface.slint";
+import { ModalContainer } from "../../../ui/components/modal_container.slint";
+import { UnifiedSearch, QuickSwitcherItem } from "../../../ui/components/unified_search.slint";
+import { EmojiPicker, EmojiData } from "../../../ui/components/emoji_picker.slint";
+import { MobileBottomNav } from "../../../ui/components/mobile_bottom_nav.slint";
+import { CreateMenu } from "../../../ui/sidebar/create_menu.slint";
+
+export { EmojiData, QuickSwitcherItem }
+
+// S9+ logical size at 3.5x scale: 411x846 logical -> 1440x2960 physical.
+export component AnimBenchWindow inherits Window {
+    width: 411px;
+    height: 846px;
+    background: Materials.ambient;
+    default-font-family: Typography.font-family;
+    default-font-size: Typography.sm;
+
+    // Scene selector:
+    // 0 = popup_morph (CreateMenu / PopupSurface)
+    // 1 = modal_sheet (ModalContainer phone-sheet)
+    // 2 = unified_search (UnifiedSearch expand/retract)
+    // 3 = emoji_drawer (GlassSurface drawer + 220-cell EmojiPicker)
+    // 4 = bottom_nav (MobileBottomNav tab switch)
+    // 5 = chat_chrome (Header level-4 + grouped composer with moving orbs)
+    in-out property <int> scene: 0;
+    in-out property <bool> active: false;
+    in-out property <string> active-tab: "chats";
+    in-out property <length> drawer-height: 0px;
+    in-out property <float> orb-lift: 0.0;
+    in-out property <[EmojiData]> emojis: [];
+    in-out property <[QuickSwitcherItem]> conversations: [];
+
+    public function set-dark(dark: bool) {
+        Appearance.theme = dark ? "dark" : "light";
+        Appearance.prefer-glass-effects = true;
+        Appearance.prefer-reduce-motion = false;
+    }
+
+    // Rich textured chat-like background behind every glass scene so backdrop
+    // blur, refraction, dispersion and contrast do real work on non-uniform pixels.
+    for row in 10: Rectangle {
+        x: row / 2 == floor(row / 2) ? 16px : 110px;
+        y: 68px + row * 72px;
+        width: 280px;
+        height: 54px;
+        border-radius: 16px;
+        background: row / 2 == floor(row / 2) ? #233339 : #1c4a46;
+        Text {
+            x: 14px;
+            y: 16px;
+            text: "Message bubble sample content for real backdrop optics #" + row;
+            color: Colors.text-primary;
+            font-size: Typography.sm;
+        }
+    }
+
+    // Scene 0: CreateMenu (PopupSurface with morphing corner radius + 2 shadows + Backdrop)
+    if root.scene == 0: CreateMenu {
+        width: parent.width;
+        height: parent.height;
+        show: root.active;
+        card-x: parent.width - self.card-width - Spacing.md;
+        card-y: parent.height - self.card-height - 140px;
+        fab-y: parent.height - 130px;
+    }
+
+    // Scene 1: ModalContainer phone-sheet (full-width GlassSurface elevation 5 + morphing radius)
+    if root.scene == 1: ModalContainer {
+        width: parent.width;
+        height: parent.height;
+        show: root.active;
+        fill-height: true;
+        max-modal-height: 560px;
+        VerticalLayout {
+            padding: Spacing.md;
+            spacing: Spacing.sm;
+            Text { text: "New Channel"; font-size: Typography.lg; color: Colors.text-primary; }
+            for i in 6: Rectangle {
+                height: 56px;
+                border-radius: 12px;
+                background: Colors.surface-card;
+                Text { x: 14px; y: 18px; text: "Channel setting option " + i; color: Colors.text-primary; }
+            }
+        }
+    }
+
+    // Scene 2: UnifiedSearch (expanding PopupSurface with changing width/height/radius)
+    if root.scene == 2: UnifiedSearch {
+        width: parent.width;
+        height: parent.height;
+        show: root.active;
+        source-x: 12px;
+        source-y: 12px;
+        source-width: parent.width - 72px;
+        conversations: root.conversations;
+    }
+
+    // Scene 3: Emoji drawer (animated-height GlassSurface + 220-cell EmojiPicker)
+    if root.scene == 3: GlassSurface {
+        x: Spacing.panel-gutter;
+        width: parent.width - 2 * Spacing.panel-gutter;
+        y: parent.height - Spacing.sm - root.drawer-height;
+        height: root.drawer-height;
+        animate height { duration: Materials.motion-standard; easing: Materials.glide; }
+        elevation: 3;
+        material-tint: Appearance.glass-effects ? Materials.regular : Colors.surface-card;
+        border-radius: Spacing.radius-panel;
+        popup-rim: true;
+        clip: true;
+
+        if root.active: EmojiPicker {
+            embedded: true;
+            show: true;
+            touch: true;
+            max-picker-width: parent.width;
+            max-picker-height: max(120px, parent.height - 16px);
+            emoji-list: root.emojis;
+        }
+    }
+
+    // Scene 4: MobileBottomNav pill stretch + dock GlassSurface
+    if root.scene == 4: MobileBottomNav {
+        x: 0px;
+        y: parent.height - self.height;
+        width: parent.width;
+        active-tab: root.active-tab;
+    }
+
+    // Scene 5: Chat chrome (level-4 blur header + grouped composer with moving orbs)
+    if root.scene == 5: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+
+        GlassSurface {
+            x: 10px;
+            y: 10px;
+            width: parent.width - 20px;
+            height: 64px;
+            material-level: 4;
+            elevation: 3;
+            border-radius: 32px;
+            Text {
+                x: 24px;
+                y: 22px;
+                text: "Alex S25 · online";
+                color: Colors.text-primary;
+                font-size: Typography.base;
+            }
+        }
+
+        GlassSurface {
+            x: 10px;
+            y: parent.height - 74px;
+            width: parent.width - 20px;
+            height: 60px;
+            material-level: 2;
+            elevation: 3;
+            border-radius: 30px;
+            group: {
+                panel-top: root.orb-lift * 48px,
+                orb-radius: 22px,
+                orb-y: 24px,
+                leading-x: 26px,
+                trailing-x: self.width - 26px,
+                join-distance: min(6px, root.orb-lift * 24px),
+            };
+        }
+    }
+}

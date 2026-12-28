@@ -503,6 +503,8 @@ pub fn wire_dm_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     })
                 });
 
+            let actions = ui_ctx.conversation_actions(active);
+            let id_prompt = ui_ctx.identity_change_prompt(&peer_id);
             let refresh_ctx = ui_ctx.clone();
             crate::bin_ui::features::history_owner::apply_if_current(&weak, page, move |w, page| {
                 super::apply_unread_anchor(&w, &page);
@@ -516,7 +518,7 @@ pub fn wire_dm_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 w.global::<crate::ChatPane>().set_loading_messages(false);
                 crate::bin_ui::features::message_list::jump::finish_pending_jump(&w, &ui_ctx);
                 crate::bin_ui::features::message_list::pinned_bar::refresh_pinned_ui(&w, &ui_ctx);
-                crate::bin_ui::converters::set_conversation_kind(&w, &ui_ctx, &conv_type, false);
+                crate::bin_ui::converters::set_conversation_kind_with_actions(&w, &ui_ctx, &conv_type, false, actions);
                 w.global::<crate::ChatPane>().set_is_dm(true);
                 w.global::<crate::ChatPane>().set_channel_name(title.into());
                 // A DM has no topic. This used to carry the presence word
@@ -536,7 +538,7 @@ pub fn wire_dm_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                 // Is this conversation wedged on an unaccepted identity key?
                 // Read on every open, not only on the live event, so a change
                 // parked while the app was closed is still surfaced.
-                crate::bin_ui::features::chat::identity_change::refresh(&w, &ui_ctx, &peer_id);
+                crate::bin_ui::features::chat::identity_change::apply_prompt(&w, &peer_id, id_prompt);
 
                 // Re-register GIFs for inline animation on every open. The
                 // animation state is UI-thread-local and the message model is

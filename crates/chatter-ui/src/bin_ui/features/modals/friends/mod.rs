@@ -80,10 +80,12 @@ pub fn wire_friends_modal(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 pub(crate) fn refresh_new_chat_results(window: &MainWindow) {
     let host = window.global::<crate::ModalHostState>();
     let source = host.get_friends_list();
-    let rows: Vec<_> = (0..source.row_count())
-        .filter_map(|i| source.row_data(i))
-        .map(
-            |friend| chatter_core::ui::sidebar_data::FriendDataSendData {
+    let count = source.row_count();
+    let mut by_id = std::collections::HashMap::with_capacity(count);
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        if let Some(friend) = source.row_data(i) {
+            rows.push(chatter_core::ui::sidebar_data::FriendDataSendData {
                 user_id: friend.user_id.to_string(),
                 display_name: friend.display_name.to_string(),
                 username: friend.username.to_string(),
@@ -91,20 +93,17 @@ pub(crate) fn refresh_new_chat_results(window: &MainWindow) {
                 presence_status: friend.presence_status.to_string(),
                 custom_status: friend.custom_status.to_string(),
                 is_anon: friend.is_anon,
-            },
-        )
-        .collect();
+            });
+            by_id.insert(friend.user_id.to_string(), friend);
+        }
+    }
     let matches = chatter_core::ui::sidebar_data::matching_friend_rows(
         &rows,
         host.get_new_chat_query().as_str(),
     );
     let selected: Vec<_> = matches
         .iter()
-        .filter_map(|row| {
-            (0..source.row_count())
-                .filter_map(|i| source.row_data(i))
-                .find(|friend| friend.user_id == row.user_id)
-        })
+        .filter_map(|row| by_id.get(&row.user_id).cloned())
         .collect();
     host.set_new_chat_friends(ModelRc::new(VecModel::from(selected)));
 }

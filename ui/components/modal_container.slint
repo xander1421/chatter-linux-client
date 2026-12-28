@@ -75,7 +75,7 @@ export component ModalContainer inherits Rectangle {
         }
     }
     enter-frame := Timer {
-        interval: 16ms;
+        interval: 1ms;
         triggered => { self.stop(); root.page-progress = root.show ? 1 : 0; }
     }
     changed show => {
@@ -205,6 +205,8 @@ export component ModalContainer inherits Rectangle {
             border-radius: root.full-screen ? 0px : GlassMotion.corner(
                 root.phone-sheet ? Spacing.radius-sheet : Spacing.radius-panel,
                 min(self.width, self.height) / 2, root.page-progress);
+            shadow-radius: root.page-progress > 0 && root.page-progress < 1
+                ? round(self.border-radius / 4px) * 4px : self.border-radius;
             border-width: root.full-screen || root.phone-sheet ? 0px : Spacing.stroke;
             border-color: Colors.border;
 

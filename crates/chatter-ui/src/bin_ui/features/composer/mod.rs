@@ -432,8 +432,10 @@ pub fn switch_composer_draft(
         reply: crate::bin_ui::features::chat::send_message::composer_reply(w),
     };
     crate::bin_ui::features::chat::send_message::clear_reply(w);
-    let entering_draft = ctx.swap_composer_draft(leaving, leaving_draft, entering);
-    crate::bin_ui::features::sidebar::refresh_draft_rows(w, ctx);
+    let (entering_draft, leaving_changed) = ctx.swap_composer_draft_ex(leaving, leaving_draft, entering);
+    if leaving_changed {
+        crate::bin_ui::features::sidebar::refresh_draft_rows(w, ctx);
+    }
     let pane = w.global::<crate::ChatPane>();
     pane.set_composer_text(entering_draft.text.into());
     pane.set_composer_caret_end_seq(pane.get_composer_caret_end_seq() + 1);

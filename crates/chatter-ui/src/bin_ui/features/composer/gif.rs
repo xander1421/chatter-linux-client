@@ -150,19 +150,20 @@ pub(crate) fn wire_gif_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
             w.invoke_finish_gif_picker_send();
             crate::bin_ui::gif_state::clear_picker_gifs();
             if let Some(scope) = scope {
-                ui_ctx.record_recent_gif(
-                    scope,
-                    RecentGif {
-                        id: id.clone(),
-                        url: url.clone(),
-                        preview_url: picked
-                            .as_ref()
-                            .map(|g| g.preview_url.to_string())
-                            .unwrap_or_default(),
-                        width: picked.as_ref().map_or(0, |g| g.width.max(0) as u32),
-                        height: picked.as_ref().map_or(0, |g| g.height.max(0) as u32),
-                    },
-                );
+                let record_ctx = ui_ctx.clone();
+                let recent_gif = RecentGif {
+                    id: id.clone(),
+                    url: url.clone(),
+                    preview_url: picked
+                        .as_ref()
+                        .map(|g| g.preview_url.to_string())
+                        .unwrap_or_default(),
+                    width: picked.as_ref().map_or(0, |g| g.width.max(0) as u32),
+                    height: picked.as_ref().map_or(0, |g| g.height.max(0) as u32),
+                };
+                tokio::task::spawn_blocking(move || {
+                    record_ctx.record_recent_gif(scope, recent_gif);
+                });
             }
             // The pending row goes in now, not when `deliver` starts: the first
             // and slowest part of a GIF send (fetch, encrypt, upload) left the

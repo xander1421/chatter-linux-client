@@ -174,13 +174,13 @@ export component FriendsModal inherits Rectangle {
             // Hidden inside the Add sheet: there it is its own screen (own
             // title + back chevron), not a tab of Contacts.
             if !root.showing-add: GlassSurface {
-                material-enabled: true;
+                material-enabled: false;
                 elevation: 0;
                 z: 1;
                 height: root.mobile-mode ? Spacing.header-action-box-touch : Spacing.header-action-box;
 
                 border-radius: Spacing.radius-panel;
-                material-tint: Colors.surface-card;
+                background: Colors.surface-card;
 
                 HorizontalLayout {
                     padding: Spacing.chrome-inset;

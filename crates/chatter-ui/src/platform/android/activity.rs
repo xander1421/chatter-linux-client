@@ -6,7 +6,7 @@
 //! Activity registers itself with us in `onCreate` via `nativeRegisterActivity`,
 //! and we keep a replaceable global reference to call back into the current one.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use jni::objects::{Global, JObject};
 use jni::{Env, JavaVM};
@@ -14,12 +14,41 @@ use jni::{Env, JavaVM};
 struct ActivityState {
     current: Option<Global<JObject<'static>>>,
     secure: bool,
+    secure_applied: Option<bool>,
 }
 
 static ACTIVITY: Mutex<ActivityState> = Mutex::new(ActivityState {
     current: None,
     secure: false,
+    secure_applied: None,
 });
+
+static SDK_INT: OnceLock<i32> = OnceLock::new();
+
+/// Cached `android.os.Build.VERSION.SDK_INT` (0 if JNI unavailable yet).
+fn sdk_int() -> i32 {
+    if let Some(&v) = SDK_INT.get() {
+        return v;
+    }
+    let detected = with_jni_env(|env| {
+        let res = env
+            .get_static_field(
+                jni::jni_str!("android/os/Build$VERSION"),
+                jni::jni_str!("SDK_INT"),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|v| v.i());
+        if res.is_err() {
+            clear_exception(env);
+        }
+        res.map_err(|e| e.to_string())
+    })
+    .unwrap_or(0);
+    if detected > 0 {
+        let _ = SDK_INT.set(detected);
+    }
+    detected
+}
 
 /// Run a JNI operation inside a managed thread attachment and local frame.
 pub fn with_jni_env<T>(body: impl FnOnce(&mut Env<'_>) -> Result<T, String>) -> Result<T, String> {
@@ -202,6 +231,7 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeRegisterActivi
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     state.current = Some(gref);
+                    state.secure_applied = None;
                     state.secure
                 };
                 // Registration runs on the UI thread, before the new window draws.
@@ -214,6 +244,13 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeRegisterActivi
                 if let Err(error) = result {
                     clear_exception(env);
                     tracing::error!("Android: restoring secure window failed: {error}");
+                } else {
+                    let mut state = ACTIVITY
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if state.secure == secure {
+                        state.secure_applied = Some(secure);
+                    }
                 }
                 chatter_core::system::messaging_background::register_platform(
                     set_messaging_signed_in,
@@ -239,6 +276,7 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeClearActivity(
         if let Some(current) = state.current.as_ref() {
             if env.is_same_object(current, &this)? {
                 state.current = None;
+                state.secure_applied = None;
             }
         }
         Ok(())
@@ -291,6 +329,9 @@ pub fn set_secure(secure: bool) {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.secure = secure;
+        if state.current.is_some() && state.secure_applied == Some(secure) {
+            return;
+        }
     }
     let result = (|| -> Result<(), String> {
         let act = activity()?;
@@ -307,8 +348,43 @@ pub fn set_secure(secure: bool) {
             res.map(|_| ()).map_err(|e| e.to_string())
         })
     })();
+    match result {
+        Ok(()) => {
+            let mut state = ACTIVITY
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.secure == secure {
+                state.secure_applied = Some(secure);
+            }
+        }
+        Err(e) => tracing::error!("Android: setSecure({secure}) failed: {e}"),
+    }
+}
+
+/// Fire a haptic effect asynchronously on the Activity UI thread
+/// (`MainActivity.performHaptic`), keeping VibratorService IPC off `android_main`.
+pub fn perform_haptic(effect: i32) {
+    let act = match activity() {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::debug!("haptics: no activity yet ({e})");
+            return;
+        }
+    };
+    let result = with_jni_env(|env| {
+        let res = env.call_method(
+            act,
+            jni::jni_str!("performHaptic"),
+            jni::jni_sig!("(I)V"),
+            &[jni::objects::JValue::Int(effect)],
+        );
+        if res.is_err() {
+            clear_exception(env);
+        }
+        res.map(|_| ()).map_err(|e| e.to_string())
+    });
     if let Err(e) = result {
-        tracing::error!("Android: setSecure({secure}) failed: {e}");
+        tracing::warn!("haptics: performHaptic failed ({e})");
     }
 }
 
@@ -340,6 +416,12 @@ pub fn request_shield_background_network() {
 /// (`AndroidPlatform::with_refresh_rate_vote`). Returns the panel's top rate
 /// in Hz (0 if unknown), or `None` if the call did not land.
 pub fn set_ui_moving(moving: bool) -> Option<f32> {
+    // Surface.setFrameRate is API 30+; below R `MainActivity.setUiMoving` is a
+    // no-op returning 0f, so avoid JNI + GlobalRef + runOnUiThread per gesture.
+    let sdk = sdk_int();
+    if sdk > 0 && sdk < 30 {
+        return Some(0.0);
+    }
     let result = (|| -> Result<f32, String> {
         let act = activity()?;
         with_jni_env(|env| {

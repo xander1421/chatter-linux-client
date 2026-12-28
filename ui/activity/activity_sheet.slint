@@ -127,6 +127,7 @@ export component ActivitySheet inherits Rectangle {
             padding: Spacing.panel-gutter;
             spacing: Spacing.panel-gutter;
             GlassSurface {
+                material-enabled: root.width >= 520px;
                 height: Spacing.touch-target-min + 2 * Spacing.xxs;
                 border-radius: Spacing.radius-panel;
                 elevation: 0;

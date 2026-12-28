@@ -31,6 +31,7 @@ import { MeshContextBar } from "../mesh/mesh_context_bar.slint";
 export { MessageItemData, MessageAttachmentData, PendingAttachmentData, ReactionEntry }
 
 export component ChatLayout inherits Rectangle {
+    clip: true;
     // Header properties
     in property <string> channel-id: "";
     in property <string> channel-name: "";
@@ -841,7 +842,10 @@ export component ChatLayout inherits Rectangle {
         x: root.drawer-x;
         width: root.drawer-width;
         y: root.mobile ? root.height - Spacing.sm - root.drawer-occupied-height : root.desktop-drawer-y;
-        height: root.mobile ? root.drawer-occupied-height : root.drawer-space;
+        // Keep drawer height constant at drawer-space and slide y into view so
+        // EmojiPicker/GifPicker and the backdrop filter never reflow/rebuild
+        // per frame during open/close.
+        height: root.drawer-space;
         // Keep the backdrop live even when reopening during the exit fade.
         opacity: !root.mobile || root.drawer-visible ? 1 : 0;
         animate opacity { duration: root.drawer-visible ? 0ms : Materials.motion-quick; easing: Materials.glide; }

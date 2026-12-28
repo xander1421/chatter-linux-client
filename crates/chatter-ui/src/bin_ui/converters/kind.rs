@@ -42,6 +42,18 @@ pub fn set_conversation_kind(
     ct: &ConversationType,
     private_channel: bool,
 ) {
+    let actions = ui_ctx.conversation_actions(ui_ctx.active_conversation());
+    set_conversation_kind_with_actions(w, ui_ctx, ct, private_channel, actions);
+}
+
+/// Same as [`set_conversation_kind`], using `actions` precomputed off the UI thread.
+pub fn set_conversation_kind_with_actions(
+    w: &MainWindow,
+    ui_ctx: &chatter_core::client::ChatterClient,
+    ct: &ConversationType,
+    private_channel: bool,
+    actions: chatter_core::client::ConversationActions,
+) {
     w.global::<crate::ChatPane>()
         .set_conversation_kind(conversation_kind(ct));
     w.global::<crate::ChatPane>()
@@ -54,7 +66,6 @@ pub fn set_conversation_kind(
         .set_private_channel(private_channel);
     w.global::<crate::ChatPane>()
         .set_composer_gifs_available(ct.gif_picker_available() && ui_ctx.gif_picker_available());
-    let actions = ui_ctx.conversation_actions(ui_ctx.active_conversation());
     w.global::<crate::ChatPane>()
         .set_header_can_call(actions.can_call);
     w.global::<crate::ChatPane>()

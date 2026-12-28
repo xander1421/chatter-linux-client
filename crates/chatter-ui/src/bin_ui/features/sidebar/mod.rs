@@ -261,7 +261,7 @@ fn index_sidebar(window: &MainWindow) {
 
 /// Patch the projected chat in place, including its move within the contiguous
 /// main-chat block. Folder policy and ordering still come from core snapshots.
-fn patch_flat_chat(
+pub(crate) fn patch_flat_chat(
     window: &MainWindow,
     old_index: usize,
     new_index: usize,
@@ -1114,10 +1114,12 @@ pub(crate) fn rebuild_chat_list(weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<Cha
         crate::bin_ui::decode_cache::avatar_guarded(bytes, generation);
     }
     let saved = SavedPreview::read(ui_ctx);
+    let snap_active = ui_ctx.active_conversation();
+    let snap_badge = ui_ctx.unread_badges(&snap_active).row as i32;
     let ui_ctx = ui_ctx.clone();
     run_ui!(weak, |w| {
         saved.apply(&w, &ui_ctx);
-        apply_chat_list(&w, &ui_ctx, rows);
+        apply_chat_list_with_badge(&w, &ui_ctx, rows, Some((snap_active, snap_badge)));
     });
 }
 
@@ -1126,9 +1128,9 @@ pub(crate) fn refresh_draft_rows(window: &MainWindow, ui_ctx: &Arc<ChatterClient
     let weak = window.as_weak();
     let ui_ctx = ui_ctx.clone();
     tokio::spawn(async move {
+        // `rebuild_chat_list` -> `apply_chat_list` already spawns `rebuild_archived_list`.
         rebuild_chat_list(&weak, &ui_ctx);
         sections::refresh_sections_ui(&weak, &ui_ctx);
-        rebuild_archived_list(&weak, &ui_ctx);
     });
 }
 
@@ -1138,6 +1140,8 @@ fn rebuild_archived_list(weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<ChatterCli
     for bytes in rows.iter().filter_map(|row| row.avatar_bytes.as_deref()) {
         crate::bin_ui::decode_cache::avatar_guarded(bytes, generation);
     }
+    let snap_active = ui_ctx.active_conversation();
+    let snap_badge = ui_ctx.unread_badges(&snap_active).row as i32;
     let ui_ctx = ui_ctx.clone();
     run_ui!(weak, |w| {
         use crate::bin_ui::converters::ChatRowExt;
@@ -1152,11 +1156,14 @@ fn rebuild_archived_list(weak: &slint::Weak<MainWindow>, ui_ctx: &Arc<ChatterCli
                 row
             })
             .collect::<Vec<_>>();
-        // As in `apply_chat_list`: the snapshot may predate the open
-        // conversation's mark-read, so its badge is re-read now. Only when
-        // the open conversation is an archived one.
+        // As in `apply_chat_list`: reuse the worker-computed badge unless the
+        // active conversation changed while the snapshot was in flight.
         if let Some(row) = rows.iter_mut().find(|row| row.is_selected) {
-            row.unread_count = ui_ctx.unread_badges(&active).row as i32;
+            row.unread_count = if active == snap_active {
+                snap_badge
+            } else {
+                ui_ctx.unread_badges(&active).row as i32
+            };
             if row.unread_count == 0 {
                 row.mention_count = 0;
             }
@@ -1273,14 +1280,24 @@ pub(crate) fn apply_chat_list(
     ui_ctx: &Arc<ChatterClient>,
     rows: Vec<chatter_core::ui::sidebar_data::ChatRowSendData>,
 ) {
+    apply_chat_list_with_badge(window, ui_ctx, rows, None);
+}
+
+fn apply_chat_list_with_badge(
+    window: &MainWindow,
+    ui_ctx: &Arc<ChatterClient>,
+    rows: Vec<chatter_core::ui::sidebar_data::ChatRowSendData>,
+    precomputed_badge: Option<(chatter_core::state::ActiveConversation, i32)>,
+) {
     use crate::bin_ui::converters::ChatRowExt;
     use slint::Model;
     let active = ui_ctx.active_conversation();
-    // The snapshot may predate the open conversation's mark-read (it is
-    // computed off the UI thread); its badge is re-read now so a stale count
-    // is not painted back over the cleared one (desktop: an opened channel
-    // kept "1" after a mention until another chat was selected).
-    let active_badge = ui_ctx.unread_badges(&active).row as i32;
+    // Reuse the worker-computed badge when the active conversation has not
+    // changed in flight, avoiding a synchronous SQLite query on the UI thread.
+    let active_badge = match precomputed_badge {
+        Some((snap_active, badge)) if snap_active == active => badge,
+        _ => ui_ctx.unread_badges(&active).row as i32,
+    };
     let rows: Vec<_> = rows
         .into_iter()
         .map(|r| {

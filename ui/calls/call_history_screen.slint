@@ -169,6 +169,7 @@ export component CallHistoryScreen inherits Rectangle {
 
                     DismissButton {
                         touch: root.mobile-mode;
+                        plain: true;
                         label: @tr("Exit selection");
                         clicked => { root.end-selection(); }
                     }
@@ -186,6 +187,7 @@ export component CallHistoryScreen inherits Rectangle {
                     // One toggle: everything loaded selected → clears it.
                     HeaderButton {
                         touch: root.mobile-mode;
+                        plain: true;
                         icon: Icons.check;
                         active: root.rows.length > 0 && root.selected-count == root.rows.length;
                         label: root.rows.length > 0 && root.selected-count == root.rows.length ? @tr("Deselect all") : @tr("Select all");
@@ -194,6 +196,7 @@ export component CallHistoryScreen inherits Rectangle {
 
                     HeaderButton {
                         touch: root.mobile-mode;
+                        plain: true;
                         icon: Icons.trash;
                         label: @tr("Delete selected");
                         destructive: true;

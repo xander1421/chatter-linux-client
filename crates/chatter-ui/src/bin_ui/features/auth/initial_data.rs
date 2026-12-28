@@ -153,6 +153,27 @@ fn publish_friends(
     if !stamp.is_current(ui_ctx) {
         return;
     }
+    // Precompute last-seen labels and warm decoded avatars off the UI thread.
+    let generation = crate::bin_ui::decode_cache::thumbnail_generation();
+    let prepared: Vec<(chatter_core::ui::sidebar_data::FriendDataSendData, String)> = friends_data
+        .into_iter()
+        .map(|f| {
+            if let Some(bytes) = f.avatar_bytes.as_deref() {
+                crate::bin_ui::decode_cache::avatar_guarded(bytes, generation);
+            }
+            let label = if f.is_anon {
+                chatter_i18n::tr("online")
+            } else {
+                f.user_id
+                    .parse::<chatter_core::domain::ids::UserId>()
+                    .ok()
+                    .and_then(|id| ui_ctx.peer_last_seen(&id))
+                    .map(|(presence, at)| chatter_core::ui::format::last_seen_label(presence, at))
+                    .unwrap_or_default()
+            };
+            (f, label)
+        })
+        .collect();
     let ui_ctx = ui_ctx.clone();
     let owner = stamp.owner.clone();
     crate::run_history_ui!(window_weak, owner, |w| {
@@ -160,21 +181,9 @@ fn publish_friends(
         if !stamp.is_current(&ui_ctx) {
             return;
         }
-        let slint_list: Vec<FriendData> = friends_data
+        let slint_list: Vec<FriendData> = prepared
             .into_iter()
-            .map(|f| {
-                let label = if f.is_anon {
-                    chatter_i18n::tr("online")
-                } else {
-                    f.user_id
-                        .parse::<chatter_core::domain::ids::UserId>()
-                        .ok()
-                        .and_then(|id| ui_ctx.peer_last_seen(&id))
-                        .map(|(presence, at)| {
-                            chatter_core::ui::format::last_seen_label(presence, at)
-                        })
-                        .unwrap_or_default()
-                };
+            .map(|(f, label)| {
                 let mut row = f.to_slint();
                 row.last_seen_label = label.into();
                 row
@@ -508,8 +517,9 @@ pub fn update_sidebar_typing(window: &MainWindow, id: &str, is_typing: bool, tex
             if named && (row.is_typing != is_typing || row.typing_text.as_str() != text) {
                 row.is_typing = is_typing;
                 row.typing_text = text.into();
+                let patched = row.clone();
                 model.set_row_data(i, row);
-                crate::bin_ui::features::sidebar::refresh_flat_rows(window);
+                crate::bin_ui::features::sidebar::patch_flat_chat(window, i, i, patched);
             }
         }
     }

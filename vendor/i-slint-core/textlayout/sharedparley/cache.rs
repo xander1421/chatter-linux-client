@@ -33,6 +33,9 @@ struct CachedParagraphs {
     /// them back when it drops. Finding `None` here therefore means the previous caller returned
     /// without handing them back, and the entry has to be reshaped rather than served empty.
     paragraphs: Option<Vec<TextParagraph>>,
+    /// Display-only cache for logically elided single-line text at a given physical width.
+    /// Kept separate from `paragraphs` so measurement and hit-testing still use unelided text.
+    display_elision: Option<(u32, Vec<TextParagraph>, Option<RetainedLineBreaking>)>,
     /// The [`TextLayoutCache::generation`] at which this entry was last served.
     last_used: u32,
 }
@@ -193,6 +196,33 @@ impl CachedParagraphsGuard<'_> {
         self.paragraphs = Some(paragraphs);
         self.line_breaking = line_breaking;
     }
+
+    pub(super) fn take_display_elision(
+        &mut self,
+        width_bits: u32,
+    ) -> Option<(Vec<TextParagraph>, Option<RetainedLineBreaking>)> {
+        let container = self.container.as_mut()?;
+        if container
+            .display_elision
+            .as_ref()
+            .is_some_and(|(w, _, _)| *w == width_bits)
+        {
+            container.display_elision.take().map(|(_, p, lb)| (p, lb))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn restore_display_elision(
+        &mut self,
+        width_bits: u32,
+        paragraphs: Vec<TextParagraph>,
+        line_breaking: Option<RetainedLineBreaking>,
+    ) {
+        if let Some(container) = &mut self.container {
+            container.display_elision = Some((width_bits, paragraphs, line_breaking));
+        }
+    }
 }
 
 impl Drop for CachedParagraphsGuard<'_> {
@@ -261,6 +291,7 @@ pub(super) fn cached_paragraphs<'a>(
             wrap,
             paragraphs: Some(shape(font_context)),
             line_breaking: None,
+            display_elision: None,
             last_used: 0, // stamped right below, for both a hit and this miss
         }
     });

@@ -70,6 +70,7 @@ export component SelectionBar inherits GlassSurface {
         // Exit selection mode. Mirrors what Android Back does.
         HeaderButton {
             backdrop-paused: root.backdrop-paused;
+            plain: true;
             enabled: root.show;
             touch: root.touch;
             icon: Icons.x;
@@ -89,6 +90,7 @@ export component SelectionBar inherits GlassSurface {
 
         HeaderButton {
             backdrop-paused: root.backdrop-paused;
+            plain: true;
             enabled: root.show;
             touch: root.touch;
             icon: Icons.check;
@@ -98,6 +100,7 @@ export component SelectionBar inherits GlassSurface {
 
         HeaderButton {
             backdrop-paused: root.backdrop-paused;
+            plain: true;
             touch: root.touch;
             icon: Icons.copy;
             label: @tr("Copy selected");
@@ -107,6 +110,7 @@ export component SelectionBar inherits GlassSurface {
 
         if SelectionChrome.can-forward: HeaderButton {
             backdrop-paused: root.backdrop-paused;
+            plain: true;
             touch: root.touch;
             icon: Icons.send;
             label: @tr("Forward selected");
@@ -116,6 +120,7 @@ export component SelectionBar inherits GlassSurface {
 
         HeaderButton {
             backdrop-paused: root.backdrop-paused;
+            plain: true;
             touch: root.touch;
             icon: Icons.trash;
             label: @tr("Delete selected");

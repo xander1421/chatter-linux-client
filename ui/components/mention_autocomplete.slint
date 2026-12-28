@@ -34,7 +34,7 @@ export component MentionAutocomplete inherits GlassSurface {
         root.reveal = Appearance.reduce-motion && root.show ? 1 : 0;
     }
     Timer {
-        interval: 16ms;
+        interval: 1ms;
         running: root.show && !root.entered && !Appearance.reduce-motion;
         triggered => { root.entered = true; root.reveal = 1; }
     }
@@ -70,9 +70,12 @@ export component MentionAutocomplete inherits GlassSurface {
 
     popup := PopupSurface {
         x: 0;
-        y: root.height - self.height;
-        width: 44px + (root.max-popup-width - 44px) * root.reveal;
-        height: 12px + (root.height - 12px) * root.reveal;
+        y: 0;
+        width: root.max-popup-width;
+        height: root.height;
+        transform-origin: { x: 0px, y: self.height };
+        transform-scale-x: 0.2 + 0.8 * root.reveal;
+        transform-scale-y: 0.15 + 0.85 * root.reveal;
         border-radius: min(Spacing.radius-panel, self.height / 2);
 
         Rectangle {

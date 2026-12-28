@@ -275,11 +275,12 @@ impl super::Surface for OpenGLSurface {
         skia_canvas.save();
         #[cfg(target_os = "android")]
         let callback_trace = crate::renderer_trace::Section::new(c"Chatter Skia surface callback");
-        callback(
-            skia_canvas,
-            Some(gr_context),
-            u8::try_from(self.glutin_surface.buffer_age()).unwrap_or_default(),
-        );
+        let back_buffer_age = if self.use_partial_rendering() {
+            u8::try_from(self.glutin_surface.buffer_age()).unwrap_or_default()
+        } else {
+            0
+        };
+        callback(skia_canvas, Some(gr_context), back_buffer_age);
         #[cfg(target_os = "android")]
         drop(callback_trace);
         skia_canvas.restore();
@@ -489,6 +490,8 @@ impl OpenGLSurface {
             })?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         gr_context.set_resource_cache_limit(crate::DESKTOP_SKIA_RESOURCE_CACHE_LIMIT);
+        #[cfg(target_os = "android")]
+        gr_context.set_resource_cache_limit(crate::ANDROID_SKIA_RESOURCE_CACHE_LIMIT);
 
         let width: i32 = size.width.try_into().map_err(|e| {
                 format!("Attempting to create window surface with width that doesn't fit into non-zero i32: {e}")

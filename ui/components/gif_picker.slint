@@ -33,7 +33,9 @@ component GifTile inherits Rectangle {
 
     border-radius: Spacing.radius-md;
     clip: true;
-    opacity: root.reveal * (area.pressed ? 0.84 : 1.0);
+    // Parent GifPicker already fades reveal-progress; per-tile opacity only
+    // handles press feedback without creating an offscreen layer per tile.
+    opacity: area.pressed ? 0.84 : 1.0;
     animate opacity { duration: Materials.motion-quick; easing: Materials.spring; }
     background: area.pressed ? Materials.pressed : area.has-hover ? Materials.hover : transparent;
     border-width: root.ready ? 0px : Spacing.stroke;
@@ -183,16 +185,14 @@ export component GifPicker inherits Rectangle {
                         vertical-alignment: center;
                     }
                     if root.show-recent: Rectangle {
-                        y: root.section-header;
+                        y: root.section-header + (1.0 - root.reveal-progress) * 14px;
                         width: parent.width;
                         height: root.grid-height(root.recent.length);
                         for gif-data[index] in root.recent: GifTile {
                             gif: gif-data;
-                            reveal: root.reveal-progress;
                             stagger-index: index;
                             x: mod(index, root.columns) * (root.tile-width + root.grid-gap);
-                            y: Math.floor(index / root.columns) * root.row-stride + (1.0 - root.reveal-progress) * 14px;
-                            animate y { duration: Materials.motion-standard; easing: Materials.spring; }
+                            y: Math.floor(index / root.columns) * root.row-stride;
                             width: root.tile-width;
                             height: root.tile-height;
                             picked(id, url) => { root.gif-selected(id, url); }
@@ -210,16 +210,14 @@ export component GifPicker inherits Rectangle {
                         vertical-alignment: center;
                     }
                     if root.show-results: Rectangle {
-                        y: root.results-top + (root.show-recent ? root.section-header : 0px);
+                        y: root.results-top + (root.show-recent ? root.section-header : 0px) + (1.0 - root.reveal-progress) * 14px;
                         width: parent.width;
                         height: root.grid-height(root.results.length);
                         for gif-data[index] in root.results: GifTile {
                             gif: gif-data;
-                            reveal: root.reveal-progress;
                             stagger-index: index;
                             x: mod(index, root.columns) * (root.tile-width + root.grid-gap);
-                            y: Math.floor(index / root.columns) * root.row-stride + (1.0 - root.reveal-progress) * 14px;
-                            animate y { duration: Materials.motion-standard; easing: Materials.spring; }
+                            y: Math.floor(index / root.columns) * root.row-stride;
                             width: root.tile-width;
                             height: root.tile-height;
                             picked(id, url) => { root.gif-selected(id, url); }

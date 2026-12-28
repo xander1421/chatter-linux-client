@@ -130,6 +130,68 @@ impl BoxShadowOptions {
         self.blur.get() / 2.
     }
 
+    /// When a non-inset drop shadow has a flat interior larger than its corner
+    /// + Gaussian blur margin, return a canonical minimized `BoxShadowOptions`
+    /// (plus `[left, top, right, bottom]` center rect in unscaled canonical
+    /// texture pixels) whose rendered shadow stretches via 9-patch to the
+    /// exact full drop shadow. This makes large shadows tiny and lets resizing
+    /// panels hit the cache on every frame.
+    pub fn nine_patch_canonical(&self) -> Option<(Self, [f32; 4])> {
+        if self.inset {
+            return None;
+        }
+        let shape = self.shape_size();
+        if shape.is_empty() {
+            return None;
+        }
+        let blur = self.blur.get();
+        let r = self.outer_radius();
+        let max_r = r
+            .top_left
+            .max(r.top_right)
+            .max(r.bottom_right)
+            .max(r.bottom_left)
+            .min(shape.width * 0.5)
+            .min(shape.height * 0.5);
+        let tex = self.drop_texture_size();
+        // Round margin up to a multiple of 4px so 0.25x / 0.5x / 1x scaled
+        // 9-patch borders land on exact integer pixels in the cached image.
+        let raw_margin = (2.5 * blur + max_r).ceil().max(4.0);
+        let margin = (raw_margin * 0.25).ceil() * 4.0;
+        let center_span = 8.0_f32;
+        let min_tex = 2.0 * margin + center_span;
+        let clamp_x = tex.width > min_tex + 16.0;
+        let clamp_y = tex.height > min_tex + 16.0;
+        if !clamp_x && !clamp_y {
+            return None;
+        }
+        let canon_tex_w = if clamp_x { min_tex } else { tex.width };
+        let canon_tex_h = if clamp_y { min_tex } else { tex.height };
+        let canon_shape_w = canon_tex_w - 2.0 * blur;
+        let canon_shape_h = canon_tex_h - 2.0 * blur;
+        let mut canon = self.clone();
+        canon.width = euclid::Length::new(canon_shape_w - 2.0 * self.spread.get());
+        canon.height = euclid::Length::new(canon_shape_h - 2.0 * self.spread.get());
+        let (cx0, cx1) = if clamp_x {
+            (margin, margin + center_span)
+        } else {
+            let mid = ((canon_tex_w * 0.5) * 0.25).floor() * 4.0;
+            let lo = mid.clamp(4.0, (canon_tex_w - 8.0).max(4.0));
+            (lo, (lo + 4.0).min(canon_tex_w))
+        };
+        let (cy0, cy1) = if clamp_y {
+            (margin, margin + center_span)
+        } else {
+            let mid = ((canon_tex_h * 0.5) * 0.25).floor() * 4.0;
+            let lo = mid.clamp(4.0, (canon_tex_h - 8.0).max(4.0));
+            (lo, (lo + 4.0).min(canon_tex_h))
+        };
+        if cx1 <= cx0 || cy1 <= cy0 || cx1 >= canon_tex_w || cy1 >= canon_tex_h {
+            return None;
+        }
+        Some((canon, [cx0, cy0, cx1, cy1]))
+    }
+
     /// Extracts the rendering specific properties from the BoxShadow item and scales the logical
     /// coordinates to physical pixels used in the BoxShadowOptions. Returns None if for example the
     /// alpha on the box shadow would imply that no shadow is to be rendered.
@@ -172,7 +234,7 @@ impl BoxShadowOptions {
 }
 
 /// Upper bound on the number of shadow textures kept alive by a [`BoxShadowCache`].
-const MAX_CACHED_SHADOWS: usize = 16;
+const MAX_CACHED_SHADOWS: usize = 32;
 
 struct CacheEntry<ImageType> {
     image: Option<ImageType>,
@@ -228,13 +290,17 @@ impl<ImageType: Clone> BoxShadowCache<ImageType> {
     ) -> Option<ImageType> {
         item_cache.get_or_update_cache_entry(item_rc, || {
             let shadow_options = BoxShadowOptions::new(item_rc, box_shadow, scale_factor)?;
+            let cache_key = shadow_options
+                .nine_patch_canonical()
+                .map(|(canon, _)| canon)
+                .unwrap_or(shadow_options);
             let mut entries = self.entries.borrow_mut();
             // Shadow options that change on every frame (an animated blur for example) would grow
             // the cache without bounds, so evict the least recently used entry when it gets too big.
             // Note that evicted images may still be alive through the per-item cache; eviction only
             // means that the shadow has to be re-rendered on the next per-item cache miss.
             if entries.len() >= MAX_CACHED_SHADOWS
-                && !entries.contains_key(&shadow_options)
+                && !entries.contains_key(&cache_key)
                 && let Some(least_recently_used) = entries
                     .iter()
                     .min_by_key(|(_, entry)| entry.last_used)
@@ -244,8 +310,8 @@ impl<ImageType: Clone> BoxShadowCache<ImageType> {
             }
             let stamp = self.access_counter.get() + 1;
             self.access_counter.set(stamp);
-            let entry = entries.entry(shadow_options.clone()).or_insert_with(|| CacheEntry {
-                image: shadow_render_fn(&shadow_options),
+            let entry = entries.entry(cache_key.clone()).or_insert_with(|| CacheEntry {
+                image: shadow_render_fn(&cache_key),
                 last_used: stamp,
             });
             entry.last_used = stamp;

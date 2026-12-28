@@ -49,58 +49,45 @@ pub(crate) fn wire_settings_clicked(window: &MainWindow, ui_ctx: &Arc<ChatterCli
                 });
             });
 
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(w) = weak.upgrade() {
-                    // The account card's name binds SidebarPane.user-display-name,
-                    // which own-profile saves and pushes keep current.
-                    w.global::<crate::SettingsPane>().set_settings_username(
-                        ui_ctx_settings.full_username().unwrap_or_default().into(),
-                    );
-
-                    // Read from the same settings the toggles write.
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_read_receipts(
-                            ui_ctx_settings.read_receipts_enabled().unwrap_or(true),
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_delivery_receipts(
-                            ui_ctx_settings.delivery_receipts_enabled().unwrap_or(true),
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_typing_indicators(
-                            ui_ctx_settings.typing_indicators_enabled().unwrap_or(true),
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_notification_detail(
-                            ui_ctx_settings.notification_detail_level().as_str().into(),
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_profile_visibility(
-                            ui_ctx_settings.profile_visibility().as_str().into(),
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_profile_visibility_pending("".into());
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_profile_visibility_error("".into());
-
-                    // Cloud AI: reflect what is actually saved, so the panel never
-                    // shows a preference the core would not honour.
-                    use chatter_core::ai_policy::channel_ai::SiloPreference;
-                    let cloud = ui_ctx_settings.cloud_ai_settings();
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_ai_prefer_cloud(
-                            ui_ctx_settings.ai_silo_preference() == SiloPreference::PreferCloud,
-                        );
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_cloud_ai_mode(cloud.mode.as_str().into());
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_cloud_ai_configured(cloud.is_available());
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_cloud_ai_model(cloud.model.into());
-                    // Never echo the stored key back into the field.
-                    w.global::<crate::SettingsPane>()
-                        .set_settings_cloud_ai_api_key("".into());
-                }
+            // Read all local settings off the UI thread so opening Settings
+            // never blocks the slide transition on synchronous SQLite queries.
+            let session = ui_ctx_settings.auth_snapshot().session_revision;
+            tokio::task::spawn_blocking(move || {
+                use chatter_core::ai_policy::channel_ai::SiloPreference;
+                let username = ui_ctx_settings.full_username().unwrap_or_default();
+                let read_receipts = ui_ctx_settings.read_receipts_enabled().unwrap_or(true);
+                let delivery_receipts = ui_ctx_settings.delivery_receipts_enabled().unwrap_or(true);
+                let typing_indicators = ui_ctx_settings.typing_indicators_enabled().unwrap_or(true);
+                let notification_detail = ui_ctx_settings.notification_detail_level().as_str().to_string();
+                let profile_visibility = ui_ctx_settings.profile_visibility().as_str().to_string();
+                let cloud = ui_ctx_settings.cloud_ai_settings();
+                let ai_prefer_cloud =
+                    ui_ctx_settings.ai_silo_preference() == SiloPreference::PreferCloud;
+                let cloud_mode = cloud.mode.as_str().to_string();
+                let cloud_configured = cloud.is_available();
+                let cloud_model = cloud.model;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !ui_ctx_settings.session_is_current(session) {
+                        return;
+                    }
+                    if let Some(w) = weak.upgrade() {
+                        let pane = w.global::<crate::SettingsPane>();
+                        pane.set_settings_username(username.into());
+                        pane.set_settings_read_receipts(read_receipts);
+                        pane.set_settings_delivery_receipts(delivery_receipts);
+                        pane.set_settings_typing_indicators(typing_indicators);
+                        pane.set_settings_notification_detail(notification_detail.into());
+                        pane.set_settings_profile_visibility(profile_visibility.into());
+                        pane.set_settings_profile_visibility_pending("".into());
+                        pane.set_settings_profile_visibility_error("".into());
+                        pane.set_settings_ai_prefer_cloud(ai_prefer_cloud);
+                        pane.set_settings_cloud_ai_mode(cloud_mode.into());
+                        pane.set_settings_cloud_ai_configured(cloud_configured);
+                        pane.set_settings_cloud_ai_model(cloud_model.into());
+                        // Never echo the stored key back into the field.
+                        pane.set_settings_cloud_ai_api_key("".into());
+                    }
+                });
             });
 
             // Fetch identity fingerprint asynchronously and set it on the UI

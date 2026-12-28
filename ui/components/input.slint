@@ -83,13 +83,13 @@ export component Input inherits Rectangle {
                 width: parent.width + 4px;
                 height: parent.height + 4px;
                 border-radius: parent.border-radius + 2px;
-                border-width: root.focused && !root.disabled && Appearance.keyboard-focus-visible ? 2px : 0px;
+                border-width: 2px;
                 border-color: root.error ? Colors.error : Colors.focus-ring;
-                drop-shadow-blur: root.focused && !root.disabled && Appearance.keyboard-focus-visible ? 8px : 0px;
+                drop-shadow-blur: 8px;
                 drop-shadow-color: root.error ? Colors.error.with-alpha(0.24) : Colors.primary.with-alpha(0.24);
-                animate border-width { duration: Materials.motion-standard; easing: Materials.spring; }
+                opacity: root.focused && !root.disabled && Appearance.keyboard-focus-visible ? 1.0 : 0.0;
                 animate border-color { duration: Materials.motion-quick; easing: Materials.settle; }
-                animate drop-shadow-blur { duration: Materials.motion-standard; easing: Materials.settle; }
+                animate opacity { duration: Materials.motion-standard; easing: Materials.settle; }
             }
 
             // Placeholder text (shown when empty, fades on focus)

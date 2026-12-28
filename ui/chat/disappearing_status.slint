@@ -10,7 +10,7 @@ import { Appearance } from "../theme/appearance.slint";
 export component DisappearingStatus inherits Rectangle {
     property <bool> entered: false;
     Timer {
-        interval: 16ms;
+        interval: 1ms;
         running: !root.entered;
         triggered => { root.entered = true; }
     }

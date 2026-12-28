@@ -386,11 +386,22 @@ class MainActivity : GameActivity() {
 
     private fun applySecureScreen() {
         val wasSecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-        if (secureScreenRequested) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        activeQrScanner?.mirrorSecure()
         if (wasSecure != secureScreenRequested) {
+            if (secureScreenRequested) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             android.util.Log.d("ChatterScreen", "FLAG_SECURE ${if (secureScreenRequested) "set" else "cleared"}")
+        }
+        activeQrScanner?.mirrorSecure()
+    }
+
+    /**
+     * Called from Rust (JNI) to dispatch haptic feedback on the UI thread
+     * without blocking `android_main` on VibratorService Binder IPC.
+     */
+    @Suppress("unused")
+    fun performHaptic(effect: Int) {
+        runOnUiThread {
+            window.decorView.performHapticFeedback(effect)
         }
     }
 

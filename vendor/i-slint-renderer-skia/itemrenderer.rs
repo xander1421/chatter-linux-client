@@ -154,6 +154,19 @@ impl<'a> SkiaItemRenderer<'a> {
             .preserves_axis_alignment()
     }
 
+    fn drop_shadow_downscale(blur: f32) -> f32 {
+        // Large Gaussian blurs remove all high-frequency detail, so rendering
+        // the shadow into a reduced-resolution surface and linearly upsampling
+        // is visually indistinguishable while cutting FBO bytes/fill up to 16x.
+        if blur >= 16.0 {
+            0.25
+        } else if blur >= 8.0 {
+            0.5
+        } else {
+            1.0
+        }
+    }
+
     fn render_drop_shadow_image(
         canvas: &skia_safe::Canvas,
         shadow_options: &i_slint_core::graphics::boxshadowcache::BoxShadowOptions,
@@ -165,10 +178,12 @@ impl<'a> SkiaItemRenderer<'a> {
             return None;
         }
 
-        let canvas_size: skia_safe::Size = {
-            let size = shadow_options.drop_texture_size();
-            (size.width, size.height).into()
-        };
+        let tex_size = shadow_options.drop_texture_size();
+        let scale = Self::drop_shadow_downscale(shadow_options.blur.get());
+        let canvas_size = skia_safe::Size::new(
+            (tex_size.width * scale).max(1.0),
+            (tex_size.height * scale).max(1.0),
+        );
 
         let image_info = crate::image_info(
             canvas_size.to_ceil(),
@@ -194,6 +209,9 @@ impl<'a> SkiaItemRenderer<'a> {
         let mut surface = canvas.new_surface(&image_info, None)?;
         let surface_canvas = surface.canvas();
         surface_canvas.clear(skia_safe::Color::TRANSPARENT);
+        if scale < 1.0 {
+            surface_canvas.scale((scale, scale));
+        }
         surface_canvas.draw_rrect(rounded_rect, &paint);
         Some(surface.image_snapshot())
     }
@@ -274,20 +292,26 @@ impl<'a> SkiaItemRenderer<'a> {
         Some(surface.image_snapshot())
     }
 
+    fn solid_color_paint(&self, color: &i_slint_core::Color) -> Option<skia_safe::Paint> {
+        let alpha = color.alpha() as f32 * (1.0 / 255.0) * self.current_state.alpha;
+        if alpha <= 0.0 {
+            return None;
+        }
+        let mut c4 = to_skia_color4f(color);
+        c4.a = alpha;
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color4f(c4, &crate::srgb_color_space());
+        Some(paint)
+    }
+
     fn rectangle_brush_to_paint(
         &self,
         brush: Brush,
         width: PhysicalLength,
         height: PhysicalLength,
     ) -> Option<skia_safe::Paint> {
-        if let Brush::SolidColor(color) = &brush
-            && color.alpha() == 255
-        {
-            let mut paint = self.default_paint().unwrap_or_default();
-            if paint.alpha_f() == 1.0 {
-                paint.set_color4f(to_skia_color4f(color), &crate::srgb_color_space());
-                return Some(paint);
-            }
+        if let Brush::SolidColor(color) = &brush {
+            return self.solid_color_paint(color);
         }
         self.brush_to_paint(brush, width, height)
     }
@@ -298,6 +322,9 @@ impl<'a> SkiaItemRenderer<'a> {
         width: PhysicalLength,
         height: PhysicalLength,
     ) -> Option<skia_safe::Paint> {
+        if let Brush::SolidColor(color) = &brush {
+            return self.solid_color_paint(color);
+        }
         let (mut paint, shader) = Self::brush_to_shader(
             self.default_paint().unwrap_or_default(),
             brush,
@@ -960,6 +987,9 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
     ) {
         #[cfg(target_os = "android")]
         let _trace = crate::renderer_trace::Section::new(c"Chatter Skia shadow item");
+        if self.current_state.alpha <= 0.0 {
+            return;
+        }
         let offset = LogicalPoint::from_lengths(box_shadow.offset_x(), box_shadow.offset_y())
             * self.scale_factor;
         let inset = box_shadow.inset();
@@ -974,6 +1004,41 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         {
             return;
         }
+
+        let Some(shadow_options) = i_slint_core::graphics::boxshadowcache::BoxShadowOptions::new(
+            self_rc,
+            box_shadow,
+            self.scale_factor,
+        ) else {
+            return;
+        };
+
+        let drop_draw = if !inset {
+            let shape_size = shadow_options.shape_size();
+            if shape_size.is_empty() {
+                return;
+            }
+            let pad = shadow_options.blur.get() + spread.get().max(0.);
+            let tex_size = shadow_options.drop_texture_size();
+            let draw_bounds = skia_safe::Rect::from_xywh(
+                offset.x - pad,
+                offset.y - pad,
+                tex_size.width,
+                tex_size.height,
+            );
+            if self.canvas.quick_reject(&draw_bounds) {
+                return;
+            }
+            let nine_patch = shadow_options.nine_patch_canonical().map(|(_, c)| c);
+            Some((draw_bounds, tex_size, shadow_options.blur.get(), nine_patch))
+        } else {
+            let draw_bounds =
+                skia_safe::Rect::from_wh(shadow_options.width.get(), shadow_options.height.get());
+            if self.canvas.quick_reject(&draw_bounds) {
+                return;
+            }
+            None
+        };
 
         #[cfg(target_os = "android")]
         let lookup_trace = crate::renderer_trace::Section::new(c"Chatter Skia shadow cache lookup");
@@ -1000,19 +1065,74 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
 
         #[cfg(target_os = "android")]
         let _use_trace = crate::renderer_trace::Section::new(c"Chatter Skia shadow use");
-        if inset {
+        if let Some((draw_bounds, tex_size, blur_px, nine_patch)) = drop_draw {
+            let scale = Self::drop_shadow_downscale(blur_px);
+            if let Some([cx0, cy0, cx1, cy1]) = nine_patch {
+                let img_w = cached_shadow_image.width();
+                let img_h = cached_shadow_image.height();
+                let l = ((cx0 * scale).round() as i32).clamp(1, (img_w - 2).max(1));
+                let t = ((cy0 * scale).round() as i32).clamp(1, (img_h - 2).max(1));
+                let r = ((cx1 * scale).round() as i32).clamp(l + 1, (img_w - 1).max(l + 1));
+                let b = ((cy1 * scale).round() as i32).clamp(t + 1, (img_h - 1).max(t + 1));
+                if r < img_w && b < img_h {
+                    let center = skia_safe::IRect::new(l, t, r, b);
+                    let paint = self.default_paint();
+                    if scale < 1.0 {
+                        self.canvas.save();
+                        self.canvas.translate((draw_bounds.left, draw_bounds.top));
+                        self.canvas.scale((1.0 / scale, 1.0 / scale));
+                        let scaled_dst = skia_safe::Rect::from_wh(
+                            draw_bounds.width() * scale,
+                            draw_bounds.height() * scale,
+                        );
+                        self.canvas.draw_image_nine(
+                            cached_shadow_image,
+                            center,
+                            scaled_dst,
+                            skia_safe::FilterMode::Linear,
+                            paint.as_ref(),
+                        );
+                        self.canvas.restore();
+                    } else {
+                        self.canvas.draw_image_nine(
+                            cached_shadow_image,
+                            center,
+                            draw_bounds,
+                            skia_safe::FilterMode::Linear,
+                            paint.as_ref(),
+                        );
+                    }
+                    return;
+                }
+            }
+            if scale < 1.0 {
+                let src_rect = skia_safe::Rect::from_wh(
+                    (tex_size.width * scale).max(1.0),
+                    (tex_size.height * scale).max(1.0),
+                );
+                let paint = self.default_paint().unwrap_or_default();
+                self.canvas.draw_image_rect_with_sampling_options(
+                    cached_shadow_image,
+                    Some((
+                        &src_rect,
+                        skia_safe::canvas::SrcRectConstraint::Fast,
+                    )),
+                    draw_bounds,
+                    skia_safe::SamplingOptions::from(skia_safe::FilterMode::Linear),
+                    &paint,
+                );
+            } else {
+                self.canvas.draw_image(
+                    cached_shadow_image,
+                    skia_safe::Point::new(draw_bounds.left, draw_bounds.top),
+                    self.default_paint().as_ref(),
+                );
+            }
+        } else {
             // Inset image is sized exactly to the geometry; blit at origin.
             self.canvas.draw_image(
                 cached_shadow_image,
                 skia_safe::Point::new(0., 0.),
-                self.default_paint().as_ref(),
-            );
-        } else {
-            let blur = box_shadow.blur() * self.scale_factor;
-            let pad = blur.get() + spread.get().max(0.);
-            self.canvas.draw_image(
-                cached_shadow_image,
-                to_skia_point(offset - PhysicalPoint::new(pad, pad).to_vector()),
                 self.default_paint().as_ref(),
             );
         }
@@ -1319,26 +1439,40 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
         if Opacity::need_layer(item_rc, opacity) {
+            let window_adapter = WindowInner::from_pub(self.window).window_adapter();
+            let child_bounds = i_slint_core::properties::evaluate_no_tracking(|| {
+                i_slint_core::item_rendering::item_children_bounding_rect(item_rc, &window_adapter)
+            });
+            if child_bounds.size.width <= 0.0 || child_bounds.size.height <= 0.0 {
+                return RenderingResult::ContinueRenderingWithoutChildren;
+            }
+            let sf = self.scale_factor.get();
+            let phys_bounds = skia_safe::Rect::from_xywh(
+                child_bounds.origin.x * sf - 2.0,
+                child_bounds.origin.y * sf - 2.0,
+                child_bounds.size.width * sf + 4.0,
+                child_bounds.size.height * sf + 4.0,
+            );
+            if self.canvas.quick_reject(&phys_bounds) {
+                return RenderingResult::ContinueRenderingWithoutChildren;
+            }
             {
                 #[cfg(target_os = "android")]
                 let _trace =
                     crate::renderer_trace::Section::new(c"Chatter Skia opacity save layer");
                 #[cfg(target_os = "android")]
                 if crate::renderer_trace::enabled() {
-                    // No allocation bounds were supplied. Report only the
-                    // current device clip's bounding area, never allocation.
                     let clip = self.canvas.device_clip_bounds();
                     crate::renderer_trace::counter(
                         c"Chatter opacity current device clip bbox px2",
                         clip.map_or(0, |clip| i64::from(clip.width()) * i64::from(clip.height())),
                     );
                 }
-                self.canvas.save_layer_alpha(None, (opacity * 255.) as u32);
+                self.canvas
+                    .save_layer_alpha(Some(phys_bounds), (opacity * 255.) as u32);
             }
             self.state_stack.push(self.current_state);
             self.current_state.alpha = 1.0;
-
-            let window_adapter = WindowInner::from_pub(self.window).window_adapter();
 
             i_slint_core::item_rendering::render_item_children(
                 self,
@@ -1459,13 +1593,7 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
         &mut self,
         color: &i_slint_core::Color,
     ) -> Option<Self::PlatformBrush> {
-        if color.alpha() == 0 {
-            None
-        } else {
-            let mut paint = self.default_paint().unwrap_or_default();
-            paint.set_shader(crate::color_shader(color));
-            Some(paint)
-        }
+        self.solid_color_paint(color)
     }
 
     fn platform_text_stroke_brush(

@@ -30,10 +30,23 @@ impl ChatterClient {
         draft: ComposerDraft,
         entering: &str,
     ) -> ComposerDraft {
+        self.swap_composer_draft_ex(leaving, draft, entering).0
+    }
+
+    /// Like [`swap_composer_draft`](Self::swap_composer_draft), also reporting
+    /// whether the parked draft for `leaving` actually changed (so callers can
+    /// skip rebuilding sidebar preview rows on unchanged switches).
+    pub fn swap_composer_draft_ex(
+        &self,
+        leaving: &str,
+        draft: ComposerDraft,
+        entering: &str,
+    ) -> (ComposerDraft, bool) {
         // A queued navigation callback can arrive after sign-out cleared the
         // store but before the old UI text was cleared: a changed session
         // discards `draft` rather than parking it under the new account.
         let (mut drafts, changed_session) = self.composer_drafts_for_session();
+        let mut leaving_changed = false;
         if !changed_session && !leaving.is_empty() {
             let unchanged = drafts
                 .get(leaving)
@@ -44,13 +57,17 @@ impl ChatterClient {
                 drafts.insert(leaving.to_owned(), draft);
             }
             if !unchanged {
+                leaving_changed = true;
                 self.persist_composer_drafts(&drafts);
             }
         }
         *self.composer_owner.lock() = entering.to_owned();
         // The entry stays in the map while shown, so a restart before the
         // next autosave still finds it.
-        drafts.get(entering).cloned().unwrap_or_default()
+        (
+            drafts.get(entering).cloned().unwrap_or_default(),
+            leaving_changed,
+        )
     }
 
     // ── Conversation listing ────────────────────────────────────────

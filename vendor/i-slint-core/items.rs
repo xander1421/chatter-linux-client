@@ -1060,29 +1060,61 @@ impl Item for Opacity {
 }
 
 impl Opacity {
+    fn is_non_painting_item(item: &ItemRc) -> bool {
+        let borrow = item.borrow();
+        ItemRef::downcast_pin::<Empty>(borrow).is_some()
+            || ItemRef::downcast_pin::<TouchArea>(borrow).is_some()
+            || ItemRef::downcast_pin::<FocusScope>(borrow).is_some()
+            || ItemRef::downcast_pin::<Clip>(borrow).is_some()
+            || ItemRef::downcast_pin::<Transform>(borrow).is_some()
+            || ItemRef::downcast_pin::<Flickable>(borrow).is_some()
+            || ItemRef::downcast_pin::<DragArea>(borrow).is_some()
+            || ItemRef::downcast_pin::<DropArea>(borrow).is_some()
+            || ItemRef::downcast_pin::<ContextMenu>(borrow).is_some()
+            || ItemRef::downcast_pin::<SwipeGestureHandler>(borrow).is_some()
+    }
+
+    fn requires_isolated_layer(item: &ItemRc) -> bool {
+        let borrow = item.borrow();
+        ItemRef::downcast_pin::<Opacity>(borrow).is_some()
+            || ItemRef::downcast_pin::<Layer>(borrow).is_some()
+            || ItemRef::downcast_pin::<Backdrop>(borrow).is_some()
+    }
+
+    fn count_painting_descendants(parent: &ItemRc, count: &mut usize) -> bool {
+        let mut child = parent.first_child();
+        while let Some(c) = child {
+            if Self::requires_isolated_layer(&c) {
+                *count = 2;
+                return true;
+            }
+            if !Self::is_non_painting_item(&c) {
+                *count += 1;
+                if *count > 1 {
+                    return true;
+                }
+            }
+            if Self::count_painting_descendants(&c, count) {
+                return true;
+            }
+            child = c.next_sibling();
+        }
+        false
+    }
+
     // This function determines the optimization opportunities for not having to render the
     // children of the Opacity element into a layer:
-    //  *  The opacity item typically only one child (this is not guaranteed). If that item has
-    //     no children, then we can skip the layer and apply the opacity directly. This is not perfect though,
-    //     for example if the compiler inserts another synthetic element between the `Opacity` and the actual child,
-    //     then this check will apply a layer even though it might not actually be necessary.
-    //  * If the vale of the opacity is 1.0 then we don't need to do anything.
+    //  * If opacity is 1.0, no layer is needed.
+    //  * Walk descendants ignoring non-painting wrappers (TouchArea, FocusScope, Empty, etc.).
+    //    If at most one visual painting item exists and no nested Opacity/Layer/Backdrop is
+    //    present, multiplying alpha directly on that single draw is pixel-identical and avoids
+    //    allocating a full offscreen saveLayer FBO.
     pub fn need_layer(self_rc: &ItemRc, opacity: f32) -> bool {
         if opacity == 1.0 {
             return false;
         }
-
-        let opacity_child = match self_rc.first_child() {
-            Some(first_child) => first_child,
-            None => return false, // No children? Don't need a layer then.
-        };
-
-        if opacity_child.next_sibling().is_some() {
-            return true; // If the opacity item has more than one child, then we need a layer
-        }
-
-        // If the target of the opacity has any children then we need a layer
-        opacity_child.first_child().is_some()
+        let mut painting_count = 0usize;
+        Self::count_painting_descendants(self_rc, &mut painting_count) || painting_count > 1
     }
 }
 

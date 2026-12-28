@@ -311,7 +311,7 @@ export component MainWindow inherits Window {
 
     // Let a newly mounted conversation lay out offscreen before its push.
     chat-enter-frame := Timer {
-        interval: 16ms;
+        interval: 1ms;
         triggered => {
             self.stop();
             if SidebarPane.mobile-show-chat { root.chat-push-progress = 1; }
@@ -804,7 +804,7 @@ export component MainWindow inherits Window {
         TouchArea {
             width: root.width;
             height: root.height;
-            visible: CallView.keyguard-call-id == "";
+            visible: CallView.keyguard-call-id == "" && !AppLockPane.locked;
             enabled: self.visible;
             // Parent hit testing observes pointer movement before child controls handle it.
             changed mouse-x => { Appearance.keyboard-focus-visible = false; }

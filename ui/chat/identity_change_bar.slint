@@ -28,7 +28,7 @@ import { Appearance } from "../theme/appearance.slint";
 export component IdentityChangeBar inherits Rectangle {
     property <bool> entered: false;
     Timer {
-        interval: 16ms;
+        interval: 1ms;
         running: !root.entered;
         triggered => { root.entered = true; }
     }

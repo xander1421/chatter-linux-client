@@ -158,13 +158,17 @@ pub fn wire_reaction_selected(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
             // Accepted intent (valid target scope, queued): every reaction
             // route lands here, so this is where the account's recent emoji
             // learn the pick — under the owner and session captured above.
-            ui_ctx.record_recent_emoji(
-                chatter_core::client::PickerHistoryScope {
-                    owner,
-                    session_revision,
-                },
-                &emoji_str,
-            );
+            let record_ctx = ui_ctx.clone();
+            let record_emoji = emoji_str;
+            tokio::task::spawn_blocking(move || {
+                record_ctx.record_recent_emoji(
+                    chatter_core::client::PickerHistoryScope {
+                        owner,
+                        session_revision,
+                    },
+                    &record_emoji,
+                );
+            });
         },
     );
 }

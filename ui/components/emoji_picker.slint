@@ -311,8 +311,10 @@ export component EmojiPicker inherits GlassSurface {
                 height: 100%;
                 viewport-height: Math.ceil(root.emoji-list.length / root.emoji-columns) * root.cell;
 
-                // Grid container
+                // Grid container: lift the whole grid once instead of animating
+                // per-cell y and opacity (parent VerticalLayout already fades).
                 Rectangle {
+                    y: (1.0 - root.reveal-progress) * 12px;
                     width: parent.width;
                     height: parent.viewport-height;
 
@@ -321,10 +323,7 @@ export component EmojiPicker inherits GlassSurface {
                         property <int> grid-col: mod(index, root.emoji-columns);
 
                         x: grid-col * root.emoji-cell-stride + (root.emoji-cell-stride - root.cell) / 2;
-                        y: grid-row * root.cell + (1.0 - root.reveal-progress) * 12px;
-                        opacity: root.reveal-progress;
-                        animate y { duration: Materials.motion-standard; easing: Materials.spring; }
-                        animate opacity { duration: Materials.motion-quick; easing: Materials.settle; }
+                        y: grid-row * root.cell;
                         width: root.cell;
                         height: root.cell;
                         border-radius: Spacing.radius-control;
@@ -337,8 +336,12 @@ export component EmojiPicker inherits GlassSurface {
                         Text {
                             text: emoji-data.emoji;
                             font-family: Typography.font-family-emoji;
-                            font-size: emoji-area.pressed ? Typography.xl * 0.82 : Typography.xl;
-                            animate font-size { duration: Materials.motion-quick; easing: Materials.spring; }
+                            font-size: Typography.xl;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            transform-scale-x: emoji-area.pressed ? 82% : 100%;
+                            transform-scale-y: emoji-area.pressed ? 82% : 100%;
+                            animate transform-scale-x { duration: Materials.motion-quick; easing: Materials.spring; }
+                            animate transform-scale-y { duration: Materials.motion-quick; easing: Materials.spring; }
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }

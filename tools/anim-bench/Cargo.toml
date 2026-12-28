@@ -1,0 +1,38 @@
+# Standalone real-Skia animation & visual-parity benchmark harness.
+# Compiles ONLY Chatter's real .slint animation components against the exact
+# vendored i-slint-core + i-slint-renderer-skia + skia-safe (~4s rebuilds).
+# Supports both CPU Raster (`--backend raster`) and real OpenGL/EGL GPU
+# (`--backend gpu`, using a real EGL pbuffer + GrDirectContext + glFinish).
+[package]
+name = "chatter-anim-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std"] }
+i-slint-core = { path = "../../vendor/i-slint-core", features = ["std", "image-decoders", "svg"] }
+i-slint-renderer-skia = { path = "../../vendor/i-slint-renderer-skia", default-features = false, features = ["opengl"] }
+skia-safe = { version = "=0.153.3", features = ["gl", "textlayout"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25.9", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[patch.crates-io]
+fontique = { path = "../../vendor/fontique" }
+parley = { path = "../../vendor/parley" }
+i-slint-backend-winit = { path = "../../vendor/i-slint-backend-winit" }
+i-slint-compiler = { path = "../../vendor/i-slint-compiler" }
+i-slint-core = { path = "../../vendor/i-slint-core" }
+i-slint-renderer-skia = { path = "../../vendor/i-slint-renderer-skia" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

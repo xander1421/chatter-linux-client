@@ -149,23 +149,52 @@ fn with_text_layout<R>(
     let line_breaking = guard.take_line_breaking();
     let paragraphs = guard.take();
     // Logical elision is a display-only substitution. Never put its shortened
-    // paragraphs into the shared shaping cache used by measurement and hit testing.
-    let logical_elision = logical_source.as_ref().and_then(|source| {
+    // paragraphs into the shared shaping cache used by measurement and hit testing;
+    // cache them separately by physical max-width so frames at steady width skip
+    // per-frame binary-search reshaping.
+    let elision_width = logical_source.as_ref().and_then(|_| {
         let width = (options.max_width? * scale_factor).get();
-        let overflows = paragraphs.first()
+        let overflows = paragraphs
+            .first()
             .is_some_and(|p| p.layout.calculate_content_widths().max > width);
-        overflows.then(|| logically_elided_text(layout_builder, &mut font_ctx, source, width)).flatten()
+        overflows.then_some(width)
     });
-    let (layout, original) = if let Some(elided) = logical_elision {
-        let display = create_text_paragraphs(
-            layout_builder, &mut font_ctx, PlainOrStyledText::Plain(elided.as_str().into()),
-            Color::default(),
-        );
+    let (layout, original, elision_width_bits) = if let Some(width) = elision_width {
+        let width_bits = width.to_bits();
         let options = LayoutOptions { text_overflow: TextOverflow::Clip, ..options };
-        (layout(layout_builder, &mut font_ctx, display, scale_factor, options, None),
-            Some((paragraphs, line_breaking)))
+        if let Some((cached_display, cached_lb)) = guard.take_display_elision(width_bits) {
+            (
+                layout(layout_builder, &mut font_ctx, cached_display, scale_factor, options, cached_lb),
+                Some((paragraphs, line_breaking)),
+                Some(width_bits),
+            )
+        } else if let Some(elided) =
+            logically_elided_text(layout_builder, &mut font_ctx, logical_source.as_ref().unwrap(), width)
+        {
+            let display = create_text_paragraphs(
+                layout_builder,
+                &mut font_ctx,
+                PlainOrStyledText::Plain(elided.as_str().into()),
+                Color::default(),
+            );
+            (
+                layout(layout_builder, &mut font_ctx, display, scale_factor, options, None),
+                Some((paragraphs, line_breaking)),
+                Some(width_bits),
+            )
+        } else {
+            (
+                layout(layout_builder, &mut font_ctx, paragraphs, scale_factor, options, line_breaking),
+                None,
+                None,
+            )
+        }
     } else {
-        (layout(layout_builder, &mut font_ctx, paragraphs, scale_factor, options, line_breaking), None)
+        (
+            layout(layout_builder, &mut font_ctx, paragraphs, scale_factor, options, line_breaking),
+            None,
+            None,
+        )
     };
     drop(font_ctx);
 
@@ -177,10 +206,16 @@ fn with_text_layout<R>(
     }
 
     let result = f(&layout);
-    let (paragraphs, line_breaking) = original.unwrap_or_else(|| {
+    let (paragraphs, line_breaking) = if let Some((orig_paragraphs, orig_lb)) = original {
+        if let Some(width_bits) = elision_width_bits {
+            let (elided_paragraphs, elided_lb) = layout.dismantle();
+            guard.restore_display_elision(width_bits, elided_paragraphs, Some(elided_lb));
+        }
+        (orig_paragraphs, orig_lb)
+    } else {
         let (paragraphs, line_breaking) = layout.dismantle();
         (paragraphs, Some(line_breaking))
-    });
+    };
     guard.restore(paragraphs, line_breaking);
     Some(result)
 }
