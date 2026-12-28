@@ -269,6 +269,11 @@ impl ChatterClient {
         crate::network::connection::tor_status().as_i32()
     }
 
+    /// Subscribe to process-global Tor status code changes without polling.
+    pub fn subscribe_tor_status(&self) -> tokio::sync::watch::Receiver<i32> {
+        crate::network::connection::subscribe_tor_status()
+    }
+
     /// Whether bounded onion dial tracing was enabled for this process.
     pub fn tor_stage_trace_active() -> bool {
         #[cfg(feature = "onion")]
@@ -397,6 +402,17 @@ impl ChatterClient {
 
     pub fn is_app_visible(&self) -> bool {
         self.services.chat_state.is_app_visible()
+    }
+
+    /// Subscribe to process-global app visibility edges so UI tickers park
+    /// cleanly while backgrounded or screen-off.
+    pub fn subscribe_app_visible(&self) -> tokio::sync::watch::Receiver<bool> {
+        crate::network::connection::subscribe_app_visible()
+    }
+
+    /// Park until the visibility watch reports foreground (`true`).
+    pub async fn await_app_visible(rx: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+        crate::network::connection::await_foreground(rx).await
     }
 
     pub fn session_guard(&self) -> SessionGuard {

@@ -120,32 +120,65 @@ impl ChatterClient {
         self.channel_delivery_shutdown
             .store(false, Ordering::SeqCst);
         tokio::spawn(async move {
-            let mut retry = tokio::time::interval(std::time::Duration::from_secs(5));
-            retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut streams = crate::network::connection::subscribe_streams_active();
+            let mut retry_delay: Option<std::time::Duration> = Some(std::time::Duration::ZERO);
             loop {
                 tokio::select! {
                     _ = stored.notified() => {},
-                    _ = retry.tick() => {},
+                    _ = async {
+                        match retry_delay {
+                            Some(d) => tokio::time::sleep(d).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {},
+                    changed = streams.changed(), if !*streams.borrow() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
                 }
                 let auth = client.auth_state().get();
                 let Some(owner) = auth.current_user_id.filter(|_| !auth.session_ended) else {
+                    retry_delay = None;
                     continue;
                 };
                 let db = client.services.database.clone();
                 let load_db = db.clone();
-                let batch = match db
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let (batch, next_retry_ms) = match db
                     .run_blocking(move || {
-                        ChannelDeliveryRepository::new(load_db)
-                            .due(owner, chrono::Utc::now().timestamp_millis())
+                        let repo = ChannelDeliveryRepository::new(load_db);
+                        let due = repo.due(owner, now_ms)?;
+                        let next = if due.is_empty() {
+                            repo.next_retry_after_ms(owner)?
+                        } else {
+                            None
+                        };
+                        Ok::<_, crate::error::StorageError>((due, next))
                     })
                     .await
                 {
-                    Ok(batch) => batch,
+                    Ok(pair) => pair,
                     Err(error) => {
                         tracing::warn!(%error, "Cannot read durable delivery intents");
+                        retry_delay = if crate::network::connection::streams_are_active() {
+                            Some(std::time::Duration::from_secs(5))
+                        } else {
+                            None
+                        };
                         continue;
                     }
                 };
+                if batch.is_empty() {
+                    retry_delay = match next_retry_ms {
+                        Some(at_ms) if crate::network::connection::streams_are_active() => {
+                            let wait_ms = (at_ms - now_ms).clamp(1_000, 60_000) as u64;
+                            Some(std::time::Duration::from_millis(wait_ms))
+                        }
+                        _ => None,
+                    };
+                    continue;
+                }
                 let full_batch = batch.len() == 50;
                 let mut channels = std::collections::HashMap::new();
                 for item in batch {
@@ -155,8 +188,10 @@ impl ChatterClient {
                         .push(item);
                 }
                 // Independent channels make progress despite another channel's timeout.
+                let any_failed = std::sync::Arc::new(AtomicBool::new(false));
                 futures::stream::iter(channels).for_each_concurrent(4, |((channel, author), items)| {
                     let client = client.clone();
+                    let any_failed = any_failed.clone();
                     let revision = auth.session_revision;
                     async move {
                         let current = client.auth_state().get();
@@ -167,6 +202,7 @@ impl ChatterClient {
                         let result = client.conversation(ActiveConversation::Channel(channel))
                             .send_durable_channel_delivery(author, &timestamps).await;
                         if let Err(error) = &result {
+                            any_failed.store(true, Ordering::Relaxed);
                             tracing::warn!(%channel, %error, "Channel delivery batch awaits retry");
                         }
                         let db = client.services.database.clone();
@@ -180,8 +216,14 @@ impl ChatterClient {
                     }
                 }).await;
                 if full_batch {
-                    stored.notify_one();
+                    retry_delay = Some(std::time::Duration::ZERO);
                     tokio::task::yield_now().await;
+                } else if any_failed.load(Ordering::Relaxed)
+                    && crate::network::connection::streams_are_active()
+                {
+                    retry_delay = Some(std::time::Duration::from_secs(5));
+                } else {
+                    retry_delay = None;
                 }
             }
         })
@@ -210,13 +252,17 @@ impl ChatterClient {
         let client = Arc::clone(self);
         let mut domain_rx = self.services.event_bus.subscribe_domain();
         tokio::spawn(async move {
-            // Wait for the first incoming or outgoing call to create the worker.
+            // Wait for the first incoming or outgoing call to create the worker
+            // without polling.
+            let mut ready = client.ctx.subscribe_call_service_ready();
             let (worker, mut rx) = loop {
                 if let Some(w) = client.ctx.get_call_service() {
                     let rx = w.subscribe_room_events();
                     break (w.clone(), rx);
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if ready.changed().await.is_err() {
+                    return;
+                }
             };
 
             use crate::calls::LiveKitRoomEvent;
@@ -536,10 +582,23 @@ impl ChatterClient {
                 .filter(|s| *s > 0)
                 .unwrap_or(10);
             tokio::spawn(async move {
+                let mut streams = crate::network::connection::subscribe_streams_active();
                 let mut ticker =
                     tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
-                    ticker.tick().await;
+                    if !crate::network::connection::await_foreground(&mut streams).await {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = ticker.tick() => {}
+                        res = streams.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     match crate::services::disappearing::reap_expired(&db) {
                         Ok(gone) if !gone.is_empty() => {
                             tracing::info!(

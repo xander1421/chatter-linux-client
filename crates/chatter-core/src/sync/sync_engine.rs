@@ -505,9 +505,29 @@ async fn drive<F, Fut>(
     // Consecutive failed cycles. Reset only by a cycle that succeeds, never by
     // a connectivity edge.
     let mut failures: u32 = 0;
+    let mut streams = crate::network::connection::subscribe_streams_active();
     loop {
         if *shutdown.borrow() {
             return;
+        }
+        // Park periodic full sync while backgrounded on mobile: push wakes
+        // trigger targeted inbox/channel catch-up; running full ListChannels +
+        // GetMessages + ListFriends every 5 min screen-off re-opens QUIC all night.
+        if !*streams.borrow() {
+            tokio::select! {
+                biased;
+                res = shutdown.changed() => {
+                    if res.is_err() || *shutdown.borrow() {
+                        return;
+                    }
+                }
+                active = crate::network::connection::await_foreground(&mut streams) => {
+                    if !active {
+                        return;
+                    }
+                }
+            }
+            continue;
         }
         // A failed cycle must not be swallowed by the freshness skip. A
         // healthy one still yields to a catch-up that just finished.

@@ -333,6 +333,27 @@ fn stop_inline_timer() {
     tracing::debug!("Stopped inline GIF animation timer");
 }
 
+/// Pause the 30fps inline GIF timer without discarding decoded frames.
+pub(super) fn pause_inline_timer() {
+    stop_inline_timer();
+}
+
+/// Resume the inline GIF timer if any inline/picker GIFs are currently visible.
+pub(super) fn resume_inline_timer_if_needed() {
+    let has_inline = ANIMATED.with(|targets| !targets.borrow().is_empty())
+        && INLINE_WINDOW.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .and_then(|weak| weak.upgrade())
+                .is_none_or(|w| {
+                    !w.get_compact_layout() || w.global::<crate::SidebarPane>().get_mobile_show_chat()
+                })
+        });
+    if has_inline || super::picker::has_picker_gifs() {
+        start_inline_timer_if_needed();
+    }
+}
+
 /// Advance the inline GIFs on the rows the message list has on screen, and
 /// write the frames that changed into their attachment rows.
 ///
@@ -346,7 +367,11 @@ fn tick_inline_gifs(elapsed_ms: u64) {
     else {
         return;
     };
-    if ANIMATED.with(|targets| targets.borrow().is_empty()) && !super::picker::has_picker_gifs() {
+    let chat_hidden_on_mobile =
+        w.get_compact_layout() && !w.global::<crate::SidebarPane>().get_mobile_show_chat();
+    if (ANIMATED.with(|targets| targets.borrow().is_empty()) || chat_hidden_on_mobile)
+        && !super::picker::has_picker_gifs()
+    {
         stop_inline_timer();
         return;
     }

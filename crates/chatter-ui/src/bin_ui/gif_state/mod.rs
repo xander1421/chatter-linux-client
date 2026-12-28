@@ -16,6 +16,29 @@ pub use inline::*;
 pub use picker::*;
 pub use viewer::*;
 
+/// Pause all GIF animation timers when backgrounded/locked and resume when visible.
+pub fn set_app_visible(visible: bool) {
+    if visible {
+        inline::resume_inline_timer_if_needed();
+        viewer::resume_viewer_timer_if_needed();
+    } else {
+        inline::pause_inline_timer();
+        viewer::pause_viewer_timer();
+    }
+}
+
+/// Stop inline GIF animation when mobile navigates back to the chat list.
+pub fn pause_inline_for_chat_list() {
+    if !picker::has_picker_gifs() {
+        inline::pause_inline_timer();
+    }
+}
+
+/// Resume inline GIF animation when entering a conversation on mobile.
+pub fn resume_inline_if_needed() {
+    inline::resume_inline_timer_if_needed();
+}
+
 /// Maximum frames to store per GIF animation (viewer).
 pub(crate) const MAX_VIEWER_FRAMES: usize = 100;
 

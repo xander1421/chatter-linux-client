@@ -128,10 +128,28 @@ impl ChatterClient {
         }
         let client = self.clone();
         *task = Some(tokio::spawn(async move {
+            let mut streams = crate::network::connection::subscribe_streams_active();
             let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut ticks: u32 = 0;
             loop {
-                interval.tick().await;
+                // Park presence heartbeats while backgrounded on mobile: contacts
+                // expire unrefreshed status naturally (5m PRESENCE_STALE_SECS)
+                // instead of waking the radio and re-opening QUIC every 2 min
+                // all night. Foreground resume publishes Online via
+                // `record_presence_activity`.
+                if !crate::network::connection::await_foreground(&mut streams).await {
+                    break;
+                }
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    res = streams.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 ticks = ticks.wrapping_add(1);
                 // Every two minutes, inside the server's five-minute presence
                 // window: contacts expire a status that stops being refreshed
@@ -140,12 +158,6 @@ impl ChatterClient {
                 if ticks % 4 == 0 {
                     let current = client.presence_controller.state.lock().await.current;
                     if current != PresenceStatus::Offline {
-                        // Bounded: this loop is the only heartbeat. One refresh
-                        // that never returned (the app pool has no request
-                        // deadline) ended every later one, and contacts read
-                        // "last seen N min ago" while the app was open (prod,
-                        // 2026-11-13: no refresh reached the server after a
-                        // restart). Dropping it releases the publication turn.
                         let _ = tokio::time::timeout(
                             HEARTBEAT_DEADLINE,
                             client.refresh_identified_presence(revision),
@@ -159,6 +171,17 @@ impl ChatterClient {
                 // timeout backgrounds the app when it is really unattended.
                 #[cfg(target_os = "android")]
                 if client.is_app_visible() {
+                    continue;
+                }
+                // Pre-check before acquiring the publication semaphore so idle
+                // ticks do not log `call_setup::presence_*` when already Away.
+                let needs_away = {
+                    let state = client.presence_controller.state.lock().await;
+                    state.manual.is_none()
+                        && state.current == PresenceStatus::Online
+                        && state.last_activity.elapsed() > Duration::from_secs(300)
+                };
+                if !needs_away {
                     continue;
                 }
                 client

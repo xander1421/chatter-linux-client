@@ -516,6 +516,7 @@ pub fn handle_back(window: &MainWindow) -> bool {
         window
             .global::<crate::SidebarPane>()
             .set_mobile_show_chat(false);
+        crate::bin_ui::gif_state::pause_inline_for_chat_list();
         return true;
     }
 
@@ -555,6 +556,7 @@ pub fn handle_back(window: &MainWindow) -> bool {
         window
             .global::<crate::SidebarPane>()
             .set_mobile_show_chat(false);
+        crate::bin_ui::gif_state::pause_inline_for_chat_list();
         return true;
     }
 

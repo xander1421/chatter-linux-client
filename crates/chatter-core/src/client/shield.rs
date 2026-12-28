@@ -98,6 +98,12 @@ impl ChatterClient {
         {
             let pool = self.services.grpc_pool.clone();
             let shield = self.anon_mode_enabled();
+            // Do not bootstrap Arti Tor or preconnect hidden-service circuits
+            // when Shield is off and the user has no secret conversations.
+            let has_secret_chats = shield || self.has_secret_conversations();
+            if !has_secret_chats {
+                return;
+            }
             // A network transition invalidates the h2 connections, not just
             // Arti's directory. Do this before scheduling warmup so sends and
             // polls cannot keep borrowing the old channel while it redials.
@@ -148,6 +154,20 @@ impl ChatterClient {
                 }
             });
         }
+    }
+
+    #[cfg(feature = "onion")]
+    fn has_secret_conversations(&self) -> bool {
+        let Ok(conn) = self.services.database.read_connection() else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM anon_dm_conversations LIMIT 1) \
+             OR EXISTS(SELECT 1 FROM anon_groups LIMIT 1)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
     }
 
     /// Read the in-memory anon-mode flag.

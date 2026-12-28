@@ -62,6 +62,8 @@ pub struct AppContext {
     device_inbox_provider: Arc<std::sync::OnceLock<Arc<DeviceInboxProvider>>>,
     #[cfg(feature = "media")]
     call_service: Arc<std::sync::OnceLock<CallWorkerHandle>>,
+    #[cfg(feature = "media")]
+    call_service_ready: tokio::sync::watch::Sender<bool>,
 }
 
 impl AppContext {
@@ -103,6 +105,8 @@ impl AppContext {
         let device_inbox_provider = Arc::new(std::sync::OnceLock::new());
         #[cfg(feature = "media")]
         let call_service = Arc::new(std::sync::OnceLock::new());
+        #[cfg(feature = "media")]
+        let (call_service_ready, _) = tokio::sync::watch::channel(false);
 
         let services = Arc::new(ServiceContainer::new(&infrastructure)?);
 
@@ -125,6 +129,8 @@ impl AppContext {
             device_inbox_provider,
             #[cfg(feature = "media")]
             call_service,
+            #[cfg(feature = "media")]
+            call_service_ready,
         })
     }
 
@@ -217,6 +223,13 @@ impl AppContext {
             );
             handle
         });
+        let _ = self.call_service_ready.send(true);
+    }
+
+    /// Subscribe to call-service initialization without busy-polling.
+    #[cfg(feature = "media")]
+    pub fn subscribe_call_service_ready(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.call_service_ready.subscribe()
     }
 
     /// Get the call worker handle.

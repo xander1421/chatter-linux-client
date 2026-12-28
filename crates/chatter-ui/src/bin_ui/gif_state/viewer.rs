@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 thread_local! {
     static STATE: RefCell<Option<super::inline::InlineGifState>> = const { RefCell::new(None) };
     static TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static WINDOW: RefCell<Option<Weak<MainWindow>>> = const { RefCell::new(None) };
     // Identifies this opening, including close/reopen of the same attachment.
     static GENERATION: RefCell<u64> = const { RefCell::new(0) };
 }
@@ -147,6 +148,7 @@ pub fn start_gif_animation_and_inline(
 }
 
 fn start_timer(window: Weak<MainWindow>) {
+    WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
     let timer = Timer::default();
     let mut last = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
@@ -201,7 +203,12 @@ pub fn start_viewer_from_inline(attachment_id: &str, window: &Weak<MainWindow>) 
 
 pub fn stop_gif_animation() {
     TIMER.with(|t| {
-        t.borrow_mut().take();
+        if let Some(timer) = t.borrow_mut().take() {
+            timer.stop();
+        }
+    });
+    WINDOW.with(|w| {
+        w.borrow_mut().take();
     });
     STATE.with(|s| {
         s.borrow_mut().take();
@@ -210,4 +217,25 @@ pub fn stop_gif_animation() {
         let next = g.borrow().wrapping_add(1);
         *g.borrow_mut() = next;
     });
+}
+
+/// Pause viewer GIF playback on background/screen-off without discarding frames.
+pub(super) fn pause_viewer_timer() {
+    TIMER.with(|t| {
+        if let Some(timer) = t.borrow_mut().take() {
+            timer.stop();
+        }
+    });
+}
+
+/// Resume viewer GIF playback on foreground if a GIF is still open.
+pub(super) fn resume_viewer_timer_if_needed() {
+    let has_state = STATE.with(|s| s.borrow().is_some());
+    let running = TIMER.with(|t| t.borrow().is_some());
+    if !has_state || running {
+        return;
+    }
+    if let Some(window) = WINDOW.with(|w| w.borrow().clone()) {
+        start_timer(window);
+    }
 }

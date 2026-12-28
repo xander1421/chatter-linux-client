@@ -65,6 +65,14 @@ class PlatformPoliciesTest {
     }
 
     @Test
+    fun keepAliveAlarmSkippedWhenUnifiedPushIsActive() {
+        assertTrue(needsKeepAliveAlarm(signedIn = true, stopRequested = false, hasUnifiedPushDistributor = false))
+        assertFalse(needsKeepAliveAlarm(signedIn = true, stopRequested = false, hasUnifiedPushDistributor = true))
+        assertFalse(needsKeepAliveAlarm(signedIn = true, stopRequested = true, hasUnifiedPushDistributor = false))
+        assertFalse(needsKeepAliveAlarm(signedIn = false, stopRequested = false, hasUnifiedPushDistributor = false))
+    }
+
+    @Test
     fun aPendingResetWinsOverAPendingEndpoint() {
         assertEquals("", pendingPush(true, "https://push.example/up"))
         assertEquals("https://push.example/up", pendingPush(false, "https://push.example/up"))

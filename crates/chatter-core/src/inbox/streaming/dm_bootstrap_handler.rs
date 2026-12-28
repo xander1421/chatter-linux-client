@@ -107,6 +107,7 @@ const BOOTSTRAP_REPLY_IDLE_SECS: u64 = 60;
 
 async fn next_bootstrap_retry(
     wait: Duration,
+    allow_idle_timer: bool,
     notify: &tokio::sync::Notify,
     keys: &mut broadcast::Receiver<DomainEvent>,
 ) -> bool {
@@ -114,7 +115,7 @@ async fn next_bootstrap_retry(
         return false;
     }
     tokio::select! {
-        _ = tokio::time::sleep(wait) => false,
+        _ = tokio::time::sleep(wait), if allow_idle_timer => false,
         _ = notify.notified() => false,
         _ = crate::services::message::core::wait_for_key_verification(keys) => true,
     }
@@ -245,6 +246,7 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
         let bootstrap_notify = database.subscribe_bootstrap_replies();
         let mut reply_wait = Duration::ZERO;
         let mut keys = event_bus.subscribe_domain();
+        let mut streams = crate::network::connection::subscribe_streams_active();
         let mut recovery_tick = tokio::time::interval(Duration::from_secs(30));
         recovery_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -255,8 +257,17 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
         let mut bootstrap_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
 
         loop {
+            let active = *streams.borrow();
             tokio::select! {
-                key_updated = next_bootstrap_retry(reply_wait, &bootstrap_notify, &mut keys), if bootstrap_tasks.len() < 24 => {
+                res = streams.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    if *streams.borrow() {
+                        reply_wait = Duration::ZERO;
+                    }
+                }
+                key_updated = next_bootstrap_retry(reply_wait, active, &bootstrap_notify, &mut keys), if bootstrap_tasks.len() < 24 => {
                     reply_wait = Duration::from_secs(BOOTSTRAP_REPLY_IDLE_SECS);
                     if let Ok(Some(owner)) = message_service.settings_repo.get_string(
                         crate::storage::repositories::settings_repo::keys::CURRENT_USER_ID
@@ -329,13 +340,10 @@ pub fn spawn_dm_bootstrap_handler_with_receiver(
                         reply_wait = next_bootstrap_reply_wait(&database, &owner);
                     }
                 },
-                _ = recovery_tick.tick() => {
+                _ = recovery_tick.tick(), if active => {
                     // Reissue of stuck OUTGOING bootstraps is retry work: skip it
                     // while backgrounded (Signal-mobile model). Incoming bootstrap
                     // events (event_rx arm below) stay live for push-driven delivery.
-                    if !crate::network::connection::streams_are_active() {
-                        continue;
-                    }
                     match pending_dms.active_peers() {
                         Ok(peers) => {
                             recovery.retain(|peer, _| peers.contains(peer));

@@ -285,6 +285,12 @@ impl ChatterClient {
             .map(|w| w.incoming_presentation_state())
     }
 
+    /// Subscribe to call-service initialization so listeners park instead of polling.
+    #[cfg(feature = "media")]
+    pub fn subscribe_call_service_ready(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.ctx.subscribe_call_service_ready()
+    }
+
     /// Subscribe to the orchestrator's broadcast stream. Returns `None`
     /// until the call service has been initialized (post-login).
     #[cfg(feature = "media")]

@@ -106,21 +106,24 @@ pub(super) fn run_call_worker(
         // priority so it can use the normal teardown/response arm immediately.
         let mut deferred_commands = VecDeque::new();
         let mut camera_health = tokio::time::interval(std::time::Duration::from_millis(500));
+        camera_health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut audio_device_health = tokio::time::interval(std::time::Duration::from_secs(2));
+        audio_device_health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Process commands
         loop {
             let deadline = orchestrator.incoming.values().map(|p| p.deadline).min();
+            let has_active_call = active_call.borrow().is_some();
             let cmd = if let Some(cmd) = deferred_commands.pop_front() {
                 cmd
             } else {
                 tokio::select! {
                     biased;
-                    _ = audio_device_health.tick() => {
+                    _ = audio_device_health.tick(), if !cfg!(target_os = "android") && has_active_call => {
                         #[cfg(not(target_os = "android"))]
                         room_manager.refresh_audio_devices();
                         continue;
                     }
-                    _ = camera_health.tick() => {
+                    _ = camera_health.tick(), if has_active_call => {
                         room_manager.recover_microphone_stream();
                         #[cfg(target_os = "android")]
                         room_manager.recover_audio_output_stream();

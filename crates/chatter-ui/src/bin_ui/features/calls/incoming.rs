@@ -729,11 +729,14 @@ pub fn wire_orchestrator_events(window: &MainWindow, ui_ctx: &Arc<ChatterClient>
     let weak = window.as_weak();
 
     slint::spawn_local(async move {
+        let mut ready = ui_ctx.subscribe_call_service_ready();
         let mut rx = loop {
             if let Some(rx) = ui_ctx.subscribe_call_orchestrator_events() {
                 break rx;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if ready.changed().await.is_err() {
+                return;
+            }
         };
 
         let Some(state) = ui_ctx.incoming_call_presentation_state() else { return };

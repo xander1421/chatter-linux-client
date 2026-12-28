@@ -91,9 +91,13 @@ impl ChatterClient {
                 return;
             };
             let label = user_id.to_string();
+            let mut streams = crate::network::connection::subscribe_streams_active();
             let mut last_mismatch = None;
             let mut alerted = false;
             while client.session_revision() == session.session_revision {
+                if !crate::network::connection::await_foreground(&mut streams).await {
+                    return;
+                }
                 let check = async {
                     let expected = client.signal().get_identity_public_key().await?;
                     let pool = &client.services.grpc_pool;

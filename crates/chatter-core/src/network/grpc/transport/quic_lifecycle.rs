@@ -122,10 +122,14 @@ impl Liveness {
     /// subscription, and no unary call lasts this long. Closing an unused
     /// connection stops its keepalives from waking the radio.
     const UNUSED: u32 = 30;
+    /// 10 s (2 ticks) without a STREAM frame while backgrounded
+    /// (`!streams_are_active()`): let any push-triggered catch-up RPC finish,
+    /// then drop the connection so 25 s QUIC PINGs and the 5 s timerfd stop.
+    const UNUSED_BACKGROUND: u32 = 2;
 
     /// Whether to end the connection, `now` ticks into its life, of which the
     /// CPU was awake for `awake`.
-    fn is_over(&mut self, now: u32, awake: u32, received: (u64, u64)) -> bool {
+    fn is_over(&mut self, now: u32, awake: u32, received: (u64, u64), streams_active: bool) -> bool {
         // Whatever is new arrived within a tick of the last check, because the
         // clock ticks as soon as a longer suspend ends.
         let arrived = now.min(self.checked_at + 1);
@@ -138,9 +142,14 @@ impl Liveness {
         }
         self.received = received;
         self.checked_at = now;
+        let unused_limit = if streams_active {
+            Self::UNUSED
+        } else {
+            Self::UNUSED_BACKGROUND
+        };
         awake - self.datagram_awake >= Self::SILENT_AWAKE
             || now - self.datagram_at >= Self::SERVER_GONE
-            || now - self.stream_at >= Self::UNUSED
+            || now - self.stream_at >= unused_limit
     }
 }
 
@@ -273,7 +282,8 @@ impl Connection<bytes::Bytes> for TrackedConnection {
             let received = (stats.udp_rx.datagrams, stats.frame_rx.stream);
             let awake = self.started.elapsed().as_millis() / self.tick.as_millis();
             let awake = u32::try_from(awake).unwrap_or(u32::MAX);
-            if self.liveness.is_over(now, awake, received) {
+            let streams_active = crate::network::connection::streams_are_active();
+            if self.liveness.is_over(now, awake, received, streams_active) {
                 self.retired = true;
                 return Poll::Ready(Err(ConnectionErrorIncoming::Timeout));
             }
@@ -340,42 +350,54 @@ mod tests {
         for beat in 1..200 {
             now += S25_SUSPEND;
             // Ten suspends to one tick of awake time; every wakeup is late.
-            assert!(!liveness.is_over(now, now / 10, (beat, beat)), "at {now}");
+            assert!(!liveness.is_over(now, now / 10, (beat, beat), true), "at {now}");
         }
     }
 
     #[test]
     fn connection_the_server_dropped_during_a_suspend_ends_at_the_wakeup() {
         let mut liveness = Liveness::default();
-        assert!(!liveness.is_over(1, 1, (5, 5)));
+        assert!(!liveness.is_over(1, 1, (5, 5), true));
         // A datagram that came just before the suspend is noticed only after
         // it, and must not count as a sign of life from after it.
-        assert!(liveness.is_over(1 + 1 + Liveness::SERVER_GONE, 1, (6, 6)));
+        assert!(liveness.is_over(1 + 1 + Liveness::SERVER_GONE, 1, (6, 6), true));
     }
 
     #[test]
     fn short_wakeups_do_not_count_as_awake_time() {
         let mut liveness = Liveness::default();
         for now in 1..Liveness::SERVER_GONE {
-            assert!(!liveness.is_over(now, now / 12, (0, 0)), "at {now}");
+            assert!(!liveness.is_over(now, now / 12, (0, 0), true), "at {now}");
         }
-        assert!(liveness.is_over(Liveness::SERVER_GONE, 1, (0, 0)));
+        assert!(liveness.is_over(Liveness::SERVER_GONE, 1, (0, 0), true));
     }
 
     #[test]
     fn silent_path_ends_while_awake_and_unused_connection_is_released() {
         let mut dead = Liveness::default();
-        assert!((1..Liveness::SILENT_AWAKE).all(|now| !dead.is_over(now, now, (0, 0))));
-        assert!(dead.is_over(Liveness::SILENT_AWAKE, Liveness::SILENT_AWAKE, (0, 0)));
+        assert!((1..Liveness::SILENT_AWAKE).all(|now| !dead.is_over(now, now, (0, 0), true)));
+        assert!(dead.is_over(Liveness::SILENT_AWAKE, Liveness::SILENT_AWAKE, (0, 0), true));
 
         // Keepalive answers only: nothing uses the connection.
         let mut unused = Liveness::default();
-        assert!((1..Liveness::UNUSED).all(|n| !unused.is_over(n, n, (n.into(), 0))));
-        assert!(unused.is_over(Liveness::UNUSED, Liveness::UNUSED, (99, 0)));
+        assert!((1..Liveness::UNUSED).all(|n| !unused.is_over(n, n, (n.into(), 0), true)));
+        assert!(unused.is_over(Liveness::UNUSED, Liveness::UNUSED, (99, 0), true));
 
         // One heartbeat a minute is use.
         let mut subscribed = Liveness::default();
-        assert!((1..500).all(|n| !subscribed.is_over(n, n, (n.into(), (n / 13).into()))));
+        assert!((1..500).all(|n| !subscribed.is_over(n, n, (n.into(), (n / 13).into()), true)));
+    }
+
+    #[test]
+    fn background_idle_connection_is_released_promptly_while_active_streams_stay() {
+        // Backgrounded with no STREAM traffic: retires after UNUSED_BACKGROUND ticks.
+        let mut bg_idle = Liveness::default();
+        assert!(!bg_idle.is_over(1, 1, (1, 0), false));
+        assert!(bg_idle.is_over(Liveness::UNUSED_BACKGROUND, Liveness::UNUSED_BACKGROUND, (2, 0), false));
+
+        // Backgrounded while a push catch-up RPC is actively receiving STREAM frames: stays alive.
+        let mut bg_busy = Liveness::default();
+        assert!((1..=10).all(|n| !bg_busy.is_over(n, n, (n.into(), n.into()), false)));
     }
 
     #[test]

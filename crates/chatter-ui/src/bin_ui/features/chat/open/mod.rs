@@ -203,6 +203,7 @@ pub(crate) fn show_chat_pane(weak: &slint::Weak<MainWindow>) {
             .set_typing_indicator("".into());
         if w.get_is_mobile_platform() {
             w.global::<crate::SidebarPane>().set_mobile_show_chat(true);
+            crate::bin_ui::gif_state::resume_inline_if_needed();
         }
     }
 }

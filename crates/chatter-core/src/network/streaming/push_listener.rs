@@ -672,7 +672,10 @@ impl PushListener {
         // cadence; the guard drops (counting us out) the instant this returns.
         let _present = crate::network::connection::push_stream_connected();
         let mut lines = String::new();
-        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), stream.next())
+        // 300s read timeout: accepts current 45s ntfy keepalives and remains
+        // compatible with longer server keepalive intervals (up to 4m) once old
+        // clients rotate out, without forcing spurious reconnect storms.
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(300), stream.next())
             .await
             .map_err(|_| PushError::Stream)?
         {

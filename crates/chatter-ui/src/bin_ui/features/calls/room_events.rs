@@ -70,10 +70,12 @@ pub fn wire_room_events(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
 
     // Spawn a tokio task to consume room events (tokio runtime needed for channels and sleep)
     tokio::spawn(async move {
-        // Wait for call service to be initialized (probed via the orchestrator
-        // broadcast channel — same OnceLock), then take the room events receiver.
+        // Park until the first call initializes the worker (no busy-poll).
+        let mut ready = ui_ctx.subscribe_call_service_ready();
         while ui_ctx.subscribe_call_orchestrator_events().is_none() {
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+            if ready.changed().await.is_err() {
+                return;
+            }
         }
 
         let Some(mut rx) = ui_ctx.take_call_room_events() else {

@@ -1182,11 +1182,15 @@ pub(crate) fn spawn_private_channel_maintenance<C: super::SendRecoveryClient>(
 ) -> tokio::task::JoinHandle<()> {
     let weak = std::sync::Arc::downgrade(client);
     tokio::spawn(async move {
+        let mut streams = crate::network::connection::subscribe_streams_active();
         tokio::select! {
             _ = crate::app::core_services::initial_token_refill_sleep() => {}
             _ = membership_log.wait_for_private_membership_change() => {}
         }
         loop {
+            if !crate::network::connection::await_foreground(&mut streams).await {
+                break;
+            }
             {
                 let Some(client) = weak.upgrade() else { break };
                 let state = client.auth_state().get();
@@ -1206,6 +1210,11 @@ pub(crate) fn spawn_private_channel_maintenance<C: super::SendRecoveryClient>(
             tokio::select! {
                 _ = crate::app::core_services::jittered_sleep() => {}
                 _ = membership_log.wait_for_private_membership_change() => {}
+                res = streams.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
             }
         }
     })

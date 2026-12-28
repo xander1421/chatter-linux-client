@@ -1296,14 +1296,16 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
     let mut keys = client.event_bus().subscribe_domain();
     let endorsements = client.messages().group_send_tokens.clone();
     tokio::spawn(async move {
+        let mut streams = crate::network::connection::subscribe_streams_active();
         let mut previous_session = None;
         let mut next_wait = std::time::Duration::ZERO;
         loop {
             let (key_updated, connectivity_reconnected) = if next_wait.is_zero() {
                 (false, false)
             } else {
+                let active = *streams.borrow();
                 tokio::select! {
-                    _ = tokio::time::sleep(next_wait) => (false, false),
+                    _ = tokio::time::sleep(next_wait), if active => (false, false),
                     _ = endorsements.retry_ready.notified() => (false, false),
                     res = connectivity.recv() => (
                         false,
@@ -1314,6 +1316,12 @@ pub(crate) fn spawn_channel_send_recovery<C: super::SendRecoveryClient>(
                         },
                     ),
                     _ = super::core::wait_for_key_verification(&mut keys) => (true, false),
+                    res = streams.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                        (false, false)
+                    }
                 }
             };
             next_wait = std::time::Duration::from_secs(IDLE_POLL_SECS);

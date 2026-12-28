@@ -74,30 +74,58 @@ fn wire_type_to_compose(window: &MainWindow) {
         });
 }
 
-/// Retry failed writes without needing another edit. Keep the timer alive in
-/// a window callback; writes still happen only for dirty state, never per key.
-fn wire_persistence_retry(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) -> slint::Timer {
-    let timer = slint::Timer::default();
-    let weak = slint::ComponentHandle::as_weak(window);
-    let ctx = ui_ctx.clone();
-    let mut warned = false;
-    timer.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_secs(5),
-        move || {
-            let Some(w) = weak.upgrade() else { return };
-            if ctx.composer_persistence_pending() {
-                let pending = ctx.retry_dirty_composer_persistence();
-                if pending && !warned {
-                    show_persistence_failure(&w);
+// Retry failed writes without needing another edit. Armed only when
+// persistence is actually dirty and stopped as soon as the queue clears so
+// idle foreground/background never wakes the Slint event loop every 5s.
+std::thread_local! {
+    static PERSISTENCE_RETRY_TIMER: std::cell::RefCell<Option<slint::Timer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn ensure_persistence_retry(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
+    if !ui_ctx.composer_persistence_pending() {
+        return;
+    }
+    PERSISTENCE_RETRY_TIMER.with(|cell| {
+        if cell.borrow().is_some() {
+            return;
+        }
+        let timer = slint::Timer::default();
+        let weak = slint::ComponentHandle::as_weak(window);
+        let ctx = ui_ctx.clone();
+        let mut warned = false;
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(5),
+            move || {
+                let Some(w) = weak.upgrade() else {
+                    PERSISTENCE_RETRY_TIMER.with(|c| *c.borrow_mut() = None);
+                    return;
+                };
+                if ctx.composer_persistence_pending() {
+                    let pending = ctx.retry_dirty_composer_persistence();
+                    if pending && !warned {
+                        show_persistence_failure(&w);
+                    }
+                    warned = pending;
+                    if !pending {
+                        PERSISTENCE_RETRY_TIMER.with(|c| {
+                            if let Some(t) = c.borrow_mut().take() {
+                                t.stop();
+                            }
+                        });
+                    }
+                } else {
+                    PERSISTENCE_RETRY_TIMER.with(|c| {
+                        if let Some(t) = c.borrow_mut().take() {
+                            t.stop();
+                        }
+                    });
                 }
-                warned = pending;
-            } else {
-                warned = false;
-            }
-        },
-    );
-    timer
+            },
+        );
+        *cell.borrow_mut() = Some(timer);
+    });
 }
 
 fn show_persistence_failure(w: &MainWindow) {
@@ -188,6 +216,7 @@ fn wire_thread_draft_autosave(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
                         return;
                     }
                     autosave_thread_draft(&w, &ctx);
+                    ensure_persistence_retry(&w, &ctx);
                 },
             );
         });
@@ -203,14 +232,13 @@ fn wire_thread_draft_autosave(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) 
 /// rather than storing whatever the composer shows by then; core checks the
 /// same two things again under its lock.
 fn wire_draft_autosave(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
-    let retry_timer = wire_persistence_retry(window, ui_ctx);
+    ensure_persistence_retry(window, ui_ctx);
     let weak = slint::ComponentHandle::as_weak(window);
     let ctx = ui_ctx.clone();
     let timer = slint::Timer::default();
     window
         .global::<crate::ChatPane>()
         .on_composer_draft_changed(move || {
-            let _ = &retry_timer;
             let weak = weak.clone();
             let ctx = ctx.clone();
             let session = crate::bin_ui::features::history_owner::SessionOwner::capture(&ctx);
@@ -224,6 +252,7 @@ fn wire_draft_autosave(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
                     }
                     if let Some(w) = weak.upgrade() {
                         autosave_composer_draft(&w, &ctx);
+                        ensure_persistence_retry(&w, &ctx);
                     }
                 },
             );

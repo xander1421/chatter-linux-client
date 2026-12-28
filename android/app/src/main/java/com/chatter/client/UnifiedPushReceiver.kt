@@ -132,6 +132,10 @@ class UnifiedPushReceiver : MessagingReceiver() {
             return chosen
         }
 
+        /** True when a consented UnifiedPush distributor is active and Shield is off. */
+        fun hasActiveDistributor(context: Context): Boolean =
+            !shieldEnabled() && chosenDistributor(context) != null
+
         /**
          * Re-register with the distributor the user chose, if any. Never picks
          * one. Safe to call repeatedly (register is idempotent per distributor).

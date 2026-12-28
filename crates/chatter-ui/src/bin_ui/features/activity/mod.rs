@@ -105,11 +105,21 @@ pub fn wire(window: &MainWindow, client: &Arc<ChatterClient>) {
     let weak = window.as_weak();
     let client_for_status = client.clone();
     tokio::spawn(async move {
+        let mut visible = client_for_status.subscribe_app_visible();
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            interval.tick().await;
-            if !client_for_status.is_app_visible() {
-                continue;
+            if !ChatterClient::await_app_visible(&mut visible).await {
+                break;
+            }
+            tokio::select! {
+                _ = interval.tick() => {}
+                res = visible.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    continue;
+                }
             }
             let weak = weak.clone();
             let client = client_for_status.clone();

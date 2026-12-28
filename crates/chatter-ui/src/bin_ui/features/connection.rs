@@ -131,13 +131,34 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     let weak_tick = window.as_weak();
     let ui_ctx_tick = ui_ctx.clone();
     tokio::spawn(async move {
+        let mut visible = ui_ctx_tick.subscribe_app_visible();
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut ticks: u32 = 0;
+        let mut was_parked = false;
         loop {
-            tick.tick().await;
+            if !*visible.borrow() {
+                was_parked = true;
+                if !ChatterClient::await_app_visible(&mut visible).await {
+                    break;
+                }
+            }
+            if !was_parked {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    res = visible.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let resume_refresh = std::mem::take(&mut was_parked);
             ticks = ticks.wrapping_add(1);
-            // The chat list's dots expire the same way, every two minutes.
-            if ticks % 4 == 0 {
+            // The chat list's dots expire the same way, every two minutes (or
+            // right away after returning from background).
+            if resume_refresh || ticks % 4 == 0 {
                 crate::bin_ui::features::sidebar::rebuild_chat_list(&weak_tick, &ui_ctx_tick);
                 // And the Contacts rows: their dot and "last seen" line were
                 // only patched on presence events, so an expired friend

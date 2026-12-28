@@ -380,11 +380,23 @@ impl CoreServices {
             let grpc_pool = grpc_pool.clone();
             let auth = auth.clone();
             async move {
+                let mut streams = crate::network::connection::subscribe_streams_active();
                 initial_token_refill_sleep().await;
                 let mut ticks = credential_refill_clock();
                 let mut quota_retry: Option<(u64, tokio::time::Instant)> = None;
                 loop {
-                    ticks.tick().await;
+                    if !crate::network::connection::await_foreground(&mut streams).await {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = ticks.tick() => {}
+                        res = streams.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     let state = auth.get();
                     if state.current_user_id.is_none() || state.session_ended {
                         continue;
@@ -462,16 +474,25 @@ impl CoreServices {
         let anon_group_service = self.anon_group_service.clone();
         let mut keys = self.event_bus.subscribe_domain();
         let retry_parked = async move {
+            let mut streams = crate::network::connection::subscribe_streams_active();
             // Retained join posts survive restart; inspect them soon after
             // startup instead of waiting for the first 5–15 minute poll.
             initial_token_refill_sleep().await;
             loop {
+                if !crate::network::connection::await_foreground(&mut streams).await {
+                    break;
+                }
                 if let Err(e) = anon_group_service.retry_parked_sends().await {
                     tracing::warn!("Parked anon-group send retry failed: {}", e);
                 }
                 tokio::select! {
                     _ = jittered_sleep() => {}
                     _ = parked_send_key_wakeup(&mut keys) => {}
+                    res = streams.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         };
@@ -520,9 +541,13 @@ impl CoreServices {
         let key_store = signal_service.key_store.clone();
 
         tokio::spawn(async move {
+            let mut streams = crate::network::connection::subscribe_streams_active();
             let mut backoff = Duration::from_secs(30);
 
             loop {
+                if !crate::network::connection::await_foreground(&mut streams).await {
+                    break;
+                }
                 // Get device ID from settings (follows sender cert pre-fetch pattern)
                 let device_id: Option<u32> = settings_repo
                     .get(crate::storage::repositories::settings_repo::keys::CURRENT_DEVICE_ID)
@@ -646,13 +671,25 @@ impl CoreServices {
         let signal_service = self.signal_service.clone();
 
         tokio::spawn(async move {
+            let mut streams = crate::network::connection::subscribe_streams_active();
             let dm_manager = Arc::new(DmConversationManager::new(database.clone()));
             let group_manager = Arc::new(GroupMailboxManager::new(database.clone()));
             let svc =
                 KeyRollingService::new(token_manager, dm_manager, group_manager, grpc_pool.clone());
 
             loop {
-                tokio::time::sleep(Duration::from_secs(DEFAULT_CHECK_INTERVAL_SECS)).await;
+                if !crate::network::connection::await_foreground(&mut streams).await {
+                    break;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(DEFAULT_CHECK_INTERVAL_SECS)) => {}
+                    res = streams.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
 
                 for target in svc.scheduler_due() {
                     match target {

@@ -54,14 +54,21 @@ async fn run_peer_verifier(
     mut transport_epoch: tokio::sync::watch::Receiver<u64>,
     last_history_warning: &Mutex<Option<(crate::domain::UserId, u64)>>,
 ) {
+    let mut streams = crate::network::connection::subscribe_streams_active();
     let mut recovered_session = None;
     let mut next_wait = Duration::ZERO;
     loop {
         if !next_wait.is_zero() {
+            let active = *streams.borrow();
             tokio::select! {
-                _ = tokio::time::sleep(next_wait) => {}
+                _ = tokio::time::sleep(next_wait), if active => {}
                 _ = service.key_store.kt_work(route).notified() => {}
                 _ = transport_epoch.changed() => {}
+                res = streams.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                }
             }
         }
         next_wait = KT_IDLE_POLL;

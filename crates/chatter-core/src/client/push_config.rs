@@ -99,9 +99,11 @@ impl ChatterClient {
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, &endpoint);
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENABLED, "true");
         self.unified_push_enabled.store(true, Ordering::Release);
+        crate::network::connection::set_unified_push_active(true);
         if let Some(tx) = self.push_shutdown.lock().take() {
             let _ = tx.send(());
         }
+        self.push_config_notify.notify_one();
         Ok(())
     }
 
@@ -113,6 +115,8 @@ impl ChatterClient {
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENABLED, "false");
         let _ = settings.set_string(keys::UNIFIED_PUSH_ENDPOINT, "");
         self.unified_push_enabled.store(false, Ordering::Release);
+        crate::network::connection::set_unified_push_active(false);
+        self.push_config_notify.notify_one();
         let mut auth = self.services.grpc_pool.auth_client();
         auth.register_push_endpoint(String::new()).await
     }
@@ -360,6 +364,7 @@ impl ChatterClient {
     /// use Tor independently of Shield; no mailbox capability enters UI events.
     pub(super) fn start_mailbox_wakes(self: &Arc<Self>, url: String) {
         let client = Arc::downgrade(self);
+        let push_notify = self.push_config_notify.clone();
         let revision = self.auth_state().get().session_revision;
         #[cfg(feature = "onion")]
         let tor = self.services.grpc_pool.onion_tor();
@@ -561,9 +566,20 @@ impl ChatterClient {
                     });
                     listeners.insert(topic, task);
                 }
+                // Park on notifications instead of polling every 2s: wake immediately
+                // when mailbox topics change, UnifiedPush toggles, or a listener exits.
+                // Short 60s fallback only while a linked device is still fetching
+                // missing wake topics; otherwise 300s sweep for abandoned mailbox TTL.
+                let fallback = if device_topic.is_empty() || push_topic.is_empty() {
+                    std::time::Duration::from_secs(60)
+                } else {
+                    std::time::Duration::from_secs(300)
+                };
                 tokio::select! {
-                    _=tokio::time::sleep(std::time::Duration::from_secs(2)) => {},
-                    _=tasks.join_next(), if !tasks.is_empty() => {},
+                    _ = crate::network::streaming::mailbox_wakes::changed().notified() => {},
+                    _ = push_notify.notified() => {},
+                    _ = tasks.join_next(), if !tasks.is_empty() => {},
+                    _ = tokio::time::sleep(fallback) => {},
                 }
             }
             // JoinSet aborts every child on session teardown.

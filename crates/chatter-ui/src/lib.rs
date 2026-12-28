@@ -191,6 +191,7 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeSetAppVisible(
                 if visible {
                     crate::bin_ui::features::static_images::wake();
                 }
+                crate::bin_ui::gif_state::set_app_visible(visible);
             });
         }
         Ok(())
@@ -200,7 +201,27 @@ pub extern "system" fn Java_com_chatter_client_MainActivity_nativeSetAppVisible(
 
 #[cfg(target_os = "android")]
 fn android_runtime() -> &'static tokio::runtime::Runtime {
-    ANDROID_RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("Android Tokio runtime"))
+    ANDROID_RUNTIME.get_or_init(|| {
+        // Match desktop's 4-worker cap instead of spawning 8 workers on
+        // octa-core phones (cuts idle work-stealing and futex wakeups).
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("Android Tokio runtime")
+    })
+}
+
+/// Non-blocking check so MessagingService skips acquiring a 60s startup
+/// wakelock and spawning ChatterHeadlessStart when MainActivity already booted
+/// the core services in this process.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chatter_client_MessagingService_nativeIsCoreReady(
+    _env: jni::EnvUnowned<'_>,
+    _class: jni::objects::JClass,
+) -> jni::sys::jboolean {
+    ANDROID_SERVICES_READY.load(std::sync::atomic::Ordering::Acquire) as jni::sys::jboolean
 }
 
 /// Called on a Java-attached Service thread. The application global ref stays
@@ -553,7 +574,9 @@ fn android_main(app: i_slint_backend_android_activity::AndroidApp) {
                     _ => return,
                 };
                 if !visible {
-                    // Screen locked or app backgrounded: drop every decoded image.
+                    // Screen locked or app backgrounded: pause GIF timers and
+                    // drop decoded images so no 30/60 Hz timer runs off-screen.
+                    crate::bin_ui::gif_state::set_app_visible(false);
                     crate::bin_ui::decode_cache::on_lock();
                     if let Some(window) = listener_window.get().and_then(slint::Weak::upgrade) {
                         window.invoke_cancel_composer_keyboard_handover();
@@ -1014,31 +1037,32 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
             .set_mesh_on(client.mesh_enabled());
     }
 
-    // Tor status indicator: mirror the process-global Tor status into the
-    // Slint `TorStatus` global once a second, so every Shield control's dot
-    // reflects live onion connectivity (Connecting/Connected/Error). Cheap —
-    // reads an atomic, only touches the UI thread when the value changes.
-    // Runs for every session, signed in or not: the sign-in / create-account
-    // Shield toggle needs it, and a fresh sign-in never reached the
-    // restored-session branch that used to start it.
+    // Tor status indicator: event-driven mirror of process-global Tor status
+    // into the Slint `TorStatus` global (zero idle polling).
     {
         let weak_for_tor = window.as_weak();
-        let client_for_tor = client.clone();
+        let mut rx = client.subscribe_tor_status();
         tokio::spawn(async move {
             let mut last = -1i32;
             loop {
-                let s = client_for_tor.tor_status_code();
+                let s = *rx.borrow_and_update();
                 if s != last {
                     last = s;
                     let weak = weak_for_tor.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
+                    if slint::invoke_from_event_loop(move || {
                         use slint::ComponentHandle;
                         if let Some(w) = weak.upgrade() {
                             w.global::<TorStatus>().set_state(s);
                         }
-                    });
+                    })
+                    .is_err()
+                    {
+                        break;
+                    }
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if rx.changed().await.is_err() {
+                    break;
+                }
             }
         });
     }
@@ -1184,17 +1208,20 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
     #[cfg(feature = "dev-auto-register")]
     dev_auto_register(&window, &ui_ctx);
 
-    // Anti-debug check (background task on tokio workers)
-    let shutdown_for_antidebug = shutdown_token.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
-        loop {
-            tokio::select! {
-                _ = shutdown_for_antidebug.cancelled() => break,
-                _ = interval.tick() => { let _ = antidebug_check(); }
+    // Anti-debug check (Linux desktop only; compiled no-op on Android).
+    #[cfg(target_os = "linux")]
+    {
+        let shutdown_for_antidebug = shutdown_token.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
+            loop {
+                tokio::select! {
+                    _ = shutdown_for_antidebug.cancelled() => break,
+                    _ = interval.tick() => { let _ = antidebug_check(); }
+                }
             }
-        }
-    });
+        });
+    }
 
     tracing::debug!(
         elapsed_ms = startup_started.elapsed().as_millis(),

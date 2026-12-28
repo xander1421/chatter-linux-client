@@ -60,39 +60,56 @@ class MessagingService : Service() {
         if (stopRequested || !wasSignedIn(this)) {
             if (pendingStarts == 0) stopSelf(startId)
         } else if (!coreReadyInProcess && !nativeStartupPending) {
-            nativeStartupPending = true
-            // Keep DB open and bounded network startup off Android's main
-            // thread. JNI runs on this attached Java thread, not a Rust worker.
-            val startupLock = getSystemService(PowerManager::class.java)
-                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Chatter:MessagingStartup")
-            startupLock?.acquire(60_000L)
-            Thread({
-                val ready = try {
-                    System.loadLibrary("chatter_ui")
-                    nativeStartHeadless(applicationContext)
-                } catch (error: Throwable) {
-                    Log.e("MessagingService", "Headless core startup failed", error)
-                    false
-                } finally {
-                    if (startupLock?.isHeld == true) startupLock.release()
-                }
-                if (!ready) Log.w("MessagingService", "Native headless startup returned false")
-                Handler(Looper.getMainLooper()).post {
-                    nativeStartupPending = false
-                    if (ready && !stopRequested && wasSignedIn(this)) {
-                        coreReadyInProcess = true
-                        UnifiedPushReceiver.flushPending(this)
-                    } else if (pendingStarts == 0) {
-                        stopSelf()
+            if (tryNativeIsCoreReady()) {
+                // MainActivity already initialized core services in this process:
+                // skip acquiring the 60s startup wakelock and spawning a thread.
+                coreReadyInProcess = true
+                UnifiedPushReceiver.flushPending(this)
+            } else {
+                nativeStartupPending = true
+                // Keep DB open and bounded network startup off Android's main
+                // thread. JNI runs on this attached Java thread, not a Rust worker.
+                val startupLock = getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Chatter:MessagingStartup")
+                startupLock?.acquire(60_000L)
+                Thread({
+                    val ready = try {
+                        System.loadLibrary("chatter_ui")
+                        nativeStartHeadless(applicationContext)
+                    } catch (error: Throwable) {
+                        Log.e("MessagingService", "Headless core startup failed", error)
+                        false
+                    } finally {
+                        if (startupLock?.isHeld == true) startupLock.release()
                     }
-                }
-            }, "ChatterHeadlessStart").start()
+                    if (!ready) Log.w("MessagingService", "Native headless startup returned false")
+                    Handler(Looper.getMainLooper()).post {
+                        nativeStartupPending = false
+                        if (ready && !stopRequested && wasSignedIn(this)) {
+                            coreReadyInProcess = true
+                            UnifiedPushReceiver.flushPending(this)
+                        } else if (pendingStarts == 0) {
+                            stopSelf()
+                        }
+                    }
+                }, "ChatterHeadlessStart").start()
+            }
         } else {
             // Core is already running, or a previous start owns startup.
         }
-        // Keep a Doze-tolerant heartbeat armed so a backgrounded or killed
-        // process (whose in-process ntfy SSE listener died with it) is revived.
-        if (!stopRequested && wasSignedIn(this)) scheduleKeepAlive(this)
+        // Keep a Doze-tolerant heartbeat armed ONLY for the own-SSE path; when
+        // UnifiedPush is active, the external distributor wakes us on push even
+        // after a process kill, so a periodic exact alarm only wastes battery.
+        if (needsKeepAliveAlarm(
+                signedIn = wasSignedIn(this),
+                stopRequested = stopRequested,
+                hasUnifiedPushDistributor = UnifiedPushReceiver.hasActiveDistributor(this),
+            )
+        ) {
+            scheduleKeepAlive(this)
+        } else {
+            cancelKeepAlive(this)
+        }
         // Re-register with the UnifiedPush distributor the user chose, so the
         // core can drop its own SSE socket. None chosen → no-op (own-SSE path).
         if (!stopRequested && wasSignedIn(this)) UnifiedPushReceiver.registerIfChosen(this)
@@ -244,8 +261,24 @@ class MessagingService : Service() {
             context.getSystemService(AlarmManager::class.java)
                 ?.cancel(keepAlivePending(context))
         }
+
+        private fun tryNativeIsCoreReady(): Boolean = try {
+            nativeIsCoreReady()
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+
+        @JvmStatic
+        private external fun nativeIsCoreReady(): Boolean
     }
 }
 
 internal fun pushNeedsService(signedIn: Boolean, appVisible: Boolean, running: Boolean): Boolean =
     signedIn && !appVisible && !running
+
+/** Arm the Doze-breaking revival alarm only when using our own in-process SSE socket. */
+internal fun needsKeepAliveAlarm(
+    signedIn: Boolean,
+    stopRequested: Boolean,
+    hasUnifiedPushDistributor: Boolean,
+): Boolean = signedIn && !stopRequested && !hasUnifiedPushDistributor

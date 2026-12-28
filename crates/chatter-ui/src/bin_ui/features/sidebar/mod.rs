@@ -545,6 +545,7 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
             let Some(row) = row else { return };
             let pane = window.global::<crate::SidebarPane>();
             pane.set_mobile_show_chat(true);
+            crate::bin_ui::gif_state::resume_inline_if_needed();
             if row.kind == "saved" {
                 pane.invoke_saved_messages_clicked();
             } else {
@@ -592,6 +593,7 @@ pub fn wire(window: &MainWindow, ui_ctx: &Arc<ChatterClient>) {
     // got no unread badge. Clear it the moment the pane closes.
     let (weak, ctx) = (slint::ComponentHandle::as_weak(window), ui_ctx.clone());
     window.on_chat_pane_closed(move || {
+        crate::bin_ui::gif_state::pause_inline_for_chat_list();
         ctx.select_conversation(chatter_core::state::ActiveConversation::None);
         if let Some(w) = weak.upgrade() {
             w.invoke_refresh_screen_protection();

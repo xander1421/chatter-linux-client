@@ -65,10 +65,14 @@ impl TorStatus {
 /// (`Connected` on success, `Error` on timeout). The UI bridge reads it on a
 /// short timer and pushes to the Slint `TorStatus` global.
 static TOR_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static TOR_STATUS_WATCH: std::sync::LazyLock<tokio::sync::watch::Sender<i32>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(TorStatus::Off.as_i32()).0);
 
 /// Set the process-global Tor status.
 pub fn set_tor_status(status: TorStatus) {
-    TOR_STATUS.store(status.as_i32() as u8, std::sync::atomic::Ordering::Release);
+    let code = status.as_i32();
+    TOR_STATUS.store(code as u8, std::sync::atomic::Ordering::Release);
+    TOR_STATUS_WATCH.send_if_modified(|current| std::mem::replace(current, code) != code);
 }
 
 /// Read the process-global Tor status.
@@ -76,14 +80,28 @@ pub fn tor_status() -> TorStatus {
     TorStatus::from_u8(TOR_STATUS.load(std::sync::atomic::Ordering::Acquire))
 }
 
+/// Subscribe to Tor status code changes without polling.
+pub fn subscribe_tor_status() -> tokio::sync::watch::Receiver<i32> {
+    TOR_STATUS_WATCH.subscribe()
+}
+
 /// Count of ntfy push SSE streams currently connected and consuming events.
 ///
 /// The background inbox poller reads this to decide its fallback cadence: while
-/// at least one push stream is live, a real wake arrives in ~250ms via
-/// `provider.wake()`, so the blind safety poll can relax from 30s to minutes.
-/// If every stream drops, this returns to 0 and the poller tightens back to 30s
-/// on its own — no trust in push beyond what is actually connected right now.
+/// at least one push stream is live (or UnifiedPush is active), a real wake
+/// arrives via `provider.wake()`, so the blind safety poll relaxes from 30s to
+/// 30 minutes. If every stream drops and UnifiedPush is off, this returns false
+/// and the poller tightens back to 30s on its own.
 static PUSH_STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether UnifiedPush distributor delivery is active (replacing our own SSE socket).
+static UNIFIED_PUSH_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Update whether UnifiedPush is actively delivering background wakes.
+pub fn set_unified_push_active(active: bool) {
+    UNIFIED_PUSH_ACTIVE.store(active, std::sync::atomic::Ordering::Release);
+}
 
 /// RAII presence for one connected push SSE stream. Increments on creation and
 /// decrements on drop, so a stream that ends, errors, or panics is counted out.
@@ -101,9 +119,10 @@ impl Drop for PushStreamPresence {
     }
 }
 
-/// Whether any ntfy push SSE stream is currently connected.
+/// Whether any push wake channel (in-process SSE stream or UnifiedPush) is active.
 pub fn push_is_connected() -> bool {
     PUSH_STREAMS.load(std::sync::atomic::Ordering::Acquire) > 0
+        || UNIFIED_PUSH_ACTIVE.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Process-global app foreground/background state (true = visible/foreground).
@@ -564,5 +583,23 @@ mod tests {
             .is_failed()
         );
         assert!(!ConnectionState::Connected.is_failed());
+    }
+
+    #[test]
+    fn unified_push_marks_push_connected_and_tor_watch_notifies_on_change() {
+        let mut rx = subscribe_tor_status();
+        let prev = tor_status();
+        let next = if prev == TorStatus::Connected {
+            TorStatus::Connecting
+        } else {
+            TorStatus::Connected
+        };
+        set_tor_status(next);
+        assert_eq!(*rx.borrow_and_update(), next.as_i32());
+        set_tor_status(prev);
+
+        set_unified_push_active(true);
+        assert!(push_is_connected());
+        set_unified_push_active(false);
     }
 }

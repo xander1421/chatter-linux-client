@@ -142,6 +142,7 @@ export component MainWindow inherits Window {
         interval: 1500ms;
         running: false;
         triggered => {
+            self.stop();
             if root.virtual-keyboard-size.height <= 0px && !root.composer-drawer-visible {
                 root.zero-inset-keyboard = true;
             }
@@ -151,6 +152,7 @@ export component MainWindow inherits Window {
         interval: 120ms;
         running: false;
         triggered => {
+            self.stop();
             if root.is-mobile-platform && !root.composer-drawer-visible
                 && root.virtual-keyboard-size.height > 0px {
                 root.remembered-keyboard-height-px = root.virtual-keyboard-size.height / 1px;

@@ -16,10 +16,20 @@ pub(crate) fn spawn_shield_send_recovery(
     let weak = Arc::downgrade(client);
     let mut keys = client.event_bus().subscribe_domain();
     tokio::spawn(async move {
+        let mut streams = crate::network::connection::subscribe_streams_active();
         loop {
+            if !crate::network::connection::await_foreground(&mut streams).await {
+                break;
+            }
             tokio::select! {
                 _ = crate::app::core_services::jittered_sleep() => {}
                 _ = crate::services::message::core::wait_for_key_verification(&mut keys) => {}
+                res = streams.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    continue;
+                }
             }
             let Some(client) = weak.upgrade() else { break };
             let state = client.auth_state().get();

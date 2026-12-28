@@ -61,6 +61,16 @@ impl ChannelDeliveryRepository {
         .collect()
     }
 
+    /// Earliest scheduled retry timestamp for any remaining durable intent, or
+    /// `None` when the outbox is empty (so the listener can park without a timer).
+    pub fn next_retry_after_ms(&self, owner: UserId) -> Result<Option<i64>, StorageError> {
+        let conn = self.db.read_connection()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT MIN(retry_after_ms) FROM channel_delivery_outbox WHERE owner_id=?1",
+        )?;
+        Ok(stmt.query_row(params![owner.to_string()], |r| r.get::<_, Option<i64>>(0))?)
+    }
+
     /// Only the exact attempted IDs are settled; concurrent inserts cannot be lost.
     pub fn settle(
         &self,
