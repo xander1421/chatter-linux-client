@@ -33,7 +33,8 @@ class VoiceRecordingService : Service() {
                 val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setSmallIcon(R.drawable.ic_stat_chatter)
+                    .setColor(0xFF2DD4BF.toInt())
                     .setContentTitle(getString(R.string.voice_recording_title))
                     .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
                 if (Build.VERSION.SDK_INT >= 30) {

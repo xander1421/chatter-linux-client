@@ -46,7 +46,8 @@ class MessagingService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setContentTitle("Chatter")
             .setContentText("Chatter is connected")
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_chatter)
+            .setColor(0xFF2DD4BF.toInt())
             .setContentIntent(open).setOngoing(true).setShowWhen(false).build()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)

@@ -80,9 +80,69 @@ const CONVERSATION_NOTIFICATION_ID: i32 = 1;
 const FLAG_UPDATE_CURRENT: i32 = 0x0800_0000; // 134217728
 const FLAG_IMMUTABLE: i32 = 0x0400_0000; // 67108864
 
-// android.R.drawable icons.
+// android.R.drawable fallback icons and Chatter notification accent.
 const IC_CALL: i32 = 17301507; // ic_menu_call
 const IC_CLOSE: i32 = 17301560; // ic_menu_close_clear_cancel
+const CHATTER_ACCENT_COLOR: i32 = 0xFF2D_D4BF_u32 as i32;
+
+/// Cached resource ID for `R.drawable.ic_stat_chatter` (0 = not resolved yet).
+static CHATTER_STAT_ICON_ID: AtomicI32 = AtomicI32::new(0);
+
+/// Resolve Chatter's monochrome split-square status-bar drawable once per process.
+fn chatter_small_icon(env: &mut Env<'_>, context: &JObject<'_>, fallback: i32) -> i32 {
+    let cached = CHATTER_STAT_ICON_ID.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let resolved = (|| -> Option<i32> {
+        let resources = env
+            .call_method(
+                context,
+                jni::jni_str!("getResources"),
+                jni::jni_sig!("()Landroid/content/res/Resources;"),
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let pkg = env
+            .call_method(
+                context,
+                jni::jni_str!("getPackageName"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let name = env.new_string("ic_stat_chatter").ok()?;
+        let def_type = env.new_string("drawable").ok()?;
+        let id = env
+            .call_method(
+                &resources,
+                jni::jni_str!("getIdentifier"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+                &[
+                    JValue::Object(&name),
+                    JValue::Object(&def_type),
+                    JValue::Object(&pkg),
+                ],
+            )
+            .ok()?
+            .i()
+            .ok()?;
+        (id != 0).then_some(id)
+    })();
+    if env.exception_check() {
+        let _ = env.exception_clear();
+    }
+    if let Some(id) = resolved {
+        CHATTER_STAT_ICON_ID.store(id, Ordering::Relaxed);
+        id
+    } else {
+        fallback
+    }
+}
 
 pub struct AndroidNotifications {
     channel_initialized: AtomicBool,
@@ -294,11 +354,19 @@ impl AndroidNotifications {
                 )
                 .map_err(nerr)?;
 
+            let small_icon = chatter_small_icon(env, &context, IC_CALL);
             env.call_method(
                 &builder,
                 jni::jni_str!("setSmallIcon"),
                 jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
-                &[JValue::Int(IC_CALL)],
+                &[JValue::Int(small_icon)],
+            )
+            .map_err(nerr)?;
+            env.call_method(
+                &builder,
+                jni::jni_str!("setColor"),
+                jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
+                &[JValue::Int(CHATTER_ACCENT_COLOR)],
             )
             .map_err(nerr)?;
             env.call_method(
@@ -320,7 +388,7 @@ impl AndroidNotifications {
                 &context,
                 &builder,
                 CHANNEL_CALLS_ID,
-                IC_CALL,
+                small_icon,
                 &chatter_i18n::tr("Incoming call"),
                 None,
             )?;
@@ -535,16 +603,24 @@ impl AndroidNotifications {
                     SystemError::NotificationSend(format!("Notification.Builder: {}", e))
                 })?;
 
-            // android.R.drawable.ic_dialog_info
+            // android.R.drawable.ic_dialog_info (fallback if resource lookup fails)
             const IC_DIALOG_INFO: i32 = 17301659;
+            let small_icon = chatter_small_icon(env, &context, IC_DIALOG_INFO);
 
             env.call_method(
                 &builder,
                 jni::jni_str!("setSmallIcon"),
                 jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
-                &[JValue::Int(IC_DIALOG_INFO)],
+                &[JValue::Int(small_icon)],
             )
             .map_err(|e| SystemError::NotificationSend(format!("setSmallIcon: {}", e)))?;
+            env.call_method(
+                &builder,
+                jni::jni_str!("setColor"),
+                jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
+                &[JValue::Int(CHATTER_ACCENT_COLOR)],
+            )
+            .map_err(|e| SystemError::NotificationSend(format!("setColor: {}", e)))?;
 
             env.call_method(
                 &builder,
@@ -591,7 +667,7 @@ impl AndroidNotifications {
                 &context,
                 &builder,
                 CHANNEL_ID,
-                IC_DIALOG_INFO,
+                small_icon,
                 &chatter_i18n::tr("New message"),
                 Some(&public_open),
             )?;
@@ -1202,6 +1278,13 @@ fn private_lockscreen_version(
         jni::jni_str!("setSmallIcon"),
         jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
         &[JValue::Int(icon)],
+    )
+    .map_err(nerr)?;
+    env.call_method(
+        &public,
+        jni::jni_str!("setColor"),
+        jni::jni_sig!("(I)Landroid/app/Notification$Builder;"),
+        &[JValue::Int(CHATTER_ACCENT_COLOR)],
     )
     .map_err(nerr)?;
     env.call_method(

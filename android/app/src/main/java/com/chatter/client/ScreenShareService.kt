@@ -125,7 +125,8 @@ class ScreenShareService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, CHANNEL)
                 .setContentTitle("Chatter is sharing your screen")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setSmallIcon(R.drawable.ic_stat_chatter)
+                .setColor(0xFF2DD4BF.toInt())
                 .setContentIntent(open).setOngoing(true).build()
             // Android 14+ rejects getMediaProjection until this promotion succeeds.
             if (Build.VERSION.SDK_INT >= 34) {

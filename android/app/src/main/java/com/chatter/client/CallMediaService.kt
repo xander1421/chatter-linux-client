@@ -85,7 +85,8 @@ class CallMediaService : Service(), LifecycleOwner {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, CHANNEL)
                 .setContentTitle("Chatter call in progress")
-                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setSmallIcon(R.drawable.ic_stat_chatter)
+                .setColor(0xFF2DD4BF.toInt())
                 .setContentIntent(open).setOngoing(true).build()
             if (Build.VERSION.SDK_INT >= 30) {
                 val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or

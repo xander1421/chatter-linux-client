@@ -192,7 +192,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_DISMISSED),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         notifications.notify(CONFIRM_ID, Notification.Builder(context, CONFIRM_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_chatter)
+            .setColor(0xFF2DD4BF.toInt())
             .setContentTitle("Chatter update ready")
             .setContentText("Tap to install")
             .setContentIntent(open).setDeleteIntent(dismissed).setAutoCancel(true).build())
