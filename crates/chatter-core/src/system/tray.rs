@@ -17,12 +17,14 @@ use tokio::sync::mpsc;
 /// Carries user-driven tray events only. Controller-driven mutations
 /// (the unread count) flow through `SystemTray`'s typed methods and
 /// `Handle::update`, not through this channel.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayMessage {
     /// Signal the application to quit.
     Quit,
-    /// Signal to open the main window.
+    /// Signal to open (show) the main window.
     OpenWindow,
+    /// Signal to toggle the main window's visibility (tray icon click).
+    ToggleWindow,
 }
 
 /// Shared tray state. Mutated by `SystemTray` controller methods and read by
@@ -174,6 +176,10 @@ impl Tray for TrayServiceImpl {
         app_icon_pixmaps()
     }
 
+    fn attention_icon_pixmap(&self) -> Vec<Icon> {
+        app_icon_pixmaps()
+    }
+
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let event_sender = self.event_sender.clone();
         let quit_sender = self.event_sender.clone();
@@ -200,7 +206,7 @@ impl Tray for TrayServiceImpl {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.event_sender.try_send(TrayMessage::OpenWindow);
+        let _ = self.event_sender.try_send(TrayMessage::ToggleWindow);
     }
 }
 
@@ -210,8 +216,12 @@ mod tests {
 
     #[test]
     fn test_tray_message_variants() {
-        let messages = [TrayMessage::Quit, TrayMessage::OpenWindow];
-        assert_eq!(messages.len(), 2);
+        let messages = [
+            TrayMessage::Quit,
+            TrayMessage::OpenWindow,
+            TrayMessage::ToggleWindow,
+        ];
+        assert_eq!(messages.len(), 3);
     }
 
     #[test]
@@ -232,5 +242,29 @@ mod tests {
         for icon in icons {
             assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
         }
+    }
+
+    #[test]
+    fn test_tray_attention_icon_matches_app_icon() {
+        let (tx, _rx) = mpsc::channel(1);
+        let state = Arc::new(TrayState::default());
+        let service = TrayServiceImpl::new(tx, state);
+
+        let icon = service.icon_pixmap();
+        let attention = service.attention_icon_pixmap();
+        assert_eq!(attention.len(), icon.len());
+        for (a, b) in attention.iter().zip(icon.iter()) {
+            assert_eq!((a.width, a.height, &a.data), (b.width, b.height, &b.data));
+        }
+    }
+
+    #[test]
+    fn test_tray_activate_emits_toggle_window() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let state = Arc::new(TrayState::default());
+        let mut service = TrayServiceImpl::new(tx, state);
+
+        service.activate(0, 0);
+        assert_eq!(rx.try_recv().ok(), Some(TrayMessage::ToggleWindow));
     }
 }

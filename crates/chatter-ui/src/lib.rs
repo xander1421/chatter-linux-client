@@ -669,7 +669,7 @@ pub struct AppState {
     ui_ctx: std::sync::Arc<chatter_core::client::ChatterClient>,
     shutdown_token: CancellationToken,
     #[cfg(target_os = "linux")]
-    _tray_handle: Option<chatter_core::system::TrayHandle>,
+    tray_handle: Option<chatter_core::system::TrayHandle>,
 }
 
 /// Anon Mode: enforce default-off on every fresh window and mirror the `onion`
@@ -1137,8 +1137,23 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
             Ok((tray_controller, handle, mut event_rx)) => {
                 tracing::info!("System tray initialized");
 
-                // Forward tray menu events → Slint window
+                // Intercept WM close (e.g. Super+Q / close button) and hide to
+                // the system tray instead of exiting, matching Telegram's flow.
+                // Only installed when a real SNI tray host exists so headless
+                // or tray-less sessions still exit cleanly on close.
+                let weak_for_close = window.as_weak();
+                let ui_ctx_for_close = ui_ctx.clone();
+                window.window().on_close_requested(move || {
+                    tracing::info!("Window close requested; hiding to system tray");
+                    if let Some(w) = weak_for_close.upgrade() {
+                        prepare_window_hide_to_tray(&w, &ui_ctx_for_close);
+                    }
+                    slint::CloseRequestResponse::HideWindow
+                });
+
+                // Forward tray menu/click events → Slint window
                 let weak_for_tray = window.as_weak();
+                let ui_ctx_for_tray = ui_ctx.clone();
                 let shutdown_for_tray = shutdown_token.clone();
                 tokio::spawn(async move {
                     loop {
@@ -1150,7 +1165,27 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
                                         let weak = weak_for_tray.clone();
                                         let _ = slint::invoke_from_event_loop(move || {
                                             if let Some(w) = weak.upgrade() {
-                                                w.window().show().ok();
+                                                if !w.window().is_visible() {
+                                                    show_window_from_tray(&w);
+                                                }
+                                            }
+                                        });
+                                    }
+                                    Some(chatter_core::system::TrayMessage::ToggleWindow) => {
+                                        let weak = weak_for_tray.clone();
+                                        let ui_ctx = ui_ctx_for_tray.clone();
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(w) = weak.upgrade() {
+                                                if w.window().is_visible() {
+                                                    prepare_window_hide_to_tray(&w, &ui_ctx);
+                                                    if let Err(err) = w.window().hide() {
+                                                        tracing::warn!(
+                                                            "Failed to hide window to system tray: {err}"
+                                                        );
+                                                    }
+                                                } else {
+                                                    show_window_from_tray(&w);
+                                                }
                                             }
                                         });
                                     }
@@ -1164,25 +1199,29 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
                     }
                 });
 
-                // Forward unread count changes to tray badge
+                // Forward unread count changes to tray badge without waking
+                // the Slint UI thread when the count has not changed.
                 let tray_for_unread = tray_controller.clone();
                 let client_for_unread = ui_ctx.clone();
-                // The tray counts unread conversations across Chats and Mesh.
-                let last_count = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let shutdown_for_unread = shutdown_token.clone();
                 tokio::spawn(async move {
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+                    let mut last_count = 0u32;
                     loop {
-                        interval.tick().await;
-                        let count = client_for_unread.desktop_tray_unread_count();
-                        let tray = tray_for_unread.clone();
-                        let last = last_count.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            let prev = last.load(std::sync::atomic::Ordering::Relaxed);
-                            if count != prev {
-                                last.store(count, std::sync::atomic::Ordering::Relaxed);
-                                tray.set_unread_count(count);
+                        tokio::select! {
+                            _ = shutdown_for_unread.cancelled() => break,
+                            _ = interval.tick() => {
+                                let count = client_for_unread.desktop_tray_unread_count();
+                                if count != last_count {
+                                    last_count = count;
+                                    let tray = tray_for_unread.clone();
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        tray.set_unread_count(count);
+                                    })
+                                    .await;
+                                }
                             }
-                        });
+                        }
                     }
                 });
 
@@ -1232,7 +1271,7 @@ pub async fn app_init() -> Result<AppState, chatter_core::client::StartupError> 
         ui_ctx: client,
         shutdown_token,
         #[cfg(target_os = "linux")]
-        _tray_handle: tray_handle,
+        tray_handle,
     })
 }
 
@@ -1335,6 +1374,28 @@ fn dev_auto_register(
     );
 }
 
+#[cfg(target_os = "linux")]
+fn prepare_window_hide_to_tray(
+    window: &MainWindow,
+    ui_ctx: &std::sync::Arc<chatter_core::client::ChatterClient>,
+) {
+    let _rt = rt_handle().enter();
+    bin_ui::features::composer::flush_drafts(window, ui_ctx);
+    ui_ctx.set_app_visible(false);
+    bin_ui::gif_state::set_app_visible(false);
+    bin_ui::features::app_lock::on_focus_changed(window, ui_ctx, false);
+}
+
+#[cfg(target_os = "linux")]
+fn show_window_from_tray(window: &MainWindow) {
+    if let Err(err) = window.window().show() {
+        tracing::warn!("Failed to restore window from system tray: {err}");
+        return;
+    }
+    bin_ui::gif_state::set_app_visible(true);
+    bin_ui::features::static_images::wake();
+}
+
 /// Phase 2: Sync event loop (runs OUTSIDE block_on — rt.enter() keeps reactor accessible).
 /// Slint owns the thread. Tokio worker threads handle async I/O.
 fn app_run(state: AppState) {
@@ -1380,11 +1441,26 @@ fn app_run(state: AppState) {
         timer
     };
 
-    // Run Slint event loop (blocks until window closes)
-    state.window.run().expect("Failed to run application");
+    // Run Slint event loop. When a Linux system tray is active, closing the
+    // window hides it to the tray instead of quitting, so keep the loop alive
+    // until an explicit quit (tray Quit, Ctrl+C, or updater restart).
+    #[cfg(target_os = "linux")]
+    let keep_alive_in_tray = state.tray_handle.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let keep_alive_in_tray = false;
+
+    if keep_alive_in_tray {
+        state
+            .window
+            .show()
+            .expect("Failed to show application window");
+        slint::run_event_loop_until_quit().expect("Failed to run application event loop");
+    } else {
+        state.window.run().expect("Failed to run application");
+    }
 
     // Shutdown
-    tracing::info!("Window closed, signaling shutdown...");
+    tracing::info!("Event loop exited, signaling shutdown...");
     // Whatever the composer still holds outlives this exit.
     bin_ui::features::composer::flush_drafts(&state.window, &state.ui_ctx);
     bin_ui::features::auth::session_tasks::abort_session_event_subscribers();
@@ -1394,9 +1470,15 @@ fn app_run(state: AppState) {
     // Spawn async shutdown on the runtime and wait via sync channel.
     // We can't use block_on here because desktop's #[tokio::main] already
     // has an active block_on on this thread — nesting would panic.
+    #[cfg(target_os = "linux")]
+    let tray_handle = state.tray_handle;
     let ui_ctx = state.ui_ctx;
     let (tx, rx) = std::sync::mpsc::channel();
     rt_handle().spawn(async move {
+        #[cfg(target_os = "linux")]
+        if let Some(tray_handle) = tray_handle {
+            let _ = tokio::task::spawn_blocking(move || tray_handle.shutdown()).await;
+        }
         if ui_ctx.has_auth_identity() {
             tracing::info!("Sending offline presence before shutdown...");
             ui_ctx.shutdown_presence().await;

@@ -10,12 +10,14 @@ use tokio::sync::mpsc;
 ///
 /// Same shape as the Linux tray: user-driven events only. Controller
 /// mutations go through `SystemTray`'s typed methods.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayMessage {
     /// Signal the application to quit.
     Quit,
     /// Signal to open the main window.
     OpenWindow,
+    /// Signal to toggle the main window's visibility.
+    ToggleWindow,
 }
 
 /// Tray icon status indicator.
@@ -68,8 +70,8 @@ impl SystemTray {
                     Some(event) = event_rx.recv() => {
                         match event {
                             TrayMessage::Quit => break,
-                            TrayMessage::OpenWindow => {
-                                // Would trigger window show
+                            TrayMessage::OpenWindow | TrayMessage::ToggleWindow => {
+                                // Would trigger window show/toggle
                             }
                         }
                     }
@@ -215,8 +217,12 @@ mod tests {
 
     #[test]
     fn test_tray_message_variants() {
-        let messages = [TrayMessage::Quit, TrayMessage::OpenWindow];
-        assert_eq!(messages.len(), 2);
+        let messages = [
+            TrayMessage::Quit,
+            TrayMessage::OpenWindow,
+            TrayMessage::ToggleWindow,
+        ];
+        assert_eq!(messages.len(), 3);
     }
 
     #[test]
