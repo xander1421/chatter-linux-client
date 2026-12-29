@@ -25,6 +25,8 @@ mod video_capture;
 mod video_playback;
 
 pub use audio_capture::{AudioCapture, AudioDevice};
+#[cfg(target_os = "android")]
+pub use audio_playback::notify_android_route_changed;
 pub use audio_playback::AudioPlayback;
 pub use room_manager::{RoomEvent as LiveKitRoomEvent, RoomManager, RoomState};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

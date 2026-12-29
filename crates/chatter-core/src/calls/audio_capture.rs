@@ -285,7 +285,7 @@ impl AudioCapture {
                     },
                     self.sample_rate,
                     self.num_channels,
-                    50,
+                    0,
                 )
             });
             self.audio_source = Some(source.clone());
@@ -348,7 +348,9 @@ impl AudioCapture {
                 supported_config.sample_format()
             );
 
-            // Create LiveKit audio source
+            // Create LiveKit audio source in 0 ms fast-path mode: `CaptureChunks`
+            // already slices capture into exact 10 ms frames, avoiding webrtc-sys's
+            // 2x 50 ms queue and drain-time RTP timestamp skew.
             let audio_source = existing_source.unwrap_or_else(|| {
                 NativeAudioSource::new(
                     AudioSourceOptions {
@@ -358,7 +360,7 @@ impl AudioCapture {
                     },
                     self.sample_rate,
                     self.num_channels,
-                    50, // 50ms buffer
+                    0,
                 )
             });
 
@@ -470,7 +472,7 @@ impl AudioCapture {
                 },
                 self.sample_rate,
                 self.num_channels,
-                50,
+                0,
             )
         });
         let frame_tx = spawn_frame_worker(source.clone());
@@ -482,6 +484,7 @@ impl AudioCapture {
             .set_mono()
             .set_audio_api(oboe::AudioApi::OpenSLES)
             .set_input_preset(oboe::InputPreset::VoiceCommunication)
+            .set_performance_mode(oboe::PerformanceMode::LowLatency)
             .set_sample_rate(self.sample_rate as i32)
             .set_sample_rate_conversion_quality(oboe::SampleRateConversionQuality::None)
             .set_callback(VoiceInput {
@@ -662,8 +665,10 @@ impl Drop for FrameWorker {
 }
 
 fn spawn_frame_worker(source: NativeAudioSource) -> FrameWorker {
-    // Set up bounded channel + single consumer task instead of spawning per frame
-    let (frame_tx, mut frame_rx) = mpsc::channel::<CapturedFrame>(64);
+    // Small bounded channel + stale-backlog cap so a brief Tokio stall never
+    // leaves hundreds of milliseconds of old microphone audio trailing live video.
+    const MAX_BACKLOG_CHUNKS: usize = 2;
+    let (frame_tx, mut frame_rx) = mpsc::channel::<CapturedFrame>(8);
     let source_for_worker = source;
     let task = tokio::spawn(async move {
         let mut resampler = livekit::webrtc::native::audio_resampler::AudioResampler::default();
@@ -671,48 +676,65 @@ fn spawn_frame_worker(source: NativeAudioSource) -> FrameWorker {
         let mut first_frame = true;
         let mut first_non_silent = true;
         let mut first_error = true;
+        let mut batch = std::collections::VecDeque::with_capacity(MAX_BACKLOG_CHUNKS + 1);
         while let Some(captured) = frame_rx.recv().await {
-            for samples in chunks.push(
-                captured.samples,
-                captured.sample_rate,
-                captured.num_channels,
-            ) {
-                let samples_per_channel = samples.len() as u32 / captured.num_channels;
-                let converted = resampler
-                    .remix_and_resample(
-                        &samples,
-                        samples_per_channel,
-                        captured.num_channels,
-                        captured.sample_rate,
-                        source_for_worker.num_channels(),
-                        source_for_worker.sample_rate(),
-                    )
-                    .to_vec();
-                let frame = AudioFrame {
-                    data: Cow::Owned(converted),
-                    sample_rate: source_for_worker.sample_rate(),
-                    num_channels: source_for_worker.num_channels(),
-                    samples_per_channel: source_for_worker.sample_rate() / 100,
-                };
-                let non_silent = first_non_silent && frame.data.iter().any(|&s| s != 0);
-                match source_for_worker.capture_frame(&frame).await {
-                    Ok(()) => {
-                        if first_frame {
-                            tracing::info!("First microphone frame delivered to LiveKit");
-                            first_frame = false;
+            batch.clear();
+            batch.push_back(captured);
+            let mut dropped_stale = false;
+            while let Ok(newer) = frame_rx.try_recv() {
+                if batch.len() >= MAX_BACKLOG_CHUNKS {
+                    batch.pop_front();
+                    dropped_stale = true;
+                }
+                batch.push_back(newer);
+            }
+            if dropped_stale {
+                // Discard any partial pre-stall remainder so framing stays fresh.
+                chunks = CaptureChunks::default();
+            }
+            while let Some(captured) = batch.pop_front() {
+                for samples in chunks.push(
+                    captured.samples,
+                    captured.sample_rate,
+                    captured.num_channels,
+                ) {
+                    let samples_per_channel = samples.len() as u32 / captured.num_channels;
+                    let converted = resampler
+                        .remix_and_resample(
+                            &samples,
+                            samples_per_channel,
+                            captured.num_channels,
+                            captured.sample_rate,
+                            source_for_worker.num_channels(),
+                            source_for_worker.sample_rate(),
+                        )
+                        .to_vec();
+                    let frame = AudioFrame {
+                        data: Cow::Owned(converted),
+                        sample_rate: source_for_worker.sample_rate(),
+                        num_channels: source_for_worker.num_channels(),
+                        samples_per_channel: source_for_worker.sample_rate() / 100,
+                    };
+                    let non_silent = first_non_silent && frame.data.iter().any(|&s| s != 0);
+                    match source_for_worker.capture_frame(&frame).await {
+                        Ok(()) => {
+                            if first_frame {
+                                tracing::info!("First microphone frame delivered to LiveKit");
+                                first_frame = false;
+                            }
+                            if non_silent {
+                                tracing::info!(
+                                    "First non-silent microphone frame delivered to LiveKit"
+                                );
+                                first_non_silent = false;
+                            }
                         }
-                        if non_silent {
-                            tracing::info!(
-                                "First non-silent microphone frame delivered to LiveKit"
-                            );
-                            first_non_silent = false;
+                        Err(error) if first_error => {
+                            tracing::warn!(%error, "Microphone frame delivery failed");
+                            first_error = false;
                         }
+                        Err(_) => {}
                     }
-                    Err(error) if first_error => {
-                        tracing::warn!(%error, "Microphone frame delivery failed");
-                        first_error = false;
-                    }
-                    Err(_) => {}
                 }
             }
         }

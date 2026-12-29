@@ -3,18 +3,24 @@
 //! Receives video frames from remote participants via LiveKit and converts
 //! them to Slint-compatible images for display.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use livekit::track::RemoteVideoTrack;
-use livekit::webrtc::video_frame::VideoBufferType;
+use livekit::webrtc::video_frame::{BoxVideoFrame, VideoBufferType};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use super::audio_playback::AudioPlayoutClock;
 use super::shared_frames::{SharedVideoFrames, VideoFrameData};
+
+/// Maximum compact YUV frames held while pacing camera presentation to match
+/// downstream audio hardware latency (at 30 fps, 16 frames covers >500 ms).
+const MAX_PACED_CAMERA_FRAMES: usize = 16;
 
 /// Information about a video stream.
 #[derive(Debug, Clone)]
@@ -34,6 +40,9 @@ pub struct VideoPlayback {
     frames: Arc<RwLock<HashMap<String, LatestFrame>>>,
     /// Shared frame store for cross-thread access (UI reads this).
     shared_frames: Option<SharedVideoFrames>,
+    /// Downstream audio playout delay clock used to align camera presentation
+    /// with speaker output (notably Android's ~260 ms VoiceCommunication path).
+    audio_clock: Option<AudioPlayoutClock>,
     /// Whether playback is active.
     is_active: Arc<AtomicBool>,
     /// Participants whose video the local viewer has paused. Frames still
@@ -62,47 +71,20 @@ struct LatestFrame {
     rotation_degrees: u32,
 }
 
-/// Force the shared WebRTC runtime to use zero playout delay for native video
-/// receivers.
-///
-/// Remote audio and video are consumed here as *raw* LiveKit sink streams
-/// (`NativeAudioStream` / `NativeVideoStream`), which bypasses libwebrtc's
-/// built-in audio/video synchroniser — that only runs when WebRTC drives its
-/// own audio device and video renderer, not raw sinks. With no synchroniser,
-/// each receiver applies its own jitter buffer independently, and the video
-/// receiver's default playout delay is markedly deeper than audio's. The result
-/// is that remote video renders later than the remote audio it should match:
-/// the A/V desync where video trails audio.
-///
-/// Zeroing the video playout delay removes that extra buffering stage so video
-/// tracks audio. Audio is left untouched (this flag targets native *video*
-/// receivers), matching the observation that audio is already on time. Our own
-/// video stages are already minimal latency (the native sink keeps only the
-/// latest frame and every downstream stage overwrites), so this receiver-side
-/// buffer was the sole remaining source of the lag.
-///
-/// Must run before the first `Room::connect` builds the runtime; these playback
-/// managers are constructed at `RoomManager` creation, which is before any
-/// connect. The call is idempotent (repeated calls are fine); the only error is
-/// "runtime already built without it", which we log rather than treat as fatal.
-fn enable_low_latency_video_playout() {
-    if let Err(e) = livekit::webrtc::enable_zero_playout_delay() {
-        tracing::warn!(
-            error = %e,
-            "Could not enable zero video playout delay; remote video may lag remote audio for this call"
-        );
-    }
-}
-
 impl VideoPlayback {
     /// Create a new video playback manager.
+    ///
+    /// Leaves WebRTC's native `RtpStreamsSynchronizer2` enabled (no forced 0 ms
+    /// playout delay) so `NativeAudioStream` and `NativeVideoStream` leave
+    /// WebRTC aligned, and paces camera presentation downstream against
+    /// `AudioPlayoutClock` when provided.
     pub fn new() -> Self {
-        enable_low_latency_video_playout();
         tracing::info!("Video playback manager created");
         Self {
             streams: Arc::new(RwLock::new(HashMap::new())),
             frames: Arc::new(RwLock::new(HashMap::new())),
             shared_frames: None,
+            audio_clock: None,
             is_active: Arc::new(AtomicBool::new(true)),
             paused_peers: Arc::new(RwLock::new(HashSet::new())),
         }
@@ -110,12 +92,25 @@ impl VideoPlayback {
 
     /// Create a new video playback manager with shared frame store.
     pub fn with_shared_frames(shared_frames: SharedVideoFrames) -> Self {
-        enable_low_latency_video_playout();
-        tracing::info!("Video playback manager created with shared frames");
+        Self::with_shared_frames_and_clock(Some(shared_frames), None)
+    }
+
+    /// Create a new video playback manager with shared frame store and live
+    /// downstream audio playout delay telemetry for A/V sync.
+    pub(crate) fn with_shared_frames_and_clock(
+        shared_frames: Option<SharedVideoFrames>,
+        audio_clock: Option<AudioPlayoutClock>,
+    ) -> Self {
+        tracing::info!(
+            has_shared_frames = shared_frames.is_some(),
+            has_audio_clock = audio_clock.is_some(),
+            "Video playback manager created"
+        );
         Self {
             streams: Arc::new(RwLock::new(HashMap::new())),
             frames: Arc::new(RwLock::new(HashMap::new())),
-            shared_frames: Some(shared_frames),
+            shared_frames,
+            audio_clock,
             is_active: Arc::new(AtomicBool::new(true)),
             paused_peers: Arc::new(RwLock::new(HashSet::new())),
         }
@@ -166,6 +161,12 @@ impl VideoPlayback {
         let streams = self.streams.clone();
         let shared_frames = self.shared_frames.clone();
         let paused_peers = self.paused_peers.clone();
+        let audio_clock = if is_screen_share {
+            None
+        } else {
+            self.audio_clock.clone()
+        };
+        let audio_peer_id = participant_id.clone();
         let participant_id_clone = frame_key.clone();
 
         // Create native video stream from the track
@@ -201,10 +202,10 @@ impl VideoPlayback {
             // pipeline stage so we can isolate where the wire-30fps stream
             // turns into a 10-15fps UI render. Logged once per second.
             let mut frames_in_window: u32 = 0;
-            let mut to_i420_total = std::time::Duration::ZERO;
-            let mut convert_total = std::time::Duration::ZERO;
-            let mut store_total = std::time::Duration::ZERO;
-            let mut window_start = std::time::Instant::now();
+            let mut to_i420_total = Duration::ZERO;
+            let mut convert_total = Duration::ZERO;
+            let mut store_total = Duration::ZERO;
+            let mut window_start = Instant::now();
 
             // Recycle pool: a small set of RGBA buffers we hand downstream as
             // `Arc<Vec<u8>>`. A buffer is only reusable once the UI/shared
@@ -213,156 +214,185 @@ impl VideoPlayback {
             // Cap is tiny because at most ~1 frame is in flight to the UI.
             const SPARE_POOL_CAP: usize = 3;
             let mut spare_pool: Vec<Arc<Vec<u8>>> = Vec::with_capacity(SPARE_POOL_CAP);
-            // The Arc handed downstream last iteration. Once we've stored a new
-            // frame, the previous one is no longer referenced by *our* maps, so
-            // it becomes a recycle candidate (it may still be held by the UI,
-            // in which case `Arc::get_mut` will simply fail next round).
             let mut prev_arc: Option<Arc<Vec<u8>>> = None;
 
-            loop {
-                let next = tokio::select! {
-                    _ = stop_signal.cancelled() => break,
-                    frame = video_stream.next() => frame,
+            // Compact YUV pacing queue (camera tracks only, when downstream
+            // audio output delay exceeds local video render cost). Stores
+            // `(received_at, frame)` so route-change latency shifts take effect
+            // immediately without stalling already-queued frames.
+            let mut paced: VecDeque<(Instant, BoxVideoFrame)> = VecDeque::new();
+
+            let mut publish_frame = |frame: BoxVideoFrame| -> bool {
+                // Locally paused — drop the frame after decode so the
+                // LiveKit ring buffer drains and resume is instant.
+                if paused_peers.read().contains(&participant_id_clone) {
+                    return true;
+                }
+
+                let width = frame.buffer.width();
+                let height = frame.buffer.height();
+                let rgba_len = (width as usize) * (height as usize) * 4;
+
+                let mut recycled: Option<Arc<Vec<u8>>> = None;
+                {
+                    let mut i = 0;
+                    while i < spare_pool.len() {
+                        let reusable = Arc::get_mut(&mut spare_pool[i])
+                            .map(|v| v.len() == rgba_len)
+                            .unwrap_or(false);
+                        if reusable {
+                            recycled = Some(spare_pool.swap_remove(i));
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+
+                let mut t_i420 = Duration::ZERO;
+                let t_convert;
+
+                let rgba_arc = match frame.buffer.buffer_type() {
+                    VideoBufferType::I420 => {
+                        let i420 = frame.buffer.as_i420().expect("I420 buffer_type");
+                        let t1 = Instant::now();
+                        let arc = convert_i420_into(recycled, i420, width, height, rgba_len);
+                        t_convert = t1.elapsed();
+                        arc
+                    }
+                    VideoBufferType::NV12 => {
+                        let nv12 = frame.buffer.as_nv12().expect("NV12 buffer_type");
+                        let t1 = Instant::now();
+                        let arc = convert_nv12_into(recycled, nv12, width, height, rgba_len);
+                        t_convert = t1.elapsed();
+                        arc
+                    }
+                    _ => {
+                        let t0 = Instant::now();
+                        let i420_buffer = frame.buffer.to_i420();
+                        t_i420 = t0.elapsed();
+                        let t1 = Instant::now();
+                        let arc =
+                            convert_i420_into(recycled, &i420_buffer, width, height, rgba_len);
+                        t_convert = t1.elapsed();
+                        arc
+                    }
                 };
-                match next {
-                    Some(frame) => {
-                        // Locally paused — drop the frame after decode so the
-                        // LiveKit ring buffer drains and resume is instant.
-                        if paused_peers.read().contains(&participant_id_clone) {
-                            continue;
+
+                let t2 = Instant::now();
+                {
+                    // Serialize publication with replacement/removal.
+                    let _streams = streams.read();
+                    if stop_signal.is_cancelled() {
+                        return false;
+                    }
+                    if let Some(ref shared) = shared_frames {
+                        shared.set_frame(
+                            participant_id_clone.clone(),
+                            rgba_arc.clone(),
+                            width,
+                            height,
+                            is_screen_share,
+                        );
+                    }
+                }
+                let t_store = t2.elapsed();
+
+                if let Some(old) = prev_arc.replace(rgba_arc) {
+                    if spare_pool.len() < SPARE_POOL_CAP {
+                        spare_pool.push(old);
+                    }
+                }
+
+                frames_in_window += 1;
+                to_i420_total += t_i420;
+                convert_total += t_convert;
+                store_total += t_store;
+
+                let window_elapsed = window_start.elapsed();
+                if window_elapsed.as_millis() >= 1000 {
+                    let secs = window_elapsed.as_secs_f64();
+                    let avg_i420_us = to_i420_total.as_micros() as f64 / frames_in_window as f64;
+                    let avg_conv_us = convert_total.as_micros() as f64 / frames_in_window as f64;
+                    let avg_store_us = store_total.as_micros() as f64 / frames_in_window as f64;
+                    let sync_delay_ms = audio_clock
+                        .as_ref()
+                        .map_or(0, |c| c.video_sync_delay_for_peer(&audio_peer_id).as_millis() as u32);
+                    tracing::info!(
+                        "[VIDEO_FPS] {} ({}x{} ss={} sync_delay={}ms): {:.1} fps over {:.2}s — avg/frame to_i420={:.0}us convert={:.0}us store={:.0}us",
+                        participant_id_clone,
+                        width, height, is_screen_share, sync_delay_ms,
+                        frames_in_window as f64 / secs,
+                        secs,
+                        avg_i420_us, avg_conv_us, avg_store_us,
+                    );
+                    frames_in_window = 0;
+                    to_i420_total = Duration::ZERO;
+                    convert_total = Duration::ZERO;
+                    store_total = Duration::ZERO;
+                    window_start = Instant::now();
+                }
+                true
+            };
+
+            loop {
+                let current_delay = audio_clock
+                    .as_ref()
+                    .map_or(Duration::ZERO, |c| c.video_sync_delay_for_peer(&audio_peer_id));
+
+                // Drain any paced frames that are already due; publish only the
+                // latest due frame so latency reductions catch up immediately.
+                let now = Instant::now();
+                let mut due_frame: Option<BoxVideoFrame> = None;
+                while let Some((received_at, _)) = paced.front() {
+                    if *received_at + current_delay <= now {
+                        due_frame = paced.pop_front().map(|(_, f)| f);
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(frame) = due_frame {
+                    if !publish_frame(frame) {
+                        break;
+                    }
+                }
+
+                let next_due = paced
+                    .front()
+                    .map(|(received_at, _)| tokio::time::Instant::from_std(*received_at + current_delay));
+
+                tokio::select! {
+                    _ = stop_signal.cancelled() => break,
+                    _ = async {
+                        if let Some(deadline) = next_due {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
                         }
-
-                        // Get frame dimensions from the VideoBuffer trait
-                        let width = frame.buffer.width();
-                        let height = frame.buffer.height();
-
-                        let rgba_len = (width as usize) * (height as usize) * 4;
-
-                        // Pull a reusable RGBA buffer out of the recycle pool:
-                        // it must be uniquely owned (UI/shared store has
-                        // released its clone, so `strong_count == 1`) and sized
-                        // for this frame. Anything still in flight to the UI is
-                        // skipped and we fall through to a fresh allocation.
-                        let mut recycled: Option<Arc<Vec<u8>>> = None;
-                        {
-                            let mut i = 0;
-                            while i < spare_pool.len() {
-                                let reusable = Arc::get_mut(&mut spare_pool[i])
-                                    .map(|v| v.len() == rgba_len)
-                                    .unwrap_or(false);
-                                if reusable {
-                                    recycled = Some(spare_pool.swap_remove(i));
-                                    break;
+                    } => {
+                        // Top of loop drains and publishes due frames.
+                    }
+                    next = video_stream.next() => {
+                        match next {
+                            Some(frame) => {
+                                let delay = audio_clock
+                                    .as_ref()
+                                    .map_or(Duration::ZERO, |c| c.video_sync_delay_for_peer(&audio_peer_id));
+                                if delay.is_zero() && paced.is_empty() {
+                                    if !publish_frame(frame) {
+                                        break;
+                                    }
+                                } else {
+                                    if paced.len() >= MAX_PACED_CAMERA_FRAMES {
+                                        paced.pop_front();
+                                    }
+                                    paced.push_back((Instant::now(), frame));
                                 }
-                                i += 1;
                             }
-                        }
-
-                        // Convert directly from the source pixel format, avoiding
-                        // the extra `to_i420()` copy when the frame is already
-                        // I420 or NV12. Only an unrecognised format falls back to
-                        // `to_i420()`. `t_i420` captures any such fallback copy so
-                        // the [VIDEO_FPS] breakdown stays meaningful; `t_convert`
-                        // captures the libyuv -> RGBA pass.
-                        let mut t_i420 = std::time::Duration::ZERO;
-                        let t_convert;
-
-                        // Destination buffer: reuse the recycled Arc in place via
-                        // `Arc::get_mut`, otherwise allocate a fresh one.
-                        let rgba_arc = match frame.buffer.buffer_type() {
-                            VideoBufferType::I420 => {
-                                let i420 = frame.buffer.as_i420().expect("I420 buffer_type");
-                                let t1 = std::time::Instant::now();
-                                let arc = convert_i420_into(recycled, i420, width, height, rgba_len);
-                                t_convert = t1.elapsed();
-                                arc
-                            }
-                            VideoBufferType::NV12 => {
-                                let nv12 = frame.buffer.as_nv12().expect("NV12 buffer_type");
-                                let t1 = std::time::Instant::now();
-                                let arc = convert_nv12_into(recycled, nv12, width, height, rgba_len);
-                                t_convert = t1.elapsed();
-                                arc
-                            }
-                            _ => {
-                                let t0 = std::time::Instant::now();
-                                let i420_buffer = frame.buffer.to_i420();
-                                t_i420 = t0.elapsed();
-                                let t1 = std::time::Instant::now();
-                                let arc =
-                                    convert_i420_into(recycled, &i420_buffer, width, height, rgba_len);
-                                t_convert = t1.elapsed();
-                                arc
-                            }
-                        };
-
-                        // Store the frame for the UI. `shared_frames` is the
-                        // ONLY consumer path (UI subscribes to it); the former
-                        // per-frame write into a second local `self.frames`
-                        // HashMap was dead weight — its accessors have no
-                        // callers — and the extra Arc clone it held also fought
-                        // the recycle pool below. Dropped entirely.
-                        let t2 = std::time::Instant::now();
-                        {
-                            // Serialize publication with replacement/removal.
-                            let _streams = streams.read();
-                            if stop_signal.is_cancelled() {
+                            None => {
+                                tracing::debug!("Video stream ended for {}", participant_id_clone);
                                 break;
                             }
-                            if let Some(ref shared) = shared_frames {
-                                shared.set_frame(
-                                    participant_id_clone.clone(),
-                                    rgba_arc.clone(),
-                                    width,
-                                    height,
-                                    is_screen_share,
-                                );
-                            }
                         }
-                        let t_store = t2.elapsed();
-
-                        // The frame we stored *last* iteration has now been
-                        // overwritten in the shared store, so the only remaining
-                        // clone (if any) is one the UI is reading. Offer it back
-                        // to the recycle pool:
-                        // if the UI already released it, next iteration's
-                        // `Arc::get_mut` reclaims it; if not, it's harmlessly
-                        // dropped when the pool is full or skipped while in use.
-                        if let Some(old) = prev_arc.replace(rgba_arc) {
-                            if spare_pool.len() < SPARE_POOL_CAP {
-                                spare_pool.push(old);
-                            }
-                        }
-
-                        frames_in_window += 1;
-                        to_i420_total += t_i420;
-                        convert_total += t_convert;
-                        store_total += t_store;
-
-                        let window_elapsed = window_start.elapsed();
-                        if window_elapsed.as_millis() >= 1000 {
-                            let secs = window_elapsed.as_secs_f64();
-                            let avg_i420_us = to_i420_total.as_micros() as f64 / frames_in_window as f64;
-                            let avg_conv_us = convert_total.as_micros() as f64 / frames_in_window as f64;
-                            let avg_store_us = store_total.as_micros() as f64 / frames_in_window as f64;
-                            tracing::info!(
-                                "[VIDEO_FPS] {} ({}x{} ss={}): {:.1} fps over {:.2}s — avg/frame to_i420={:.0}us convert={:.0}us store={:.0}us",
-                                participant_id_clone,
-                                width, height, is_screen_share,
-                                frames_in_window as f64 / secs,
-                                secs,
-                                avg_i420_us, avg_conv_us, avg_store_us,
-                            );
-                            frames_in_window = 0;
-                            to_i420_total = std::time::Duration::ZERO;
-                            convert_total = std::time::Duration::ZERO;
-                            store_total = std::time::Duration::ZERO;
-                            window_start = std::time::Instant::now();
-                        }
-                    }
-                    None => {
-                        tracing::debug!("Video stream ended for {}", participant_id_clone);
-                        break;
                     }
                 }
             }

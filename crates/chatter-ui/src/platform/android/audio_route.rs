@@ -212,14 +212,19 @@ pub extern "system" fn Java_com_chatter_client_CallAudioRouter_nativeOnCommunica
             })
             .collect();
         // Acknowledgements must not retry a refused route in a callback loop.
-        {
+        let route_changed = {
             let mut guard = ROUTING.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = guard.as_mut() {
-                r.refresh(
-                    devices,
-                    (!applied.is_empty()).then_some(applied.to_string()),
-                );
+                let prev = r.applied().map(str::to_owned);
+                let next = (!applied.is_empty()).then_some(applied.to_string());
+                r.refresh(devices, next.clone());
+                prev != next && next.is_some()
+            } else {
+                false
             }
+        };
+        if route_changed {
+            chatter_core::calls::notify_android_route_changed();
         }
         publish();
         Ok(())

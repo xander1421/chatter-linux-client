@@ -317,11 +317,11 @@ impl RoomManager {
             }
         };
 
-        // Initialize video playback with shared frames if provided
-        let video_playback = match &shared_frames {
-            Some(shared) => VideoPlayback::with_shared_frames(shared.clone()),
-            None => VideoPlayback::new(),
-        };
+        // Initialize video playback with shared frames and live audio playout
+        // delay clock so camera frames stay synced with speaker output.
+        let playout_clock = audio_playback.as_ref().map(AudioPlayback::playout_clock);
+        let video_playback =
+            VideoPlayback::with_shared_frames_and_clock(shared_frames.clone(), playout_clock);
 
         let manager = Self {
             timing: RwLock::new(None),
