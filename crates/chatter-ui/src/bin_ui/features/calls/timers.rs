@@ -209,7 +209,7 @@ pub fn stop_call_timer() {
 #[cfg(not(target_os = "android"))]
 const VIDEO_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(4);
 #[cfg(target_os = "android")]
-const VIDEO_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+const VIDEO_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 #[cfg(target_os = "android")]
 const ANDROID_FRAME_PRESENT_DEADLINE_MS: u64 = 120;

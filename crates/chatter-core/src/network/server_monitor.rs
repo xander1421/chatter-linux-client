@@ -44,7 +44,7 @@ use crate::state::OfflineState;
 /// infrastructure left to talk to. Anything the user actively tries — register,
 /// log in, send — reports immediately through `GrpcTransport` regardless, so
 /// this interval only governs the idle case.
-const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+const PROBE_INTERVAL: Duration = Duration::from_secs(120);
 
 /// How often the task wakes to check whether a probe is due.
 const TICK: Duration = Duration::from_secs(5);

@@ -189,13 +189,13 @@ fn endpoint(config: &PushListenerConfig) -> Result<(url::Url, PushTransport), Pu
 fn direct_client(transport: PushTransport) -> Result<reqwest::Client, PushError> {
     match transport {
         PushTransport::PrivateHttps => {
-            crate::network::storage_http::storage_client().map_err(|_| PushError::Trust)
+            crate::network::storage_http::sse_client().map_err(|_| PushError::Trust)
         }
         PushTransport::DevLoopback => crate::network::public_http_client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(60))
+            .read_timeout(Duration::from_secs(360))
             .build()
             .map_err(|_| PushError::Transport),
         PushTransport::Onion => Err(PushError::Endpoint),
@@ -281,6 +281,19 @@ pub struct PushListener {
     wake_tx: broadcast::Sender<PushEvent>,
 }
 
+/// Minimum connected uptime before a `PushError::Stream` drop resets backoff.
+/// Rapidly failing streams (e.g. cellular NAT flaps or proxy resets) keep
+/// backing off instead of retrying PQ TLS handshakes every initial delay.
+const HEALTHY_STREAM_RESET_AFTER: Duration = Duration::from_secs(60);
+
+fn should_reset_stream_backoff(
+    err: &(dyn std::error::Error + Send + Sync + 'static),
+    attempt_uptime: Duration,
+) -> bool {
+    matches!(err.downcast_ref::<PushError>(), Some(PushError::Stream))
+        && attempt_uptime >= HEALTHY_STREAM_RESET_AFTER
+}
+
 impl PushListener {
     /// Broadcast channel capacity for push events.
     const WAKE_CAPACITY: usize = 16;
@@ -344,6 +357,7 @@ impl PushListener {
         let mut first_failure_at: Option<Instant> = None;
 
         loop {
+            let attempt_started = Instant::now();
             tokio::select! {
                 // A queued Shield/sign-out shutdown wins before dialing.
                 biased;
@@ -362,14 +376,11 @@ impl PushListener {
                             first_failure_at = None;
                         }
                         Err(e) => {
-                            // Stream errors only follow an established stream:
-                            // a drop after a healthy connection (server restart,
-                            // network change) starts a fresh backoff instead of
-                            // continuing the previous outage's 60 s cadence.
-                            if matches!(
-                                e.downcast_ref::<PushError>(),
-                                Some(PushError::Stream)
-                            ) {
+                            // Only reset backoff after an established stream that
+                            // survived a healthy window; rapid repeated stream
+                            // drops (e.g. cellular NAT / proxy flaps) must back
+                            // off instead of looping PQ handshakes every 1s.
+                            if should_reset_stream_backoff(e.as_ref(), attempt_started.elapsed()) {
                                 retry_delay = self.config.reconnect_delay;
                                 attempt = 0;
                                 first_failure_at = None;
@@ -1450,6 +1461,42 @@ mod shutdown_admission_tests {
             tokio::time::timeout(std::time::Duration::from_millis(30), server.accept())
                 .await
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn rapid_stream_drops_do_not_reset_backoff_until_healthy_uptime() {
+        let stream_err: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(super::PushError::Stream);
+        let transport_err: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(super::PushError::Transport);
+        assert!(
+            !super::should_reset_stream_backoff(
+                stream_err.as_ref(),
+                std::time::Duration::from_secs(5),
+            ),
+            "immediate stream drop must keep backing off"
+        );
+        assert!(
+            !super::should_reset_stream_backoff(
+                stream_err.as_ref(),
+                std::time::Duration::from_secs(59),
+            ),
+            "sub-minute stream drop must keep backing off"
+        );
+        assert!(
+            super::should_reset_stream_backoff(
+                stream_err.as_ref(),
+                std::time::Duration::from_secs(60),
+            ),
+            "stream drop after >=60s healthy uptime resets backoff"
+        );
+        assert!(
+            !super::should_reset_stream_backoff(
+                transport_err.as_ref(),
+                std::time::Duration::from_secs(120),
+            ),
+            "non-stream transport error never resets backoff"
         );
     }
 }

@@ -154,3 +154,12 @@ mostly horizontal drag is left for the bubble (`ui/chat/message_list.slint`,
 The matching declarations are in `vendor/i-slint-compiler/builtin_elements.rs`.
 Seen working on a device: see `docs/OPEN-ITEMS.md` in the server repository for
 the date and what was tried; no automated test covers the gesture.
+
+## Android idle cursor blink pause (2026-12-29)
+
+`input.rs` (`TextCursorBlinker`) and `items/text.rs`: on Android, stop the
+500 ms cursor-blink timer after 20 half-period toggles (10 s idle), resting
+with `cursor_visible = true` (solid caret) so a focused chat composer does not
+force two full-screen Skia + glass-backdrop repaints per second forever while
+reading. Any focus, tap, keystroke, or IME cursor update restarts the 10 s
+blink budget via `show_cursor`. Covered by `cursor_blink_idle_tests`.

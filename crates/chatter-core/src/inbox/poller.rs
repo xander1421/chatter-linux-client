@@ -339,14 +339,18 @@ impl InboxPoller {
 
     /// Direct transport only: push wakes reset this bounded fallback. Shield
     /// retains its original privacy pacing and responsive leases still override.
-    pub fn direct_idle_interval(&self) -> std::time::Duration {
+    /// When the ntfy push stream is live, foreground messages arrive in ~250ms
+    /// via `provider.wake()`, so fallback polling backs off to 15s active /
+    /// 30s..120s idle to let cellular radios drop out of RRC_CONNECTED.
+    pub fn direct_idle_interval(&self, push_connected: bool) -> std::time::Duration {
         let base = self.current_interval();
-        if base != self.config.poll_interval_idle {
-            return base;
-        }
         let empty = self.empty_polls.load(std::sync::atomic::Ordering::Relaxed);
-        base.saturating_mul(1u32 << empty.saturating_sub(1).min(3))
-            .min(base.max(std::time::Duration::from_secs(30)))
+        compute_direct_interval(
+            base,
+            self.config.poll_interval_idle,
+            empty,
+            push_connected,
+        )
     }
 
     pub fn reset_idle_backoff(&self) {
@@ -550,4 +554,62 @@ mod tests {
 
         assert_eq!(interval, std::time::Duration::from_secs(5));
     }
+
+    #[test]
+    fn direct_interval_relaxes_when_push_stream_is_connected() {
+        let idle = std::time::Duration::from_secs(5);
+        let active = std::time::Duration::from_secs(2);
+        // Push disconnected: preserves tight 2s active / 5s..30s idle fallback.
+        assert_eq!(
+            compute_direct_interval(active, idle, 0, false),
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(
+            compute_direct_interval(idle, idle, 1, false),
+            std::time::Duration::from_secs(5)
+        );
+        assert_eq!(
+            compute_direct_interval(idle, idle, 4, false),
+            std::time::Duration::from_secs(30)
+        );
+        // Push connected: relaxes to 15s active / 30s -> 60s -> 120s idle safety net.
+        assert_eq!(
+            compute_direct_interval(active, idle, 0, true),
+            std::time::Duration::from_secs(15)
+        );
+        assert_eq!(
+            compute_direct_interval(idle, idle, 0, true),
+            std::time::Duration::from_secs(30)
+        );
+        assert_eq!(
+            compute_direct_interval(idle, idle, 2, true),
+            std::time::Duration::from_secs(60)
+        );
+        assert_eq!(
+            compute_direct_interval(idle, idle, 5, true),
+            std::time::Duration::from_secs(120)
+        );
+    }
+}
+
+fn compute_direct_interval(
+    base: std::time::Duration,
+    poll_interval_idle: std::time::Duration,
+    empty_polls: u32,
+    push_connected: bool,
+) -> std::time::Duration {
+    if push_connected {
+        if base != poll_interval_idle {
+            return base.max(std::time::Duration::from_secs(15));
+        }
+        let idle_floor = base.max(std::time::Duration::from_secs(30));
+        return idle_floor
+            .saturating_mul(1u32 << empty_polls.saturating_sub(1).min(2))
+            .min(idle_floor.max(std::time::Duration::from_secs(120)));
+    }
+    if base != poll_interval_idle {
+        return base;
+    }
+    base.saturating_mul(1u32 << empty_polls.saturating_sub(1).min(3))
+        .min(base.max(std::time::Duration::from_secs(30)))
 }

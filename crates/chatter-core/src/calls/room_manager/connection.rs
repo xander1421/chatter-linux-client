@@ -540,6 +540,16 @@ impl RoomManager {
             }
         }
 
+        // On final hangup, finish joining the camera thread and drop the
+        // retained NativeVideoSource so WebRTC runtime references hit zero.
+        if !preserve_camera {
+            let video_capture = self.video_capture.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                video_capture.write().stop();
+            })
+            .await;
+        }
+
         tracing::info!("Disconnect completed (microphone released)");
     }
 

@@ -73,6 +73,14 @@ class PlatformPoliciesTest {
     }
 
     @Test
+    fun keepAliveReceiverSkipsServiceStartWhenCoreAlreadyAlive() {
+        assertFalse(keepAliveNeedsServiceStart(signedIn = true, serviceRunning = true, coreReady = true))
+        assertTrue(keepAliveNeedsServiceStart(signedIn = true, serviceRunning = false, coreReady = false))
+        assertTrue(keepAliveNeedsServiceStart(signedIn = true, serviceRunning = true, coreReady = false))
+        assertFalse(keepAliveNeedsServiceStart(signedIn = false, serviceRunning = false, coreReady = false))
+    }
+
+    @Test
     fun aPendingResetWinsOverAPendingEndpoint() {
         assertEquals("", pendingPush(true, "https://push.example/up"))
         assertEquals("https://push.example/up", pendingPush(false, "https://push.example/up"))

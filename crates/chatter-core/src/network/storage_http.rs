@@ -23,13 +23,14 @@ fn storage_tls() -> Result<rustls::ClientConfig, String> {
     crate::network::pq_tls::pinned_client_config()
 }
 
-pub(crate) fn storage_client() -> CachedClient {
-    static CLIENTS: OnceLock<Mutex<HashMap<tokio::runtime::Id, Weak<CachedClient>>>> =
-        OnceLock::new();
+fn cached_client(
+    cache: &OnceLock<Mutex<HashMap<tokio::runtime::Id, Weak<CachedClient>>>>,
+    read_timeout: std::time::Duration,
+) -> CachedClient {
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|_| "storage HTTP requires a running async runtime".to_string())?;
     let route = runtime.id();
-    let mut clients = CLIENTS
+    let mut clients = cache
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| "storage HTTP client cache lock poisoned".to_string())?;
@@ -42,7 +43,7 @@ pub(crate) fn storage_client() -> CachedClient {
     // pool across runtimes can stall a transfer or cancel it when another
     // client/test runtime shuts down. Keep one pool per runtime, including a
     // cached construction failure, and release it when that runtime stops.
-    let client = Arc::new(build_client());
+    let client = Arc::new(build_client_with_read_timeout(read_timeout));
     clients.insert(route, Arc::downgrade(&client));
     drop(clients);
     let retained = Arc::clone(&client);
@@ -53,7 +54,31 @@ pub(crate) fn storage_client() -> CachedClient {
     (*client).clone()
 }
 
+pub(crate) const STORAGE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const SSE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(360);
+
+pub(crate) fn storage_client() -> CachedClient {
+    static CLIENTS: OnceLock<Mutex<HashMap<tokio::runtime::Id, Weak<CachedClient>>>> =
+        OnceLock::new();
+    cached_client(&CLIENTS, STORAGE_READ_TIMEOUT)
+}
+
+/// Long-lived pinned-TLS client for ntfy SSE wake streams.
+///
+/// Uses the same pinned Chatter CA and PQ-only TLS policy as `storage_client()`,
+/// but with a 360s read-idle ceiling so `push_listener`'s 300s stream timeout
+/// governs idle disconnects instead of `storage_client()`'s 60s blob timeout.
+pub(crate) fn sse_client() -> CachedClient {
+    static SSE_CLIENTS: OnceLock<Mutex<HashMap<tokio::runtime::Id, Weak<CachedClient>>>> =
+        OnceLock::new();
+    cached_client(&SSE_CLIENTS, SSE_READ_TIMEOUT)
+}
+
 pub(crate) fn build_client() -> CachedClient {
+    build_client_with_read_timeout(STORAGE_READ_TIMEOUT)
+}
+
+fn build_client_with_read_timeout(read_timeout: std::time::Duration) -> CachedClient {
     // Explicit config: no process-global provider, no platform/WebPKI roots
     // beside the pinned Chatter CA, post-quantum key exchange only.
     let tls = storage_tls().map_err(|e| format!("storage TLS: {e}"))?;
@@ -64,7 +89,7 @@ pub(crate) fn build_client() -> CachedClient {
         // capability query or upload body to a redirect target.
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(15))
-        .read_timeout(std::time::Duration::from_secs(60))
+        .read_timeout(read_timeout)
         .build()
         .map_err(|e| format!("could not build pinned storage client: {}", e.without_url()))
 }
@@ -110,6 +135,19 @@ mod tests {
             .await,
             Err("transport changed")
         );
+    }
+
+    #[tokio::test]
+    async fn sse_client_exceeds_sse_stream_timeout_and_caches_per_runtime() {
+        assert!(
+            super::SSE_READ_TIMEOUT > std::time::Duration::from_secs(300),
+            "SSE client read_timeout must exceed push_listener's 300s stream timeout"
+        );
+        assert!(super::SSE_READ_TIMEOUT > super::STORAGE_READ_TIMEOUT);
+        let a = super::sse_client();
+        let b = super::sse_client();
+        assert_eq!(a.is_ok(), b.is_ok());
+        assert_eq!(super::storage_client().is_ok(), a.is_ok());
     }
 
     #[test]

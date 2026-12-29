@@ -59,12 +59,10 @@ struct ActiveCapture {
     received_frame: bool,
 }
 
-// The self view should track a 30 fps camera without making the UI upload
-// capture-resolution pixels (the same frame is also shown in the call pill).
-// Allow a few milliseconds of camera timestamp jitter so a nominal 30 fps
-// stream does not accidentally become 15 fps when one frame arrives early.
-const PREVIEW_INTERVAL: Duration = Duration::from_millis(30);
-const PREVIEW_MAX_EDGE: u32 = 640;
+// The corner PiP self-view stays crisp at 360px and 25fps while cutting CPU
+// scale/YUV-to-RGBA/rotate and texture upload bandwidth by >3x on mobile.
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(40);
+const PREVIEW_MAX_EDGE: u32 = 360;
 
 /// Register the platform camera driver. Called once by chatter-ui at startup.
 pub fn register_platform_camera(cam: Box<dyn PlatformCamera>) {

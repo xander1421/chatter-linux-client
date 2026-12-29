@@ -1846,6 +1846,9 @@ impl TextInput {
                     .apply_pin(self)
                     .call(&(crate::api::LogicalPosition::from_euclid(pos),));
                 self.update_ime(window_adapter, self_rc);
+                if self.has_focus() {
+                    self.as_ref().show_cursor(window_adapter);
+                }
             }
         }
     }

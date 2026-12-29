@@ -1280,7 +1280,7 @@ impl DeviceInboxProvider {
                 let interval = if grpc_pool.transport_mode()
                     == crate::network::grpc::client_pool::TransportMode::Direct
                 {
-                    poller.direct_idle_interval()
+                    poller.direct_idle_interval(crate::network::connection::push_is_connected())
                 } else {
                     poller.current_interval()
                 };

@@ -114,3 +114,15 @@ outbound congestion/encoder statistics. No renegotiation or frame queue is added
 `Room::get_stats` returns an owned session snapshot future, allowing callers to
 release the application room lock before awaiting native statistics. Existing
 `.get_stats().await` callers retain the same result type and behavior.
+
+## RoomSession -> E2eeManager reference cycle fix (2026-12-29)
+
+`src/room/mod.rs` and `src/room/e2ee/manager.rs`: `Room::connect` previously
+captured a strong `Arc<RoomSession>` inside `e2ee_manager.on_state_changed(...)`,
+and `E2eeManager::cleanup()` never cleared `state_changed`. That cycle kept
+every closed `RoomSession`, its `RtcEngine`, `FrameCryptorTransformer` threads,
+and `LkRuntime` (`PeerConnectionFactory` + `SyntheticAudioDevice`'s 10 ms
+repeating task) alive permanently until process exit. Capturing
+`Arc::downgrade(&inner)` and clearing `state_changed` in `E2eeManager::cleanup()`
+breaks the cycle so `LkRuntime` and its WebRTC threads terminate cleanly on
+hangup. Covered by `cleanup_drops_state_changed_callback_reference`.

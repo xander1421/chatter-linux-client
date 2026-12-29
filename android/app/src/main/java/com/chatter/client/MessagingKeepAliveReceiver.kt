@@ -14,9 +14,23 @@ class MessagingKeepAliveReceiver : BroadcastReceiver() {
         // Credential-encrypted storage (DB + signed-in marker) is unreadable
         // before first unlock; never touch it then.
         if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
-        if (MessagingService.wasSignedIn(context)) {
+        val signedIn = MessagingService.wasSignedIn(context)
+        if (!signedIn) {
+            MessagingService.cancelKeepAlive(context)
+            return
+        }
+        if (!MessagingService.isAlive()) {
             // start() re-arms the next heartbeat, so the chain is self-sustaining.
             MessagingService.start(context)
+        } else if (needsKeepAliveAlarm(
+                signedIn = true,
+                stopRequested = false,
+                hasUnifiedPushDistributor = UnifiedPushReceiver.hasActiveDistributor(context),
+            )
+        ) {
+            // Service + native core are already running: re-arm without calling
+            // startForegroundService() so we don't re-post the ongoing notification.
+            MessagingService.scheduleKeepAlive(context)
         } else {
             MessagingService.cancelKeepAlive(context)
         }

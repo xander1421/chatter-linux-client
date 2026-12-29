@@ -1993,6 +1993,20 @@ fn send_mouse_event_to_item(
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+const ANDROID_IDLE_BLINK_TOGGLES: u8 = 20;
+
+#[cfg(any(target_os = "android", test))]
+fn step_idle_blink(remaining: u8, visible: bool) -> (bool, u8, bool) {
+    let next_remaining = remaining.saturating_sub(1);
+    if next_remaining == 0 {
+        // Always rest with the caret visible so focused inputs stay clear.
+        (true, 0, true)
+    } else {
+        (!visible, next_remaining, false)
+    }
+}
+
 /// The TextCursorBlinker takes care of providing a toggled boolean property
 /// that can be used to animate a blinking cursor. It's typically stored in the
 /// Window using a Weak and set_binding() can be used to set up a binding on a given
@@ -2005,6 +2019,8 @@ fn send_mouse_event_to_item(
 pub(crate) struct TextCursorBlinker {
     cursor_visible: Property<bool>,
     cursor_blink_timer: crate::timers::Timer,
+    #[cfg(target_os = "android")]
+    remaining_toggles: core::cell::Cell<u8>,
 }
 
 impl TextCursorBlinker {
@@ -2014,6 +2030,8 @@ impl TextCursorBlinker {
         Rc::pin(Self {
             cursor_visible: Property::new(true),
             cursor_blink_timer: Default::default(),
+            #[cfg(target_os = "android")]
+            remaining_toggles: core::cell::Cell::new(ANDROID_IDLE_BLINK_TOGGLES),
         })
     }
 
@@ -2036,6 +2054,8 @@ impl TextCursorBlinker {
     /// Starts the blinking cursor timer that will toggle the cursor and update all bindings that
     /// were installed on properties with set_binding call.
     pub fn start(self: &Pin<Rc<Self>>, ctx: &crate::SlintContext, cycle_duration: Duration) {
+        #[cfg(target_os = "android")]
+        self.remaining_toggles.set(ANDROID_IDLE_BLINK_TOGGLES);
         if self.cursor_blink_timer.running() {
             self.cursor_blink_timer.restart();
         } else {
@@ -2047,6 +2067,17 @@ impl TextCursorBlinker {
                             .cursor_visible()
                             .apply_pin(blinker.as_ref())
                             .get();
+                        #[cfg(target_os = "android")]
+                        {
+                            let (next_visible, next_remaining, stop) =
+                                step_idle_blink(blinker.remaining_toggles.get(), visible);
+                            blinker.remaining_toggles.set(next_remaining);
+                            blinker.cursor_visible.set(next_visible);
+                            if stop {
+                                blinker.cursor_blink_timer.stop();
+                            }
+                        }
+                        #[cfg(not(target_os = "android"))]
                         blinker.cursor_visible.set(!visible);
                     }
                 }
@@ -2066,6 +2097,31 @@ impl TextCursorBlinker {
     /// text editable elements looses the focus or is hidden.
     pub fn stop(&self) {
         self.cursor_blink_timer.stop()
+    }
+}
+
+#[cfg(test)]
+mod cursor_blink_idle_tests {
+    use super::{ANDROID_IDLE_BLINK_TOGGLES, step_idle_blink};
+
+    #[test]
+    fn android_idle_cursor_stops_solid_visible_after_budget() {
+        let mut visible = true;
+        let mut remaining = ANDROID_IDLE_BLINK_TOGGLES;
+        let mut stopped = false;
+        for step in 1..=ANDROID_IDLE_BLINK_TOGGLES {
+            let (next_vis, next_rem, stop) = step_idle_blink(remaining, visible);
+            visible = next_vis;
+            remaining = next_rem;
+            if step < ANDROID_IDLE_BLINK_TOGGLES {
+                assert!(!stop);
+            } else {
+                stopped = stop;
+            }
+        }
+        assert!(stopped);
+        assert!(visible, "idle cursor must rest visible, not hidden");
+        assert_eq!(remaining, 0);
     }
 }
 

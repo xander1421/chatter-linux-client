@@ -145,6 +145,7 @@ class MessagingService : Service() {
         private var running = false
         /** The app is on screen, so the Activity keeps the core running. */
         var appVisible = false
+        fun isAlive(): Boolean = running && coreReadyInProcess
         fun wasSignedIn(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(SIGNED_IN, false)
@@ -199,13 +200,11 @@ class MessagingService : Service() {
         }
 
         private const val KEEPALIVE_REQUEST = 0x4349
-        // Heartbeat cadence by network cost. The steady background drain is
-        // cellular radio wakes (wifi is cheap), so on a metered link we wake
-        // less often — 28 min also outlives cellular-carrier NAT timeouts, the
-        // same reason FCM lengthens its heartbeat on mobile data. Unmetered
-        // (wifi) keeps the former 15 min for faster socket revival.
-        private const val KEEPALIVE_WIFI_MS = 15L * 60L * 1000L
-        private const val KEEPALIVE_CELL_MS = 28L * 60L * 1000L
+        // Dead-process revival watchdog cadence. Normal kills already revive
+        // via START_STICKY and onTaskRemoved, and when the process is still
+        // alive the receiver just re-arms without touching startForeground.
+        private const val KEEPALIVE_WIFI_MS = 45L * 60L * 1000L
+        private const val KEEPALIVE_CELL_MS = 60L * 60L * 1000L
 
         private fun keepAlivePending(context: Context): PendingIntent =
             PendingIntent.getBroadcast(
@@ -282,3 +281,10 @@ internal fun needsKeepAliveAlarm(
     stopRequested: Boolean,
     hasUnifiedPushDistributor: Boolean,
 ): Boolean = signedIn && !stopRequested && !hasUnifiedPushDistributor
+
+/** Only call startForegroundService from the watchdog when the service or core is down. */
+internal fun keepAliveNeedsServiceStart(
+    signedIn: Boolean,
+    serviceRunning: Boolean,
+    coreReady: Boolean,
+): Boolean = signedIn && !(serviceRunning && coreReady)

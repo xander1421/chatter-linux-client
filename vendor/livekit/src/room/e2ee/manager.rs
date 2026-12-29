@@ -105,6 +105,8 @@ impl E2eeManager {
         }
         inner.frame_cryptors.clear();
         inner.sender_cryptors.clear();
+        drop(inner);
+        *self.state_changed.lock() = None;
     }
 
     /// Register to e2ee state changes
@@ -725,5 +727,21 @@ mod media_key_index_tests {
         assert_eq!(cryptor.key_index(), 9);
         manager.cleanup();
         pc.close();
+    }
+
+    #[test]
+    fn cleanup_drops_state_changed_callback_reference() {
+        let manager = E2eeManager::new(None, false);
+        let token = Arc::new(());
+        let weak = Arc::downgrade(&token);
+        manager.on_state_changed(move |_, _| {
+            let _keep = &token;
+        });
+        assert!(weak.upgrade().is_some());
+        manager.cleanup();
+        assert!(
+            weak.upgrade().is_none(),
+            "E2eeManager::cleanup must drop state_changed callback to avoid RoomSession Arc leaks"
+        );
     }
 }
